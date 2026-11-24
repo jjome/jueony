@@ -188,8 +188,9 @@ impl WindowState {
             if preview.workspace_revision != revision || !scope_matches() {
                 return Err(scope_changed);
             }
+            let current = self.preview.borrow().gallery_paragraph_style().ok();
             crate::story_dialog::inspect_text(hwnd, GALLERY_TITLE,
-                "읽기 전용 · 번호는 프로필의 선언입니다.", &style_gallery_text(&name, &preview))
+                "읽기 전용 · 번호는 프로필의 선언입니다.", &style_gallery_text(&name, &preview, current.as_ref()))
                 .map_err(|_| "기관 스타일 프로필 미리보기 창을 열 수 없습니다.")
         })();
         self.file_prompt.set(false);
@@ -475,16 +476,47 @@ impl WindowState {
     }
 }
 
-fn style_gallery_text(workspace: &str, preview: &jueony_editor_native::workspaces::StyleGalleryPreview) -> String {
+fn style_gallery_text(
+    workspace: &str,
+    preview: &jueony_editor_native::workspaces::StyleGalleryPreview,
+    current: Option<&rhwp_wrap::ParagraphStyleBasics>,
+) -> String {
     let mut text = format!(
         "업무: {workspace} ({})\r\n프로필: {} ({})\r\n기관: {}\r\n원본 SHA-256: {}\r\n",
         preview.workspace_id, preview.profile_name, preview.profile_id, preview.organization, preview.source_sha256,
     );
+    let flag = |value| if value { "켜짐" } else { "꺼짐" };
+    if let Some(current) = current {
+        let _ = write!(text, "\r\n현재 문단 스타일 [{}] {}\r\n글자 크기 {}pt · 굵게 {} · 기울임 {} · 정렬 {}\r\n",
+            current.id, current.name, f64::from(current.font_size) / 100.0,
+            flag(current.bold), flag(current.italic), current.alignment);
+    } else {
+        text.push_str("\r\n현재 선택에서 비교할 본문 문단 스타일을 확인할 수 없습니다.\r\n");
+    }
     for entry in &preview.entries {
         let _ = write!(text, "\r\n{} ({})\r\n", entry.label, entry.id);
         for style in &entry.styles {
             let _ = write!(text, "[{}] {} ({})\r\n정의 SHA-256: {}\r\n",
                 style.package_index, style.name, style.english_name, style.definition_sha256);
+            let Some(current) = current else { continue };
+            let same_name = style.matches_name(&current.name);
+            if style.style_type != 0 {
+                if same_name { text.push_str("같은 이름 · 다른 정의 (글자 스타일)\r\n"); }
+                continue;
+            }
+            let basic = &style.basics;
+            let differences = [
+                (basic.font_size != f64::from(current.font_size)).then(|| format!("글자 크기 {}pt", basic.font_size / 100.0)),
+                (basic.bold != current.bold).then(|| format!("굵게 {}", flag(basic.bold))),
+                (basic.italic != current.italic).then(|| format!("기울임 {}", flag(basic.italic))),
+                (basic.alignment != current.alignment).then(|| format!("정렬 {}", basic.alignment)),
+            ].into_iter().flatten().collect::<Vec<_>>();
+            if differences.is_empty() {
+                text.push_str("비교한 기본 서식 일치 · 전체 정의는 확인하지 않음\r\n");
+            } else {
+                if same_name { text.push_str("같은 이름 · 다른 정의\r\n"); }
+                let _ = write!(text, "프로필의 다른 기본 서식: {}\r\n", differences.join(" · "));
+            }
         }
     }
     if !preview.declared_shortcuts.is_empty() {
@@ -659,16 +691,30 @@ mod tests {
             let mut store = WorkspaceStore::open(&workspace_dir).unwrap();
             store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
             let id = store.state().active_workspace().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let initial = editor.create_document().unwrap();
+            let (initial, custom) = editor.create_paragraph_style(initial, 0, "기관 제목").unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let initial = editor.set_paragraph_style(initial, paragraph, custom).unwrap();
+            let declared = editor.stored_paragraph_style_basics(initial, paragraph).unwrap();
+            let direct = if declared.alignment == "right" { ParagraphAlignment::Left } else { ParagraphAlignment::Right };
+            let initial = editor.set_paragraph_alignment(initial, paragraph, direct).unwrap();
+            assert_eq!(editor.paragraph_alignment(initial, paragraph), Ok(direct));
+            assert_eq!(editor.stored_paragraph_style_basics(initial, paragraph), Ok(declared.clone()));
+
             let json = root.path().join("gallery.json");
-            let original = serde_json::to_vec(&gallery_fixture::legacy_profile()).unwrap();
+            let mut gallery = gallery_fixture::legacy_profile();
+            let shape = &mut gallery["gallery"][0]["package"]["styles"][0];
+            shape["char"]["fontSize"] = serde_json::json!(f64::from(declared.font_size) + 300.0);
+            shape["char"]["bold"] = serde_json::json!(!declared.bold);
+            shape["char"]["italic"] = serde_json::json!(declared.italic);
+            shape["para"]["alignment"] = serde_json::json!(declared.alignment);
+            let original = serde_json::to_vec(&gallery).unwrap();
             std::fs::write(&json, &original).unwrap();
             let expected = store.preview_style_gallery(id.get(), &json).unwrap();
             let invalid = root.path().join("invalid.json");
             std::fs::write(&invalid, b"{broken").unwrap();
 
-            let mut editor = jueony_editor_native::open();
-            let initial = editor.create_document().unwrap();
-            let (initial, custom) = editor.create_paragraph_style(initial, 0, "합성 사용자 스타일").unwrap();
             let bytes = editor.encode_document(initial, DocumentFormat::Hwpx).unwrap();
             let file = root.path().join("document.hwpx");
             std::fs::write(&file, &bytes).unwrap();
@@ -676,7 +722,7 @@ mod tests {
             let prefs = ViewPreferencesStore::open_document(&view_dir, id, &file.canonicalize().unwrap()).unwrap();
             let content = DocumentContentFingerprint::of(&bytes);
             let mut slots = std::array::from_fn(|_| None);
-            slots[2] = Some(StyleChoice { id: custom, name: "합성 사용자 스타일".into() });
+            slots[2] = Some(StyleChoice { id: custom, name: "기관 제목".into() });
             prefs.save_style_shortcuts(None, content, slots.clone()).unwrap();
             let shortcut_snapshot = prefs.load_style_shortcuts().unwrap().unwrap();
             let workspace_before = std::fs::read(workspace_dir.join("workspaces.json")).unwrap();
@@ -702,11 +748,16 @@ mod tests {
             assert!(state.preview.borrow().notice().unwrap().contains("무결성"));
             let (shown, read_only) = pick(&json, false).unwrap();
             assert!(read_only);
+            let current_style = format!("현재 문단 스타일 [{custom}] 기관 제목");
+            let differences = format!("프로필의 다른 기본 서식: 글자 크기 {}pt · 굵게 {}",
+                f64::from(declared.font_size) / 100.0 + 3.0, if declared.bold { "꺼짐" } else { "켜짐" });
             for value in [&*expected.source_sha256, &*expected.entries[0].styles[0].definition_sha256,
-                "합성 업무", "기관 제목", "AgencyTitle", "Ctrl+2: 기관 제목"]
+                "합성 업무", "기관 제목", "AgencyTitle", "Ctrl+2: 기관 제목",
+                &current_style, "같은 이름 · 다른 정의", &differences]
             {
                 assert!(shown.contains(value), "missing {value} in {shown}");
             }
+            assert!(!shown.contains(&format!("{differences} · 정렬")));
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
             assert!(state.preview.borrow().dirty_version().is_none());
             assert_eq!(std::fs::read(file).unwrap(), bytes);

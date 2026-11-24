@@ -144,6 +144,16 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphStyleBasics {
+    pub id: u8,
+    pub name: String,
+    pub font_size: i32,
+    pub bold: bool,
+    pub italic: bool,
+    pub alignment: &'static str,
+}
+
 /// Paragraph distances in the document model's native units (1/14400 inch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphGeometry {
@@ -1373,6 +1383,11 @@ impl Document {
 
     pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
         self.inner.body_paragraph_style(paragraph)
+    }
+
+    /// Reads the declared style resources, independently of direct formatting.
+    pub fn paragraph_style_basics(&self, id: u8) -> Result<ParagraphStyleBasics, EditDocumentError> {
+        self.inner.paragraph_style_basics(id)
     }
 
     pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {

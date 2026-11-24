@@ -100,6 +100,11 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn gallery_paragraph_style(&self) -> Result<rhwp_wrap::ParagraphStyleBasics, DocumentError> {
+        self.check_body_style_target()?;
+        self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
+    }
+
     pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
         self.check_body_style_target()?;
         let (_, declarations) = self.stored_body_styles()?;

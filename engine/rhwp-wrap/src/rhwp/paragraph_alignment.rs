@@ -932,6 +932,24 @@ impl EngineDocument {
         Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
     }
 
+    pub(crate) fn paragraph_style_basics(&self, id: u8) -> Result<crate::ParagraphStyleBasics, EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        let (para, chars) = style_shapes(resources, id)?;
+        let shape = &resources.char_shapes[usize::from(chars)];
+        let alignment = match resources.para_shapes[usize::from(para)].alignment {
+            Alignment::Justify => "justify",
+            Alignment::Left => "left",
+            Alignment::Right => "right",
+            Alignment::Center => "center",
+            Alignment::Distribute => "distribute",
+            Alignment::Split => "distribute-space",
+        };
+        Ok(crate::ParagraphStyleBasics {
+            id, name: resources.styles[usize::from(id)].local_name.clone(),
+            font_size: shape.base_size.into(), bold: shape.bold, italic: shape.italic, alignment,
+        })
+    }
+
     pub(crate) fn set_body_paragraph_style(
         &mut self, target: BodyParagraph, style_id: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {

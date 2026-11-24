@@ -98,6 +98,15 @@ impl Host {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn stored_paragraph_style_basics(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<rhwp_wrap::ParagraphStyleBasics, DocumentError> {
+        let id = self.paragraph_style(version, paragraph)?;
+        self.current_document(version)?.engine_document().paragraph_style_basics(id)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
     pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
         self.editing.next_paragraph_style(self.current_document(version)?, style)
     }

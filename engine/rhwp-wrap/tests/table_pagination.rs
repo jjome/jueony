@@ -8,6 +8,10 @@ const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
 const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
 
 fn sample() -> (Document, TableAddress) {
+    sample_rows(12)
+}
+
+fn sample_rows(rows: u16) -> (Document, TableAddress) {
     let mut document = new_document(NewDocument::default()).unwrap();
     document.apply(DocumentEdit::ReplaceText {
         range: TextRange { paragraph: FIRST, bytes: 0..0 },
@@ -15,15 +19,39 @@ fn sample() -> (Document, TableAddress) {
     }).unwrap();
     document.apply(DocumentEdit::InsertTable {
         at: TextPosition { paragraph: FIRST, byte: "본문".len() },
-        rows: 12,
+        rows,
         columns: 2,
     }).unwrap();
     let table = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
-    for (row, marker) in [(0, "첫제목"), (1, "둘째제목"), (2, "처음데이터"), (11, "마지막데이터")] {
+    for (row, marker) in [(0, "첫제목"), (1, "둘째제목"), (2, "처음데이터"), (rows - 1, "마지막데이터")] {
         let paragraph = CellParagraph { table, row, column: 0, paragraph: 0 };
         document.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, marker).unwrap();
     }
     (document, table)
+}
+
+#[test]
+fn repeated_heading_insertion_only_accepts_the_first_body_boundary() {
+    let (mut document, table) = sample_rows(4);
+    let options = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    document.set_table_pagination(table, options).unwrap();
+    for format in FORMATS {
+        let input = document.encode(format).unwrap();
+        let mut copy = open_document(&input).unwrap();
+        let before = copy.encode(format).unwrap();
+        for index in [0, 1, 3, 4] {
+            assert_eq!(copy.insert_table_row(table, index), Err(TableStructureError::UnsupportedContent));
+        }
+        assert!(copy.encode(format).unwrap() == before, "{format:?}");
+        assert_eq!(copy.insert_table_row(table, 2).unwrap().rows, 5, "{format:?}");
+        let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+        assert_eq!(reopened.table_pagination(table).unwrap(), options);
+        for (row, text) in [(0, "첫제목"), (1, "둘째제목"), (2, ""), (3, "처음데이터"), (4, "마지막데이터")] {
+            let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+            assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), text);
+        }
+        assert_eq!(reopened.layout(PageRange(0..0)).unwrap().total_pages, 1);
+    }
 }
 
 #[test]

@@ -86,6 +86,11 @@ pub struct CellViewPosition {
 }
 
 impl Document {
+    pub fn subdivide_body_cell(
+        &mut self, table: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.subdivide_body_cell(table, row, column, rows, columns)
+    }
     pub fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
         self.inner.view_cell_hit(page, x, y)
     }

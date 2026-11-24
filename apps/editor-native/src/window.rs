@@ -205,6 +205,8 @@ enum FileCommand {
     SectionRangePageSetup,
     RemoveEmptySection,
     RemoveBodyPage,
+    CaptureBodyPageText,
+    PasteBodyPageText,
     SectionPngBackground,
     SectionLineNumbers,
     SectionPageBorderPolicy,
@@ -350,6 +352,7 @@ struct FindInputs {
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
+    body_page_text: Cell<Option<window_body_page_text::CapturedBodyPageText>>,
     accessibility: RefCell<Option<PageAccessibility>>,
     accessible_version: Cell<Option<(DocumentVersion, u32)>>,
     tsf: RefCell<Option<TsfSession>>,
@@ -468,6 +471,7 @@ impl Window {
         let state = Box::new(WindowState {
             renderer: RefCell::new(Renderer::new()?),
             preview: RefCell::new(preview),
+            body_page_text: Cell::new(None),
             accessibility: RefCell::new(None),
             accessible_version: Cell::new(None),
             tsf: RefCell::new(None),
@@ -700,6 +704,8 @@ impl WindowState {
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
+            MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
+            MenuCommand::PasteBodyPageText => self.run_file_command(hwnd, FileCommand::PasteBodyPageText),
             MenuCommand::RemoveEmptySection => self.run_file_command(hwnd, FileCommand::RemoveEmptySection),
             MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
@@ -2137,6 +2143,8 @@ impl WindowState {
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
             FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),
+            FileCommand::CaptureBodyPageText => self.capture_body_page_text(hwnd),
+            FileCommand::PasteBodyPageText => self.paste_body_page_text(hwnd),
             FileCommand::RemoveEmptySection => self.remove_empty_section(hwnd),
             FileCommand::SectionRangePageSetup => self.change_section_range_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
@@ -4964,3 +4972,6 @@ mod window_remove_empty_section;
 
 #[path = "window_remove_body_page.rs"]
 mod window_remove_body_page;
+
+#[path = "window_body_page_text.rs"]
+mod window_body_page_text;

@@ -1341,6 +1341,46 @@ impl Preview {
         Ok((target, plan))
     }
 
+    fn body_page_text_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        if self.block_selection_active() || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, at) = self.body_insertion()?;
+        if self.page().map(|current| current.index) != Some(self.editor.caret_rect(version, at)?.page_index) {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok((version, at))
+    }
+
+    pub(crate) fn capture_body_page_text_source(&self) -> Result<(DocumentVersion, u32), DocumentError> {
+        self.body_page_text_insertion()?;
+        let ((version, _), plan) = self.capture_body_page_removal()?;
+        Ok((version, plan.page()))
+    }
+
+    pub(crate) fn review_body_page_text_paste(
+        &self, source: DocumentVersion, page: u32,
+    ) -> Result<jueony_editor_native::BodyPageTextCopyPreview, DocumentError> {
+        let (destination, at) = self.body_page_text_insertion()?;
+        if source != destination {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editor.preview_body_page_text_copy(source, page, destination, at)
+    }
+
+    pub(crate) fn paste_reviewed_body_page_text(
+        &mut self, approval: jueony_editor_native::BodyPageTextCopyPreview,
+    ) -> Result<(), DocumentError> {
+        if approval.destination() != self.body_page_text_insertion()? {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.paste_body_page_text(approval)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn apply_body_page_removal(
         &mut self, target: (DocumentVersion, TextPosition), plan: jueony_editor_native::BodyPageRemovalPreview,
     ) -> Result<(), DocumentError> {

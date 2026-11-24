@@ -855,6 +855,13 @@ impl Host {
         self.editing.edit_table_span(doc, version, table, edit)
     }
 
+    pub(crate) fn subdivide_body_cell(
+        &mut self, version: DocumentVersion, cell: CellParagraph, rows: u16, columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.subdivide_body_cell(doc, version, cell, rows, columns)
+    }
+
     pub(crate) fn split_table_span_for_preview(
         &mut self, version: DocumentVersion, cell: CellParagraph, page: u32,
         validate: impl FnOnce(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,

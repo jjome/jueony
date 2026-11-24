@@ -48,3 +48,7 @@ cargo build --bins --release --locked --offline --jobs 3 --manifest-path apps/ed
 | `refs.log` | 13 | 선택 자료 증분 갱신과 원본 교체 방어, 질문 검색, N045, PDF·DOCX·XLSX·임시 자료 및 업무·채팅 변경 시 승인 거절. |
 
 앱 표적 37개가 통과했고 `target-exits.log`의 각 그룹 종료 코드는 0이다. 미선택 원본의 읽기 방지와 철회·복구 순서는 자료 갱신의 별도 단위 표적을 포함한다. 독립 한컴 한글, 물리 입력과 앱 간 클립보드, 실제 사용자 프로필·키 및 외부 모델 전송은 미실행이다.
+
+## 기본 Cargo와 일반 릴리스
+
+기본 기능 오프라인 Cargo의 최상위 실행 52개 합계는 통과 411, 실패 0, 무시 27이다. 별도 일반 릴리스 명령으로 `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`를 새로 빌드했다. `cargo.log`, `release.log` 및 두 종료 코드가 0인 `cargo-exits.log`는 같은 후보의 결과다. 설치 패키지 제작은 미실행이다.

@@ -106,6 +106,11 @@ pub struct PngBodyPageAppendPreview {
     source: rhwp_wrap::SinglePngBodyPage,
 }
 
+impl PngBodyPageAppendPreview {
+    pub fn text(&self) -> &str { &self.source.text }
+    pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
+}
+
 impl Jueony {
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
@@ -720,6 +725,14 @@ impl Jueony {
             return Err(DocumentError::Unsupported);
         }
         self.insert_inline_png(version, at, width, height, &png)
+    }
+
+    pub fn check_png_body_page_source(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<(), DocumentError> {
+        let source = self.host.inspect_png_body_page(version, page, owner)?;
+        if source.text.encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
+        Ok(())
     }
 
     pub fn preview_png_body_page_append(

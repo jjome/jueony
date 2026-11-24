@@ -1503,6 +1503,30 @@ impl Preview {
         Ok((version, page, owner))
     }
 
+    pub(crate) fn capture_png_body_page(&self) -> Result<(DocumentVersion, u32, BodyObjectAddress), DocumentError> {
+        let (version, page, owner) = self.capture_inline_png_copy()?;
+        self.editor.check_png_body_page_source(version, page, owner)?;
+        Ok((version, page, owner))
+    }
+
+    pub(crate) fn review_png_body_page_append(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<jueony_editor_native::PngBodyPageAppendPreview, DocumentError> {
+        let at = self.inline_png_copy_destination(version, owner)?;
+        self.editor.preview_png_body_page_append(version, page, owner, at)
+    }
+
+    pub(crate) fn apply_png_body_page_append(
+        &mut self, approval: jueony_editor_native::PngBodyPageAppendPreview,
+    ) -> Result<(), DocumentError> {
+        if approval.destination() != self.body_page_text_insertion()? {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.append_png_body_page(approval)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn inline_png_copy_destination(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<TextPosition, DocumentError> {

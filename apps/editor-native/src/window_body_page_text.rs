@@ -348,7 +348,72 @@ mod tests {
             };
             let canonical = editor.open_document(&baseline).unwrap();
             assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(canonical, format).unwrap());
-            assert_eq!(std::fs::read(png_path).unwrap(), baseline);
+            assert_eq!(std::fs::read(&png_path).unwrap(), baseline);
+            let capture_page = || {
+                let mut preview = state.preview.borrow_mut();
+                preview.open_file(png_path.clone()).unwrap();
+                preview.browse_page(PageDirection::Next).unwrap();
+                let bounds = preview.page().unwrap().pictures[0].bounds;
+                preview.begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+                drop(preview);
+                dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+                assert!(state.png_body_page.get().is_some());
+            };
+            let end_caret = || {
+                place_caret(state, "뒤쪽");
+                state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+                state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+                state.preview.borrow().body_insertion().unwrap().0
+            };
+            capture_page();
+            state.cycle_document_tab(hwnd, false);
+            let other = state.preview.borrow().body_insertion().unwrap().0;
+            dispatch(hwnd, MenuCommand::AppendPngBodyPage);
+            assert!(state.preview.borrow().is_current_version(other));
+            state.cycle_document_tab(hwnd, false);
+            let baseline_version = end_caret();
+            answer_for(hwnd, Reply::Cancel, MenuCommand::AppendPngBodyPage);
+            assert!(state.preview.borrow().is_current_version(baseline_version));
+            answer_for(hwnd, Reply::EditTarget, MenuCommand::AppendPngBodyPage);
+            let edited = state.preview.borrow().body_insertion().unwrap().0;
+            assert_eq!(edited.revision, baseline_version.revision + 1);
+            assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+            dispatch(hwnd, MenuCommand::AppendPngBodyPage);
+            assert!(state.preview.borrow().is_current_version(edited));
+
+            capture_page();
+            let baseline_version = end_caret();
+            answer_for(hwnd, Reply::Approve, MenuCommand::AppendPngBodyPage);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, baseline_version.revision + 1);
+            assert_eq!(state.preview.borrow().page_count().unwrap(), 4);
+            let output = scratch.path().join(format!("whole-png-page.{suffix}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let appended = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+            let last = BodyParagraph { section: 0, paragraph: 3 };
+            assert_eq!(appended.paragraph_text(last).unwrap(), "복사본문");
+            let pictures = appended.pictures_in_paragraph(last).unwrap();
+            assert_eq!(pictures.len(), 1);
+            let last_png = pictures[0];
+            assert_eq!(appended.body_picture_anchor(last_png).unwrap().byte, "복사본문".len());
+            assert_eq!(appended.body_png_picture(last_png).unwrap().png, png_bytes);
+            assert_eq!(appended.layout(rhwp_wrap::PageRange(0..4)).unwrap().total_pages, 4);
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                preview.recovery_snapshot(preview.body_insertion().unwrap().0).unwrap().restore(&mut editor).unwrap()
+            };
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(canonical, format).unwrap());
+
+            let table = editor.open_document(&baseline).unwrap();
+            let table = editor.insert_table(table, TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 }, 1, 1).unwrap();
+            let table_path = scratch.path().join(format!("mixed-table.{suffix}"));
+            std::fs::write(&table_path, editor.encode_document(table, format).unwrap()).unwrap();
+            state.preview.borrow_mut().open_file(table_path).unwrap();
+            state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
+            state.preview.borrow_mut().begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+            assert!(state.preview.borrow().picture_selection_bounds().is_some());
+            dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+            assert!(state.png_body_page.get().is_none());
             let caption = match format {
                 DocumentFormat::Hwp => include_bytes!("../tests/fixtures/picture-caption.hwp").as_slice(),
                 DocumentFormat::Hwpx => include_bytes!("../tests/fixtures/picture-caption.hwpx").as_slice(),
@@ -361,6 +426,8 @@ mod tests {
             assert!(state.preview.borrow().picture_selection_bounds().is_some());
             dispatch(hwnd, MenuCommand::CaptureInlinePng);
             assert!(state.inline_png.get().is_none());
+            dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+            assert!(state.png_body_page.get().is_none());
 
             let multiple = editor.create_document().unwrap();
             let multiple = editor.paste_body(multiple, TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 },

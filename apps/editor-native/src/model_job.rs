@@ -22,6 +22,7 @@ pub(crate) enum ModelOutput {
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
+    OpenAiBodyCandidates(Vec<String>),
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
@@ -122,6 +123,23 @@ impl ModelJob {
                 OpenAiEditRequest::ReplacePrimary(target) => provider.generate_replace_primary(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|replacement| ModelOutput::OpenAiReplacePrimary(target, replacement)),
             }
+        })
+    }
+
+    pub(crate) fn spawn_openai_body_candidates(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
+            let candidates: Vec<String> = serde_json::from_str(&response.text)
+                .map_err(|_| ModelFailure::InvalidResponse)?;
+            Ok(ModelOutput::OpenAiBodyCandidates(candidates))
         })
     }
 

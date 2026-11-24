@@ -55,12 +55,18 @@ impl WindowState {
     }
 
     /// Local candidates share one selection captured before any modal can dispatch messages.
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(super) fn review_local_body_candidates(&self, hwnd: HWND, replacements: &[String]) {
         if self.file_prompt.replace(true) {
             return;
         }
-        let chosen = self.choose_local_body_candidate(hwnd, replacements);
+        self.review_body_candidates(hwnd, replacements);
         self.file_prompt.set(false);
+    }
+
+    /// The caller holds the window's modal guard through final approval.
+    pub(super) fn review_body_candidates(&self, hwnd: HWND, replacements: &[String]) {
+        let chosen = self.choose_local_body_candidate(hwnd, replacements);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
         }

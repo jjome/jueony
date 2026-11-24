@@ -17,3 +17,7 @@
 3. 제공자가 완료한 텍스트와 선택한 모델을 반환한다. 연결 계정 보관, 문서 문맥 승인과 편집 명령 실행은 호출 서비스의 계약이다.
 
 [OpenAI Responses 어댑터](openai.md) · [Claude Messages 어댑터](anthropic.md) · [Gemini GenerateContent 어댑터](gemini.md) · [HyperCLOVA X 어댑터](hyperclova.md) · [WinHTTP 연결](winhttp.md) · [Windows 검증](tests.md)
+
+### N045 전송과 편집의 승인 경계
+
+[Window 요청 준비](../../src/window.rs#L1105)는 기관 정책을 요청에 적용하고, [업무 채팅 승인](../../src/window.rs#L1141)은 현재 업무·채팅과 선택 모델에 연결된 전송 동의를 확인한다. N004·A051의 도구 응답과 A049의 로컬 검토는 [편집 계약](../agent_review.md)의 별도 적용 경계를 따른다. N031 선택 읽기는 로컬 결과에만 쓰인다. [N045 검증](../../../../docs/evidence/native-rust/nr-25-n045-local-closeout.md)

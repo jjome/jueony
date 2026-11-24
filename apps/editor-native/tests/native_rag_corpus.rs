@@ -599,3 +599,89 @@ fn question_search_same_date_editions_and_ancillary_answer_controls() {
         "selected_evidence_top1":results[2], "no_answer_false_positives":false_positives, "no_answer_cases":2}));
     assert_eq!(results, [true; 5]);
 }
+
+#[test]
+fn native_question_no_answer_distinguishes_identical_amounts_and_related_documents() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open,
+        temporary_references::ExcelReference, workspaces::FolderRelativePath};
+    #[path = "support/excel_fixture.rs"]
+    mod excel_fixture;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 장비 평가" }).unwrap()
+    else { panic!("workspace") };
+    let linked = scratch.path().join("linked");
+    fs::create_dir(&linked).unwrap();
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let mut refs = TemporaryReferences::new(&mut store).unwrap();
+    let docs = [
+        ("old.hwp", DocumentFormat::Hwp, "발행일: 2026-10-01 | 버전: 2 | 상태: superseded",
+            "수장고 보존 용기 교체 신청 마감일은 2026-10-17이다. 교체비 47000원"),
+        ("current.hwpx", DocumentFormat::Hwpx, "발행일: 2026-10-01 | 버전: 3",
+            "수장고 보존 용기 교체 신청 마감일은 2026-10-24이다. 교체비 47000원"),
+        ("adjacent.hwpx", DocumentFormat::Hwpx, "발행일: 2026-10-01",
+            "수장고 보존 용기 폐기 일정은 2026-10-24이다. 운반비 47000원"),
+    ];
+    let mut editor = open();
+    let ids: Vec<_> = docs.into_iter().map(|(name, format, metadata, text)| {
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let version = editor.paste_body(blank, at, at, &format!("{metadata}\n{text}")).unwrap().version;
+        let path = linked.join(name);
+        fs::write(&path, editor.encode_document(version, format).unwrap()).unwrap();
+        refs.attach(&mut store, &path).unwrap()
+    }).collect();
+
+    let cases = [
+        ("latest", "수장고 보존 용기 교체 최신 신청 마감일", &[0, 2, 1][..], Some(("current.hwpx", "2026-10-24"))),
+        ("historical", "수장고 보존 용기 교체 구본 신청 마감일", &[1, 2, 0][..], Some(("old.hwp", "2026-10-17"))),
+        ("related-only", "수장고 보존 용기 교체 신청 마감일", &[2][..], None),
+        ("unrelated-explicit-amount", "온실 배수 펌프 정비 비용 47000원", &[0, 1, 2][..], None),
+        ("missing-qualification", "수장고 보존 용기 폐기 비용 상한", &[0, 1, 2][..], None),
+    ];
+    let mut top1 = 0;
+    let mut false_positives = 0;
+    for (case, question, chosen, expected) in cases {
+        let selected: Vec<_> = chosen.iter().map(|&index| ids[index]).collect();
+        let hits = refs.find_question(&mut store, &selected, question).unwrap().citations;
+        let first = hits.first().map(|hit| refs.read_citation(&mut store, hit).unwrap());
+        println!("{}", json!({"case":case,"top1":first,"hits":hits.len()}));
+        if let Some((label, text)) = expected {
+            top1 += usize::from(first.is_some_and(|(actual, excerpt)| actual == label && excerpt.contains(text)));
+        } else {
+            false_positives += usize::from(first.is_some());
+        }
+    }
+
+    let workbook = FolderRelativePath::parse(Path::new("rates.xlsx")).unwrap();
+    fs::write(linked.join("rates.xlsx"), excel_fixture::fixture_with_text(
+        "worksheets/current.xml", "이전", "47000", "근거 외 항목 47000",
+    )).unwrap();
+    let excel = ExcelReference::attach_linked(&mut store, folder, &workbook).unwrap();
+    let hits = excel.find(&mut store, "47000").unwrap().0;
+    assert_eq!(hits.iter().map(|hit| (hit.sheet(), hit.cell())).collect::<Vec<_>>(),
+        [("현행", "B1"), ("현행", "C1")]);
+    assert!(excel.find(&mut store, "온실 배수 펌프 정비 비용").unwrap().0.is_empty());
+    let exact = refs.find(&mut store, &[ids[2]], "47000원").unwrap().citations;
+    assert_eq!(refs.read_citation(&mut store, &exact[0]).unwrap(), ("adjacent.hwpx", "47000원"));
+
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+    assert!(matches!(refs.find_question(&mut store, &ids, "수장고 보존 용기 교체 최신 신청 마감일"),
+        Err(TemporaryReferenceError::WrongChat)));
+    assert!(matches!(excel.read_citation(&mut store, &hits[0]), Err(TemporaryReferenceError::WrongChat)));
+    let other_dir = scratch.path().join("other");
+    fs::create_dir(&other_dir).unwrap();
+    let other_path = other_dir.join("current.hwpx");
+    fs::copy(linked.join("current.hwpx"), &other_path).unwrap();
+    let mut other_refs = TemporaryReferences::new(&mut store).unwrap();
+    let other_id = other_refs.attach(&mut store, &other_path).unwrap();
+    let other_hits = other_refs.find(&mut store, &[other_id], "47000원").unwrap().citations;
+    assert_eq!(other_refs.read_citation(&mut store, &other_hits[0]).unwrap(), ("current.hwpx", "47000원"));
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    assert!(other_refs.read_citation(&mut store, &other_hits[0]).is_err());
+    assert!(refs.find(&mut store, &[other_id], "47000원").is_err());
+    println!("{}", json!({"top1":top1,"answerable":2,"false_positives":false_positives,"unanswerable":3}));
+    assert_eq!((top1, false_positives), (2, 0));
+}

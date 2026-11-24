@@ -12,7 +12,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        if !matches!((rows, columns), (1, 2) | (2, 1) | (2, 2)) {
+        if !matches!((rows, columns), (1, 2 | 3) | (2, 1 | 2)) {
             return Err(UnsupportedContent);
         }
         let source = body_table(&self.core, address).ok_or(InvalidRange)?;

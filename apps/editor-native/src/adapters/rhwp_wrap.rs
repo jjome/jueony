@@ -578,6 +578,16 @@ impl DocumentEngine for RhwpWrap {
         document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)
     }
 
+    fn basic_numbering_is_supported(&self, document: &Document, paragraph: Paragraph) -> bool {
+        document.basic_numbering_is_supported(body_paragraph(paragraph))
+    }
+
+    fn create_basic_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        document.create_basic_numbering(body_paragraph(paragraph), numbering).map_err(edit_error)
+    }
+
     fn set_paragraph_outline(
         &self, document: &mut Document, paragraph: Paragraph, level: Option<u8>,
     ) -> Result<bool, DocumentError> {

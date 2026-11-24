@@ -183,6 +183,19 @@ impl Host {
         Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
     }
 
+    pub(crate) fn basic_numbering_is_supported(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<bool, DocumentError> {
+        Ok(self.editing.basic_numbering_is_supported(self.current_document(version)?, paragraph))
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_basic_numbering(document, version, paragraph, numbering)
+    }
+
     pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }

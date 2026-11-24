@@ -216,6 +216,22 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn basic_numbering_is_supported(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> bool {
+        self.engine.basic_numbering_is_supported(&document.document, paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.create_basic_numbering(doc, paragraph, numbering).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn paragraph_outline(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<crate::ParagraphOutline, DocumentError> {

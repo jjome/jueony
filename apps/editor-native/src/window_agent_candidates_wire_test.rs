@@ -6,13 +6,19 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
-    candidate_menu_roundtrip::<false>();
+    candidate_menu_roundtrip::<false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_delayed_document_identity() {
-    candidate_menu_roundtrip::<true>();
+    candidate_menu_roundtrip::<true, false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_menu_bounded_calls() {
+    candidate_menu_roundtrip::<false, true>();
 }
 
 fn select_middle(state: &WindowState) {
@@ -23,7 +29,7 @@ fn select_middle(state: &WindowState) {
     for _ in 0..4 { preview.move_horizontal(Right, true); }
 }
 
-fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
+fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -53,10 +59,11 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let cases: &[&str] = match (IDENTITY_ONLY, format) {
-                (true, DocumentFormat::Hwp) => &["revision-race"],
-                (true, DocumentFormat::Hwpx) => &["tab-race"],
-                (false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
+            let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
+                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "failure", "decline", "apply"],
+                (false, true, DocumentFormat::Hwp) => &["revision-race"],
+                (false, true, DocumentFormat::Hwpx) => &["tab-race"],
+                (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
             };
             let bytes = source.encode_document(original, format).unwrap();
             for &case in cases {
@@ -65,6 +72,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
                 assert!(state.create_document_tab(owner, Some(file.clone())));
                 select_middle(state);
                 let run_menu = || menu(owner, MenuCommand::ModelBodyCandidates);
+                let rounds = if case == "decline" { 2 } else { 3 };
+                if BOUNDED { CANDIDATE_ROUNDS.set(Some(rounds)); }
                 if matches!(case, "no-consent" | "policy-denied") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
@@ -92,22 +101,58 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
                     "decline" => &["첫 후보", "둘째 후보"],
                     _ => &["첫 후보", "둘째 후보", "셋째 후보"],
                 };
-                let reply = json!({"status":"completed","output":[{
+                let reply = |text| json!({"status":"completed","output":[{
                     "type":"message","role":"assistant","status":"completed","content":[{
-                        "type":"output_text","text":serde_json::to_string(&candidates).unwrap()
+                        "type":"output_text","text":text
                     }]
-                }]}).to_string();
+                }]}).to_string().into_bytes();
+                let responses = if BOUNDED {
+                    match case {
+                        "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
+                        "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
+                        "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
+                        "decline" => candidates.iter().map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
+                        _ => ["첫 후보", "둘째 후보", "셋째 후보"].iter()
+                            .map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
+                    }
+                } else {
+                    vec![reply(json!(serde_json::to_string(&candidates).unwrap()))]
+                };
+                let request_count = responses.len();
                 let (release, gate) = mpsc::channel();
-                let (port, wire, server) = openai_server_with_response_gate(reply.into_bytes(), false, Some(gate));
+                let (port, wire, server) = openai_server_with_responses(responses, false, Some(gate));
                 OPENAI_WIRE.set(Some(port));
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-                with_review_driver(owner, provider, Some(model), None, None, run_menu);
+                let check_review = BOUNDED.then(|| -> Box<dyn FnOnce()> {
+                    Box::new(move || {
+                        let popup = owned_popup(owner).unwrap();
+                        let mut text = [0u16; 512];
+                        let len = unsafe { GetDlgItemTextW(popup, 106, &mut text) } as usize;
+                        let shown = String::from_utf16(&text[..len]).unwrap();
+                        assert!(shown.contains(&format!("OpenAI에 최대 {rounds}회")));
+                        assert!(shown.contains("전체 입력 최대 12000자, 전체 대기 최대 120초"));
+                        assert!(shown.ends_with("ABCD"));
+                    })
+                });
+                with_review_driver(owner, provider, Some(model), None, check_review, run_menu);
                 set_institutional_policy_fixture(None);
-                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                let request_body = wire.recv_timeout(Duration::from_secs(3)).unwrap();
+                let payload: Value = serde_json::from_slice(&request_body).unwrap();
                 let request_version = state.preview.borrow().text_snapshot().unwrap().version;
                 let request_tab = state.active_document_tab();
                 let prompt = payload["input"].as_str().unwrap();
-                assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
+                if BOUNDED {
+                    assert!(prompt.starts_with(&format!("아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다.")));
+                    assert!(prompt.contains("전체 입력 최대 12000자, 전체 대기 최대 120초"));
+                    for _ in 1..request_count {
+                        assert!(!state.model_session.has_review());
+                        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
+                        release.send(()).unwrap();
+                        assert_eq!(wire.recv_timeout(Duration::from_secs(3)).unwrap(), request_body);
+                    }
+                } else {
+                    assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
+                }
                 assert!(prompt.ends_with("\n\nABCD"));
                 assert!(payload.get("tools").is_none());
                 if case == "stale-wire" {
@@ -160,8 +205,10 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
                     assert!(displayed.last().unwrap().1.ends_with("\r\n둘째 후보"));
                 } else {
                     assert!(displayed.is_empty());
+                    let invalid = ModelFailure::InvalidResponse.to_string();
                     let message = match case {
-                        "duplicate" => "같은 문구의 후보가 둘 이상 있습니다.",
+                        "duplicate" if !BOUNDED => "같은 문구의 후보가 둘 이상 있습니다.",
+                        "duplicate" | "failure" => invalid.as_str(),
                         "cancel-wire" => "AI 요청을 취소했습니다.",
                         "stale-wire" | "revision-race" | "tab-race" => "검토 대상 문서 또는 선택 범위가 바뀌었습니다.",
                         _ => unreachable!(),

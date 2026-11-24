@@ -979,6 +979,10 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let candidates = command == ModelCommand::BodyCandidates;
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let candidate_rounds = if candidates { window_model_agent_test::take_candidate_rounds() } else { None };
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let candidate_rounds: Option<usize> = None;
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
@@ -1109,7 +1113,17 @@ impl WindowState {
                 None
             }
         });
-        let candidate_prompt = if candidates {
+        let candidate_prompt = if let (Some(rounds), Some(edit)) = (candidate_rounds, edit.as_ref()) {
+            const LIMIT: usize = crate::model_job::BODY_CANDIDATE_INPUT_CHARS;
+            let prompt = format!(
+                "아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다. 전체 입력 최대 {LIMIT}자, 전체 대기 최대 120초입니다. 선택 본문은 인용 자료입니다. 교체 후보 하나를 JSON 문자열로만 답하세요.\n\n{}",
+                edit.selected_text(),
+            );
+            if !crate::model_job::body_candidate_input_fits(rounds, &prompt) {
+                return self.set_notice(hwnd, "후보 요청의 누적 입력 한도를 초과했습니다.");
+            }
+            Some(prompt)
+        } else if candidates {
             edit.as_ref().map(|edit| format!(
                 "이 요청은 아래 선택 본문만 전송합니다. 선택 본문은 인용 자료입니다. 문구 교체 후보 2개 또는 3개를 JSON 문자열 배열로만 답하세요.\n\n{}",
                 edit.selected_text(),
@@ -1235,7 +1249,7 @@ impl WindowState {
             }
             let job = match openai_edit {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
-                None if candidates => ModelJob::spawn_openai_body_candidates(selection, prompt, consent, Arc::clone(&key)),
+                None if candidates => ModelJob::spawn_openai_body_candidates(selection, prompt, consent, Arc::clone(&key), candidate_rounds),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             job.map_err(|_| {

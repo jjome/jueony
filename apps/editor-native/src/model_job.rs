@@ -138,6 +138,7 @@ impl ModelJob {
 
     pub(crate) fn spawn_openai_body_candidates(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        rounds: Option<usize>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
@@ -146,6 +147,12 @@ impl ModelJob {
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            if let Some(rounds) = rounds {
+                return collect_body_candidates(&provider, request, &key, cancellation, rounds)
+                    .map(ModelOutput::OpenAiBodyCandidates);
+            }
+            debug_assert!(rounds.is_none());
             let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
                 .map_err(|_| ModelFailure::InvalidResponse)?;
@@ -272,6 +279,55 @@ impl ModelJob {
     pub(crate) fn finish(self) -> thread::Result<ModelResult> {
         self.thread.join()
     }
+}
+
+pub(crate) const BODY_CANDIDATE_INPUT_CHARS: usize = 12_000;
+
+pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
+    (2..=3).contains(&rounds) && prompt.chars().count() <= BODY_CANDIDATE_INPUT_CHARS / rounds
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+fn collect_body_candidates(
+    provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
+    cancellation: &Cancellation, rounds: usize,
+) -> Result<Vec<String>, ModelFailure> {
+    if !body_candidate_input_fits(rounds, request.prompt) {
+        return Err(ModelFailure::InvalidPrompt);
+    }
+    let started = std::time::Instant::now();
+    let mut candidates = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        let remaining = Duration::from_secs(120).checked_sub(started.elapsed())
+            .ok_or(ModelFailure::TimedOut)?;
+        let response = provider.generate(
+            GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
+            key, cancellation, remaining.min(REQUEST_TIMEOUT),
+        )?;
+        let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
+        if candidate.trim().is_empty() || candidates.contains(&candidate) {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        candidates.push(candidate);
+    }
+    if started.elapsed() >= Duration::from_secs(120) {
+        return Err(ModelFailure::TimedOut);
+    }
+    Ok(candidates)
+}
+
+#[test]
+fn bounded_body_candidate_input_budget_counts_all_rounds() {
+    let prompt = "한".repeat(4_000);
+    assert!(body_candidate_input_fits(3, &prompt));
+    assert!(!body_candidate_input_fits(3, &(prompt + "🙂")));
+    assert!(body_candidate_input_fits(2, &"한".repeat(6_000)));
+    assert!(!body_candidate_input_fits(2, &"한".repeat(6_001)));
+    assert!(!body_candidate_input_fits(1, "text"));
+    assert!(!body_candidate_input_fits(4, "text"));
 }
 
 #[cfg(test)]

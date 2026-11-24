@@ -76,6 +76,8 @@ thread_local! {
     static HISTORY_CAPTURE: RefCell<Option<[String; 3]>> = const { RefCell::new(None) };
     static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
+    static CANDIDATE_ROUNDS: Cell<Option<usize>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
@@ -136,6 +138,11 @@ pub(super) fn take_openai_loopback_port() -> Option<u16> {
     OPENAI_WIRE.take()
 }
 
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_candidate_rounds() -> Option<usize> {
+    CANDIDATE_ROUNDS.take()
+}
+
 fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     openai_server_with_response_gate(response, stalled, None)
 }
@@ -143,70 +150,79 @@ fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, J
 fn openai_server_with_response_gate(
     response: Vec<u8>, stalled: bool, gate: Option<Receiver<()>>,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    openai_server_with_responses(vec![response], stalled, gate)
+}
+
+fn openai_server_with_responses(
+    responses: Vec<Vec<u8>>, stalled: bool, gate: Option<Receiver<()>>,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();
     let server = std::thread::spawn(move || {
-        let timeout = Duration::from_secs(5);
-        let deadline = Instant::now() + timeout;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, peer)) => {
-                    assert!(peer.ip().is_loopback());
-                    break stream;
+        for response in responses {
+            let timeout = Duration::from_secs(5);
+            let deadline = Instant::now() + timeout;
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        assert!(peer.ip().is_loopback());
+                        break stream;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("OpenAI loopback accept: {error}"),
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(timeout)).unwrap();
+            stream.set_write_timeout(Some(timeout)).unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "POST /v1/responses HTTP/1.1\r\n");
+            let mut length = None;
+            let mut bearer = false;
+            let mut content_type = false;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" { break; }
+                let (name, value) = line.split_once(':').unwrap();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = Some(value.trim().parse::<usize>().unwrap()),
+                    "authorization" => bearer = value.trim() == "Bearer synthetic-only",
+                    "content-type" => content_type = value.trim() == "application/json",
+                    _ => {}
                 }
-                Err(error) => panic!("OpenAI loopback accept: {error}"),
             }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream.set_read_timeout(Some(timeout)).unwrap();
-        stream.set_write_timeout(Some(timeout)).unwrap();
-        let mut reader = BufReader::new(&mut stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(line, "POST /v1/responses HTTP/1.1\r\n");
-        let mut length = None;
-        let mut bearer = false;
-        let mut content_type = false;
-        loop {
-            line.clear();
-            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-            if line == "\r\n" { break; }
-            let (name, value) = line.split_once(':').unwrap();
-            match name.to_ascii_lowercase().as_str() {
-                "content-length" => length = Some(value.trim().parse::<usize>().unwrap()),
-                "authorization" => bearer = value.trim() == "Bearer synthetic-only",
-                "content-type" => content_type = value.trim() == "application/json",
-                _ => {}
+            assert!(bearer && content_type);
+            let length = length.unwrap();
+            assert!(length <= 16 * 1024);
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).unwrap();
+            let pending_request = if let Some(gate) = &gate {
+                sent.send(bytes).unwrap();
+                gate.recv_timeout(timeout).unwrap();
+                None
+            } else {
+                Some(bytes)
+            };
+            let declared = if stalled { response.len() + 1 } else { response.len() };
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
+            stream.write_all(&response).unwrap();
+            if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
+            if stalled {
+                match stream.read(&mut [0]) {
+                    Ok(0) => {}
+                    Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
+                    result => panic!("cancel did not close the loopback connection: {result:?}"),
+                }
             }
         }
-        assert!(bearer && content_type);
-        let length = length.unwrap();
-        assert!(length <= 16 * 1024);
-        let mut bytes = vec![0; length];
-        reader.read_exact(&mut bytes).unwrap();
-        let pending_request = if let Some(gate) = gate {
-            sent.send(bytes).unwrap();
-            gate.recv_timeout(timeout).unwrap();
-            None
-        } else {
-            Some(bytes)
-        };
-        let declared = if stalled { response.len() + 1 } else { response.len() };
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
-        stream.write_all(&response).unwrap();
-        if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
-        if stalled {
-            match stream.read(&mut [0]) {
-                Ok(0) => {}
-                Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
-                result => panic!("cancel did not close the loopback connection: {result:?}"),
-            }
-        }
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
     });
     (port, observed, server)
 }

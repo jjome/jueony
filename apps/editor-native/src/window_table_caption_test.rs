@@ -1323,7 +1323,7 @@ fn point_for(window: &Window, table: TableAddress) -> (LPARAM, f64, f64) {
     point_for_bounds(window, bounds)
 }
 
-fn point_for_bounds(window: &Window, bounds: jueony_editor_native::PageRect) -> (LPARAM, f64, f64) {
+pub(super) fn point_for_bounds(window: &Window, bounds: jueony_editor_native::PageRect) -> (LPARAM, f64, f64) {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let preview = state.preview.borrow();

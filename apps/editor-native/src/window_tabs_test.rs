@@ -3168,3 +3168,134 @@ fn native_administrative_merged_and_single_cell_selection_is_read_only() {
         assert_eq!(std::fs::read(fixture).unwrap(), template);
     });
 }
+
+const PICTURE_BOUNDARY_ROOT: &str = "JUEONY_N015_SYNTHETIC_ROOT";
+const PICTURE_BOUNDARY_PROBE: &str = "window::window_tabs_test::picture_boundary_restart_probe";
+
+fn picture_boundary_bounds(window: &Window) -> [jueony_editor_native::PageRect; 2] {
+    let preview = window.state.preview.borrow();
+    let [first, second] = preview.page().unwrap().pictures.as_slice() else { panic!("two direct pictures") };
+    assert!(first.inline && second.inline);
+    assert_ne!(first.owner, second.owner);
+    assert_eq!(first.png, second.png);
+    assert_ne!(first.bounds, second.bounds);
+    [first.bounds, second.bounds]
+}
+
+fn picture_boundary_click(window: &Window, bounds: jueony_editor_native::PageRect, control: bool) {
+    let hwnd = window.hwnd;
+    let point = window_table_caption_test::point_for_bounds(window, bounds).0;
+    let modifiers = if control { MK_CONTROL } else { 0 };
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON | modifiers)), Some(point));
+        SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(modifiers)), Some(point));
+    }
+}
+
+#[test]
+fn picture_boundary_restarts_only_the_last_explicit_owner() {
+    on_worker_desktop("picture_boundary_restarts_only_the_last_explicit_owner", || {
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "단일 그림 선택 검사" }).unwrap();
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[40, 90, 200, 255]).unwrap();
+        writer.finish().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = editor.paste_body(blank, at, at, "첫 문단
+둘째 문단").unwrap().version;
+        let first = editor.insert_inline_png(text, at, PageLength(2400), PageLength(1200), &png).unwrap();
+        let second = editor.insert_inline_png(first, TextPosition { paragraph: Paragraph { index: 1, ..at.paragraph }, byte: 0 },
+            PageLength(2400), PageLength(1200), &png).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.path().join(format!("pictures.{ext}"));
+            let bytes = editor.encode_document(second, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            if format == DocumentFormat::Hwp {
+                state.open_document_path(hwnd, path.clone());
+            } else {
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            }
+            let [first_bounds, second_bounds] = picture_boundary_bounds(&window);
+            picture_boundary_click(&window, first_bounds, false);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(first_bounds));
+            picture_boundary_click(&window, second_bounds, true);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(second_bounds));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        drop(window);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", PICTURE_BOUNDARY_PROBE, "--nocapture"])
+            .env(PICTURE_BOUNDARY_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn picture_boundary_restart_probe() {
+    if std::env::var_os(PICTURE_BOUNDARY_ROOT).is_none() { return; }
+    on_worker_desktop(PICTURE_BOUNDARY_PROBE, || {
+        use jueony_editor_native::{DocumentFormat, PageLength};
+        let root = PathBuf::from(std::env::var_os(PICTURE_BOUNDARY_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut editor = jueony_editor_native::open();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.join(format!("pictures.{ext}"));
+            let bytes = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let [_, last] = picture_boundary_bounds(&window);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
+
+            let sibling = root.join(format!("other.{ext}"));
+            std::fs::write(&sibling, &bytes).unwrap();
+            let original_tab = state.active_document_tab().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(sibling.clone())));
+            assert_ne!(state.active_document_tab(), Some(original_tab));
+            assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            command(hwnd, MenuCommand::CloseTab);
+            assert_eq!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
+            assert_eq!(std::fs::read(&sibling).unwrap(), bytes);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let original = editor.open_document(&bytes).unwrap();
+            let other_owner = state.preview.borrow().page().unwrap().pictures[0].owner.unwrap();
+            let modified = editor.resize_inline_png(original, other_owner, (PageLength(3600), PageLength(1200))).unwrap();
+            let changed = editor.encode_document(modified, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(picture_boundary_bounds(&window)[1], last);
+            assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            assert_eq!(std::fs::read(path).unwrap(), changed);
+        }
+    });
+}

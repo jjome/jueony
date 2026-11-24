@@ -179,6 +179,18 @@ impl OpenAiResponses {
             "Propose inserting the locally specified empty row at slot 0.")
     }
 
+    pub const SIMPLE_COLUMN_PROMPT: &'static str = "로컬에서 지정한 빈 열 삽입을 제안하세요.";
+
+    pub fn generate_simple_column(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SIMPLE_COLUMN_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "insert_simple_table_column",
+            "Propose inserting the locally specified empty column at slot 0.")
+    }
+
     pub fn generate_subdivision(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

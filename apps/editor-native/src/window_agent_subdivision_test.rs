@@ -89,3 +89,7 @@ mod width_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_simple_row_wire_test.rs"]
 mod row_wire;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_simple_column_wire_test.rs"]
+mod column_wire;

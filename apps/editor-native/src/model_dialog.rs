@@ -138,6 +138,10 @@ pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str) -
     confirm_text_change(owner, "AI 빈 행 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }

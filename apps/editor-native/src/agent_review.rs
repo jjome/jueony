@@ -32,6 +32,8 @@ pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, Su
 pub(crate) mod agent_cell_width;
 #[path = "agent_simple_row.rs"]
 pub(crate) mod agent_simple_row;
+#[path = "agent_simple_column.rs"]
+pub(crate) mod agent_simple_column;
 #[path = "agent_cell_padding.rs"]
 pub(crate) mod agent_cell_padding;
 #[path = "agent_repeated_header_row.rs"]

@@ -29,6 +29,16 @@ $o = 'build/rhwp-wrap/nr15-g042-prepared'
 
 G098 표적 7건, 래퍼 전체 112건, 실제 격리 Win32 G042 4건이 통과했다. G098은 HWP/HWPX의 수직 병합 행 삭제, HWPX 삽입, 지원 외 표 거절, 초과 높이 원복을 확인했다. G042는 두 형식의 선택·균등·Undo/Redo·사본 재열기·원본 바이트와 두 합성 사본의 첫 페이지 PDF 생성을 확인했다. PDF 한글 글리프의 픽셀 동등성은 검사하지 않았다.
 
+정식 매니페스트의 소스로 일반 Windows GNU `cargo build --release --locked --offline`을 완료했다. 새 릴리스의 `jueony-doc export-pdf`는 합성 HWP 첫 페이지를 새 파일로 저장했고 입력 SHA-256을 유지했다. Poppler `pdfinfo`는 A4 1쪽을 읽었다. `pdftoppm -f 1 -l 1 -r 72 -singlefile -png`에서 새 릴리스와 기존 릴리스 래스터의 SHA-256이 `0731d5f56730018ac8c7d8d8322374192e70c8bf95c4ddb2f0bedc7886508b48`로 같았다.
+
+```powershell
+$target = 'build/rhwp-wrap/nr15-0913/release-target'
+cargo build --release --locked --offline --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir $target
+& "$target/x86_64-pc-windows-gnu/release/jueony-doc.exe" export-pdf build/rhwp-wrap/nr15-g042-hwp-probe/input.hwp "$o/cargo-release-g042.pdf" 1
+pdfinfo "$o/cargo-release-g042.pdf"
+pdftoppm -f 1 -l 1 -r 72 -singlefile -png "$o/cargo-release-g042.pdf" "$o/cargo-release-g042-page"
+```
+
 로그와 하니스 재현 명령은 `build/rhwp-wrap/nr15-g042-prepared`에 있다.
 
 | 로그 | SHA-256 |
@@ -39,3 +49,6 @@ G098 표적 7건, 래퍼 전체 112건, 실제 격리 Win32 G042 4건이 통과�
 | `focused-wrapper.log` | `f98cdef2e0d1007de92b9b7419174343563f583ae9e3b1b131f27a5e678dc6c4` |
 | `full-cached-wrapper.log` | `cac8a1e1307f3504d122c32c05e3f416b3cd1f56a8207caf075cd9fd89778949` |
 | `focused-editor.log` | `513a8e156e7074e8d7a78a43ee43ba1ca80790964a7e1f3a3af8948ba89c28f6` |
+| `cargo-release.log` | `9c24b8ac9412207640e5131c9ed549222cc66eea317aab5084051cf2ad5e1ec8` |
+| `cargo-release-pdf.log` | `d1d5b1513761cf80de181f33ef306a607a475b63999a2f100889185f432cb8a2` |
+| `cargo-release-pdf-raster.log` | `f089d559229cc3fb0b838118c7af328cab13c33760b481c97a5aa33ff68ea53c` |

@@ -316,7 +316,7 @@ enum ModelCommand {
     CellWidth,
     LineNumbers,
     SolidBackground,
-    MasterLine,
+    MasterLine { delete: bool },
     Subdivision { rows: u16, columns: u16 },
     ReplacePrimary,
 }
@@ -896,7 +896,8 @@ impl WindowState {
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
-            MenuCommand::ModelMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: false }, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: true }, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSolidBackground => self.run_model_command(hwnd, ModelCommand::SolidBackground, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
@@ -989,7 +990,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1019,14 +1020,14 @@ impl WindowState {
         use crate::model_job::OpenAiEditRequest;
         let split = command == ModelCommand::SplitPrimary;
         let line_numbers = command == ModelCommand::LineNumbers;
-        let master_line = command == ModelCommand::MasterLine;
+        let master_line = matches!(command, ModelCommand::MasterLine { .. });
         let solid_background = command == ModelCommand::SolidBackground;
         let cell_width = command == ModelCommand::CellWidth;
         let join_tables = command == ModelCommand::JoinTables;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_primary = command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. })
+            | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1046,8 +1047,8 @@ impl WindowState {
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
-            } else if master_line {
-                match self.capture_agent_master_line_request(hwnd) {
+            } else if let ModelCommand::MasterLine { delete } = command {
+                match self.capture_agent_master_line_request(hwnd, delete) {
                     Ok(Some(target)) => Ok(target),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
@@ -3984,10 +3985,15 @@ impl WindowState {
         }
     }
 
-    fn capture_agent_master_line_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+    fn capture_agent_master_line_request(&self, hwnd: HWND, delete: bool) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+        let tab = self.active_document_tab();
+        if delete {
+            let target = self.preview.borrow().review_agent_master_line_deletion()
+                .map_err(|_| "현재 본문 구역에 삭제할 수 있는 한 줄 바탕쪽 문구가 없습니다.")?;
+            return Ok(Some(crate::model_job::OpenAiEditRequest::MasterLine(tab.map(|id| id.get()), target)));
+        }
         let original = self.preview.borrow().current_master_line()
             .map_err(|_| "현재 본문 구역의 바탕쪽 문구를 읽을 수 없습니다.")?;
-        let tab = self.active_document_tab();
         let input = crate::story_dialog::edit_single_line(hwnd, "AI 한 줄 바탕쪽",
             "모든 쪽에 적용할 한 줄 · 바탕쪽 문구와 원문은 로컬에 유지됩니다.", original.1.as_deref().unwrap_or(""))
             .map_err(|error| error.to_string())?;

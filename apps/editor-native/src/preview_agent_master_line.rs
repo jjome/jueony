@@ -18,6 +18,10 @@ impl MasterLineAgentReview {
         (self.before.as_deref(), self.after.as_deref())
     }
 
+    pub(crate) fn is_deletion(&self) -> bool {
+        self.after.is_none()
+    }
+
     pub(crate) fn section(&self) -> usize {
         self.target.1.paragraph.section
     }
@@ -41,7 +45,7 @@ impl Preview {
 
     pub(crate) fn review_agent_master_line_deletion(&self) -> Result<MasterLineAgentReview, DocumentError> {
         let (target, before) = self.current_master_line()?;
-        if before.as_deref().is_none_or(str::is_empty) {
+        if before.as_deref().is_none_or(|text| text.is_empty() || text.contains(['\u{2028}', '\u{2029}'])) {
             return Err(DocumentError::Unsupported);
         }
         Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after: None })

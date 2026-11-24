@@ -828,6 +828,7 @@ impl WindowState {
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
             MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
+            MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),

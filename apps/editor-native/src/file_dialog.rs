@@ -88,6 +88,22 @@ pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, File
     selected_filesystem_path(&dialog, owner)
 }
 
+pub(crate) fn open_style_gallery(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("기관 스타일 프로필 선택", &[COMDLG_FILTERSPEC {
+        pszName: w!("스타일 프로필 (*.json)"), pszSpec: w!("*.json"),
+    }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = STYLE_GALLERY_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use modal_test::STYLE_GALLERY_REQUEST;
+
 pub(crate) fn open_macro_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_input_dialog("이전 반복 치환 정의 선택", &[COMDLG_FILTERSPEC {

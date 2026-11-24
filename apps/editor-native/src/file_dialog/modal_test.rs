@@ -39,6 +39,7 @@ thread_local! {
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static PDF_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static VIEW_BACKUP_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static STYLE_GALLERY_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static TEMPORARY_REFERENCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
     pub(crate) static REENTER_SAVE_COMMAND: Cell<Option<usize>> = const { Cell::new(None) };

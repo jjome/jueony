@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fmt::Write as _, fs::File, io::Read, path::Path};
 
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
@@ -79,6 +79,7 @@ impl super::WindowState {
 }
 
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
+const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";
 const STYLE_PROFILE_ERROR: &str = "프로필의 사용자 스타일 번호 배정을 읽거나 저장할 수 없습니다.";
 
 struct SavedStyleScope {
@@ -157,6 +158,42 @@ impl WindowState {
         let profile = self.view_profile.borrow();
         let directory = profile.as_ref()?.with_area(super::ProfileArea::Workspaces).existing().ok()??;
         WorkspaceStore::open(&directory).ok()
+    }
+
+    pub(super) fn preview_style_gallery(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+        let Some(mut store) = self.user_style_workspace() else {
+            return self.set_notice(hwnd, "미리볼 활성 업무를 확인하세요.");
+        };
+        let Some(workspace) = store.state().active_workspace().and_then(|id| store.state().workspace(id)) else {
+            return self.set_notice(hwnd, "미리볼 활성 업무를 확인하세요.");
+        };
+        let id = workspace.id();
+        let name = workspace.name().to_owned();
+        let revision = store.state().revision();
+        let profile_directory = store.directory().to_owned();
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let result = (|| {
+            let Some(path) = crate::file_dialog::open_style_gallery(hwnd)
+                .map_err(|_| "기관 스타일 JSON 선택 창을 열 수 없습니다.")? else { return Ok(()) };
+            let scope_changed = "파일 선택 중 문서 또는 활성 업무가 변경되었습니다.";
+            let scope_matches = || self.formatting_target_matches(&self.preview.borrow(), &target)
+                && self.user_style_workspace().is_some_and(|active|
+                    active.directory() == profile_directory && active.state().revision() == revision
+                    && active.state().active_workspace() == Some(id));
+            if !scope_matches() { return Err(scope_changed); }
+            let preview = store.preview_style_gallery(id.get(), &path)
+                .map_err(|_| "기관 스타일 JSON의 형식, 파일 무결성 또는 업무 범위를 확인할 수 없습니다.")?;
+            if preview.workspace_revision != revision || !scope_matches() {
+                return Err(scope_changed);
+            }
+            crate::story_dialog::inspect_text(hwnd, GALLERY_TITLE,
+                "읽기 전용 · 번호는 프로필의 선언입니다.", &style_gallery_text(&name, &preview))
+                .map_err(|_| "기관 스타일 프로필 미리보기 창을 열 수 없습니다.")
+        })();
+        self.file_prompt.set(false);
+        if let Err(message) = result { self.set_notice(hwnd, message); }
     }
 
     pub(super) fn configure_user_style_shortcut(&self, hwnd: HWND) {
@@ -438,6 +475,27 @@ impl WindowState {
     }
 }
 
+fn style_gallery_text(workspace: &str, preview: &jueony_editor_native::workspaces::StyleGalleryPreview) -> String {
+    let mut text = format!(
+        "업무: {workspace} ({})\r\n프로필: {} ({})\r\n기관: {}\r\n원본 SHA-256: {}\r\n",
+        preview.workspace_id, preview.profile_name, preview.profile_id, preview.organization, preview.source_sha256,
+    );
+    for entry in &preview.entries {
+        let _ = write!(text, "\r\n{} ({})\r\n", entry.label, entry.id);
+        for style in &entry.styles {
+            let _ = write!(text, "[{}] {} ({})\r\n정의 SHA-256: {}\r\n",
+                style.package_index, style.name, style.english_name, style.definition_sha256);
+        }
+    }
+    if !preview.declared_shortcuts.is_empty() {
+        text.push_str("\r\n번호 선언\r\n");
+        for binding in &preview.declared_shortcuts {
+            let _ = write!(text, "Ctrl+{}: {}\r\n", binding.slot, binding.style_name);
+        }
+    }
+    text
+}
+
 const IMPORT_PATH_TITLE: &str = "스타일 원본 문서";
 const IMPORT_NAME_TITLE: &str = "가져올 문단 스타일 이름";
 const EXPORT_NAME_TITLE: &str = "문단 스타일 사본 이름";
@@ -541,6 +599,10 @@ fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
+    mod gallery_fixture {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/style_gallery_profile.rs"));
+    }
+
     use std::{cell::RefCell, path::Path};
 
     use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, ParagraphAlignment, ReplaceText, TextPosition, TextRange};
@@ -564,6 +626,97 @@ mod tests {
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
+
+    #[test]
+    fn n013_native_gallery_preview_is_read_only() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use jueony_editor_native::{
+            user_style_shortcuts::StyleChoice,
+            view_preferences::{DocumentContentFingerprint, ViewPreferencesStore},
+            workspaces::{WorkspaceCommand, WorkspaceStore},
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetDlgItem, GetDlgItemTextW, IDCANCEL};
+
+        thread_local! {
+            static SEEN: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+        }
+        unsafe extern "system" fn inspect(_: HWND, _: u32, _: usize, _: u32) {
+            let title: Vec<_> = super::GALLERY_TITLE.encode_utf16().chain([0]).collect();
+            let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+            let mut units = [0u16; 2048];
+            let count = unsafe { GetDlgItemTextW(dialog, 610, &mut units) } as usize;
+            let read_only = unsafe { GetDlgItem(Some(dialog), 610) }.is_ok_and(|edit|
+                (unsafe { GetWindowLongPtrW(edit, GWL_STYLE) } & ES_READONLY as isize) != 0);
+            let no_apply = unsafe { GetDlgItem(Some(dialog), IDOK.0) }.is_err();
+            SEEN.replace(Some((String::from_utf16_lossy(&units[..count]), read_only && no_apply)));
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+        }
+
+        on_test_desktop("N013Gallery", |_| {
+            let root = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+            let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut store = WorkspaceStore::open(&workspace_dir).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            let id = store.state().active_workspace().unwrap();
+            let json = root.path().join("gallery.json");
+            let original = serde_json::to_vec(&gallery_fixture::legacy_profile()).unwrap();
+            std::fs::write(&json, &original).unwrap();
+            let expected = store.preview_style_gallery(id.get(), &json).unwrap();
+            let invalid = root.path().join("invalid.json");
+            std::fs::write(&invalid, b"{broken").unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let initial = editor.create_document().unwrap();
+            let (initial, custom) = editor.create_paragraph_style(initial, 0, "합성 사용자 스타일").unwrap();
+            let bytes = editor.encode_document(initial, DocumentFormat::Hwpx).unwrap();
+            let file = root.path().join("document.hwpx");
+            std::fs::write(&file, &bytes).unwrap();
+            let view_dir = profile.ensure().unwrap();
+            let prefs = ViewPreferencesStore::open_document(&view_dir, id, &file.canonicalize().unwrap()).unwrap();
+            let content = DocumentContentFingerprint::of(&bytes);
+            let mut slots = std::array::from_fn(|_| None);
+            slots[2] = Some(StyleChoice { id: custom, name: "합성 사용자 스타일".into() });
+            prefs.save_style_shortcuts(None, content, slots.clone()).unwrap();
+            let shortcut_snapshot = prefs.load_style_shortcuts().unwrap().unwrap();
+            let workspace_before = std::fs::read(workspace_dir.join("workspaces.json")).unwrap();
+
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.load_view_profile(profile);
+            state.open_document_path(hwnd, file.clone());
+            let version = state.preview.borrow().page_with_version().unwrap().0;
+            let pick = |path: &Path, cancel| {
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 876, 60, Some(inspect)) }, 0);
+                crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((path.to_owned(), cancel)));
+                send_command(hwnd, MenuCommand::PreviewStyleGallery);
+                let _ = unsafe { KillTimer(Some(hwnd), 876) };
+                assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_none());
+                SEEN.take()
+            };
+            assert!(pick(&json, true).is_none());
+            assert!(pick(&invalid, false).is_none());
+            assert!(state.preview.borrow().notice().unwrap().contains("무결성"));
+            let (shown, read_only) = pick(&json, false).unwrap();
+            assert!(read_only);
+            for value in [&*expected.source_sha256, &*expected.entries[0].styles[0].definition_sha256,
+                "합성 업무", "기관 제목", "AgencyTitle", "Ctrl+2: 기관 제목"]
+            {
+                assert!(shown.contains(value), "missing {value} in {shown}");
+            }
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert!(state.preview.borrow().dirty_version().is_none());
+            assert_eq!(std::fs::read(file).unwrap(), bytes);
+            assert_eq!(std::fs::read(json).unwrap(), original);
+            assert_eq!(std::fs::read(invalid).unwrap(), b"{broken");
+            assert_eq!(std::fs::read(workspace_dir.join("workspaces.json")).unwrap(), workspace_before);
+            assert_eq!(prefs.load_style_shortcuts().unwrap().unwrap(), shortcut_snapshot);
+            assert_eq!(shortcut_snapshot.slots(&content), Some(&slots));
+        });
+    }
 
     #[test]
     fn n013_native_restart_child() {

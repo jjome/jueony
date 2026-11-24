@@ -3123,6 +3123,30 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    fn body_recording_range(&self) -> Result<TextRange, ReplayError> {
+        if let Some(range) = self.agent_selection().map_err(|_| ReplayError::ChangedText)? {
+            return Ok(range);
+        }
+        let (_, caret) = self.body_insertion().map_err(|_| ReplayError::ChangedText)?;
+        Ok(TextRange { paragraph: caret.paragraph, bytes: caret.byte..caret.byte })
+    }
+
+    pub(crate) fn body_recording_review(
+        &self, proposal: &jueony_editor_native::macro_replay::BodySelectionProposal,
+    ) -> Result<(String, String), ReplayError> {
+        let (before, after) = proposal.review();
+        if !before.is_empty() {
+            return Ok((before.into(), after.into()));
+        }
+        let range = self.body_recording_range()?;
+        let text = self.editor.paragraph(self.version, range.paragraph)
+            .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
+        let (left, right) = text.split_at(range.bytes.start);
+        let position = format!("문단 {} · 바이트 위치 {}\n", range.paragraph.index + 1, range.bytes.start);
+        Ok((format!("{position}{}", text.replace('\t', " [탭] ")),
+            format!("{position}{}", format!("{left}{after}{right}").replace('\t', " [탭] "))))
+    }
+
     pub(crate) fn preview_body_recording(
         &self, input: Option<(&BodyReplacementRecipe, &BTreeMap<String, String>)>,
         recording: Option<&DocumentMacro>,
@@ -3130,14 +3154,15 @@ impl Preview {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(ReplayError::ChangedText);
         }
-        let range = self.agent_selection().ok().flatten().ok_or(ReplayError::ChangedText)?;
+        let range = self.body_recording_range()?;
         if let Some(recording) = recording {
             return recording.preview_recorded_body(&self.editor, self.version, range);
         }
         let (recipe, variables) = input.ok_or(ReplayError::ChangedText)?;
         let (before, after) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        let before = if range.bytes.is_empty() { "" } else { before.as_str() };
         jueony_editor_native::macro_replay::BodySelectionProposal::preview(
-            &self.editor, self.version, range, &before, &after,
+            &self.editor, self.version, range, before, &after,
         )
     }
 
@@ -3145,7 +3170,7 @@ impl Preview {
         &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection,
     ) -> Result<DocumentMacro, ReplayError> {
         if self.cell_focus.is_some() || self.cell_view_active()
-            || self.agent_selection().ok().flatten().as_ref() != Some(approved.range())
+            || self.body_recording_range().as_ref().ok() != Some(approved.range())
         {
             return Err(ReplayError::ChangedText);
         }

@@ -33,3 +33,14 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 ## 93e5e0a6 합류 검증
 
 고정 Windows GNU 캐시로 병합한 소스를 빌드하고 `build/rhwp-wrap/paragraph-numbering-93-tests.exe --nocapture --test-threads=1 native_paragraph_numbering_dialog body_style font_menu_command win32_menu_ids_match_only_genuine_menu_commands`를 실행했다. **8건 통과, 0건 실패**. 번호 적용·해제 및 Undo의 HWP/HWPX 재열기, 기존 스타일 생성·적용·가져오기, 글꼴 메뉴, 실제 Win32 메뉴 ID 고유성을 확인했다. 책갈피는 01의 메뉴 정의 대조 범위다. 로그는 `build/rhwp-wrap/paragraph-numbering-93-win32.log`에 있다.
+
+## 644f0438 릴리스 기준
+
+기능 단독 후보 `c4a395267d32ae97fa7f623490c9e4b985f9008c`의 직접 부모는 `644f0438`이다. 번호는 `1524`, 책갈피는 `1554–1556`이다. 고정 Windows GNU 캐시로 `build/rhwp-wrap/paragraph-numbering-644-tests.exe`를 빌드한 후 `--nocapture --test-threads=1` 옵션으로 아래 두 검사를 분리 실행했다.
+
+| 필터 | 결과 | 로그 |
+| --- | --- | --- |
+| `native_paragraph_numbering_dialog win32_menu_ids_match_only_genuine_menu_commands` | 2건 통과. HWP·HWPX 적용·해제·Undo 후 재열기, 범위 오류·취소·이모지 선택 및 메뉴 ID 확인 | `build/rhwp-wrap/paragraph-numbering-644-formats.log` |
+| `body_style font_menu_command` | 5건 통과. 기존 스타일 생성·적용·가져오기 및 글꼴 회귀 | `build/rhwp-wrap/paragraph-numbering-644-style-font.log` |
+
+전체 Cargo 릴리스와 설치 패키지는 이 검사에서 실행하지 않았다. 저장 문자 글머리표 래퍼는 별도 커밋과 증거에 기록한다. [문자 글머리표 증거](nr-11-character-bullet.md)

@@ -162,7 +162,13 @@ impl WindowState {
         }
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let chosen = choose_style_rename(hwnd, &declarations, |from, to| {
+        let chosen = choose_style_rename(hwnd, &declarations, |id| {
+            let preview = self.preview.try_borrow().map_err(|_| "문서 또는 선택이 변경되었습니다.")?;
+            if !self.formatting_target_matches(&preview, &scope) {
+                return Err("문서 또는 선택이 변경되었습니다.");
+            }
+            preview.next_body_style_for_rename(version, id).map_err(|_| "다음 스타일을 읽을 수 없습니다.")
+        }, |from, to| {
             use jueony_editor_native::DocumentError;
             let stale = "문서 또는 선택이 변경되었습니다.";
             let mut preview = self.preview.try_borrow_mut().map_err(|_| stale)?;
@@ -340,6 +346,7 @@ const MAX_STYLE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 fn choose_style_rename(
     hwnd: HWND, declarations: &[(u8, String)],
+    next_style: impl Fn(u8) -> Result<Option<u8>, &'static str>,
     move_style: impl Fn(&(u8, String), &(u8, String)) -> Result<(), &'static str>,
 ) -> Result<Option<(u8, String)>, &'static str> {
     let point = style_menu_position()?;
@@ -350,12 +357,17 @@ fn choose_style_rename(
     let row = declarations.iter().position(|(entry, _)| *entry == id)
         .ok_or("선택한 스타일을 찾을 수 없습니다.")?;
     let original = &declarations[row];
+    let next = next_style(id)?.map(|next| {
+        declarations.iter().find(|(candidate, _)| *candidate == next)
+            .map_or_else(|| format!("#{next}"), |(_, label)| format!("{label} (#{next})"))
+    }).unwrap_or_else(|| "없음".into());
+    let label = format!("{} (#{id}) · 다음 {next}", original.1);
     let neighbors = [row.checked_sub(1), row.checked_add(1)].map(|index| {
         index.and_then(|index| declarations.get(index))
             .filter(|(neighbor, _)| *neighbor != 0 && neighbor.abs_diff(id) == 1)
     });
     let name = crate::story_dialog::edit_style_name(
-        hwnd, RENAME_STYLE_TITLE, &original.1, neighbors.map(|neighbor| neighbor.is_some()),
+        hwnd, RENAME_STYLE_TITLE, &label, &original.1, neighbors.map(|neighbor| neighbor.is_some()),
         &|direction| move_style(original, neighbors[direction].ok_or("인접한 문단 스타일이 없습니다.")?),
     ).map_err(|_| "문단 스타일 창을 열 수 없습니다.")?;
     Ok(name.map(|name| (id, name)))
@@ -1150,6 +1162,7 @@ mod tests {
         static STYLE_ORDER_ROWS_FROM_END: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
         static STYLE_ORDER_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
+        static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
     }
 
@@ -1185,6 +1198,8 @@ mod tests {
         let mut initial = [0u16; 256];
         let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(window, 610, &mut initial) };
         STYLE_DIALOG_INITIAL.replace(String::from_utf16_lossy(&initial[..len as usize]));
+        let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(window, 609, &mut initial) };
+        STYLE_DIALOG_CONTEXT.replace(String::from_utf16_lossy(&initial[..len as usize]));
         if let Some(callback) = STYLE_DIALOG_BEFORE_REPLY.take() {
             callback(owner);
         }
@@ -1360,12 +1375,19 @@ mod tests {
             let extension = path.extension().unwrap().to_str().unwrap();
             state.open_document_path(hwnd, path.with_file_name(format!("other.{extension}")));
         }
+        fn change_tab(hwnd: HWND) {
+            let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            let path = state.preview.borrow().file_path().unwrap().to_path_buf();
+            let extension = path.extension().unwrap().to_str().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.with_file_name(format!("other.{extension}")))));
+        }
 
         on_test_desktop("RenameStyle", |_| {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
             let scratch = tempfile::tempdir().unwrap();
@@ -1403,6 +1425,7 @@ mod tests {
                 rename(None);
                 assert_eq!(version(), before);
                 assert_eq!(STYLE_DIALOG_INITIAL.take(), OLD);
+                assert_eq!(STYLE_DIALOG_CONTEXT.take(), format!("{OLD} (#{id}) · 다음 본문 (#{next})"));
                 rename(Some("본문"));
                 assert_eq!(version(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("중복"));
@@ -1419,6 +1442,12 @@ mod tests {
                 let other_version = version();
                 send_command(hwnd, MenuCommand::Undo);
                 assert_eq!(version(), other_version);
+                state.open_document_path(hwnd, input.clone());
+                let old_tab = state.active_document_tab();
+                STYLE_DIALOG_BEFORE_REPLY.set(Some(change_tab));
+                rename(Some(NEW));
+                assert_ne!(state.active_document_tab(), old_tab);
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
                 state.open_document_path(hwnd, input.clone());
                 let before = version();
                 rename(Some(NEW));

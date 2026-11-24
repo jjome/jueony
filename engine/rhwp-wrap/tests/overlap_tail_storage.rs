@@ -258,10 +258,13 @@ fn n001_caption_direction_matrix_preserves_same_format_ownership() {
                 fs::write(matrix.join(format!("{name}.{extension}")), &input).unwrap();
                 fs::write(matrix.join(format!("{name}-edited.{extension}")), &edited).unwrap();
             }
+            let hex_digest = |bytes: &[u8]| -> String {
+                Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+            };
             eprintln!(
-                "{name}.{extension}: UTF-16 starts {:?}, last table {:?}, caption {:?}, input {:x}, edited {:x}",
+                "{name}.{extension}: UTF-16 starts {:?}, last table {:?}, caption {:?}, input {}, edited {}",
                 before.1, before.0.tables[1].2, before.0.captions[0].origin,
-                Sha256::digest(&input), Sha256::digest(&edited),
+                hex_digest(&input), hex_digest(&edited),
             );
         }
     }

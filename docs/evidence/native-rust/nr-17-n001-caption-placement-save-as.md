@@ -9,7 +9,7 @@
 준비 엔진을 `build/rhwp-wrap/pinned-rhwp`에 놓고 GNU Windows 링커 및 로컬 Cargo 캐시를 설정한다. `TEMP`와 `TMP`를 작업 트리의 `build/n001/profiles`로 지정한다. `N001_MATRIX_DIR`에 절대 경로 `build/n001/matrix`를 지정하고 빈 디렉터리를 준비한다.
 
 ```powershell
-$check = @('test', '--locked', '--offline', '--target', 'x86_64-pc-windows-gnu', '--target-dir', 'build/n001/target')
+$check = @('test', '--locked', '--offline', '--jobs', '1', '--target', 'x86_64-pc-windows-gnu', '--target-dir', 'build/n001/target')
 cargo @check --manifest-path engine/rhwp-wrap/Cargo.toml --test overlap_tail_storage -- --nocapture
 $app = 'build/n001/menu-validation/apps/editor-native/Cargo.toml'
 cargo @check --manifest-path $app --test native_overlap_caption_storage
@@ -21,10 +21,12 @@ cargo @check --manifest-path $app --test native_multipage_storage overlap_with_m
 
 ## Windows 빌드 기준
 
-고정 기준의 Win32 메뉴에 `UserStyleShortcuts`와 `ReadSelection`의 ID `1637`이 중복된다. 별도 `build/n001/menu-validation` 스냅샷에는 `ff477bdc65f9fa9b0dd056b67cb1cdee18892417`의 `document_menu.rs` blob `e288987df598c79a31cd8062dc3c2971895ce184`를 그대로 적용했다. 재현할 때는 고정 기준의 `apps/editor-native`, `engine/rhwp-wrap`, `fixtures`를 해당 디렉터리에 풀고, 준비 엔진을 동일한 상대 경로에 연결한 다음 이 변경의 앱 검사를 복사한다. 기능 브랜치의 메뉴 파일은 고정 기준을 유지한다.
+고정 기준의 Win32 메뉴에 `UserStyleShortcuts`와 `ReadSelection`의 ID `1637`이 중복된다. 별도 `build/n001/menu-validation` 스냅샷에는 `ff477bdc65f9fa9b0dd056b67cb1cdee18892417`의 `document_menu.rs` blob `e288987df598c79a31cd8062dc3c2971895ce184`를 그대로 적용했다. 재현할 때는 고정 기준의 `apps/editor-native`, `apps/editor/src-tauri/src`, `engine/rhwp-wrap`, `fixtures`를 해당 디렉터리에 풀고, 준비 엔진을 동일한 상대 경로에 연결한 다음 이 변경의 앱 검사를 복사한다. 기능 브랜치의 메뉴 파일은 고정 기준을 유지한다.
 
 ## 실행 상태
 
 - `build/n001/engine.log`에서 준비 엔진 ID, 기준 커밋 및 패치 255개를 확인했다. `build/n001/menu-validation.log`에서 별도 스냅샷의 메뉴 blob을 확인했다. `git diff --check`를 통과했다.
 - `build/n001/wrapper.log`의 오프라인 빌드는 `rhwp` 컴파일까지 진행했다. 시스템 가용 메모리가 약 60MiB로 내려갔으며, 릴리스와의 자원 경합을 줄이기 위해 이 작업에서 시작한 빌드와 대기 중인 실행만 중단했다. `build/n001/corrected-build.log`에는 아티팩트 잠금 대기가 기록됐다.
-- 위·아래·오른쪽 캡션의 실제 파일 생성과 여섯 조합의 저장·재열기, 기존 G105 양·음 위치 회귀, `ContentLoss` 및 기존 파일 보존은 테스트 실행 전 상태다. 기존 `page_crossing_overlap_with_metadata_loss_keeps_the_source_and_existing_target`의 계약은 소스로 확인했다. 고정 엔진과 일치하는 Windows 아티팩트 또는 충분한 단독 빌드 메모리가 확보되면 래퍼, Save As, 변환 거절 순으로 실행한다.
+- 재개 시 준비 매니페스트의 패치 해시 255개를 다시 검사했다. `--jobs 1`로 빌드했고, 초기 래퍼 테스트의 SHA 출력 컴파일 오류를 바이트 단위 16진수 포맷으로 보정했다. `build/n001/matrix-resume.log`는 2건 통과와 외부 시료가 필요한 기존 검사 1건 제외를 기록한다. 위·아래·오른쪽 캡션과 두 형식에서 후속 본문의 UTF-16 줄 시작 `[0, 53, 106, 160, 213, 266, 320]`, 좌표 및 소유자가 저장 전후 일치했다. 로그는 각 입력·저장본 SHA-256 및 좌표와 기존 G105 양·음 위치 결과도 포함한다.
+- `build/n001/save-as-result.log`에서 6개 조합의 앱 Save As 검사 1건이 통과했다. 사본 바이트가 래퍼 출력과 일치했고, 경로에서 다시 연 페이지가 저장 전 앱 레이아웃과 같았으며 원본 바이트가 보존됐다. 검수 사본의 최초 앱 컴파일에는 `apps/editor/src-tauri/src`가 빠져 있었고, 고정 기준에서 해당 디렉터리를 추출한 뒤 통과했다.
+- `build/n001/signed-result.log`에서 G105 양·음 오프셋의 HWP 일반 저장과 Save As, Undo 후 원본과 동일한 바이트 복원이 통과했다. `build/n001/protection-result.log`에서 페이지 경계 겹침 HWPX를 HWP로 변환하면 새 파일 생성을 `ContentLoss`로 거절하고, 기존 대상에는 `TargetExists`를 반환하며 두 파일의 해시를 보존했다. 같은 형식 복구와 재저장도 통과했다. 제품 경계 수정은 필요하지 않았다.

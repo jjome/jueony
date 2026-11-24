@@ -145,6 +145,8 @@ pub(crate) fn save_new_document(
 ) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_save_dialog(format)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    modal_test::select_test_document_format(&dialog, format);
     show_new_document_dialog(&dialog, owner)
 }
 

@@ -1,0 +1,159 @@
+diff --git a/apps/editor-native/src/window_large_document_performance_test.rs b/apps/editor-native/src/window_large_document_performance_test.rs
+index daa43933..c06508c8 100644
+--- a/apps/editor-native/src/window_large_document_performance_test.rs
++++ b/apps/editor-native/src/window_large_document_performance_test.rs
+@@ -21,0 +22 @@ const SCOPED_REGRESSION: &str = "JUEONY_LARGE_WINDOW_PERF_SCOPED_REGRESSION";
++const EDIT_SCOPE: &str = "JUEONY_NR09_EDIT_SCOPE";
+@@ -39 +40,4 @@ fn native_large_document_baseline() {
+-    if regression { assert_eq!(pages, 73); }
++    if regression {
++        let target = edit_target_pages();
++        assert!(pages == target || target == 4 && pages == 5);
++    }
+@@ -95 +99 @@ fn create_large_fixtures(directory: &Path, varied: bool) -> u32 {
+-            && editor.page_layout(version, 0..0).unwrap().total_pages >= if varied { 73 } else { TARGET_PAGES }
++            && editor.page_layout(version, 0..0).unwrap().total_pages >= if varied { edit_target_pages() } else { TARGET_PAGES }
+@@ -107 +111,3 @@ fn create_large_fixtures(directory: &Path, varied: bool) -> u32 {
+-    assert!((60..=200).contains(&pages), "synthetic A4 page count {pages}");
++    if env::var_os(EDIT_SCOPE).is_none() {
++        assert!((60..=200).contains(&pages), "synthetic A4 page count {pages}");
++    }
+@@ -140,0 +147,4 @@ fn native_large_document_trial_process() {
++    if env::var_os(EDIT_SCOPE).is_some() {
++        run_edit_benchmark(&path);
++        return;
++    }
+@@ -162,0 +173,133 @@ fn native_large_document_trial_process() {
++fn edit_target_pages() -> u32 {
++    if env::var(EDIT_SCOPE).as_deref() == Ok("control") { 4 } else { 73 }
++}
++
++fn run_edit_benchmark(path: &Path) {
++    let mut editor = open();
++    let version = editor.open_file(path.to_owned()).unwrap();
++    let total = editor.page_layout(version, 0..0).unwrap().total_pages;
++    let target = total / 2;
++    let (start, original, range, start_page, end_page) = (1..140).find_map(|index| {
++        let paragraph = Paragraph { section: 0, index };
++        let text = editor.paragraph(version, paragraph).ok()?;
++        let boundaries: Vec<_> = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).collect();
++        let page_at = |i: usize| editor.caret_rect(version, TextPosition {
++            paragraph, byte: boundaries[i],
++        }).unwrap().page_index;
++        let first = page_at(0);
++        if first > target || page_at(boundaries.len() - 1) <= target { return None; }
++        let split = boundaries.partition_point(|&byte| editor.caret_rect(version, TextPosition {
++            paragraph, byte,
++        }).unwrap().page_index <= target);
++        if split < 8 || split + 8 >= boundaries.len() { return None; }
++        let left = split - 8;
++        let right = split + 8;
++        let start = TextPosition { paragraph, byte: boundaries[left] };
++        Some((start, text.to_owned(), start.byte..boundaries[right], page_at(left), page_at(right)))
++    }).expect("synthetic document must have an interior paragraph crossing the target page");
++    assert_eq!(end_page, start_page + 1);
++    println!("edit_scope pages={total} paragraph={} start_page={} end_page={} range_bytes={}",
++        start.paragraph.index, start_page + 1, end_page + 1, range.len());
++    drop(editor);
++
++    let trials: Vec<_> = (0..WARMUP + TRIALS).filter_map(|index| {
++        let times = thread::scope(|scope| scope.spawn(|| {
++            edit_scope_trial(path, start, &original, range.clone(), start_page, end_page, index == 0)
++        }).join().unwrap());
++        (index >= WARMUP).then_some(times)
++    }).collect();
++    for (index, metric) in ["single_dispatch", "single_frame", "single_paint", "single_undo_frame", "shift_frame",
++        "cross_dispatch", "cross_frame", "cross_paint", "cross_undo_frame"].into_iter().enumerate()
++    {
++        report(metric, trials.iter().map(|times| times[index]));
++    }
++}
++
++#[cfg(feature = "native-isolated-desktop-tests")]
++fn edit_scope_trial(path: &Path, start: TextPosition, original: &str, range: std::ops::Range<usize>,
++    start_page: u32, end_page: u32, record: bool) -> [Duration; 9]
++{
++    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
++    let window = Window::create().unwrap();
++    show_and_draw(&window);
++    window.state.open_document_path(window.hwnd, path.to_owned());
++    let marker = original[..start.byte].char_indices().rev().nth(7).unwrap().0;
++    let marker = &original[marker..start.byte];
++    let reset = || {
++        {
++            let mut preview = window.state.preview.borrow_mut();
++            preview.find_body(marker, FindDirection::Forward).unwrap();
++            preview.move_horizontal(Direction::Right, false);
++        }
++        repaint(&window, "position synthetic edit");
++        let preview = window.state.preview.borrow();
++        assert_eq!(preview.page().unwrap().index, start_page);
++        assert_eq!(preview.text_snapshot().unwrap().caret, start.byte);
++    };
++    let check = |expected: &str| {
++        let preview = window.state.preview.borrow();
++        let snapshot = preview.text_snapshot().unwrap();
++        assert_eq!(snapshot.text, expected);
++        assert!(snapshot.anchor.is_none());
++        assert_eq!(preview.active_caret_at(snapshot.caret).unwrap().page_index, preview.page().unwrap().index);
++    };
++    let input = |replace: std::ops::Range<usize>, label: &str| {
++        let mut expected = original.to_owned();
++        expected.replace_range(replace, "검");
++        let before = Instant::now();
++        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('검' as usize)), Some(LPARAM(1))) };
++        let dispatch = before.elapsed();
++        let dirty = record.then(|| edit_dirty_rect(&window));
++        repaint(&window, label);
++        let frame = before.elapsed();
++        check(&expected);
++        if let Some(dirty) = dirty {
++            let preview = window.state.preview.borrow();
++            println!("edit_effect stage={label} dirty={dirty:?} surface={:?} displayed_page={} pages={}",
++                surface(&window), preview.page().unwrap().index + 1, preview.page_count().unwrap());
++        }
++        let before = Instant::now();
++        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
++        let dirty = record.then(|| edit_dirty_rect(&window));
++        repaint(&window, "Undo synthetic edit");
++        let undo = before.elapsed();
++        check(original);
++        if let Some(dirty) = dirty {
++            let preview = window.state.preview.borrow();
++            println!("undo_effect stage={label} dirty={dirty:?} displayed_page={} pages={}",
++                preview.page().unwrap().index + 1, preview.page_count().unwrap());
++        }
++        (dispatch, frame, undo)
++    };
++    reset();
++    let single = input(start.byte..start.byte, "single");
++    reset();
++    let before = Instant::now();
++    for _ in 0..original[range.clone()].chars().count() {
++        super::super::window_tabs_test::shortcut(&window.state, window.hwnd, VK_RIGHT.0, false, true);
++        repaint(&window, "Shift+Right");
++    }
++    let shift = before.elapsed();
++    {
++        let preview = window.state.preview.borrow();
++        let snapshot = preview.text_snapshot().unwrap();
++        assert_eq!((snapshot.anchor, snapshot.caret), (Some(range.start), range.end));
++        assert_eq!(preview.page().unwrap().index, end_page);
++    }
++    let cross = input(range, "cross");
++    [single.0, single.1, single.1 - single.0, single.2, shift, cross.0, cross.1, cross.1 - cross.0, cross.2]
++}
++
++#[cfg(not(feature = "native-isolated-desktop-tests"))]
++fn edit_scope_trial(_: &Path, _: TextPosition, _: &str, _: std::ops::Range<usize>, _: u32, _: u32, _: bool) -> [Duration; 9] {
++    panic!("edit benchmark requires native-isolated-desktop-tests");
++}
++
++#[cfg(feature = "native-isolated-desktop-tests")]
++fn edit_dirty_rect(window: &Window) -> windows::Win32::Foundation::RECT {
++    use windows::Win32::Graphics::Gdi::GetUpdateRect;
++    let mut rect = windows::Win32::Foundation::RECT::default();
++    assert!(unsafe { GetUpdateRect(window.hwnd, Some(&mut rect), false) }.as_bool());
++    rect
++}
++

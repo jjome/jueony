@@ -72,6 +72,8 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_special_input.rs"]
 mod window_special_input;
+#[path = "window_paragraph_measure.rs"]
+mod window_paragraph_measure;
 #[path = "window_format_copy.rs"]
 mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -84,7 +86,7 @@ mod window_body_spacing_test;
 mod window_agent_review;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-pub(crate) fn take_bookmark_test_port() -> Option<u16> {
+pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
     window_model_agent_test::take_openai_loopback_port()
 }
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -96,6 +98,9 @@ mod window_split_table_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_table_conversion_test.rs"]
+mod window_table_conversion_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_point_memo_test.rs"]
 mod window_point_memo_test;
@@ -288,6 +293,7 @@ enum ModelCommand {
     Bookmark,
     BookmarkRename,
     BookmarkDelete,
+    SplitPrimary,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -403,7 +409,8 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                         continue;
                     }
                     if message.hwnd == window.hwnd
-                        && window_special_input::special_character(message.message, message.wParam).is_some()
+                        && (window_special_input::special_character(message.message, message.wParam).is_some()
+                            || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
                     {
                         DispatchMessageW(&message);
                         continue;
@@ -617,6 +624,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
+        message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
@@ -714,6 +722,7 @@ impl WindowState {
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
+            MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text()),
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
@@ -826,6 +835,7 @@ impl WindowState {
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
+            MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -883,7 +893,7 @@ impl WindowState {
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
-                | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete => None,
+                | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -910,26 +920,37 @@ impl WindowState {
             || (provider.unwrap_or(fallback), None),
             |chat| chat.preferred_model(provider, fallback),
         );
-        use crate::model_job::BookmarkRequest;
-        let bookmark = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete) {
+        use crate::model_job::OpenAiEditRequest;
+        let split = command == ModelCommand::SplitPrimary;
+        let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
+            | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary)
+        {
             if provider != ProviderId::OpenAiResponses {
-                return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI 모델을 선택하세요.");
+                let notice = if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
+                    else { "점 책갈피 제안에는 OpenAI 모델을 선택하세요." };
+                return self.set_notice(hwnd, notice);
             }
             let captured = {
                 let preview = self.preview.borrow();
                 match command {
-                    ModelCommand::BookmarkDelete => preview.capture_supported_agent_bookmark_delete().map(BookmarkRequest::Delete),
-                    ModelCommand::BookmarkRename => preview.capture_supported_agent_bookmark_rename().map(BookmarkRequest::Rename),
-                    _ => preview.capture_supported_agent_bookmark().map(BookmarkRequest::Add),
+                    ModelCommand::SplitPrimary => preview.capture_agent_split_primary().map(OpenAiEditRequest::SplitPrimary),
+                    ModelCommand::BookmarkDelete => preview.capture_supported_agent_bookmark_delete().map(OpenAiEditRequest::Delete),
+                    ModelCommand::BookmarkRename => preview.capture_supported_agent_bookmark_rename().map(OpenAiEditRequest::Rename),
+                    _ => preview.capture_supported_agent_bookmark().map(OpenAiEditRequest::Add),
                 }
             };
             match captured {
                 Ok(target) => Some(target),
+                Err(crate::agent_review::AgentEditError::InvalidRange) if split => {
+                    return self.set_notice(hwnd, "분할을 제안할 가로 병합 셀을 선택하세요.");
+                }
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
         } else {
             None
         };
+        let unsupported_openai_model = if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else { "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." };
         let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
@@ -941,8 +962,8 @@ impl WindowState {
         } else {
             session_model.as_deref()
         };
-        if bookmark.is_some() && preferred != Some(jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL) {
-            return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        if openai_edit.is_some() && preferred != Some(jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL) {
+            return self.set_notice(hwnd, unsupported_openai_model);
         }
         let key = key.or_else(|| match load_window_model_key(provider) {
             Ok(key) => key.map(Arc::new),
@@ -965,7 +986,7 @@ impl WindowState {
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
             None => {
-                let prompt = bookmark.as_ref().map(BookmarkRequest::prompt);
+                let prompt = openai_edit.as_ref().map(OpenAiEditRequest::prompt);
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), prompt)
             }
         };
@@ -975,8 +996,8 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
-        if bookmark.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {
-            return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        if openai_edit.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {
+            return self.set_notice(hwnd, unsupported_openai_model);
         }
         use jueony_editor_native::model_runtime::{
             GenerationRequest,
@@ -1032,15 +1053,15 @@ impl WindowState {
             },
             None => (selection, consent),
         };
-        let recording = chat.filter(|_| edit.is_none() && bookmark.is_none()).map(|chat| chat.recording(&prompt));
+        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some();
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            let job = match bookmark {
-                Some(target) => ModelJob::spawn_openai_bookmark(target, selection, prompt, consent, Arc::clone(&key)),
+            let job = match openai_edit {
+                Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             job.map_err(|_| {
@@ -1080,6 +1101,9 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiBookmarkDelete(target))) => {
                 self.review_agent_bookmark_delete(hwnd, target, vec![crate::agent_review::DeleteBookmarkCall { slot: 0 }]);
+            }
+            Ok(Ok(ModelOutput::OpenAiSplitPrimary(target))) => {
+                self.review_agent_split_primary(hwnd, target, &[crate::agent_review::SplitPrimaryCall { slot: 0 }]);
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
@@ -3108,13 +3132,14 @@ impl WindowState {
                     if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
-                    let recording = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve())
+                    let save = record.then(|| (&store, workspace, definition.name()));
+                    let result = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 위치 변경을 취소했습니다."));
+                    }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
-                        return Ok(Some("위치를 바꿨지만 업무에 기록을 저장하지 못했습니다."));
-                    }
                     Ok(Some(if record { "바탕쪽 위치를 바꾸고 업무에 기록했습니다." } else { "바탕쪽 위치 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {

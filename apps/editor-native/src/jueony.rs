@@ -441,6 +441,12 @@ impl Jueony {
         self.host.insert_table(version, at, rows, columns)
     }
 
+    pub fn convert_tabular_text(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.convert_tabular_text(version, start, end)
+    }
+
     /// Creates one body table with the requested combined column width and records one edit.
     pub fn insert_table_with_width(
         &mut self,
@@ -1136,6 +1142,13 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_master_position(version, section, position)
+    }
+
+    pub(crate) fn set_master_position_with_recording<E>(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        self.host.set_master_position_with_recording(version, section, position, publish)
     }
 
     pub fn section_page_setup(

@@ -15,6 +15,7 @@ pub(crate) enum ModelOutput {
     OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
     OpenAiBookmarkRename(crate::agent_review::RenameBookmarkTarget, String),
     OpenAiBookmarkDelete(crate::agent_review::DeleteBookmarkTarget),
+    OpenAiSplitPrimary(crate::agent_review::SplitPrimaryTarget),
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     AnthropicRewrite(Vec<u8>),
@@ -22,18 +23,20 @@ pub(crate) enum ModelOutput {
     HyperClovaRewrite(Vec<u8>),
 }
 
-pub(crate) enum BookmarkRequest {
+pub(crate) enum OpenAiEditRequest {
     Add(crate::agent_review::BookmarkTarget),
     Rename(crate::agent_review::RenameBookmarkTarget),
     Delete(crate::agent_review::DeleteBookmarkTarget),
+    SplitPrimary(crate::agent_review::SplitPrimaryTarget),
 }
 
-impl BookmarkRequest {
+impl OpenAiEditRequest {
     pub(crate) fn prompt(&self) -> &'static str {
         match self {
             Self::Add(_) => "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.",
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
             Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
+            Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
         }
     }
 }
@@ -78,24 +81,26 @@ pub(crate) struct ModelJob {
 }
 
 impl ModelJob {
-    pub(crate) fn spawn_openai_bookmark(
-        target: BookmarkRequest, selection: ModelSelection,
+    pub(crate) fn spawn_openai_edit(
+        target: OpenAiEditRequest, selection: ModelSelection,
         prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_bookmark_test_port()
-            .ok_or_else(|| io::Error::other("missing bookmark loopback port"))?);
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing OpenAI edit loopback port"))?);
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             match target {
-                BookmarkRequest::Add(target) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT)
+                OpenAiEditRequest::Add(target) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|name| ModelOutput::OpenAiBookmark(target, name)),
-                BookmarkRequest::Rename(target) => provider.generate_bookmark_rename(request, &key, cancellation, REQUEST_TIMEOUT)
+                OpenAiEditRequest::Rename(target) => provider.generate_bookmark_rename(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|name| ModelOutput::OpenAiBookmarkRename(target, name)),
-                BookmarkRequest::Delete(target) => provider.generate_bookmark_delete(request, &key, cancellation, REQUEST_TIMEOUT)
+                OpenAiEditRequest::Delete(target) => provider.generate_bookmark_delete(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiBookmarkDelete(target)),
+                OpenAiEditRequest::SplitPrimary(target) => provider.generate_split_primary(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSplitPrimary(target)),
             }
         })
     }

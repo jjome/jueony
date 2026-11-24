@@ -44,6 +44,125 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[test]
 #[cfg(feature = "native-isolated-desktop-tests")]
+fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
+    super::window_tabs_test::on_test_desktop("OutputFormatBinding", |_| {
+        use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+        for source in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for target in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                exercise_output_format_binding(source, target);
+                let mut message = MSG::default();
+                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+            }
+        }
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_output_format_binding(source_format: DocumentFormat, target_format: DocumentFormat) {
+    use crate::file_dialog::modal_test::{DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let source = source_path(scratch.path(), source_format);
+    let original = write_fixture(&source, source_format);
+    let target = scratch.path().join(format!("새 출력.{}", extension(target_format)));
+    let occupied = scratch.path().join(format!("기존 대상.{}", extension(target_format)));
+    let recovered = scratch.path().join(format!("복구 출력.{}", extension(target_format)));
+    let window = show_test_window();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.open_document_path(hwnd, source.clone());
+
+    let title = || {
+        let mut name = [0_u16; 160];
+        let length = unsafe { GetWindowTextW(hwnd, &mut name) } as usize;
+        String::from_utf16_lossy(&name[..length])
+    };
+    let bound = |path: &Path, expected_format, dirty| {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.file_path(), Some(path));
+        assert_eq!(preview.preferred_format(), expected_format);
+        assert_eq!(preview.has_unsaved_changes(), dirty);
+        assert_eq!(title(), format!("{} — Jueony", path.file_name().unwrap().to_string_lossy()));
+    };
+    let choose = |initial, path: &Path, cancel| {
+        DOCUMENT_SAVE_FORMAT_REQUEST.set(Some((initial, target_format)));
+        FORM_SAVE_REQUEST.set(Some((path.to_path_buf(), cancel)));
+    };
+    let read = |path: &Path, format: DocumentFormat| {
+        let bytes = fs::read(path).unwrap();
+        match format {
+            DocumentFormat::Hwp => assert!(bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0])),
+            DocumentFormat::Hwpx => assert!(bytes.starts_with(b"PK\x03\x04")),
+        }
+        let mut editor = open();
+        let version = editor.open_document(&bytes).unwrap();
+        editor.paragraph(version, BODY).unwrap().to_owned()
+    };
+    let enter = |ch: char| unsafe {
+        SendMessageW(hwnd, WM_CHAR, Some(WPARAM(ch as usize)), Some(LPARAM(1)));
+    };
+    let dirty_snapshot = || {
+        let preview = state.preview.borrow();
+        let text = preview.text_snapshot().unwrap();
+        (text.version, text.text.to_owned())
+    };
+    enter('!');
+    let first_edit = dirty_snapshot();
+    assert_ne!(first_edit.1, ORIGINAL);
+    bound(&source, source_format, true);
+
+    choose(source_format, &target, true);
+    assert!(!state.save_file(hwnd, true));
+    assert!(!target.exists());
+    bound(&source, source_format, true);
+    assert_eq!(dirty_snapshot(), first_edit);
+
+    fs::write(&occupied, b"occupied").unwrap();
+    assert!(matches!(
+        state.document_file_session().save(Some(occupied.clone())),
+        Err(FileError::TargetExists),
+    ));
+    assert_eq!(fs::read(&occupied).unwrap(), b"occupied");
+    bound(&source, source_format, true);
+    assert_eq!(dirty_snapshot(), first_edit);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    history_command(&window, super::MenuCommand::Undo);
+    assert_eq!(dirty_snapshot().1, ORIGINAL);
+    history_command(&window, super::MenuCommand::Redo);
+    assert_eq!(dirty_snapshot().1, first_edit.1);
+    bound(&source, source_format, true);
+
+    choose(source_format, &target, false);
+    assert!(state.save_file(hwnd, true));
+    bound(&target, target_format, false);
+    assert_eq!(read(&target, target_format), first_edit.1);
+
+    enter('?');
+    let second_edit = dirty_snapshot();
+    assert_ne!(first_edit.1, second_edit.1);
+    let draft = state.preview.borrow().recovery_snapshot(second_edit.0).unwrap();
+    assert_eq!(draft.format(), target_format);
+    assert!(state.save_file(hwnd, false));
+    bound(&target, target_format, false);
+    assert_eq!(read(&target, target_format), second_edit.1);
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    state.preview.borrow_mut().restore_untitled(&draft).unwrap();
+    state.refresh_file_view(hwnd);
+    assert_eq!(title(), "Jueony");
+    assert!(state.preview.borrow().file_path().is_none());
+    assert_eq!(state.preview.borrow().preferred_format(), target_format);
+    choose(target_format, &recovered, false);
+    assert!(state.save_file(hwnd, false));
+    bound(&recovered, target_format, false);
+    assert_eq!(read(&recovered, target_format), second_edit.1);
+    assert_eq!(read(&target, target_format), second_edit.1);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    eprintln!("{source_format:?} -> {target_format:?}: cancel, occupied path, file dialog, resave and recovered output passed");
+}
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn readonly_complex_sources_open_and_save_as_without_changing_the_original() {
     super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwp", |_| exercise_readonly_complex(DocumentFormat::Hwp));
     super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwpx", |_| exercise_readonly_complex(DocumentFormat::Hwpx));

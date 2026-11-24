@@ -39,6 +39,18 @@ thread_local! {
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static VIEW_BACKUP_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static TEMPORARY_REFERENCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn select_test_document_format(dialog: &IFileSaveDialog, initial: DocumentFormat) {
+    let Some((expected, target)) = DOCUMENT_SAVE_FORMAT_REQUEST.take() else { return };
+    let filter = |format| match format { DocumentFormat::Hwp => 1, DocumentFormat::Hwpx => 2 };
+    assert_eq!(initial, expected);
+    unsafe {
+        assert_eq!(dialog.GetFileTypeIndex().unwrap(), filter(expected));
+        dialog.SetFileTypeIndex(filter(target)).unwrap();
+    }
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]

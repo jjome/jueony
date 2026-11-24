@@ -420,6 +420,8 @@ pub enum DocumentEdit<'a> {
         rows: u16,
         columns: u16,
     },
+    /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
+    ConvertTabularText { start: TextPosition, end: TextPosition },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

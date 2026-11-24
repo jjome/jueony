@@ -58,10 +58,14 @@ impl AutoRecovery {
             return update;
         }
 
-        let Ok(snapshot) = capture(version) else {
+        let Ok(mut snapshot) = capture(version) else {
             self.retry_after = Some(now + RETRY_PERIOD);
             return RecoveryUpdate::Failed;
         };
+        if let Some(mut metadata) = snapshot.metadata().cloned() {
+            metadata.workspace_id = self.location.recovery_workspace();
+            snapshot = snapshot.with_metadata(metadata);
+        }
         let previous = self.published.as_ref()
             .filter(|(saved, _)| saved.document == version.document)
             .map(|(_, id)| id.clone());
@@ -109,7 +113,7 @@ impl AutoRecovery {
 mod tests {
     use super::*;
     use crate::profile_directory::ProfileArea;
-    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+    use jueony_editor_native::{DocumentFormat, DraftRecoveryMetadata, Paragraph, ReplaceText, TextRange, open};
 
     const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 
@@ -123,6 +127,39 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         panic!("recovery worker did not finish");
+    }
+
+    #[test]
+    fn published_metadata_uses_the_pinned_recovery_workspace() {
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+        let base = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(base.path(), ProfileArea::Recovery).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspaces).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
+        let workspace = store.state().active_workspace().unwrap().get();
+        let location = profile.scope_recovery().unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "나중에 선택한 업무".into() }).unwrap();
+        assert_ne!(store.state().active_workspace().unwrap().get(), workspace);
+        let mut recovery = AutoRecovery::new(location.clone());
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let mut metadata = DraftRecoveryMetadata {
+            workspace_id: None, display_name: "합성 초안".into(), dirty: true, captured_at_ms: 42,
+        };
+        let now = Instant::now();
+        recovery.poll(now, Some(version), |_| panic!("captured before quiet period"));
+        let later = now + QUIET_PERIOD;
+        recovery.poll(later, Some(version), |version| {
+            Ok(DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx)?.with_metadata(metadata.clone()))
+        });
+        assert_eq!(finish(&mut recovery, later), RecoveryUpdate::Published);
+        let recovery = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+        let drafts = recovery.drafts().unwrap();
+        assert_eq!(drafts.len(), 1);
+        metadata.workspace_id = Some(workspace);
+        assert_eq!(recovery.read(&drafts[0]).unwrap().unwrap().metadata(), Some(&metadata));
     }
 
     #[test]

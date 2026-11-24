@@ -3315,3 +3315,152 @@ fn picture_boundary_restart_probe() {
         }
     });
 }
+
+#[test]
+#[ignore = "requires the controlled G097_SYNTHETIC_HWP overlap fixture"]
+fn g097_hwp_overlap_save_failures_preserve_files_and_live_history() {
+    on_test_desktop("G097OverlapSave", |_| {
+        use jueony_editor_native::{FileError, Paragraph, TextPosition};
+        use sha2::{Digest, Sha256};
+        use std::fs::{self, File, OpenOptions};
+        use std::os::windows::{io::{AsRawHandle, RawHandle}, fs::OpenOptionsExt};
+
+        #[repr(C)]
+        #[derive(Debug, Default, PartialEq, Eq)]
+        struct FileId { volume: u64, id: [u8; 16] }
+        windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
+            file: RawHandle, class: i32, info: *mut FileId, size: u32,
+        ) -> windows::core::BOOL);
+        let file_id = |path: &std::path::Path| {
+            let file = File::open(path).unwrap();
+            let mut identity = FileId::default();
+            assert!(unsafe { GetFileInformationByHandleEx(
+                file.as_raw_handle(), 18, &mut identity, size_of::<FileId>() as u32,
+            ) }.as_bool());
+            identity
+        };
+
+        let fixture = PathBuf::from(std::env::var_os("G097_SYNTHETIC_HWP").unwrap());
+        let bytes = fs::read(&fixture).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)),
+            "7efc35816157338223ac3a7e2a0df61a572e56a55affbf47f3010f845e6ab524");
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("원본.hwp");
+        let occupied = scratch.path().join("기존.hwp");
+        let archived = scratch.path().join("이전 원본.hwp");
+        let copy = scratch.path().join("새 사본.hwp");
+        fs::write(&source, &bytes).unwrap();
+        fs::write(&occupied, &bytes).unwrap();
+        let identity = file_id(&source);
+        let occupied_id = file_id(&occupied);
+        let entries = || {
+            let mut entries: Vec<_> = fs::read_dir(scratch.path()).unwrap()
+                .map(|item| item.unwrap().file_name()).collect();
+            entries.sort();
+            entries
+        };
+        let clean_entries = entries();
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        state.open_document_path(hwnd, source.clone());
+        let tab = state.active_document_tab().unwrap();
+        let tail = TextPosition { paragraph: Paragraph { section: 0, index: 3 }, byte: 0 };
+        state.preview.borrow_mut().return_from_story(tail);
+        state.sync_active_tsf(&mut state.preview.borrow_mut());
+        let current = || {
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            (snapshot.version, snapshot.caret, snapshot.anchor, snapshot.text.to_owned())
+        };
+        let original = current().3;
+        let page_geometry = |page: &jueony_editor_native::DocumentPage| {
+            (page.index, page.tables.clone(), page.table_cells.iter().map(|cell| (cell.table, cell.bounds)).collect::<Vec<_>>())
+        };
+        let layout = || page_geometry(state.preview.borrow().page().unwrap());
+        let original_layout = layout();
+        assert_eq!(original_layout.1.len(), 2);
+        write_text(hwnd, "검");
+        let edited = current();
+        assert_eq!(edited.3, format!("검{original}"));
+        assert_eq!(layout(), original_layout);
+        let assert_live = || {
+            assert_eq!(current(), edited);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(edited.0));
+            assert_eq!(layout(), original_layout);
+        };
+
+        // Readback can still open the source; replacement cannot acquire delete sharing.
+        let lock = OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+        let result = state.document_file_session().save(None);
+        assert!(matches!(result, Err(FileError::PermissionDenied | FileError::WriteFailed)));
+        if let Err(error) = result { eprintln!("regular save with replacement blocked: {error:?}"); }
+        assert_eq!(file_id(&source), identity);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(entries(), clean_entries);
+        assert_live();
+        drop(lock);
+
+        assert!(matches!(state.document_file_session().save(Some(source.clone())), Err(FileError::TargetExists)));
+        assert!(matches!(state.document_file_session().save(Some(occupied.clone())), Err(FileError::TargetExists)));
+        let absent = scratch.path().join("없는 폴더").join("실패.hwp");
+        let result = state.document_file_session().save(Some(absent.clone()));
+        assert!(matches!(result, Err(FileError::NotFound)));
+        assert!(!absent.exists());
+        assert_eq!(file_id(&source), identity);
+        assert_eq!(file_id(&occupied), occupied_id);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(fs::read(&occupied).unwrap(), bytes);
+        assert_eq!(entries(), clean_entries);
+        assert_live();
+
+        fs::rename(&source, &archived).unwrap();
+        fs::copy(&archived, &source).unwrap();
+        let replacement = file_id(&source);
+        let conflicting_entries = entries();
+        assert_ne!(replacement, identity);
+        assert!(matches!(state.document_file_session().save(None), Err(FileError::ExternalChange)));
+        assert!(matches!(state.document_file_session().save(Some(source.clone())), Err(FileError::TargetExists)));
+        assert_eq!(entries(), conflicting_entries);
+        assert_eq!(file_id(&archived), identity);
+        assert_eq!(file_id(&source), replacement);
+        assert_eq!(fs::read(&archived).unwrap(), bytes);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_live();
+
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(current().3, original);
+        command(hwnd, MenuCommand::Redo);
+        assert_eq!(current().3, edited.3);
+        assert!(matches!(state.document_file_session().save(Some(copy.clone())), Ok(FileSaveOutcome::Written)));
+        assert_eq!(state.preview.borrow().file_path(), Some(copy.as_path()));
+        assert!(!state.preview.borrow().has_unsaved_changes());
+        assert_eq!(state.active_document_tab(), Some(tab));
+        let mut readback = jueony_editor_native::open();
+        let saved = readback.open_file(copy.clone()).unwrap();
+        assert_eq!(readback.paragraph(saved, tail.paragraph).unwrap(), edited.3);
+        let pages = readback.page_layout(saved, 0..1).unwrap();
+        assert_eq!(page_geometry(&pages.pages[0]), original_layout);
+        let saved_id = file_id(&copy);
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(current().3, original);
+        assert!(state.preview.borrow().has_unsaved_changes());
+        assert!(matches!(state.document_file_session().save(None), Ok(FileSaveOutcome::Written)));
+        assert_ne!(file_id(&copy), saved_id);
+        assert!(!state.preview.borrow().has_unsaved_changes());
+        state.open_document_path(hwnd, copy);
+        assert_eq!(layout(), original_layout);
+        assert_eq!(file_id(&source), replacement);
+        assert_eq!(file_id(&archived), identity);
+        assert_eq!(fs::read(archived).unwrap(), bytes);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert_eq!(fs::read(occupied).unwrap(), bytes);
+        assert_eq!(entries().len(), conflicting_entries.len() + 1);
+    });
+}

@@ -679,6 +679,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableCreationReceipt { version, table, dimensions, width })
     }
 
+    pub(crate) fn convert_tabular_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.convert_tabular_text(document, start, end))?;
+        Ok(EditReceipt { version, caret: start })
+    }
+
     pub(crate) fn tables(
         &self,
         document: &EngineDocument<E>,
@@ -1507,6 +1517,28 @@ impl<E: DocumentEngine> Editing<E> {
             let changed = engine.set_section_master_position(document, section, position)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
+    }
+
+    /// Publish a companion recording before committing the edit's version and history.
+    pub(crate) fn set_master_position_with_recording<PublishError>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        section: usize, position: crate::PageLength, publish: impl FnOnce() -> Result<(), PublishError>,
+    ) -> Result<Result<DocumentVersion, PublishError>, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        if !self.engine.set_section_master_position(&mut document.document, section, position)? {
+            return Ok(Ok(version));
+        }
+        if let Err(error) = publish() {
+            self.engine.restore(&mut document.document, &previous)?;
+            return Ok(Err(error));
+        }
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok(Ok(next))
     }
 
     pub(crate) fn set_section_png_background(

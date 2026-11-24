@@ -1,6 +1,10 @@
 use super::*;
 use crate::agent_review::DeleteBookmarkCall;
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_split_primary_wire_test.rs"]
+mod split_wire_test;
+
 #[test]
 fn native_agent_split_primary_approval_preserves_both_formats() {
     use crate::agent_review::{SplitPrimaryCall, split_primary_fixture};

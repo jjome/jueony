@@ -484,6 +484,13 @@ impl Host {
         self.editing.insert_table_with_width(doc, version, at, rows, columns, width)
     }
 
+    pub(crate) fn convert_tabular_text(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.convert_tabular_text(doc, version, start, end)
+    }
+
     pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.editing.tables(self.current_document(version)?, anchor)
     }
@@ -1120,6 +1127,14 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_master_position(document, version, section, position)
+    }
+
+    pub(crate) fn set_master_position_with_recording<E>(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_master_position_with_recording(document, version, section, position, publish)
     }
 
     pub(crate) fn set_section_png_background(

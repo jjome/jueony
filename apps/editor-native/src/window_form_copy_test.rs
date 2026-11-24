@@ -781,6 +781,7 @@ fn native_workspace_body_recipes_keep_names_templates_and_values_isolated() {
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_master_position_recording_menu_round_trip() {
     use crate::find_dialog::FindDirection;
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
     use jueony_editor_native::{PageLength, TextPosition};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 
@@ -838,13 +839,62 @@ fn native_master_position_recording_menu_round_trip() {
             run(0, 637, Some("2600"), Some(false));
             assert_eq!(current(), initial);
             assert!(macros.load_recording(workspace, "a-master").unwrap().is_none());
+            let path = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let mut legacy = jueony_editor_native::macro_replay::DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "legacy", &legacy).unwrap();
+            let legacy_bytes = std::fs::read(&path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&legacy_bytes).unwrap()["schema"], 1);
+            super::window_tabs_test::shortcut(&window.state, window.hwnd, VK_RIGHT.0, false, false);
+            let caret = current().0.1;
+            assert!(caret.byte > 0);
+            let move_to = |x| {
+                let (target, _) = current();
+                assert!(window.state.preview.borrow_mut().apply_master_position(target, PageLength(x)).unwrap());
+            };
+            let history = |command: MenuCommand| unsafe {
+                SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+            };
+            for x in [1800, 1200, 1900] {
+                move_to(x);
+            }
+            history(MenuCommand::Undo);
+            let before_failure = current();
+            assert_eq!(before_failure.0.1, caret);
+            assert_eq!(before_failure.1, PageLength(1200));
+
+            // Allow snapshots to be read while refusing replacement of the existing file.
+            let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+            run(0, 637, Some("2600"), Some(true));
+            assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 위치 변경을 취소했습니다."));
+            assert_eq!(current(), before_failure);
+            assert_eq!(std::fs::read(&path).unwrap(), legacy_bytes);
+            assert!(macros.load_recording(workspace, "a-master").unwrap().is_none());
+            drop(blocker);
+            history(MenuCommand::Undo);
+            assert_eq!(current().1, PageLength(1800));
+            history(MenuCommand::Redo);
+            assert_eq!(current().1, PageLength(1200));
+            history(MenuCommand::Redo);
+            assert_eq!(current().1, PageLength(1900));
+            history(MenuCommand::Undo);
+            assert_eq!(current().1, PageLength(1200));
+
             run(0, 637, Some("2600"), Some(true));
             assert_eq!(current().1, PageLength(2600));
-            let path = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let recording = std::fs::read(&path).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&recording).unwrap()["schema"], 8);
             open(&source);
             let original = current();
+            let competing_approval = window.state.preview.borrow()
+                .preview_master_position_macro(original.0, PageLength(2600)).unwrap().approve();
+            let losing = window.state.preview.borrow_mut().apply_master_position_macro(
+                original.0, competing_approval, Some((&macros, workspace, "a-master")),
+            ).unwrap();
+            assert!(matches!(losing, Err(jueony_editor_native::macro_store::MacroStoreError::NameInUse)));
+            assert_eq!(current(), original);
+            assert_eq!(std::fs::read(&path).unwrap(), recording);
+            assert_eq!(macros.load_recording(workspace, "legacy").unwrap(), Some(legacy));
             run(0, 637, None, None);
             run(1, 638, None, None);
             assert_eq!(current(), original);

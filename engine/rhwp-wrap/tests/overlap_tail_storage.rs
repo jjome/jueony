@@ -130,3 +130,44 @@ fn prepared_overlap_body_and_caption_keep_origins_after_repeated_hwp_save() {
             before.captions.iter().map(|line| line.origin).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn captioned_multiline_tail_and_signed_second_table_offset_survive_hwp_encoding() {
+    use rhwp::model::control::Control;
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, TextRange};
+
+    let mut second_origins = Vec::new();
+    for (bytes, offset) in [
+        (include_bytes!("fixtures/g105-g106-caption-positive.hwp").as_slice(), 1000_i32),
+        (include_bytes!("fixtures/g105-g106-caption-negative.hwp").as_slice(), -1000_i32),
+    ] {
+        let check = |bytes: &[u8]| {
+            let core = DocumentCore::from_bytes(bytes).unwrap();
+            let host = &core.document().sections[0].paragraphs[2];
+            let [Control::Table(table)] = host.controls.as_slice() else { panic!("second whole-table owner") };
+            assert_eq!(table.common.vertical_offset as i32, offset);
+            assert!(table.common.allow_overlap);
+            assert_eq!(host.line_segs[0].vertical_pos, 7947);
+            assert_eq!(table.caption.as_ref().unwrap().paragraphs[0].text, "표  ");
+            snapshot(bytes, 7, 14527)
+        };
+        let before = check(bytes);
+        second_origins.push(before.tables[1].2[1]);
+        let mut document = open_document(bytes).unwrap();
+        assert_eq!(document.encode(DocumentFormat::Hwp).unwrap(), bytes);
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0.."앞".len() },
+            replacement: "가",
+        }).unwrap();
+        let edited = document.encode(DocumentFormat::Hwp).unwrap();
+        assert_ne!(&edited, bytes);
+        assert_eq!(check(&edited), before);
+        let reopened = open_document(&edited).unwrap();
+        assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "가 본문");
+        assert_eq!(reopened.encode(DocumentFormat::Hwp).unwrap(), edited);
+        println!("offset {offset:+}: second frame Y {}, caption {:?}, seven original body lines",
+            before.tables[1].2[1], before.captions[0].origin);
+    }
+    assert!(second_origins[0] > second_origins[1]);
+}

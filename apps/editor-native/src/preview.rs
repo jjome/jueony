@@ -350,15 +350,24 @@ impl Preview {
     pub(crate) fn apply_master_position_macro(
         &mut self, captured: (DocumentVersion, TextPosition),
         approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
-    ) -> Result<DocumentMacro, ReplayError> {
+        save: Option<(&jueony_editor_native::macro_store::MacroStore, jueony_editor_native::workspaces::WorkspaceId, &str)>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
         if self.body_insertion().ok() != Some(captured) {
             return Err(ReplayError::ChangedMasterPosition);
         }
-        let mut recording = DocumentMacro::default();
-        let updated = recording.record_master_position(&mut self.editor, captured.0, approved)?;
+        let updated = if let Some((store, workspace, name)) = save {
+            match approved.apply_with_recording(&mut self.editor, captured.0, |recipe| {
+                store.insert_recording(workspace, name, recipe)
+            })? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, captured.0)?
+        };
         self.cancel_pending_input();
         self.refresh_formatted_body(updated);
-        Ok(recording)
+        Ok(Ok(()))
     }
 
     pub(crate) fn preview_background_recording(
@@ -1047,7 +1056,7 @@ impl Preview {
     pub(crate) fn body_note_for_edit(
         &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {
-        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selection.anchor().is_some() {
             return Ok(None);
         }
         self.body_note_at(self.caret, kind)?.map(|address| {
@@ -1498,6 +1507,24 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn convert_tabular_text(&mut self) {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            return;
+        }
+        let Ok(Some(span)) = self.selection.span(self.caret) else {
+            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            return;
+        };
+        match self.editor.convert_tabular_text(self.version, span.start, span.end) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                self.show_notice("선택한 문자열을 표로 바꿨습니다.");
+            }
+            Err(_) => self.show_notice("한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요."),
+        }
+    }
+
     pub(crate) fn insert_picture(
         &mut self, version: DocumentVersion, at: TextPosition, size: (PageLength, PageLength), png: &[u8],
     ) -> Result<(), DocumentError> {
@@ -1707,6 +1734,12 @@ impl Preview {
             }));
             self.show_notice("병합 셀을 선택했습니다.");
             PointerPosition::MergedCell
+        } else if let Some(region) = self.page.as_ref()?.table_cell_at(x, y).copied() {
+            // A visible cell with unsupported text must not leave a body story under the caret.
+            let path = CellTablePath::new(region.table, &[]).ok()?;
+            let cell = CellCoordinate { row: region.row, column: region.column };
+            self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell })?;
+            PointerPosition::CellView
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;
@@ -2299,7 +2332,7 @@ impl Preview {
 
     pub(crate) fn indent_body_first_line(&mut self) {
         self.apply_body_paragraph_measure(
-            |geometry| geometry.indent = 2000,
+            |geometry| { geometry.indent = 2000; Ok(()) },
             "현재 문단의 첫 줄은 이미 10pt 들여쓰기 상태입니다.",
             "현재 문단의 첫 줄 들여쓰기를 바꿀 수 없습니다.",
         );
@@ -2307,14 +2340,42 @@ impl Preview {
 
     pub(crate) fn space_after_body_paragraph(&mut self) {
         self.apply_body_paragraph_measure(
-            |geometry| geometry.spacing_after = 1200,
+            |geometry| { geometry.spacing_after = 1200; Ok(()) },
             "현재 문단 뒤에 이미 6pt 간격이 적용되어 있습니다.",
             "현재 문단 뒤 간격을 바꿀 수 없습니다.",
         );
     }
 
+    pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
+        if self.block_selection_active() || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
+            || self.pending_high_surrogate.is_some()
+        {
+            return;
+        }
+        const LIMIT: i32 = 999 * 200;
+        let adjust = |value: &mut i32, delta: i32, minimum: i32| {
+            if delta != 0 {
+                if !(minimum..=LIMIT).contains(value) {
+                    return Err(DocumentError::Unsupported);
+                }
+                *value = (*value + delta).clamp(minimum, LIMIT);
+            }
+            Ok(())
+        };
+        self.apply_body_paragraph_measure(
+            |geometry| {
+                adjust(&mut geometry.margin_left, left, 0)?;
+                adjust(&mut geometry.margin_right, right, 0)?;
+                adjust(&mut geometry.indent, indent, -LIMIT)
+            },
+            "현재 문단의 위치가 조절 한계에 있습니다.",
+            "현재 문단의 여백 또는 첫 줄 위치를 바꿀 수 없습니다.",
+        );
+    }
+
     fn apply_body_paragraph_measure(
-        &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry),
+        &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry) -> Result<(), DocumentError>,
         unchanged_notice: &str, failure_notice: &str,
     ) {
         if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
@@ -2323,7 +2384,7 @@ impl Preview {
         let paragraph = self.caret.paragraph;
         let result = self.editor.paragraph_geometry(self.version, paragraph).and_then(|mut geometry| {
             // Paragraph distances are stored in 1/14400 inch, or 200 units per point.
-            update(&mut geometry);
+            update(&mut geometry)?;
             self.editor.set_paragraph_geometry(self.version, paragraph, geometry)
         });
         match result {
@@ -3098,7 +3159,20 @@ impl Preview {
                 && self.text_box_focus == Some((version, 0, selection.owner()))
                 && self.supports_draft_text_box(selection.owner())
         }).map(|(_, selection)| selection);
-        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?.with_text_box_selection(selection))
+        let display_name = self.file_path().and_then(Path::file_name)
+            .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
+        let captured_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+            .unwrap_or_default();
+        let metadata = jueony_editor_native::DraftRecoveryMetadata {
+            workspace_id: None,
+            display_name,
+            dirty: self.has_unsaved_changes(),
+            captured_at_ms,
+        };
+        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
+            .with_text_box_selection(selection).with_metadata(metadata))
     }
 
     pub fn file_path(&self) -> Option<&Path> {

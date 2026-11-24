@@ -285,6 +285,18 @@ impl MacroStore {
     pub fn save_recording(
         &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
+        self.save_recording_entry(workspace, name, recipe, true)
+    }
+
+    pub fn insert_recording(
+        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
+    ) -> Result<(), MacroStoreError> {
+        self.save_recording_entry(workspace, name, recipe, false)
+    }
+
+    fn save_recording_entry(
+        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro, allow_identical: bool,
+    ) -> Result<(), MacroStoreError> {
         if !valid_name(name) {
             return Err(MacroStoreError::InvalidName);
         }
@@ -298,7 +310,7 @@ impl MacroStore {
         let previous = snapshot_bytes(&path)?;
         let mut recordings = decode_recordings(previous.as_deref(), workspace)?;
         let insertion = match recordings.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
-            Ok(index) if &recordings[index].recipe == recipe => return Ok(()),
+            Ok(index) if allow_identical && &recordings[index].recipe == recipe => return Ok(()),
             Ok(_) => return Err(MacroStoreError::NameInUse),
             Err(index) => index,
         };

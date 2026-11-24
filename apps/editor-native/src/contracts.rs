@@ -444,6 +444,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, color: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError>;
 
+    fn section_parity_background(&self, document: &Self::Document, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError>;
+
+    fn set_section_parity_background(
+        &self, document: &mut Self::Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

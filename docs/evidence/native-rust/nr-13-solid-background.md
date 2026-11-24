@@ -17,3 +17,10 @@ Windows GNU 래퍼의 `solid_background` 테스트가 통과했다. HWP와 HWPX�
 section_parity_background와 set_section_parity_background는 표시 쪽 번호의 Even/Odd를 지정한다. 공통색은 선택한 슬롯이 없을 때의 기본값이며 None은 선택한 홀짝의 채우기를 지운다. 같은 값은 변경하지 않는다.
 
 Windows GNU cargo test --lib page_background에서 HWP·HWPX 재열기, 공통 및 반대쪽 색 유지, 인접 조판, 체크포인트 Undo/Redo의 저장 바이트를 확인했다. 2개 통과. 로그는 build/rhwp-wrap/nr-13-parity-api.log에 있다.
+
+## Win32 홀짝 단색 배경
+
+파일 메뉴의 홀수 쪽(1525)·짝수 쪽(1526) 단색 배경 명령은 표시 쪽 번호 기준으로 작동한다. 현재 구역에서 #RRGGBB를 적용하거나 빈 입력으로 선택한 홀짝의 채우기를 지운다. 공통 명령은 1520을 유지한다.
+
+격리 Win32의 solid_background_menu 테스트는 실제 메뉴로 양쪽 색을 각각 적용하고 HWP와 HWPX 파일을 저장·재열기했다. 반대쪽 색과 인접 구역 조판을 비교했고, 각각의 채우기를 지운 뒤 Undo로 두 색을 복원했다. 공통 배경, 바탕쪽 및 메뉴 ID 검증도 통과했다. 로그는 build/rhwp-wrap/nr-13-parity1525-*.log에 있다.
+8a566a23 기준 합류에서 1524를 문단 번호용으로 비워 두고 홀수 1525와 짝수 1526을 사용했다. 격리 데스크톱의 양형식 배경, 바탕쪽 및 메뉴 ID 회귀가 각각 통과했다.

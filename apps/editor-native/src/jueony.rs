@@ -620,6 +620,14 @@ impl Jueony {
         self.host.set_section_solid_background(version, section, color)
     }
 
+    pub fn section_parity_background(&self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_parity_background(version, section, parity)
+    }
+
+    pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_parity_background(version, section, parity, color)
+    }
+
     /// Reads a section's basic one-line master shared by odd and even pages.
     pub fn section_master_line(
         &self, version: DocumentVersion, section: usize,

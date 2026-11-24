@@ -664,6 +664,19 @@ impl Host {
         self.editing.set_section_solid_background(document, version, section, color)
     }
 
+    pub(crate) fn section_parity_background(
+        &self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.section_parity_background(self.current_document(version)?, section, parity)
+    }
+
+    pub(crate) fn set_section_parity_background(
+        &mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_parity_background(document, version, section, parity, color)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

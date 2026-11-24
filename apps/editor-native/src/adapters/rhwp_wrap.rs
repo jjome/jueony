@@ -660,6 +660,14 @@ impl DocumentEngine for RhwpWrap {
         doc.set_section_solid_background(section, color).map_err(page_setup_error)
     }
 
+    fn section_parity_background(&self, doc: &Document, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.section_parity_background(section, parity).map_err(page_setup_error)
+    }
+
+    fn set_section_parity_background(&self, doc: &mut Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.set_section_parity_background(section, parity, color).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }

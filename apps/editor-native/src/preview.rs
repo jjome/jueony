@@ -229,19 +229,27 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn current_solid_background(&self) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
+    pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
-        let text = self.editor.section_solid_background(target.0, target.1.paragraph.section)?;
+        let section = target.1.paragraph.section;
+        let text = match parity {
+            Some(parity) => self.editor.section_parity_background(target.0, section, parity),
+            None => self.editor.section_solid_background(target.0, section),
+        }?;
         Ok((target, text))
     }
 
     pub(crate) fn apply_solid_background(
-        &mut self, target: (DocumentVersion, TextPosition), text: Option<[u8; 3]>,
+        &mut self, target: (DocumentVersion, TextPosition), parity: Option<jueony_editor_native::BackgroundParity>, text: Option<[u8; 3]>,
     ) -> Result<(), DocumentError> {
         if self.body_insertion()? != target {
             return Err(DocumentError::StaleVersion);
         }
-        let updated = self.editor.set_section_solid_background(target.0, target.1.paragraph.section, text)?;
+        let section = target.1.paragraph.section;
+        let updated = match parity {
+            Some(parity) => self.editor.set_section_parity_background(target.0, section, parity, text),
+            None => self.editor.set_section_solid_background(target.0, section, text),
+        }?;
         if updated != self.version {
             self.refresh_formatted_body(updated);
         }

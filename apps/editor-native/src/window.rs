@@ -170,7 +170,7 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
-    SectionSolidBackground,
+    SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -594,7 +594,9 @@ impl WindowState {
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
-            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground),
+            MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
@@ -1814,7 +1816,7 @@ impl WindowState {
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
-            FileCommand::SectionSolidBackground => self.change_section_solid_background(hwnd),
+            FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -2493,14 +2495,19 @@ impl WindowState {
         }
     }
 
-    fn change_section_solid_background(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().current_solid_background();
+    fn change_section_solid_background(&self, hwnd: HWND, parity: Option<jueony_editor_native::BackgroundParity>) {
+        let captured = self.preview.borrow().current_solid_background(parity);
         let Ok((target, color)) = captured else {
             return self.set_notice(hwnd, "현재 구역의 단색 배경을 읽을 수 없습니다.");
         };
+        let title = match parity {
+            Some(jueony_editor_native::BackgroundParity::Odd) => "홀수 쪽 단색 배경",
+            Some(jueony_editor_native::BackgroundParity::Even) => "짝수 쪽 단색 배경",
+            None => "구역 단색 배경",
+        };
         let initial = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
         let input = match crate::story_dialog::edit_single_line(
-            hwnd, "구역 단색 배경", "색상 #RRGGBB (비우면 지우기)", &initial,
+            hwnd, title, "색상 #RRGGBB (비우면 지우기)", &initial,
         ) {
             Ok(Some(input)) => input,
             Ok(None) => return,
@@ -2515,7 +2522,7 @@ impl WindowState {
             let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
             Some([r, g, b])
         };
-        let result = self.preview.borrow_mut().apply_solid_background(target, color);
+        let result = self.preview.borrow_mut().apply_solid_background(target, parity, color);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 단색 배경을 바꿀 수 없습니다.");
         } else {

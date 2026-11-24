@@ -12,6 +12,41 @@ struct RenameReview {
 
 struct ApprovedRename(RenameReview);
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn confirm_in_window(owner: windows::Win32::Foundation::HWND, shown: &AgentReviewText, accept: bool) -> bool {
+    use std::cell::RefCell;
+    use windows::Win32::{Foundation::{HWND, WPARAM}, UI::WindowsAndMessaging::*};
+    thread_local! {
+        static ANSWER: RefCell<Option<(String, String, bool)>> = const { RefCell::new(None) };
+        static MATCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+            return;
+        }
+        let Some((before, after, accept)) = ANSWER.take() else { return };
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            MATCHED.set([(108, before), (109, after)].into_iter().all(|(id, expected)| {
+                let Ok(control) = GetDlgItem(Some(dialog), id) else { return false };
+                let mut buffer = vec![0; GetWindowTextLengthW(control).max(0) as usize + 1];
+                let length = GetWindowTextW(control, &mut buffer).max(0) as usize;
+                String::from_utf16_lossy(&buffer[..length]).replace("\r\n", "\n") == expected
+            }));
+            let command = if accept { IDOK } else { IDCANCEL };
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
+        }
+    }
+    MATCHED.set(false);
+    ANSWER.replace(Some((shown.before.clone(), shown.after.clone(), accept)));
+    assert_ne!(unsafe { SetTimer(Some(owner), 991, 10, Some(answer)) }, 0);
+    let accepted = crate::model_dialog::confirm_agent_edit(owner, &shown.before, &shown.after).unwrap();
+    let _ = unsafe { KillTimer(Some(owner), 991) };
+    assert!(MATCHED.get(), "A009 comparison controls must show the complete scope");
+    accepted
+}
+
 impl RenameReview {
     fn capture(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, name: &str)
         -> Result<(Self, AgentReviewText), AgentEditError>
@@ -83,7 +118,22 @@ impl ApprovedRename {
 }
 
 #[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn a009_synthetic_style_rename_approval_readback() {
+    crate::window::on_test_desktop("A009StyleApproval", |_| {
+        crate::window::with_test_editor_window(|hwnd| exercise_style_rename(Some(hwnd)));
+    });
+}
+
+#[cfg(all(test, not(feature = "native-isolated-desktop-tests")))]
+#[test]
+fn a009_synthetic_style_rename_approval_readback() {
+    exercise_style_rename(None);
+}
+
+fn exercise_style_rename(owner: Option<windows::Win32::Foundation::HWND>) {
+    #[cfg(not(feature = "native-isolated-desktop-tests"))]
+    let _ = owner;
     use rhwp_wrap::{DocumentFormat as WrapFormat, NewDocument, new_document, open_document};
 
     let mut seed = open();
@@ -123,7 +173,13 @@ fn a009_synthetic_style_rename_approval_readback() {
         let mut other = open();
         let other_version = other.open_document(&original).unwrap();
         assert_eq!(capture().0.approve().apply(&mut other, other_version, format), Err(AgentEditError::StaleDocument));
-        drop(capture());
+        let (cancelled, _cancel_text) = capture();
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if let Some(owner) = owner {
+            assert!(!confirm_in_window(owner, &_cancel_text, false));
+            assert!(confirm_in_window(owner, &shown, true));
+        }
+        drop(cancelled);
         assert_eq!(Sha256::digest(editor.encode_document(opened, format).unwrap()), before);
         let applied = review.approve().apply(&mut editor, opened, format).unwrap();
         assert_eq!(applied.revision, opened.revision + 1);

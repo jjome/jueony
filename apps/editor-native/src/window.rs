@@ -118,6 +118,14 @@ mod window_inherited_story_test;
 mod window_footnote_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) fn with_test_editor_window(exercise: impl FnOnce(HWND)) {
+    let window = Window::create().unwrap();
+    unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+    window.draw_initial_frame().unwrap();
+    exercise(window.hwnd);
+}
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_span_paste_test.rs"]
 mod body_span_paste_test;

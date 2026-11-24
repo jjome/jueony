@@ -57,6 +57,7 @@ impl OpenAiEditRequest {
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
+            Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
@@ -147,8 +148,14 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::SolidBackground(tab, target) => provider.generate_solid_background(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSolidBackground(tab, target)),
-                OpenAiEditRequest::MasterLine(tab, target) => provider.generate_master_line(request, &key, cancellation, REQUEST_TIMEOUT)
-                    .map(|()| ModelOutput::OpenAiMasterLine(tab, target)),
+                OpenAiEditRequest::MasterLine(tab, target) => {
+                    let result = if target.is_deletion() {
+                        provider.generate_delete_master_line(request, &key, cancellation, REQUEST_TIMEOUT)
+                    } else {
+                        provider.generate_master_line(request, &key, cancellation, REQUEST_TIMEOUT)
+                    };
+                    result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
+                }
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiLineNumbers(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)

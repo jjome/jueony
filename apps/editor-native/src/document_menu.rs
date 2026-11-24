@@ -159,7 +159,7 @@ pub(crate) enum MenuCommand {
     BoldHeader = 1588,
     DocumentFocusView = 1589,
     SectionRangePageSetup = 1590,
-    EqualTableColumns = 1595,
+    EqualTableColumns = 1596,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -510,7 +510,7 @@ mod tests {
             (1567, MenuCommand::FindBodyBookmark),
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
-            (1595, MenuCommand::EqualTableColumns),
+            (1596, MenuCommand::EqualTableColumns),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),

@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string]$ScratchDirectory,
-    [ValidateSet('Table','Png','Style')][string]$Probe = 'Table'
+    [ValidateSet('Table','Png','Style')][string]$Probe = 'Table',
+    [switch]$Hwp,
+    [string]$CliSha256
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -28,6 +30,12 @@ if ($profile -notmatch '\\openai\.codex_2p2nqsd0c76g0\\AC\\#!sandbox\.\{[0-9a-f-
 $exe = (Resolve-Path (Join-Path $InstallDirectory 'jueony-editor-native.exe')).Path
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs.' }
 $scratch = (New-Item -ItemType Directory $ScratchDirectory).FullName
+$extension = if ($Hwp) { 'hwp' } else { 'hwpx' }
+if ($Hwp) {
+    if ($Probe -eq 'Table') { throw 'The table join probe requires HWPX.' }
+    $cli = Join-Path $InstallDirectory 'jueony-doc.exe'
+    if (!$CliSha256 -or (Get-FileHash -LiteralPath $cli).Hash -ne $CliSha256) { throw 'Installed CLI hash differs.' }
+}
 Initialize-TestMenu
 foreach ($file in 'Test-InstalledPdfReference.ps1','Test-InstalledStoriesAndPicture.ps1') {
     $source = Get-Content -LiteralPath (Join-Path $tools $file) -Raw
@@ -147,7 +155,21 @@ function Save-ProbeWindow([IntPtr]$Window,[string]$Name) {
         $image.Save((Join-Path $scratch $Name),[Drawing.Imaging.ImageFormat]::Png)
     } finally { $image.Dispose() }
 }
+function Get-InspectionCopy([string]$Path) {
+    if ([IO.Path]::GetExtension($Path) -ne '.hwp') { return $Path }
+    $hash = (Get-FileHash -LiteralPath $Path).Hash
+    $report = & $cli inspect $Path | ConvertFrom-Json
+    if ($LASTEXITCODE -or $report.format -cne 'hwp') { throw "Native CLI could not inspect HWP: $Path" }
+    $converted = Join-Path $scratch "$([IO.Path]::GetFileNameWithoutExtension($Path))-inspection.hwpx"
+    if (!(Test-Path -LiteralPath $converted)) {
+        $null = & $cli convert $Path $converted
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $converted)) { throw "Native CLI could not read HWP into the inspection copy: $Path" }
+    }
+    if ((Get-FileHash -LiteralPath $Path).Hash -ne $hash) { throw 'CLI inspection changed its HWP input.' }
+    $converted
+}
 function Get-Section([string]$Path) {
+    $Path = Get-InspectionCopy $Path
     $zip = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
         $reader = [IO.StreamReader]::new($zip.GetEntry('Contents/section0.xml').Open())
@@ -206,7 +228,8 @@ if ($Probe -eq 'Table') {
         (Get-FileHash $source.Path).Hash -ne $source.Hash) { throw 'A protected synthetic input changed.' }
 }
 if ($Probe -eq 'Png') {
-    $inputCopy = Join-Path $scratch 'body-source.hwpx'
+    $inputCopy = Join-Path $scratch "body-source.$extension"
+    $blankOutput = if ($Hwp) { Join-Path $scratch 'two-paragraph-seed.hwpx' } else { $inputCopy }
     $blank = Start-TestProcess $exe @() $scratch
     try {
         $window = Wait-EditorWindow $blank 'Jueony'
@@ -214,10 +237,14 @@ if ($Probe -eq 'Png') {
         [JueonyPortableQa.Menu]::Invoke($window,'쪽 나누기')
         Start-Sleep -Milliseconds 200
         [ProbeEditMenu]::Text($window,'총사업비 뒤쪽 합성')
-        Save-TestDocument $window $blank $inputCopy
+        Save-TestDocument $window $blank $blankOutput
         $blank.Refresh()
         if (!$blank.CloseMainWindow() -or !$blank.WaitForExit(5000) -or $blank.ExitCode) { throw 'Synthetic seed editor did not close normally.' }
     } finally { Stop-TestProcess $blank; $blank.Dispose() }
+    if ($Hwp) {
+        $null = & $cli convert $blankOutput $inputCopy
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $inputCopy)) { throw 'Could not construct the synthetic HWP seed.' }
+    }
     $inputHash = (Get-FileHash $inputCopy).Hash
     if ((Get-Section $inputCopy).SelectNodes('//*[local-name()="sec"]/*[local-name()="p"]').Count -ne 2) {
         throw 'Expected exactly two synthetic body paragraphs.'
@@ -231,8 +258,10 @@ if ($Probe -eq 'Png') {
         }
         $bitmap.Save($imageFile,[Drawing.Imaging.ImageFormat]::Png)
     } finally { $bitmap.Dispose() }
-    $baseline = Join-Path $scratch 'inline.hwpx'
-    $after = Join-Path $scratch 'inline-copied.hwpx'
+    $baseline = Join-Path $scratch "inline.$extension"
+    $after = Join-Path $scratch "inline-copied.$extension"
+    $canceled = Join-Path $scratch "inline-canceled.$extension"
+    $undone = Join-Path $scratch "inline-undone.$extension"
     Use-Document $inputCopy {
         param($editor,$window)
         Select-BodyText $editor $window '앞쪽 합성'
@@ -284,8 +313,20 @@ if ($Probe -eq 'Png') {
             Save-ProbeWindow $window 'paste-status.png'
             throw
         }
+        if ($Hwp) {
+            Save-TestDocument $window $editor $canceled
+            if ((Get-Section $canceled).SelectNodes('//*[local-name()="pic"]').Count -ne 1) { throw 'PNG cancellation changed picture count.' }
+            'PASS HWP PNG cancellation saved with one picture.'
+        }
         Answer-Edit $editor $window 1626 '본문 PNG 붙여넣기' 6
         Save-TestDocument $window $editor $after
+        if ($Hwp) {
+            [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
+            Save-TestDocument $window $editor $undone
+            if ((Get-Section $undone).DocumentElement.InnerText -cne $before.DocumentElement.InnerText -or
+                (Get-Section $undone).SelectNodes('//*[local-name()="pic"]').Count -ne 1) { throw 'One Undo did not restore the HWP body and picture count.' }
+            'PASS HWP PNG one Undo restored one picture and original body text.'
+        }
     }
     $xml = Get-Section $after
     $paragraphs = $xml.SelectNodes('//*[local-name()="p"][*[local-name()="run"]/*[local-name()="pic"]]')
@@ -294,7 +335,7 @@ if ($Probe -eq 'Png') {
     $sizes = @($pictures | ForEach-Object { $_.SelectSingleNode('./*[local-name()="sz"]').OuterXml })
     if ($pictures.Count -ne 2 -or $sizes[0] -cne $sizes[1]) { throw 'The two picture sizes differ.' }
     $refs = @($pictures | ForEach-Object { $_.SelectSingleNode('.//*[@binaryItemIDRef]').binaryItemIDRef })
-    $zip = [IO.Compression.ZipFile]::OpenRead($after)
+    $zip = [IO.Compression.ZipFile]::OpenRead((Get-InspectionCopy $after))
     try {
         $imageHash = (Get-FileHash $imageFile).Hash
         foreach ($ref in $refs) {
@@ -307,21 +348,31 @@ if ($Probe -eq 'Png') {
     } finally { $zip.Dispose() }
     $sha = (Get-FileHash $after).Hash
     Use-Document $after {}
+    if ($Hwp) {
+        foreach ($file in $canceled,$undone) {
+            $fileHash = (Get-FileHash $file).Hash
+            Use-Document $file {}
+            if ((Get-FileHash $file).Hash -ne $fileHash) { throw "Reopen changed $file." }
+            "PASS reopened $([IO.Path]::GetFileName($file)) SHA-256 $fileHash"
+        }
+    }
     if ((Get-FileHash $after).Hash -ne $sha -or (Get-FileHash $baseline).Hash -ne $baselineHash -or
         (Get-FileHash $inputCopy).Hash -ne $inputHash) { throw 'Protected PNG input or reopened copy changed.' }
     "PASS PNG cancel retained the capture, approval produced one additional same-size same-byte picture in another paragraph, and GUI reopened SHA-256 $sha."
 }
 if ($Probe -eq 'Style') {
-    $source = Get-FileHash -LiteralPath "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.hwpx"
-    $inputCopy = Join-Path $scratch 'style-source.hwpx'
+    $source = Get-FileHash -LiteralPath "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$extension"
+    $inputCopy = Join-Path $scratch "style-source.$extension"
     [IO.File]::Copy($source.Path,$inputCopy)
     $profileDirectory = (New-Item -ItemType Directory (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
     $workspace = Join-Path $profileDirectory 'workspaces.json'
     '{"schema":1,"state":{"revision":1,"next_id":3,"active_workspace":1,"workspaces":[{"id":1,"name":"합성 업무","active_thread":2,"threads":[{"id":2,"title":"합성 채팅","messages":[]}]}]}}' |
         Set-Content -LiteralPath $workspace -Encoding utf8NoBOM
     $workspaceHash = (Get-FileHash $workspace).Hash
-    $seed = Join-Path $scratch 'style-seed.hwpx'
-    $applied = Join-Path $scratch 'style-applied.hwpx'
+    $seed = Join-Path $scratch "style-seed.$extension"
+    $applied = Join-Path $scratch "style-applied.$extension"
+    $canceled = Join-Path $scratch "style-canceled.$extension"
+    $undone = Join-Path $scratch "style-undone.$extension"
     Use-Document $inputCopy {
         param($editor,$window)
         Select-BodyText $editor $window '총사업비'
@@ -336,7 +387,7 @@ if ($Probe -eq 'Style') {
     $originalParagraph = $before.SelectSingleNode('//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]')
     if (!$originalParagraph) { throw 'Synthetic target paragraph was unavailable.' }
     $seedHash = (Get-FileHash $seed).Hash
-    $styleZip = [IO.Compression.ZipFile]::OpenRead($seed)
+    $styleZip = [IO.Compression.ZipFile]::OpenRead((Get-InspectionCopy $seed))
     try {
         $reader = [IO.StreamReader]::new($styleZip.GetEntry('Contents/header.xml').Open())
         try { $header = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
@@ -346,22 +397,43 @@ if ($Probe -eq 'Style') {
     Use-Document $seed {
         param($editor,$window)
         Select-BodyText $editor $window '총사업비'
-        [JueonyPortableQa.Menu]::Command($window,1637)
-        $dialog = Wait-EditorWindow $editor '사용자 스타일 번호 배정'
-        if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $window -or ![JueonyPortableQa.Menu]::SetDialogText($dialog,610,'2')) {
-            throw 'Could not enter the synthetic shortcut digit.'
+        $answers = if ($Hwp) { @(7,6) } else { @(6) }
+        foreach ($answer in $answers) {
+            [JueonyPortableQa.Menu]::Command($window,1637)
+            $dialog = Wait-EditorWindow $editor '사용자 스타일 번호 배정'
+            if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $window -or ![JueonyPortableQa.Menu]::SetDialogText($dialog,610,'2')) {
+                throw 'Could not enter the synthetic shortcut digit.'
+            }
+            End-Dialog $dialog 1
+            Start-Sleep -Milliseconds 250
+            foreach ($key in 38,38,13) { [ProbeEditMenu]::PopupKey($window,$key) }
+            $confirm = Wait-EditorWindow $editor '사용자 스타일 번호 확인'
+            if ([JueonyPortableQa.Menu]::Owner($confirm) -ne $window) { throw 'Wrong style confirmation owner.' }
+            $description = [JueonyPortableQa.Menu]::DialogText($confirm,65535)
+            if ($description -notlike '*Ctrl+2*합성 번호 서식*') { throw "Unexpected style confirmation: $description" }
+            End-Dialog $confirm $answer
+            if ($answer -eq 7) {
+                Save-TestDocument $window $editor $canceled
+                $paragraph = (Get-Section $canceled).SelectSingleNode('//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]')
+                if (!$paragraph -or $paragraph.styleIDRef -cne $originalParagraph.styleIDRef -or $paragraph.InnerText -cne $originalParagraph.InnerText) {
+                    throw 'HWP style cancellation changed the target paragraph.'
+                }
+                'PASS HWP N013 cancellation preserved the original style and text.'
+                Select-BodyText $editor $window '총사업비'
+            }
         }
-        End-Dialog $dialog 1
-        Start-Sleep -Milliseconds 250
-        foreach ($key in 38,38,13) { [ProbeEditMenu]::PopupKey($window,$key) }
-        $confirm = Wait-EditorWindow $editor '사용자 스타일 번호 확인'
-        if ([JueonyPortableQa.Menu]::Owner($confirm) -ne $window) { throw 'Wrong style confirmation owner.' }
-        $description = [JueonyPortableQa.Menu]::DialogText($confirm,65535)
-        if ($description -notlike '*Ctrl+2*합성 번호 서식*') { throw "Unexpected style confirmation: $description" }
-        End-Dialog $confirm 6
         'PASS N013 confirmed Ctrl+2 to the synthetic named style.'
         [ProbeEditMenu]::CtrlDigit($window,50)
         Save-TestDocument $window $editor $applied
+        if ($Hwp) {
+            [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
+            Save-TestDocument $window $editor $undone
+            $paragraph = (Get-Section $undone).SelectSingleNode('//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]')
+            if (!$paragraph -or $paragraph.styleIDRef -cne $originalParagraph.styleIDRef -or $paragraph.InnerText -cne $originalParagraph.InnerText) {
+                throw 'One HWP Undo did not restore the original style and text.'
+            }
+            'PASS HWP N013 one Undo restored the original style and text.'
+        }
     }
     $after = Get-Section $applied
     $edited = $after.SelectSingleNode('//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]')
@@ -370,6 +442,14 @@ if ($Probe -eq 'Style') {
     }
     $hash = (Get-FileHash $applied).Hash
     Use-Document $applied {}
+    if ($Hwp) {
+        foreach ($file in $canceled,$undone) {
+            $fileHash = (Get-FileHash $file).Hash
+            Use-Document $file {}
+            if ((Get-FileHash $file).Hash -ne $fileHash) { throw "Reopen changed $file." }
+            "PASS reopened $([IO.Path]::GetFileName($file)) SHA-256 $fileHash"
+        }
+    }
     if ((Get-FileHash $applied).Hash -ne $hash -or (Get-FileHash $seed).Hash -ne $seedHash -or
         (Get-FileHash $inputCopy).Hash -ne $source.Hash -or (Get-FileHash $source.Path).Hash -ne $source.Hash -or
         (Get-FileHash $workspace).Hash -ne $workspaceHash) { throw 'A protected style input, workspace, or output changed.' }

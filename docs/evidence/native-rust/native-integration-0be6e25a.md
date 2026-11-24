@@ -33,3 +33,5 @@ A008은 Windows 합성 승인 포트다. 한 일반 본문의 현재 위치·스
 - A018·A019·A020 출시 메뉴는 로컬 합성 WinHTTP와 N045에서 확인했다. 내부 A020 삭제 승인, 내부 N003 셀 분할 승인 및 사본 검사 실패의 원본·이력 보존도 통과했다.
 
 실제 사용자 파일·계정·키와 외부 제공자, G088의 강제 종료 또는 재부팅 복구는 이번 검증 범위 밖이다.
+
+전체 오프라인 릴리스 Cargo는 58개 타깃, 446건 통과, 0건 실패, 기본 제외 29건으로 종료 코드 0이다. 복구 스키마 1·2가 HWP·HWPX 양형식에서 함께 열렸고, 글상자 복구 메타데이터의 봉투 결속도 통과했다. 전체 결과, 집계, 스키마 단언과 격리 표적은 각각 `integration-0229-final-cargo-all.log`, `integration-0229-final-cargo-counts.log`, `integration-0229-final-schema.log`, `integration-0229-final-win32-status.log`에 있다.

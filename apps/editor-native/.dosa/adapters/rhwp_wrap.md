@@ -1,6 +1,6 @@
 # rhwp-wrap 기반 문서 엔진 어댑터
 
-이 문서는 예정된 `apps/editor-native/src/adapters/rhwp_wrap.rs`와 대응한다. Jueony 문서 서비스의 소비자 계약 `DocumentEngine`을 구현하고 독립 라이브러리 `rhwp-wrap`의 공개 API를 사용한다. [래퍼 공개 계약](../../../../engine/rhwp-wrap/.dosa/lib.md)
+이 문서는 `apps/editor-native/src/adapters/rhwp_wrap.rs`와 대응한다. Jueony 문서 서비스의 소비자 계약 `DocumentEngine`을 구현하고 독립 라이브러리 `rhwp-wrap`의 공개 API를 사용한다. [래퍼 공개 계약](../../../../engine/rhwp-wrap/.dosa/lib.md)
 
 ## 자기 계약과 사용 계약
 
@@ -19,3 +19,11 @@ Jueony의 문서 수명에는 문서 ID와 버전, 선택 및 이력이 있다. 
 열 삽입은 래퍼가 확인한 삽입 열 번호와 표 크기를 반환한다. 너비 초과와 배치 변경은 `TableColumnWouldChangeLayout`으로 전달하고, 없는 표나 열은 `InvalidRange`로 전달한다. [열 삽입 검증](../native_table_columns.md)
 
 명시 너비 표 생성은 앱과 래퍼의 `PageLength` 값을 같은 단위로 전달한다. 래퍼가 확인한 표의 주소·치수·폭을 반환한다. 범위를 벗어난 너비는 `InvalidTableWidth`, 조판에 맞지 않는 결과는 `TableCreationWouldChangeLayout`으로 전달한다. [표 너비 통합 검증](../native_table_width.md)
+
+## 자기 계약과 사용 계약 · 표 치수와 호환 분할·결합
+
+[G042 어댑터 메서드](../../src/adapters/rhwp_wrap.rs#L852)는 앱의 표 주소와 축 범위를 바꾸어 래퍼의 `equal_*_pending` 및 `equalize_*`에 넘긴다. [A048/A049 메서드](../../src/adapters/rhwp_wrap.rs#L743)는 앞뒤 표 주소를 개별 변환하고 분할의 뒤 표 주소를 앱 주소로 돌려준다. 지원·범위·엔진 실패는 공통 `edit_error`로 번역한다.
+
+## 로컬 IPR · G063의 특화 호출
+
+G063 쪽 단위 포트는 일반 `DocumentEngine`의 PNG 삽입과 별개다. [Host 식별](../../src/host.rs#L565)이 현재 버전의 래퍼 문서에서 소유자를 확인하고, [RhwpWrap 특화 편집 서비스](../../src/domain/services/editing.rs#L2347)가 공개 래퍼에 직접 연결한다. 대상 위치와 결과 캐럿을 양방향 변환하며 지원 밖·범위 오류·엔진 실패를 구분한다. [양형식 검증](../../../../docs/evidence/native-rust/nr-13-g063-png-body-page-append.md)

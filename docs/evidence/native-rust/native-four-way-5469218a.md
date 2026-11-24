@@ -45,3 +45,7 @@ cargo build --bins --release --locked --offline --jobs 3 --manifest-path apps/ed
 | `cross.log` | 16개 통과. 글자 스타일·모양 복사, 질문 검색과 정확 문자열 인용, PDF·DOCX·XLSX 및 혼합 Office의 승인, 근거 부족·판본 충돌·원본 교체 거절, N045 기관 정책, Agent 대기열, 현재 파일과 문서 탭을 확인했다. |
 
 드롭과 붙여넣기는 실제 선택 창에 합성 HDROP을 전달했다. 실제 한컴 한글, 물리 입력 및 앱 간 클립보드, 실제 사용자 프로필·키와 외부 모델 전송은 미실행이다.
+
+## 오프라인 Cargo와 일반 릴리스 실측
+
+`cargo.log`의 기본 기능 최상위 테스트 실행 52개 합계는 통과 403, 실패 0, 무시 27이다. 양형식 그러데이션과 머리말·꼬리말, 기존 글자 스타일, 단독 PDF 통합 테스트 크레이트의 참고 자료 승인 검사도 통과했다. `release.log`에서 일반 Windows 릴리스 빌드가 성공했으며 `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe` 생성 결과를 확인했다. `cargo-exits.log`에 두 종료 코드가 0으로 기록돼 있다.

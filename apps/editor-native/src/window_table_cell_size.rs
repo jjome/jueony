@@ -266,6 +266,80 @@ mod tests {
     }
 
     #[test]
+    fn native_g098_vertical_rows_dispatch_and_round_trip() {
+        on_test_desktop("G098VerticalRows", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let hwp = include_bytes!("../tests/fixtures/g098-vertical-row.hwp").as_slice();
+            let hwpx = include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").as_slice();
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let page = || state.preview.borrow().page().unwrap().clone();
+            let delete = MenuCommand::DeleteTableRow;
+            let insert = MenuCommand::InsertRowAbove;
+            for (ext, original, inserting) in [("hwp", hwp, false), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
+                let input = scratch.path().join(format!("input-{inserting}.{ext}"));
+                std::fs::write(&input, original).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                click_table_cell(&window, 0, 1, false);
+                let before = version();
+                let old_page = page();
+                assert_eq!(old_page.merged_cells.len(), 1);
+                assert!(!edit_menu_enabled(hwnd, delete));
+                command(hwnd, delete);
+                command(hwnd, insert);
+                assert_eq!(version(), before);
+                assert_eq!(page().table_cells, old_page.table_cells);
+
+                click_table_cell(&window, 1, 1, false);
+                if ext == "hwp" {
+                    command(hwnd, insert);
+                    assert_eq!(version(), before);
+                }
+                assert!(edit_menu_enabled(hwnd, delete));
+                command(hwnd, if inserting { insert } else { delete });
+                assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+                let edited = page();
+                assert_eq!(edited.merged_cells.len(), usize::from(inserting));
+                assert_eq!(edited.table_cells.len(), if inserting { 3 } else { 2 });
+                let (old, new) = (old_page.tables[0], edited.tables[0]);
+                assert_eq!((old.x, old.y, old.width), (new.x, new.y, new.width));
+                let units = if inserting { 7600.0 } else { 2000.0 };
+                assert!((new.height - units * 96.0 / 7200.0).abs() < 0.02);
+
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(page().table_cells, old_page.table_cells);
+                assert_eq!(page().merged_cells, old_page.merged_cells);
+                let undone = version();
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(version(), undone);
+                shortcut(state, hwnd, VK_Y.0, true, false);
+                assert_eq!(page().table_cells, edited.table_cells);
+
+                let output = scratch.path().join(format!("output-{inserting}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(output).unwrap();
+                let table = reader.tables(saved, Paragraph { section: 0, index: 0 }).unwrap()[0];
+                let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+                assert_eq!(reader.cell_paragraph(saved, cell(0, 1)), Ok("위🦀"));
+                if inserting {
+                    assert_eq!(reader.cell_paragraph(saved, cell(1, 1)), Ok(""));
+                    assert_eq!(reader.cell_paragraph(saved, cell(2, 1)), Ok("아래🗑"));
+                } else {
+                    assert_eq!(reader.cell_paragraph(saved, cell(0, 0)), Ok("병합🙂"));
+                }
+                assert_eq!(reader.page_layout(saved, 0..1).unwrap().pages[0].tables, edited.tables);
+                assert_eq!(std::fs::read(input).unwrap(), original);
+            }
+        });
+    }
+
+    #[test]
     fn native_delete_table_strips_preserves_survivors_and_history_in_both_formats() {
         use jueony_editor_native::{TablePageBreak, TablePagination};
 

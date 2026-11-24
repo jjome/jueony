@@ -29,6 +29,15 @@ impl EngineDocument {
         self.set_page_setup_for_indices(0..self.core.document().sections.len(), setup)
     }
 
+    pub(crate) fn set_section_range_page_setup(
+        &mut self, sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, PageSetupError> {
+        if sections.is_empty() || sections.end > self.core.document().sections.len() {
+            return Err(PageSetupError::SectionNotFound);
+        }
+        self.set_page_setup_for_indices(sections, setup)
+    }
+
     fn set_page_setup_for_indices(
         &mut self, indices: impl IntoIterator<Item = usize>, setup: SectionPageSetup,
     ) -> Result<bool, PageSetupError> {

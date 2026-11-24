@@ -21,6 +21,8 @@ mod window_agent_error_test;
 mod window_agent_delete_test;
 #[path = "window_agent_receipt_test.rs"]
 mod window_agent_receipt_test;
+#[path = "window_agent_bookmark_test.rs"]
+mod window_agent_bookmark_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_snapshot_test.rs"]
 mod window_agent_snapshot_test;

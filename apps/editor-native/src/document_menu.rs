@@ -156,6 +156,8 @@ pub(crate) enum MenuCommand {
     WorkspaceChatPane = 1586,
     BoldFooter = 1587,
     BoldHeader = 1588,
+    DocumentFocusView = 1589,
+    SectionRangePageSetup = 1590,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -193,6 +195,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
@@ -308,6 +311,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextPage, w!("다음 쪽\tCtrl+PageDown")),
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
+        (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
         (MenuCommand::ExportStartupView, w!("시작 보기 백업")),
         (MenuCommand::ImportStartupView, w!("시작 보기 가져오기")),
@@ -514,6 +518,8 @@ mod tests {
             (1586, MenuCommand::WorkspaceChatPane),
             (1587, MenuCommand::BoldFooter),
             (1588, MenuCommand::BoldHeader),
+            (1589, MenuCommand::DocumentFocusView),
+            (1590, MenuCommand::SectionRangePageSetup),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

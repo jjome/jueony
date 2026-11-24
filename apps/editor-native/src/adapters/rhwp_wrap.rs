@@ -968,6 +968,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_all_section_page_setup(engine_page_setup(setup)).map_err(page_setup_error)
     }
 
+    fn set_section_range_page_setup(
+        &self,
+        document: &mut Document,
+        sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_range_page_setup(sections, engine_page_setup(setup)).map_err(page_setup_error)
+    }
+
     fn create(&self) -> Result<Document, DocumentError> {
         rhwp_wrap::new_document(NewDocument::A4Portrait).map_err(|_| DocumentError::EngineFailure)
     }
@@ -1577,6 +1585,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            basic_rectangle: page.basic_rectangle.map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },

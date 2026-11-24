@@ -94,6 +94,10 @@ impl NativeSources {
         else { self.index.find(self.workspace, &selected, query) }.map_err(|error| error.to_string())
     }
 
+    pub(super) fn unavailable_count(&self) -> usize {
+        self.slots.iter().filter(|source| source.reference.is_none()).count()
+    }
+
     pub(super) fn read(&self, citation: &Citation) -> Result<(&str, &str), String> {
         self.index.read(self.workspace, citation).map_err(|error| error.to_string())
     }
@@ -333,6 +337,11 @@ mod tests {
         let unchanged = initial[1].clone();
         let id = initial[0].reference();
 
+        let same_bytes = std::fs::read(&first).unwrap();
+        write(&first, "다른 합성 내용");
+        std::fs::write(&first, &same_bytes).unwrap();
+        assert_eq!(sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations, initial);
+
         write(&first, "냉각 장치 기준 30");
         assert!(sources.preview(&mut store, &reader, &initial[0]).is_err());
         let refreshed = sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations;
@@ -415,6 +424,7 @@ mod tests {
         assert!(sources.preview(&mut store, &reader, &updated[0]).is_err());
         let locked = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
         assert_eq!(locked, [original[1].clone()]);
+        assert_eq!(sources.unavailable_count(), 1);
         assert!(sources.read(&updated[0]).is_err());
         drop(lock);
 

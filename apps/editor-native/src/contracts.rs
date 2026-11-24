@@ -10,7 +10,7 @@ use crate::model::{
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
-use crate::note_editing::BodyNoteAddress;
+use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
@@ -55,6 +55,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn body_note_text<'a>(&self, _document: &'a Self::Document, _address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn add_body_note(&self, _document: &mut Self::Document, _at: TextPosition, _kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -273,6 +277,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn delete_cell_word(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
+        _bytes: Option<Range<usize>>, _join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_nested_cell_matches(
         &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
     ) -> Result<usize, DocumentError> {
@@ -437,7 +448,12 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_pagination(&self, document: &Self::Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError>;
+    fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
+
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
+    fn can_edit_nested_table_span(&self, document: &Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool;
+    fn edit_nested_table_span(&self, document: &mut Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> Result<(), DocumentError>;
 
     /// Apply one table-span transaction. Errors preserve the document.
     fn edit_table_span(
@@ -501,7 +517,13 @@ pub(crate) trait DocumentEngine {
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
+    fn section_line_numbers(&self, document: &Self::Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError>;
+
     fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_line_numbers(
+        &self, document: &mut Self::Document, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<bool, DocumentError>;
 
     fn set_section_default_tab_spacing(
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
@@ -537,6 +559,12 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_all_section_page_setup(
+        &self,
+        document: &mut Self::Document,
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError>;
 

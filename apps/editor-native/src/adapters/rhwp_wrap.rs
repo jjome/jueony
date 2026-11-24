@@ -123,10 +123,14 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
         anchor: body_paragraph(address.anchor),
         control: address.control,
         paragraph: address.paragraph,
-        kind: match address.kind {
-            BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
-            BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
-        },
+        kind: engine_note_kind(address.kind),
+    }
+}
+
+fn engine_note_kind(kind: BodyNoteKind) -> rhwp_wrap::BodyNoteKind {
+    match kind {
+        BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
+        BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
     }
 }
 
@@ -379,7 +383,7 @@ fn app_page_setup(setup: rhwp_wrap::SectionPageSetup) -> SectionPageSetup {
     }
 }
 
-fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
+pub(crate) fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
     let margins = setup.margins;
     rhwp_wrap::SectionPageSetup {
         paper_width: rhwp_wrap::PageLength(setup.paper_width.0),
@@ -398,6 +402,34 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
             gutter: rhwp_wrap::PageLength(margins.gutter.0),
         },
     }
+}
+
+fn table_structure_error(error: rhwp_wrap::TableStructureError) -> DocumentError {
+    use rhwp_wrap::TableStructureError::*;
+    match error {
+        TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn nested_span_request(
+    path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+) -> Option<(rhwp_wrap::NestedTableAddress, u16, u16, Option<u16>)> {
+    use crate::model::TableSpanEdit;
+    let [owner] = path.owners() else { return None };
+    let parent = engine_cell(CellParagraph {
+        table: path.root(), row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+    });
+    let address = rhwp_wrap::NestedTableAddress { parent, control: owner.control as usize };
+    let (row, column, last_column) = match edit {
+        TableSpanEdit::Merge { start: (row, column), end: (last_row, last_column) } if row == last_row => {
+            (row, column, Some(last_column))
+        }
+        TableSpanEdit::Split { cell: (row, column) } => (row, column, None),
+        _ => return None,
+    };
+    Some((address, row, column, last_column))
 }
 
 impl DocumentEngine for RhwpWrap {
@@ -648,6 +680,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        document.table_pagination(engine_table(table)).map_err(table_structure_error)
+    }
+
+    fn set_table_pagination(&self, document: &mut Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError> {
+        document.set_table_pagination(engine_table(table), options).map_err(table_structure_error)
+    }
+
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
         use crate::model::TableSpanEdit;
 
@@ -656,6 +696,20 @@ impl DocumentEngine for RhwpWrap {
             TableSpanEdit::Split { cell } => (cell, None),
         };
         document.can_edit_table_span(engine_table(table), start, end)
+    }
+
+    fn can_edit_nested_table_span(&self, document: &Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool {
+        nested_span_request(path, edit).is_some_and(|(address, row, column, last)| {
+            document.can_edit_nested_table_span(address, row, column, last)
+        })
+    }
+
+    fn edit_nested_table_span(&self, document: &mut Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> Result<(), DocumentError> {
+        let (address, row, column, last) = nested_span_request(path, edit).ok_or(DocumentError::InvalidRange)?;
+        match last {
+            Some(last) => document.merge_nested_table_cells(address, row, column, last),
+            None => document.split_nested_table_cell(address, row, column),
+        }.map_err(table_structure_error)
     }
 
     fn edit_table_span(
@@ -697,6 +751,16 @@ impl DocumentEngine for RhwpWrap {
             })?;
         let dimensions = TableDimensions { rows: inserted.rows, columns: inserted.columns };
         Ok((inserted.inserted_column, dimensions))
+    }
+
+    fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
+        document.section_line_numbers(section).map_err(page_setup_error)
+    }
+
+    fn set_section_line_numbers(
+        &self, document: &mut Document, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_line_numbers(section, settings).map_err(page_setup_error)
     }
 
     fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {
@@ -774,6 +838,14 @@ impl DocumentEngine for RhwpWrap {
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {
         document.set_section_page_setup(section, engine_page_setup(setup)).map_err(page_setup_error)
+    }
+
+    fn set_all_section_page_setup(
+        &self,
+        document: &mut Document,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_all_section_page_setup(engine_page_setup(setup)).map_err(page_setup_error)
     }
 
     fn create(&self) -> Result<Document, DocumentError> {
@@ -858,6 +930,13 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &'a Document, address: &crate::NestedCellAddress,
     ) -> Result<&'a str, DocumentError> {
         document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
+    }
+
+    fn delete_cell_word(
+        &self, document: &mut Document, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
+        document.delete_cell_word(&engine_nested_cell(address), bytes, join_next).map_err(edit_error)
     }
 
     fn replace_nested_cell_matches(
@@ -1020,6 +1099,11 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_note_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
         document.body_note_text(engine_note(address)).map_err(note_error)
+    }
+
+    fn add_body_note(&self, document: &mut Document, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {
+        let address = document.add_body_note(engine_position(at), engine_note_kind(kind)).map_err(note_error)?;
+        Ok(BodyNoteAddress { anchor: at.paragraph, control: address.control, paragraph: address.paragraph, kind })
     }
 
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {

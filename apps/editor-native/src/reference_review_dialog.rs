@@ -62,6 +62,14 @@ pub(crate) fn confirm_reference_transfer(
     Ok(approved.then(|| review.approve()))
 }
 
+pub(crate) fn confirm_temporary_reference_transfer(
+    owner: HWND, review: jueony_editor_native::temporary_references::TemporaryReferenceReview,
+) -> Result<Option<jueony_editor_native::temporary_references::ApprovedTemporaryReferences>, ReferenceReviewDialogError> {
+    let displayed = review.review();
+    let approved = confirm(owner, displayed.model().name(), displayed.destination(), &review_text(displayed)?)?;
+    Ok(approved.then(|| review.approve()))
+}
+
 pub(crate) fn confirm_pdf_reference_transfer(
     owner: HWND, review: PdfReferenceReview,
 ) -> Result<Option<ApprovedPdfReferences>, ReferenceReviewDialogError> {

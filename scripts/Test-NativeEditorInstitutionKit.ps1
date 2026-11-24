@@ -130,6 +130,7 @@ if ($runtime['editor'] -cne 'package/jueony-editor-native.exe' -or
 }
 
 $urls = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$serviceUrls = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($record in $contract['externalUrls']) {
     [Uri]$uri = $null
     if ($record -isnot [Collections.IDictionary] -or $record.Count -ne 2 -or
@@ -137,6 +138,29 @@ foreach ($record in $contract['externalUrls']) {
         ![Uri]::TryCreate($record['url'],[UriKind]::Absolute,[ref]$uri) -or !$uri.Host -or $uri.UserInfo -or
         $record['kind'] -cnotin @('reference','service') -or ($record['kind'] -ceq 'service' -and $uri.Scheme -cne 'https') -or
         !$urls.Add($uri.AbsoluteUri)) { throw 'Invalid or duplicate external URL declaration.' }
+    if ($record['kind'] -ceq 'service') { $null = $serviceUrls.Add($record['url']) }
+}
+
+$policyAsset = 'institution/policy.json'
+$policyPath = $null
+if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)) {
+    if ($runtime['institutionPolicy'] -cne $policyAsset -or !$assets.ContainsKey($policyAsset)) {
+        throw 'Managed policy must be declared as institution/policy.json and as the institutionPolicy runtime path.'
+    }
+    $item = Get-LocalAuditItem $verified[$policyAsset].FullName
+    if ($item.Length -gt 64KB) { throw 'Managed policy exceeds the runtime file size limit.' }
+    $policyBytes = [IO.File]::ReadAllBytes($item.FullName)
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($policyBytes)) -ne $assets[$policyAsset]) {
+        throw 'Managed policy SHA-256 mismatch.'
+    }
+    $policy = [Text.UTF8Encoding]::new($false,$true).GetString($policyBytes) | ConvertFrom-Json -AsHashtable
+    if ($policy -isnot [Collections.IDictionary] -or $policy['version'] -isnot [long] -or
+        $policy['version'] -ne 1 -or $policy['rules'] -isnot [Collections.IList]) { throw 'Invalid managed policy structure.' }
+    foreach ($rule in $policy['rules']) {
+        if ($rule -isnot [Collections.IDictionary] -or $rule['destination'] -isnot [string] -or
+            !$serviceUrls.Contains($rule['destination'])) { throw 'Managed policy destination is not a declared service URL.' }
+    }
+    $policyPath = $item.FullName
 }
 
 [pscustomobject]@{
@@ -148,4 +172,5 @@ foreach ($record in $contract['externalUrls']) {
     Notices = $contract['notices']
     RuntimePaths = $runtime
     ExternalUrls = $contract['externalUrls']
+    InstitutionPolicyPath = $policyPath
 }

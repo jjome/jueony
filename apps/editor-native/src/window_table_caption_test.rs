@@ -178,6 +178,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(unselected.len(), 3);
     click(hwnd, point);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
     window.draw_initial_frame().unwrap();
     let selected = state.renderer.borrow().sampled_window_pixels().to_vec();
     assert_ne!(&selected[..2], &unselected[..2]);
@@ -480,7 +481,9 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         version: blank, range: TextRange { paragraph: anchor, bytes: 0..0 }, replacement: "앞🙂뒤",
     }).unwrap();
     let initial = (PageLength(6_000), PageLength(3_500));
-    let authored = editor.insert_inline_png(text, TextPosition { paragraph: anchor, byte: "앞🙂".len() },
+    let split = editor.split_paragraph(text, TextPosition { paragraph: anchor, byte: "앞🙂뒤".len() }).unwrap();
+    let neighbor = editor.insert_inline_png(split.version, split.caret, PageLength(1500), PageLength(900), &png).unwrap();
+    let authored = editor.insert_inline_png(neighbor, TextPosition { paragraph: anchor, byte: "앞🙂".len() },
         initial.0, initial.1, &png).unwrap();
     let source = editor.encode_document(authored, format).unwrap();
     let baseline = editor.open_document(&source).unwrap();
@@ -497,7 +500,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     let (owner, bounds, version) = {
         let preview = state.preview.borrow();
         let (version, page) = preview.page_with_version().unwrap();
-        let picture = &page.pictures[0];
+        let picture = page.pictures.iter().find(|item| item.owner.is_some_and(|owner| owner.anchor == anchor)).unwrap();
         (picture.owner.unwrap(), picture.bounds, version)
     };
     let check_caret = || {
@@ -508,15 +511,36 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     };
     let size = || state.preview.borrow().picture_resize_for_edit().unwrap().size;
     let old_point = point_for_bounds(&window, bounds).0;
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, old_point);
     check_caret();
     assert_eq!(size(), initial);
-    modal_text(&window, MenuCommand::ResizePicture, Action::Cancel, "4500, 2250");
+    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+    assert!(service.start().unwrap());
+    assert!(state.tsf_is_composing());
+    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    service.end().unwrap();
+    assert!(state.drain_tsf(hwnd, false));
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1 | (1 << 29))));
+    assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
+    drive_object_modal(&window, Action::Cancel, Some("4500, 2250"), || {
+        assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
+        assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(size(), initial);
     assert!(state.preview.borrow().is_current_version(version));
     modal_text(&window, MenuCommand::ResizePicture, Action::Apply, "0, 2250");
     assert!(state.preview.borrow().is_current_version(version));
-    modal_text(&window, MenuCommand::ResizePicture, Action::Apply, "4500, 2250");
+    drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
+        assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
+        assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);
     check_caret();
@@ -524,7 +548,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         let preview = state.preview.borrow();
         let (updated, page) = preview.page_with_version().unwrap();
         assert_eq!(updated.revision, version.revision + 1);
-        let picture = &page.pictures[0];
+        let picture = page.pictures.iter().find(|item| item.owner == Some(owner)).unwrap();
         assert_eq!(picture.owner, Some(owner));
         assert_eq!((picture.bounds.width, picture.bounds.height), (60.0, 30.0));
         assert_eq!(picture.png, png);
@@ -536,6 +560,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     };
     click(hwnd, point_for_bounds(&window, edge).0);
     assert!(state.preview.borrow().picture_resize_for_edit().is_err());
+    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, point_for_bounds(&window, new_bounds).0);
     assert_eq!(size(), expected);
     check_caret();
@@ -546,8 +571,11 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(editor.inline_png_size(reopened, owner), Ok(expected));
     assert_eq!(editor.paragraph(reopened, anchor), Ok("앞🙂뒤"));
     let layout = editor.page_layout(reopened, 0..1).unwrap();
-    assert_eq!(layout.pages[0].pictures[0].png, png);
-    assert_eq!(layout.pages[0].pictures[0].bounds, new_bounds);
+    let edited = layout.pages[0].pictures.iter().find(|item| item.owner == Some(owner)).unwrap();
+    assert_eq!(edited.png, png);
+    assert_eq!(edited.bounds, new_bounds);
+    let other = layout.pages[0].pictures.iter().find(|item| item.owner != Some(owner)).unwrap();
+    assert_eq!(editor.inline_png_size(reopened, other.owner.unwrap()), Ok((PageLength(1500), PageLength(900))));
 
     command(hwnd, MenuCommand::Undo);
     click(hwnd, old_point);
@@ -791,11 +819,19 @@ fn modal_text(window: &Window, menu: MenuCommand, action: Action, text: &'static
 }
 
 fn modal_input(window: &Window, menu: MenuCommand, action: Action, text: Option<&'static str>) {
+    drive_object_modal(window, action, text, || command(window.hwnd, menu));
+}
+
+fn properties_key(hwnd: HWND, flags: isize) -> MSG {
+    MSG { hwnd, message: WM_KEYDOWN, wParam: WPARAM(VK_P.0.into()), lParam: LPARAM(flags), ..MSG::default() }
+}
+
+fn drive_object_modal(window: &Window, action: Action, text: Option<&'static str>, open: impl FnOnce()) {
     DRIVER.set(Some(Driver { state: &*window.state, action, text, attempts: 0 }));
     DELIVERED.set(false);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
     assert_ne!(timer, 0);
-    command(window.hwnd, menu);
+    open();
     let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
     DRIVER.set(None);
     assert!(DELIVERED.get(), "object modal did not process the driver action");

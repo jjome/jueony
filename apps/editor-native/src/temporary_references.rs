@@ -46,6 +46,7 @@ pub enum TemporaryReferenceError {
     InvalidPath,
     SourceChanged,
     SourceTooLarge,
+    InvalidText,
     Pdf(PdfReferenceError),
     InvalidWordDocument,
     InvalidExcelDocument,
@@ -67,6 +68,7 @@ impl fmt::Display for TemporaryReferenceError {
             Self::InvalidPath => output.write_str("첨부할 파일 경로를 확인하세요."),
             Self::SourceChanged => output.write_str("참고 자료가 바뀌었습니다. 파일을 다시 첨부하세요."),
             Self::SourceTooLarge => output.write_str("참고 자료가 32 MiB를 초과합니다."),
+            Self::InvalidText => output.write_str("UTF-8 TXT 또는 Markdown 참고 파일을 선택하세요."),
             Self::Pdf(error) => write!(output, "{error}"),
             Self::InvalidWordDocument => output.write_str("Word 문서의 본문을 읽을 수 없습니다."),
             Self::InvalidExcelDocument => output.write_str("Excel 통합 문서의 시트 또는 셀 데이터를 읽을 수 없습니다."),
@@ -157,12 +159,18 @@ impl TemporaryReferences {
         let label = path.file_name().and_then(|name| name.to_str())
             .filter(|_| path.is_absolute()).ok_or(TemporaryReferenceError::InvalidPath)?;
         let bytes = read_source(path)?;
-        let mut editor = open();
-        let version = editor.open_document(&bytes)
-            .map_err(|error| TemporaryReferenceError::Index(ReferenceError::Document(error)))?;
         let index = self.index.as_mut().ok_or(TemporaryReferenceError::Closed)?;
-        let id = index.attach(self.workspace, label.to_owned(), &editor, version)
-            .map_err(TemporaryReferenceError::Index)?;
+        let id = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md")) {
+            let text = std::str::from_utf8(&bytes).ok().filter(|text| !text.contains('\0'))
+                .ok_or(TemporaryReferenceError::InvalidText)?;
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            index.attach_text(self.workspace, label.to_owned(), text)
+        } else {
+            let mut editor = open();
+            let version = editor.open_document(&bytes)
+                .map_err(|error| TemporaryReferenceError::Index(ReferenceError::Document(error)))?;
+            index.attach(self.workspace, label.to_owned(), &editor, version)
+        }.map_err(TemporaryReferenceError::Index)?;
         self.sources.insert(id, Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() });
         Ok(TemporaryReferenceId { index: index.identity(), reference: id })
     }
@@ -202,6 +210,15 @@ impl TemporaryReferences {
         self.checked_index(store)?.read(self.workspace, citation)
             .map_err(TemporaryReferenceError::Index)?;
         self.verified_bytes(citation.reference())
+    }
+
+    pub fn read_citation(
+        &self, store: &mut WorkspaceStore, citation: &Citation,
+    ) -> Result<(&str, &str), TemporaryReferenceError> {
+        let (label, excerpt) = self.checked_index(store)?.read(self.workspace, citation)
+            .map_err(TemporaryReferenceError::Index)?;
+        self.verified_bytes(citation.reference())?;
+        Ok((label, excerpt))
     }
 
     pub fn capture_review(

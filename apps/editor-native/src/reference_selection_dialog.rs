@@ -1,4 +1,4 @@
-use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::Path};
+use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::{Path, PathBuf}};
 
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentSourceLocation, open,
@@ -48,6 +48,7 @@ const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
 const INSUFFICIENT: u16 = 112;
+const ATTACH: u16 = 113;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
@@ -64,6 +65,7 @@ pub(crate) struct SelectedWorkspaceCitation {
 
 pub(crate) enum SelectedReference {
     Native(SelectedWorkspaceCitation),
+    Temporary { references: TemporaryReferences, citation: Citation, revision: u64 },
     Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
     Excel { reference: ExcelReference, citation: ExcelCitation },
     Word { reference: WordReference, citation: WordCitation },
@@ -79,6 +81,7 @@ pub(crate) enum ReferenceSelectionDialogError {
     Document(DocumentError),
     Reference(ReferenceError),
     Temporary(TemporaryReferenceError),
+    Picker(Box<dyn std::error::Error>),
     Windows(Error),
 }
 
@@ -96,6 +99,7 @@ impl fmt::Display for ReferenceSelectionDialogError {
             Self::Document(_) => output.write_str("선택한 참고 문서를 읽을 수 없습니다."),
             Self::Reference(error) => write!(output, "{error}"),
             Self::Temporary(error) => write!(output, "{error}"),
+            Self::Picker(error) => write!(output, "{error}"),
         }
     }
 }
@@ -117,6 +121,7 @@ pub(crate) fn select_workspace_citation(
     store: &mut WorkspaceStore,
     pdf: Option<&PopplerPdfExtractor>,
     load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError>,
+    pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::*;
 
@@ -132,11 +137,18 @@ pub(crate) fn select_workspace_citation(
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
         cursor: RefCell::new(None),
         selected: RefCell::new(None),
+        attach: Cell::new(false),
     }));
     if !run_dialog(owner, &browser, "연결된 참고 문서 선택", 274, &BROWSER_CONTROLS)? {
         return Ok(None);
     }
     let Stage::Browse(browser) = browser.stage else { unreachable!() };
+    if browser.attach.get() {
+        let Some(path) = pick_file(owner).map_err(ReferenceSelectionDialogError::Picker)? else {
+            return Ok(None);
+        };
+        return select_temporary(owner, store, &path, revision);
+    }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
     if paths.iter().all(|path| is_office(path.as_path())) {
         return office::select(owner, store, folder, paths, pdf, revision);
@@ -180,6 +192,41 @@ pub(crate) fn select_workspace_citation(
     Ok(Some(SelectedReference::Native(SelectedWorkspaceCitation {
         workspace, workspace_revision: revision, folder, relative_path, source_sha256, index, citation,
     })))
+}
+
+fn select_temporary(
+    owner: HWND, store: &mut WorkspaceStore, path: &Path, revision: u64,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Temporary, WrongFormat};
+    if !path.extension().is_some_and(|ext| ["hwp", "hwpx", "txt", "md"].iter().any(|format| ext.eq_ignore_ascii_case(format))) {
+        return Err(WrongFormat);
+    }
+    let mut references = TemporaryReferences::new(store).map_err(Temporary)?;
+    if store.state().revision() != revision {
+        return Err(Temporary(TemporaryReferenceError::WrongChat));
+    }
+    let id = references.attach(store, path).map_err(Temporary)?;
+    let store = RefCell::new(store);
+    let find = |query: &str| {
+        let mut active = store.borrow_mut();
+        let matches = references.find(&mut active, &[id], query).map_err(|error| error.to_string())?;
+        let label = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let rows = matches.citations.into_iter().map(|citation| {
+            let row = format!("{} · {}", visible_text(label), citation_location(&citation));
+            (row, SearchCitation::Native(citation))
+        }).collect();
+        Ok((rows, matches.has_more))
+    };
+    let preview = |hit: &SearchCitation| match hit {
+        SearchCitation::Native(citation) => references.read_citation(&mut store.borrow_mut(), citation)
+            .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
+        _ => Err(WrongFormat.to_string()),
+    };
+    match search_citation(owner, 1, &find, &preview)? {
+        Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
+        Some(_) => Err(WrongFormat),
+        None => Ok(None),
+    }
 }
 
 fn search_citation(
@@ -244,6 +291,7 @@ struct Browser<'a> {
     pdf: bool,
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
+    attach: Cell<bool>,
 }
 
 struct FolderCursor {
@@ -299,6 +347,10 @@ impl Browser<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == ATTACH && notification == 0 {
+            self.attach.set(true);
+            return Ok(true);
+        }
         if id == ROOTS && notification == LBN_SELCHANGE {
             if let Some(root) = selected_row(window, ROOTS)?.and_then(|row| self.roots.get(row).copied()) {
                 self.list(window, root, FolderRelativePath::root())?;
@@ -695,7 +747,7 @@ const FIELD: u32 = TABS | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
 const TEXT_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0
     | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32;
 
-const BROWSER_CONTROLS: [Control; 11] = [
+const BROWSER_CONTROLS: [Control; 12] = [
     (CANCEL, BUTTON, [312, 248, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
     (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더"),
@@ -706,6 +758,7 @@ const BROWSER_CONTROLS: [Control; 11] = [
     (PARENT, BUTTON, [12, 214, 76, 15], TABS, "상위 폴더"),
     (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
     (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
+    (ATTACH, BUTTON, [12, 248, 106, 16], TABS, "임시 참고 파일 선택"),
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 

@@ -71,10 +71,18 @@ pub fn drive_refresh_and_cancel<T>(
     result
 }
 
+pub fn drive_close_search<T>(owner: HWND, scenario: Scenario, invoke: impl FnOnce() -> T) -> (T, u8) {
+    CLOSE_SEARCH.set(true);
+    let result = drive_reference(owner, scenario, || false, invoke);
+    CLOSE_SEARCH.set(false);
+    result
+}
+
 const CHECK: u32 = WM_APP + 91;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
+    static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
     static REFRESH: Cell<Option<(Box<dyn FnOnce() -> bool>, &'static str)>> = const { Cell::new(None) };
 }
@@ -120,6 +128,11 @@ fn exercise(dialog: HWND) -> bool {
         let files = control(dialog, 103);
         if unsafe { SendMessageW(files, LB_GETCOUNT, None, None) }.0 != scenario.files {
             return false;
+        }
+        if scenario.files == 0 {
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, 113, 0);
+            return true;
         }
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };
         command(dialog, 103, LBN_SELCHANGE);
@@ -168,13 +181,21 @@ fn exercise(dialog: HWND) -> bool {
             return true;
         }
         let target_row = format!("{} · {}", scenario.label, scenario.location);
-        if row_text(matches, scenario.selection).as_deref() != Some(target_row.as_str()) {
+        if !row_text(matches, scenario.selection).is_some_and(|row| {
+            row == target_row || (scenario.files == 0
+                && row.strip_prefix(&target_row).is_some_and(|suffix| suffix.starts_with(" · UTF-8 ")))
+        }) {
             return false;
         }
         unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(scenario.selection)), None) };
         command(dialog, 109, LBN_SELCHANGE);
         if text(control(dialog, 110)) != scenario.needle {
             return false;
+        }
+        if CLOSE_SEARCH.replace(false) {
+            PASSED.set(PASSED.get() + 1);
+            let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            return true;
         }
         if let Some((replace, refreshed_query)) = REFRESH.take() {
             use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;

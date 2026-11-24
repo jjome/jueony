@@ -29,3 +29,50 @@ pub struct BodyNoteEditReceipt {
     pub caret_byte: usize,
     pub return_to: TextPosition,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyNoteCreationReceipt {
+    pub version: DocumentVersion,
+    pub address: BodyNoteAddress,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{open, DocumentError, DocumentFormat, ReplaceText, TextRange};
+
+    #[test]
+    #[ignore = "requires the serialized fixtures from invalid_named_footnote_style_preserves_document_and_checkpoint"]
+    fn invalid_footnote_styles_leave_native_undo_and_redo_intact() {
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G100_FIXTURES").unwrap());
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: "본".len() };
+        let mut editor = open();
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            for invalid in ["unnamed", "renamed", "duplicate", "wrong-type", "style-index", "paragraph-reference", "character-reference"] {
+                let path = directory.join(format!("{invalid}.{extension}"));
+                let bytes = std::fs::read(&path).unwrap();
+                let source = editor.open_document(&bytes).unwrap();
+                let before = editor.encode_document(source, format).unwrap();
+                assert_eq!(editor.add_body_note(source, at, BodyNoteKind::Footnote), Err(DocumentError::EngineFailure), "{path:?}");
+                assert_eq!(editor.encode_document(source, format).unwrap(), before, "{path:?}");
+                assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
+
+                let changed = editor.replace_text(ReplaceText {
+                    version: source,
+                    range: TextRange { paragraph, bytes: "본문".len().."본문".len() },
+                    replacement: "!",
+                }).unwrap();
+                let changed_bytes = editor.encode_document(changed, format).unwrap();
+                assert_eq!(editor.add_body_note(changed, at, BodyNoteKind::Footnote), Err(DocumentError::EngineFailure), "{path:?}");
+                assert_eq!(editor.encode_document(changed, format).unwrap(), changed_bytes);
+                let undone = editor.undo(changed).unwrap();
+                assert_eq!(editor.paragraph(undone, paragraph).unwrap(), "본문");
+                assert_eq!(editor.add_body_note(undone, at, BodyNoteKind::Footnote), Err(DocumentError::EngineFailure), "{path:?}");
+                let redone = editor.redo(undone).unwrap();
+                assert_eq!(editor.paragraph(redone, paragraph).unwrap(), "본문!");
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        }
+    }
+}

@@ -64,6 +64,12 @@ impl std::error::Error for PageSetupDialogError {
 pub(crate) fn edit_page_setup(
     owner: HWND, initial: SectionPageSetup,
 ) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
+    edit_page_setup_with_title(owner, initial, "용지 설정")
+}
+
+pub(crate) fn edit_page_setup_with_title(
+    owner: HWND, initial: SectionPageSetup, title: &str,
+) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -76,7 +82,7 @@ pub(crate) fn edit_page_setup(
         failure: RefCell::new(None),
     };
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PageSetupDialogError::Windows)?;
-    let template = native_template();
+    let template = native_template(title);
     // Both the aligned template and the state live through the synchronous modal loop.
     let result = unsafe {
         DialogBoxIndirectParamW(
@@ -316,7 +322,7 @@ fn set_text(window: HWND, id: u16, text: &str) -> WinResult<()> {
     unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(terminated.as_ptr())) }
 }
 
-fn native_template() -> Vec<u32> {
+fn native_template(title: &str) -> Vec<u32> {
     const STATIC: u16 = 0x0082;
     const EDIT: u16 = 0x0081;
     const BUTTON: u16 = 0x0080;
@@ -354,7 +360,7 @@ fn native_template() -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 352, 227, 0, 0];
-    units.extend("용지 설정".encode_utf16().chain([0, 9]));
+    units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {
         if units.len() % 2 != 0 {

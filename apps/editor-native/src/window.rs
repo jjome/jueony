@@ -30,7 +30,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -62,6 +62,8 @@ mod window_paragraph_tabs;
 mod window_body_font;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
+#[path = "window_table_pagination.rs"]
+mod window_table_pagination;
 #[path = "window_body_style.rs"]
 mod window_body_style;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -103,6 +105,9 @@ pub(crate) use window_tabs_test::on_test_desktop;
 #[path = "window_body_span_paste_test.rs"]
 mod body_span_paste_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_word_delete_test.rs"]
+mod word_delete_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_g019_test.rs"]
 mod g019_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
@@ -111,7 +116,7 @@ use crate::{
     accessibility::PageAccessibility,
     agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
-    chat_record::{ChatModelContext, ChatRecording},
+    chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
@@ -120,7 +125,7 @@ use crate::{
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
-    macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
+    macro_dialog::{MacroDialogInput, read_basic_draft_variables, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
         ApprovedModelRequest, confirm_cell_macro_edit, confirm_form_copy, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
@@ -150,6 +155,7 @@ use crate::{
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
+    workspace_session::WorkspaceSession,
 };
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -178,6 +184,9 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    AllSectionsPageSetup,
+    SectionLineNumbers,
+
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
@@ -195,6 +204,7 @@ enum FileCommand {
     MacroReplace,
     CompareBody,
     MacroLibrary,
+    AddFootnote,
     EditBodyNote(BodyNoteKind),
     MoveBodyNote { kind: BodyNoteKind, forward: bool },
     RenameBodyBookmark,
@@ -363,14 +373,26 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message) {
+                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                        || window.state.route_picture_properties_key(window.hwnd, &message)
+                    {
                         continue;
                     }
-                    let _ = TranslateMessage(&message);
+                    if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
+                        let _ = TranslateMessage(&message);
+                    }
                     DispatchMessageW(&message);
                 }
             }
         }
+    }
+}
+
+fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
+    match (control, shift, key) {
+        (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
+        (true, false, key) if key == VK_DELETE.0 => Some(Direction::Right),
+        _ => None,
     }
 }
 
@@ -613,6 +635,9 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
+            MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
+
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
@@ -632,6 +657,7 @@ impl WindowState {
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
             MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
+            MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -641,6 +667,7 @@ impl WindowState {
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
+            MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
@@ -737,18 +764,8 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
-                let directory = workspace_menu_directory()?;
-                let mut store = WorkspaceStore::open(&directory)?;
-                show_workspace_dialog(hwnd, &mut store)?;
-                let state = store.state();
-                let active = state.active_workspace().and_then(|id| state.workspace(id));
-                let label = active.map_or_else(
-                    || "선택한 업무가 없습니다.".to_owned(),
-                    |workspace| format!("선택한 업무 {}.", workspace.name()),
-                );
-                Ok(label)
-            })();
+            let result = WorkspaceSession::for_management(workspace_session_fixture())
+                .and_then(|session| session.manage(|store| show_workspace_dialog(hwnd, store)));
             match result {
                 Ok(notice) => self.set_notice(hwnd, notice),
                 Err(error) => show_file_error(hwnd, &error.to_string()),
@@ -809,7 +826,7 @@ impl WindowState {
         } else {
             None
         };
-        let mut chat = match open_chat_model_context() {
+        let mut chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
             Ok(chat) => chat,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -1079,6 +1096,21 @@ impl WindowState {
         drop(session);
     }
 
+    fn route_picture_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
+            || unsafe { GetFocus() } != hwnd
+        {
+            return false;
+        }
+        let selected = self.preview.try_borrow().is_ok_and(|preview| preview.picture_selection_bounds().is_some());
+        if selected && message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, FileCommand::ResizePicture);
+        }
+        selected
+    }
+
     fn route_tsf_key(&self, message: &MSG) -> bool {
         if message.message == WM_KEYDOWN {
             let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
@@ -1088,6 +1120,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (key == VK_F5.0 && !control && !shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
@@ -1584,6 +1617,12 @@ impl WindowState {
             }
             return true;
         }
+        if let Some(direction) = word_delete_direction(key, control, shift) {
+            if !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, |preview| preview.delete_word(direction));
+            }
+            return true;
+        }
         if control {
             let clipboard = match key {
                 key if key == VK_C.0 => Some(ClipboardCommand::Copy),
@@ -1720,6 +1759,7 @@ impl WindowState {
             command.set_available(menu, date_available);
         }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
+        MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         true
     }
 
@@ -1869,6 +1909,9 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
+            FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
+
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
@@ -1886,6 +1929,7 @@ impl WindowState {
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
+            FileCommand::AddFootnote => self.add_footnote(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::MoveBodyNote { kind, forward } => self.move_body_note(hwnd, kind, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
@@ -1928,13 +1972,10 @@ impl WindowState {
 
     fn open_chat_history(&self, hwnd: HWND) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-            let directory = profile.existing()?.ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            let store = WorkspaceStore::open(&directory)?;
-            let state = store.state();
-            let workspace = state.active_workspace().and_then(|id| state.workspace(id))
+            let session = WorkspaceSession::existing(workspace_session_fixture())?;
+            let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
                 .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            show_workspace_chat(hwnd, workspace, workspace.active_thread())?;
+            show_workspace_chat(hwnd, workspace, thread)?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -2159,6 +2200,18 @@ impl WindowState {
                 None => "이전 본문 메모가 없습니다.",
             }),
             Err(_) => self.set_notice(hwnd, "본문 메모의 위치를 하나로 확인할 수 없습니다."),
+        }
+    }
+
+    fn add_footnote(&self, hwnd: HWND) {
+        let result = self.preview.borrow_mut().add_footnote();
+        match result {
+            Ok(()) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 각주를 넣을 수 없습니다. 본문 캐럿 위치와 각주 문단 스타일을 확인하세요."),
         }
     }
 
@@ -2558,6 +2611,35 @@ impl WindowState {
                     }
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::BasicDraft(kind) => {
+                    use jueony_editor_native::{DocumentFormat, business_form::BasicDraft};
+                    let Some(input) = read_basic_draft_variables(hwnd, kind)?
+                        else { return Ok(None) };
+                    let review = kind.preview(&input.variables)
+                        .map_err(|error| match error {
+                            jueony_editor_native::macro_replay::ReplayError::InvalidVariable(name) =>
+                                format!("필수 변수 {name}의 값을 확인하세요."),
+                            _ => "기본 초안을 준비할 수 없습니다.".into(),
+                        })?;
+                    let text = review.paragraph(jueony_editor_native::Paragraph { section: 0, index: 1 })
+                        .map_err(|_| "기본 초안 본문을 읽을 수 없습니다.")?;
+                    let rendered = format!("{}\n{text}", BasicDraft::NOTICE);
+                    if !confirm_form_copy(hwnd, "", &rendered)? {
+                        return Ok(None);
+                    }
+                    let Some(output) = file_dialog::save_new_document(hwnd, DocumentFormat::Hwpx)
+                        .map_err(|error| error.to_string())? else { return Ok(None) };
+                    if !output.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("hwpx")) {
+                        return Ok(Some("기본 초안은 HWPX 파일로 저장하세요."));
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let saved = review.approve().save_new_file(output).map_err(file_error_message)?;
+                    if !self.create_document_tab(hwnd, Some(saved.path)) {
+                        return Ok(Some("기본 초안을 저장했습니다. 새 탭에서 열지 못했습니다."));
+                    }
+                    self.record_recent_document(hwnd);
+                    Ok(Some("기본 초안을 저장했습니다."))
+                }
                 MacroLibraryAction::CopyForm(index) => {
                     use jueony_editor_native::{business_form::BusinessForm, macro_replay::{DocumentMacro, VariableType}};
                     let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
@@ -2595,7 +2677,11 @@ impl WindowState {
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    review.approve().save_new_file(output).map_err(file_error_message)?;
+                    let saved = review.approve().save_new_file(output).map_err(file_error_message)?;
+                    if !self.create_document_tab(hwnd, Some(saved.path)) {
+                        return Ok(Some("업무 양식 사본을 저장했습니다. 새 탭에서 열지 못했습니다."));
+                    }
+                    self.record_recent_document(hwnd);
                     Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
                 MacroLibraryAction::Delete(index) => {
@@ -2676,11 +2762,14 @@ impl WindowState {
     }
 
     fn new_document(&self, hwnd: HWND) {
+        let Ok(defaults) = self.new_document_defaults() else {
+            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+        };
         if !self.confirm_document_change(hwnd) {
             return;
         }
         self.persist_document_view();
-        let result = self.preview.borrow_mut().new_document();
+        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
         match result {
             Ok(()) => {
                 self.document_view.take();
@@ -2690,6 +2779,15 @@ impl WindowState {
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
         }
+    }
+
+    fn new_document_defaults(&self) -> std::result::Result<
+        jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn std::error::Error>,
+    > {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
+        let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
+        Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
     }
 
     fn load_view_profile(&self, profile: ProfileDirectory) {
@@ -3217,7 +3315,7 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
         return select_reference_from_directory(hwnd, &directory, pdf_tool);
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-    let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
+    let directory = profile.existing()?.ok_or("먼저 참고 자료를 사용할 업무를 만드세요.")?;
     select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
 }
 
@@ -3228,16 +3326,17 @@ fn select_reference_from_directory(
     let pdf = pdf_tool.as_deref().map(|path| {
         jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
     }).transpose()?;
-    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document)?;
+    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document,
+        |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()))?;
     Ok(selected.map(|source| (store, source)))
 }
 
-fn workspace_menu_directory() -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+fn workspace_session_fixture() -> Option<PathBuf> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(directory) = window_model_agent_test::fixture_directory() {
-        return Ok(directory);
+        return Some(directory);
     }
-    Ok(ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?)
+    None
 }
 fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -3329,16 +3428,6 @@ fn spawn_window_model(
     }
 }
 
-fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some(directory) = window_model_agent_test::fixture_directory() {
-        return Ok(ChatModelContext::open(&directory)?);
-    }
-    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-    let Some(path) = profile.existing()? else { return Ok(None) };
-    Ok(ChatModelContext::open(&path)?)
-}
-
 fn current_macro_workspace(
     store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -3355,6 +3444,21 @@ fn approve_reference_request(
 ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
     let source = match source {
         SelectedReference::Native(source) => source,
+        SelectedReference::Temporary { references, citation, revision } => {
+            store.refresh()?;
+            if store.state().revision() != *revision {
+                return Err("참고 파일을 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+            }
+            let review = references.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = crate::reference_review_dialog::confirm_temporary_reference_transfer(hwnd, review)?
+            else { return Ok(None) };
+            store.refresh()?;
+            if store.state().revision() != *revision {
+                return Err("검토하는 동안 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+            }
+            let data = references.consume_approval(store, model, approved)?;
+            return Ok(Some(ModelReferenceData::from_approved(data)));
+        }
         SelectedReference::Pdf { references, citation } => {
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
@@ -3682,7 +3786,9 @@ mod tests {
             assert!(Instant::now() < deadline, "UI Automation query timed out");
             unsafe {
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    let _ = TranslateMessage(&message);
+                    if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
+                        let _ = TranslateMessage(&message);
+                    }
                     DispatchMessageW(&message);
                 }
             }
@@ -4269,3 +4375,9 @@ mod tests {
         }
     }
 }
+
+#[path = "window_line_numbers.rs"]
+mod window_line_numbers;
+
+#[path = "window_page_setup_scope.rs"]
+mod window_page_setup_scope;

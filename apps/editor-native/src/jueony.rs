@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -44,6 +45,12 @@ impl Jueony {
 
     pub fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.host.create_document()
+    }
+
+    pub fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_document_with_defaults(paper, font_ids)
     }
 
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
@@ -326,6 +333,10 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
+    pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        self.host.add_body_note(version, at, kind)
+    }
+
     /// Navigate between body-owned notes of the same kind without changing the document version.
     pub fn adjacent_body_note(
         &self, version: DocumentVersion, from: crate::note_editing::BodyNoteAddress, forward: bool,
@@ -496,6 +507,14 @@ impl Jueony {
     }
 
     /// Check whether the selected span can be edited.
+    pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.host.table_pagination(version, table)
+    }
+
+    pub fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_pagination(version, table, options)
+    }
+
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -507,6 +526,18 @@ impl Jueony {
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.edit_table_span(version, table, edit)
+    }
+
+    pub fn can_edit_nested_table_span(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.host.can_edit_nested_table_span(version, path, edit)
+    }
+
+    pub fn edit_nested_table_span(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_nested_table_span(version, path, edit)
     }
 
     /// Inserts one blank column on the requested side of the selected column.
@@ -570,6 +601,13 @@ impl Jueony {
         &self, version: DocumentVersion, needle: &str,
     ) -> Result<crate::NestedCellTextMatches, DocumentError> {
         self.host.find_nested_cell_text(version, needle)
+    }
+
+    pub fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        self.host.delete_cell_word(version, address, bytes, join_next)
     }
 
     /// Verify the revision, path, and literal before replacing this result.
@@ -681,6 +719,13 @@ impl Jueony {
         self.host.layout(version, pages)
     }
 
+    /// Reads supported HWPX body line numbering.
+    pub fn section_line_numbers(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.host.section_line_numbers(version, section)
+    }
+
     /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
     pub fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
@@ -688,7 +733,14 @@ impl Jueony {
         self.host.section_default_tab_spacing(version, section)
     }
 
-    /// Changes a section's default tab interval in one undoable edit.
+    /// Changes HWPX line numbering in one undoable edit.
+    pub fn set_section_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_line_numbers(version, section, settings)
+    }
+
+    /// Changes the default tab interval in one undoable edit.
     pub fn set_section_default_tab_spacing(
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -762,6 +814,14 @@ impl Jueony {
         setup: SectionPageSetup,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_page_setup(version, section, setup)
+    }
+
+    pub fn set_all_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_all_section_page_setup(version, setup)
     }
 
     /// Returns actual engine geometry for a valid body position at the current version.

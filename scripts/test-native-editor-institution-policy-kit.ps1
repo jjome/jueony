@@ -1,0 +1,76 @@
+#requires -Version 7.0
+param(
+    [Parameter(Mandatory)][string]$PackageDirectory,
+    [Parameter(Mandatory)][string]$ExpectedManifestSha256,
+    [Parameter(Mandatory)][string]$PolicyFixture,
+    [Parameter(Mandatory)][string]$ScratchDirectory
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (Test-Path -LiteralPath $ScratchDirectory) { throw 'Use a new scratch directory.' }
+$scratch = (New-Item -Path $ScratchDirectory -ItemType Directory).FullName
+$fixture = (Resolve-Path -LiteralPath $PolicyFixture).Path
+$fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
+$kit = & (Join-Path $PSScriptRoot 'New-NativeEditorOfflineKit.ps1') -PackageDirectory $PackageDirectory -ExpectedManifestSha256 $ExpectedManifestSha256 -OutputDirectory (Join-Path $scratch 'kit')
+$audit = Join-Path $PSScriptRoot 'Test-NativeEditorInstitutionKit.ps1'
+$declaration = Join-Path $scratch 'declaration.json'
+$installRoot = (New-Item (Join-Path $scratch 'install') -ItemType Directory).FullName
+$contract = @{
+    schema=1
+    manifests=@{package=$kit.ManifestSha256;poppler=$null}
+    assets=@(Get-ChildItem -LiteralPath $kit.Directory -File | ForEach-Object {
+        @{path=$_.Name;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+    })
+    notices=@('package/THIRD_PARTY_NOTICES.md')
+    runtimePaths=@{editor='package/jueony-editor-native.exe'}
+    externalUrls=@()
+}
+function Save-Declaration {
+    $contract | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $declaration -Encoding utf8NoBOM
+    (Get-FileHash -LiteralPath $declaration).Hash
+}
+function Invoke-Audit([string]$Digest) {
+    & $audit -KitDirectory $kit.Directory -Declaration $declaration -ExpectedDeclarationSha256 $Digest
+}
+function Assert-Rejected([string]$Digest,[string]$Expected) {
+    try { $null = Invoke-Audit $Digest }
+    catch {
+        if (!$_.Exception.Message.Contains($Expected)) { throw }
+        if (@(Get-ChildItem -LiteralPath $installRoot -Force).Count) { throw 'Preflight published an installation.' }
+        "PASS rejected $Expected before installation."
+        return
+    }
+    throw "Expected rejection: $Expected"
+}
+
+if ($null -ne (Invoke-Audit (Save-Declaration)).InstitutionPolicyPath) { throw 'Default kit unexpectedly produced a policy path.' }
+'PASS default kit without a policy file.'
+$folder = (New-Item (Join-Path $kit.Directory 'institution') -ItemType Directory).FullName
+$path = Join-Path $folder 'policy.json'
+[IO.File]::Copy($fixture,$path)
+$policyRecord = @{path='institution/policy.json';sha256=$fixtureHash}
+$contract.assets += $policyRecord
+$contract.runtimePaths.institutionPolicy='institution/policy.json'
+$contract.externalUrls=@(@{url='https://api.openai.com/v1/responses';kind='service'})
+$approved = Save-Declaration
+if ((Invoke-Audit $approved).InstitutionPolicyPath -cne $path) { throw 'Missing verified absolute policy path.' }
+Add-Content -LiteralPath $path -Value 'tampered'
+Assert-Rejected $approved 'Institution asset SHA-256 mismatch'
+[IO.File]::Delete($path)
+Assert-Rejected $approved 'Required institution asset is missing'
+[IO.File]::Copy($fixture,$path)
+
+$bad = Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json -AsHashtable
+$bad.rules[0].destination = 'https://api.openai.com/v1/other'
+$bad | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+$policyRecord.sha256 = (Get-FileHash -LiteralPath $path).Hash
+Assert-Rejected (Save-Declaration) 'Managed policy destination is not a declared service URL'
+[IO.File]::Copy($fixture,$path,$true)
+$policyRecord.sha256 = $fixtureHash
+$null = Invoke-Audit (Save-Declaration)
+
+$install = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $kit.ManifestSha256 -InstallRoot $installRoot
+if ((Get-FileHash -LiteralPath $path).Hash -cne $fixtureHash -or (Get-FileHash -LiteralPath $fixture).Hash -cne $fixtureHash -or
+    (Test-Path -LiteralPath (Join-Path $install.Directory 'institution'))) { throw 'Portable installation changed the policy or copied it into the app payload.' }
+$null = Invoke-Audit (Save-Declaration)
+"PASS installed $($install.Version) with the kit-side policy preserved at $path (SHA-256 $fixtureHash)."

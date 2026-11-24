@@ -99,7 +99,23 @@ impl EngineCellViewResolver<'_> {
             cell: CellCoordinate { row: position.row, column: position.column },
             paragraph: position.paragraph.try_into().ok()?, byte: position.byte.try_into().ok()?,
         };
-        validate_location(&path, location, self).ok()?;
+        if validate_location(&path, location, self).is_err() {
+            let [owner] = position.owners.as_slice() else { return None };
+            let cell = CellCoordinate { row: position.row, column: position.column };
+            if caret.page_index != page || !self.document.has_horizontal_cell_span_at(
+                position.root, std::slice::from_ref(owner), cell.row, cell.column,
+            ) {
+                return None;
+            }
+            let (owner_page, bounds) = self.block(&path, cell, cell)?;
+            let [bounds] = bounds.as_slice() else { return None };
+            if owner_page != page || x < bounds.x || x >= bounds.x + bounds.width
+                || y < bounds.y || y >= bounds.y + bounds.height
+            {
+                return None;
+            }
+            return Some((path, CellViewLocation::Block { anchor: cell, focus: cell }, app_caret(caret)));
+        }
         Some((path, location, app_caret(caret)))
     }
 

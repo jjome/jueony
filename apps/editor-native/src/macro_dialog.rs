@@ -75,6 +75,16 @@ pub(crate) fn read_template_recipe(
     }
 }
 
+pub(crate) fn read_basic_draft_variables(
+    owner: HWND, kind: jueony_editor_native::business_form::BasicDraft,
+) -> Result<Option<MacroDialogInput>, MacroDialogError> {
+    match read_dialog(owner, Mode::BasicDraft(kind))? {
+        Some(Input::Run(input)) => Ok(Some(input)),
+        None => Ok(None),
+        _ => Err(MacroDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+    }
+}
+
 pub(crate) fn read_macro_definition(owner: HWND) -> Result<Option<MacroDefinitionInput>, MacroDialogError> {
     match read_dialog(owner, Mode::Define)? {
         Some(Input::Definition(input)) => Ok(Some(input)),
@@ -85,6 +95,7 @@ pub(crate) fn read_macro_definition(owner: HWND) -> Result<Option<MacroDefinitio
 
 #[derive(Clone, Copy)]
 enum Mode<'a> {
+    BasicDraft(jueony_editor_native::business_form::BasicDraft),
     Run(Option<(&'a str, &'a str)>),
     Define,
 }
@@ -160,7 +171,12 @@ fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
         // A native paste cut at the edit limit must still be above the accepted size.
         unsafe { SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(max + 1)), None) };
     }
-    if let Mode::Run(Some((needle, replacement))) = mode {
+    let templates = match mode {
+        Mode::BasicDraft(kind) => Some((jueony_editor_native::business_form::BasicDraft::MARKER, kind.template())),
+        Mode::Run(templates) => templates,
+        Mode::Define => None,
+    };
+    if let Some((needle, replacement)) = templates {
         for (id, value) in [(NEEDLE, needle), (REPLACEMENT, replacement)] {
             let value: Vec<_> = value.encode_utf16().chain([0]).collect();
             unsafe { SetDlgItemTextW(window, id.into(), PCWSTR(value.as_ptr()))? };
@@ -184,7 +200,7 @@ fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
     let needle = read_text(window, NEEDLE, TEMPLATE_UNITS)?;
     let replacement = read_text(window, REPLACEMENT, TEMPLATE_UNITS)?;
     match mode {
-        Mode::Run(_) => {
+        Mode::Run(_) | Mode::BasicDraft(_) => {
             let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
             build_input(&needle, &replacement, &variables).map(Input::Run)
         }
@@ -281,11 +297,12 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     const MULTILINE: u32 = FIELD | WS_VSCROLL.0 | WS_HSCROLL.0
         | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32;
     let define = matches!(mode, Mode::Define);
+    let template_field = if matches!(mode, Mode::BasicDraft(_)) { FIELD | windows::Win32::UI::WindowsAndMessaging::ES_READONLY as u32 } else { FIELD };
     let controls = [
         (LABEL, STATIC, [12, 14, 72, 12], 0, "찾을 템플릿"),
-        (NEEDLE, EDIT, [86, 11, 258, 15], FIELD, ""),
+        (NEEDLE, EDIT, [86, 11, 258, 15], template_field, ""),
         (LABEL, STATIC, [12, 37, 72, 12], 0, "바꿀 템플릿"),
-        (REPLACEMENT, EDIT, [86, 34, 258, 15], FIELD, ""),
+        (REPLACEMENT, EDIT, [86, 34, 258, 15], template_field, ""),
         (LABEL, STATIC, [12, 57, 332, 18], 0, "${name}은 변수 값을, $$는 $ 문자 하나를 넣습니다."),
         (LABEL, STATIC, [12, 81, 332, 14], 0, if define { "정의 이름" } else { "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)" }),
         (VARIABLES, EDIT, [12, 97, 332, if define { 15 } else { 80 }], if define { FIELD } else { MULTILINE }, ""),
@@ -296,7 +313,11 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 356, if define { 180 } else { 250 }, 0, 0];
-    let title = if define { "새 반복 치환 정의" } else { "본문 반복 치환" };
+    let title = match mode {
+        Mode::Define => "새 반복 치환 정의",
+        Mode::BasicDraft(_) => "기본 초안 변수",
+        Mode::Run(_) => "본문 반복 치환",
+    };
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

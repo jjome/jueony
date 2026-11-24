@@ -4,6 +4,116 @@ use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNOACTIVATE};
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
+fn nested_horizontal_span_menus_round_trip_both_formats() {
+    use super::window_tabs_test::shortcut;
+    use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver};
+
+    on_test_desktop("NestedHorizontalSpan", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(include_bytes!("../tests/fixtures/g132-nested-span.hwpx")).unwrap();
+        let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let width = |resolver: &jueony_editor_native::view_preferences::EngineCellViewResolver<'_>, path: &CellTablePath, cell| {
+            resolver.block(path, cell, cell).unwrap().1[0].width
+        };
+        let left = CellCoordinate { row: 0, column: 0 };
+        let right = CellCoordinate { row: 0, column: 1 };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("input.{extension}"));
+            let merged_file = scratch.path().join(format!("merged.{extension}"));
+            let split_file = scratch.path().join(format!("split.{extension}"));
+            let bytes = editor.encode_document(source, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let original = editor.open_document(&bytes).unwrap();
+            let layout = editor.page_layout(original, 0..1).unwrap();
+            let page = &layout.pages[0];
+            let style = |page: &DocumentPage| {
+                let run = page.text.iter().find(|run| run.text == "오른쪽").unwrap();
+                (run.font_family.clone(), run.font_size, run.font_weight, run.font_slant, run.underline)
+            };
+            let original_style = style(page);
+            let original_resolver = editor.cell_view_resolver(original).unwrap();
+            let mark = page.text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+            let (path, location, _) = original_resolver.hit(0, mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).unwrap();
+            assert_eq!(path.owners().len(), 1);
+            assert!(matches!(location, CellViewLocation::Caret { cell, .. } if cell == left));
+            let widths = (width(&original_resolver, &path, left), width(&original_resolver, &path, right));
+            assert!(widths.0 < widths.1);
+            let neighbor = |page: &DocumentPage| {
+                let cell = page.text.iter().find(|run| run.text == "별도이웃표").unwrap().bounds;
+                cell.width
+            };
+            let neighbor_width = neighbor(page);
+
+            state.open_document_path(hwnd, input.clone());
+            let before = version();
+            assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            shortcut(state, hwnd, VK_DOWN.0, false, false);
+            assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 2);
+            assert!(!state.preview.borrow().can_edit_table_span(false));
+            command(MenuCommand::MergeTableCells);
+            assert_eq!(version(), before);
+            command(MenuCommand::Undo);
+            assert_eq!(version(), before);
+            shortcut(state, hwnd, VK_UP.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert!(state.preview.borrow().can_edit_table_span(false));
+            command(MenuCommand::MergeTableCells);
+            assert_eq!(version().revision, before.revision + 1);
+            command(MenuCommand::Undo);
+            let undone = version();
+            command(MenuCommand::Undo);
+            assert_eq!(version(), undone);
+            command(MenuCommand::Redo);
+            state.preview.borrow_mut().save_new_file(merged_file.clone()).unwrap();
+
+            let merged = editor.open_document(&std::fs::read(&merged_file).unwrap()).unwrap();
+            let resolver = editor.cell_view_resolver(merged).unwrap();
+            assert!((width(&resolver, &path, left) - widths.0 - widths.1).abs() < 0.1);
+            assert!(!resolver.contains_cell(&path, right));
+            let layout = editor.page_layout(merged, 0..1).unwrap();
+            assert!(layout.pages[0].text.iter().any(|run| run.text == "왼쪽"));
+            assert_eq!(style(&layout.pages[0]), original_style);
+
+            state.open_document_path(hwnd, merged_file);
+            let before = version();
+            assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
+            assert!(state.preview.borrow().can_edit_table_span(true));
+            command(MenuCommand::SplitTableCell);
+            assert_eq!(version().revision, before.revision + 1);
+            command(MenuCommand::Undo);
+            let undone = version();
+            command(MenuCommand::Undo);
+            assert_eq!(version(), undone);
+            command(MenuCommand::Redo);
+            state.preview.borrow_mut().save_new_file(split_file.clone()).unwrap();
+            let split = editor.open_document(&std::fs::read(&split_file).unwrap()).unwrap();
+            let resolver = editor.cell_view_resolver(split).unwrap();
+            assert_eq!((width(&resolver, &path, left), width(&resolver, &path, right)), widths);
+            assert_eq!(resolver.cell_paragraph(&path, left, 0), Some("왼쪽"));
+            assert_eq!(resolver.cell_paragraph(&path, left, 1), Some("오른쪽"));
+            assert_eq!(resolver.cell_paragraph(&path, right, 0), Some(""));
+            let layout = editor.page_layout(split, 0..1).unwrap();
+            assert_eq!(style(&layout.pages[0]), original_style);
+            assert_eq!(neighbor(&layout.pages[0]), neighbor_width);
+            for text in ["바깥본문", "이웃셀", "다음본문", "폭기준", "나머지"] {
+                assert!(layout.pages[0].text.iter().any(|run| run.text == text));
+            }
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
 fn split_table_repeated_headings_are_read_only_on_the_continuation_page() {
     on_test_desktop("SplitTableCellOwner", |_| {
         let window = Window::create().unwrap();

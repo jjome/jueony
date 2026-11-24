@@ -34,4 +34,6 @@
 
 소스와 대상 형식은 확장자로 선택한다. 승인한 사본은 허용 폴더 안의 임시 파일에서 새 대상에만 공개한다. 요청은 한 문단 전체 교체를 대상으로 하며, 로컬 검토 창에 생략 없이 표시할 수 있도록 원문과 교체문을 각각 160자로 제한한다. 프로토콜 초기화와 전송의 기준은 MCP 2025-11-25이다.
 
+본문 문단의 텍스트를 지우려면 정확한 원문을 `expected`에 넣고 `replacement`에 빈 문자열을 명시한다. 승인 창에서 빈 교체문을 확인할 수 있다. 원래 비어 있는 문단의 원문과 교체문을 모두 빈 문자열로 승인하면 본문 변경 없이 새 사본을 저장한다. `replacement` 필드를 생략한 요청은 거절된다.
+
 검증 명령은 Windows GNU의 `cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-doc`이다. stdio 합성 왕복은 허용 루트 탈출, 승인 위조 필드, 잘못된 원본 해시, 동일·기존·선점 대상과 취소를 거절했고 HWP를 편집한 HWPX 사본을 다시 열었다. 별도 Win32 테스트는 실제 자식 프로세스의 승인 창에서 아니요와 예를 각각 눌렀다. 작업 트리의 `build/rhwp-wrap`에 `mcp-stdio-final-test.log`, `verify-mcp-desktop.ps1`, `mcp-desktop-test.log`를 남겼다.

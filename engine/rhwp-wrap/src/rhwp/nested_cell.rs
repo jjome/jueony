@@ -2,6 +2,51 @@ use super::*;
 use crate::{CellPathStep, NestedCellAddress, NestedCellRange};
 
 impl EngineDocument {
+    pub(crate) fn delete_cell_word(
+        &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, EditDocumentError> {
+        let (text, path) = resolve_leaf(&self.core, address)?;
+        let BodyParagraph { section, paragraph } = address.anchor;
+        if let Some(bytes) = bytes {
+            let (before, selected) = replacement_source(text, &bytes, "")?;
+            if selected.is_empty() {
+                return Ok(None);
+            }
+            let offset = before.chars().count();
+            let count = selected.chars().count();
+            let mut expected = text.to_owned();
+            expected.replace_range(bytes.clone(), "");
+            return self.atomic_edit(|core| {
+                core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                if resolve_leaf(core, address)?.0 != expected {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                Ok(Some(bytes.start))
+            });
+        }
+        if !join_next {
+            return Ok(None);
+        }
+        let mut next = address.clone();
+        let leaf = next.path.last_mut().ok_or(EditDocumentError::InvalidRange)?;
+        leaf.paragraph = leaf.paragraph.checked_add(1).ok_or(EditDocumentError::InvalidRange)?;
+        let (following, next_path) = match resolve_leaf(&self.core, &next) {
+            Err(EditDocumentError::ParagraphNotFound) => return Ok(None),
+            result => result?,
+        };
+        let byte = text.len();
+        let expected = format!("{text}{following}");
+        self.atomic_edit(|core| {
+            core.merge_paragraph_in_cell_by_path(section, paragraph, &next_path)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            if resolve_leaf(core, address)?.0 != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(Some(byte))
+        })
+    }
+
     pub(crate) fn nested_cell_sources(&self) -> impl Iterator<Item = (NestedCellAddress, &str)> + '_ {
         self.core.document().sections.iter().enumerate().flat_map(|(section, source)| {
             source.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
@@ -101,6 +146,15 @@ pub(super) fn resolve<'a>(
     core: &'a DocumentCore, address: &NestedCellAddress,
 ) -> Result<(&'a str, NativePath), EditDocumentError> {
     if address.path.len() < 2 {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    resolve_leaf(core, address)
+}
+
+fn resolve_leaf<'a>(
+    core: &'a DocumentCore, address: &NestedCellAddress,
+) -> Result<(&'a str, NativePath), EditDocumentError> {
+    if address.path.is_empty() {
         return Err(EditDocumentError::InvalidRange);
     }
     let missing = EditDocumentError::ParagraphNotFound;

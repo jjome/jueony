@@ -64,4 +64,7 @@ pub use model::{
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
+pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
+
 pub use rhwp_wrap::BackgroundParity;
+pub use rhwp_wrap::{TablePageBreak, TablePagination};

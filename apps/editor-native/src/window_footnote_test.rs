@@ -11,6 +11,78 @@ thread_local! {
 }
 
 #[test]
+fn native_add_footnote_preserves_source_and_history_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, ReplaceText, TextRange};
+
+    super::window_tabs_test::on_worker_desktop(
+        "native_add_footnote_preserves_source_and_history_in_both_formats",
+        || {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let original = editor.create_document().unwrap();
+            let body = "가😀나다";
+            let original = editor.replace_text(ReplaceText {
+                version: original,
+                range: TextRange { paragraph: anchor, bytes: 0..0 },
+                replacement: body,
+            }).unwrap();
+            let at = TextPosition { paragraph: anchor, byte: "가😀".len() };
+            let command = |command: MenuCommand| unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+            };
+            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let bytes = editor.encode_document(original, format).unwrap();
+                let path = scratch.path().join(format!("insert.{extension}"));
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                unsafe {
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                for _ in body[..at.byte].chars() {
+                    window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                }
+                let before = state.preview.borrow().text_snapshot().unwrap().version;
+                command(MenuCommand::AddFootnote);
+                let added = {
+                    let preview = state.preview.borrow();
+                    let snapshot = preview.text_snapshot().unwrap();
+                    assert_eq!((snapshot.caret, snapshot.anchor), (at.byte, None));
+                    snapshot.version
+                };
+                assert_eq!(added.revision, before.revision + 1);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                let (_, address, _) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+                command(MenuCommand::AddFootnote);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, added);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+                state.preview.borrow_mut().save_file().unwrap();
+                let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                assert_eq!(editor.body_notes(saved, anchor).unwrap(), [address]);
+                assert_eq!(editor.body_note_return_position(saved, address).unwrap(), at);
+                assert_eq!(editor.paragraph(saved, anchor).unwrap(), body);
+
+                command(MenuCommand::Undo);
+                assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
+                state.preview.borrow_mut().save_file().unwrap();
+                let undone = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                assert!(editor.body_notes(undone, anchor).unwrap().is_empty());
+                assert_eq!(editor.paragraph(undone, anchor).unwrap(), body);
+                command(MenuCommand::Redo);
+                assert_eq!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap().1, address);
+                state.preview.borrow_mut().save_file().unwrap();
+            }
+        },
+    );
+}
+
+#[test]
 fn native_body_footnote_modal_restores_owner_and_caret_in_both_formats() {
     super::window_tabs_test::on_worker_desktop(
         "native_body_footnote_modal_restores_owner_and_caret_in_both_formats",

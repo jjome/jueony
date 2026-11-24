@@ -72,7 +72,16 @@ impl WindowState {
     }
 
     pub(super) fn create_document_tab(&self, hwnd: HWND, path: Option<PathBuf>) -> bool {
-        let Ok(mut preview) = Preview::new() else {
+        let defaults = if path.is_none() {
+            let Ok(defaults) = self.new_document_defaults() else {
+                self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+                return false;
+            };
+            defaults
+        } else {
+            Default::default()
+        };
+        let Ok(mut preview) = Preview::new_with_defaults(defaults) else {
             self.set_notice(hwnd, "새 탭의 문서를 준비할 수 없습니다.");
             return false;
         };

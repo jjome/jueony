@@ -644,7 +644,7 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
-        WM_TIMER if state.model_session.is_request(wparam.0) => state.finish_model_if_ready(hwnd, wparam.0),
+        WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             state.cancel_agent_review();

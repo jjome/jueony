@@ -57,9 +57,6 @@ impl ModelSession {
 
     pub(crate) fn has_review(&self) -> bool { self.review.borrow().is_some() }
 
-    pub(crate) fn is_request(&self, id: usize) -> bool {
-        self.request.borrow().as_ref().is_some_and(|request| request.id == id)
-    }
 
     pub(crate) fn start(
         &self, edit: Option<WindowAgentReview>, recording: Option<ChatRecording>,

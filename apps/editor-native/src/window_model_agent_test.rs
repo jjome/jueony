@@ -443,6 +443,81 @@ fn native_openai_rewrite_wire_integration() {
 }
 
 #[test]
+fn native_keyboard_response_consumes_only_current_timer() {
+    const CASE: &str = "native_keyboard_response_consumes_only_current_timer";
+    window_tabs_test::on_worker_desktop(CASE, || {
+        thread_local! { static REVIEWED: Cell<u32> = const { Cell::new(0) }; }
+        unsafe extern "system" fn dismiss(owner: HWND, _: u32, timer: usize, _: u32) {
+            if let Some(dialog) = owned_popup(owner) {
+                REVIEWED.set(REVIEWED.get() + 1);
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    SendMessageW(dialog, WM_CLOSE, None, None);
+                }
+            }
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let (sent, observed) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        let model = ModelSelection::gemini("gemini-single-consumption".into()).unwrap();
+        state.last_provider.set(model.provider());
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: model.provider(), model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let original_tab = state.active_document_tab();
+        let start = || {
+            with_review_driver(owner, model.provider(), Some(model.name()), None, None,
+                || window_tabs_test::shortcut(state, owner, VK_M.0, true, true));
+            assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), (model.clone(), "합성 질문".into()));
+            wait_for_worker(state);
+            state.model_session.test_worker().unwrap().id
+        };
+        let signal = |id| unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None) };
+        let id = start();
+        assert!(state.create_document_tab(owner, None));
+        assert_ne!(state.active_document_tab(), original_tab);
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().text_snapshot().unwrap().version;
+        signal(id + 1);
+        assert_eq!(state.model_session.test_worker().unwrap().id, id);
+        assert!(owned_popup(owner).is_none());
+
+        let timer = unsafe { SetTimer(Some(owner), 137, 25, Some(dismiss)) };
+        assert_ne!(timer, 0);
+        signal(id);
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        assert_eq!(REVIEWED.get(), 1);
+        assert!(!state.model_session.has_request());
+        let notice = state.preview.borrow().notice().map(str::to_owned);
+        signal(id);
+        assert_eq!(state.preview.borrow().notice(), notice.as_deref());
+        assert!(owned_popup(owner).is_none());
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(state.preview.borrow().is_current_version(version));
+
+        let cancelled = start();
+        assert_ne!(cancelled, id);
+        signal(id);
+        assert_eq!(state.model_session.test_worker().unwrap().id, cancelled);
+        assert!(state.model_session.cancel_request());
+        signal(cancelled);
+        signal(cancelled);
+        assert!(!state.model_session.has_request());
+        assert_eq!(state.preview.borrow().notice(), Some("AI 요청을 취소했습니다."));
+        assert_eq!(REVIEWED.get(), 1);
+        assert!(owned_popup(owner).is_none());
+        assert!(!scratch.path().join("workspaces.json").exists());
+        FIXTURE.take();
+    });
+}
+
+#[test]
 fn native_response_history_requires_separate_save_confirmation() {
     window_tabs_test::on_worker_desktop("native_response_history_requires_separate_save_confirmation", || {
         use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;

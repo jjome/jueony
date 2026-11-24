@@ -16,6 +16,7 @@ enum Action {
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
     Inspect { script: String, bounds: String },
+    PictureSize { initial: &'static str, switch_to: Option<(BodyObjectAddress, f64, f64)> },
 }
 
 struct Driver {
@@ -1073,6 +1074,26 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(size(), initial);
     assert!(state.preview.borrow().is_current_version(version));
+    let other = {
+        let preview = state.preview.borrow();
+        let picture = preview.page().unwrap().pictures.iter().find(|picture| picture.owner != Some(owner)).unwrap();
+        (picture.owner.unwrap(), picture.bounds)
+    };
+    click(hwnd, point_for_bounds(&window, other.1).0);
+    drive_object_modal(&window, Action::PictureSize { initial: "1500, 900", switch_to: None }, None, || {
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
+    assert!(state.preview.borrow().is_current_version(version));
+    click(hwnd, old_point);
+    drive_object_modal(&window, Action::PictureSize {
+        initial: "6000, 3500", switch_to: Some((other.0, other.1.x + 1.0, other.1.y + 1.0)),
+    }, Some("4500, 2250"), || {
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(size(), (PageLength(1500), PageLength(900)));
+    click(hwnd, old_point);
+    assert_eq!(size(), initial);
     modal_text(&window, MenuCommand::ResizePicture, Action::Apply, "0, 2250");
     assert!(state.preview.borrow().is_current_version(version));
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
@@ -1192,6 +1213,15 @@ fn exercise_picture(format: DocumentFormat, ext: &str, source: &[u8]) {
     let caption = || state.preview.borrow().selected_caption_for_edit().unwrap().original;
     let version = state.preview.borrow().page_with_version().unwrap().0;
     assert_eq!(caption(), "가😀다");
+    if state.preview.borrow().picture_resize_for_edit().is_ok() {
+        drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
+            assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+        });
+    } else {
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    }
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(caption(), "가😀다");
     modal(&window, Action::Cancel);
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caption(), "가😀다");
@@ -1250,6 +1280,7 @@ fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
     let version = state.preview.borrow().page_with_version().unwrap().0;
     let (first_point, _, _) = point_for(&window, first);
     click(hwnd, first_point);
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     let caption = || state.preview.borrow().selected_caption_for_edit().unwrap().original;
     assert_eq!(caption(), "가😀다");
 
@@ -1378,7 +1409,7 @@ fn drive_object_modal(window: &Window, action: Action, text: Option<&'static str
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
-    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. }) {
+    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. } | Action::PictureSize { .. }) {
         CAPTION_EDIT
     } else {
         IDOK.0
@@ -1399,6 +1430,12 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(!unsafe { IsWindowEnabled(owner) }.as_bool());
         let state = unsafe { &*driver.state };
+        if let Action::PictureSize { initial, .. } = &driver.action {
+            let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };
+            let mut buffer = vec![0; unsafe { GetWindowTextLengthW(field) } as usize + 1];
+            let count = unsafe { GetWindowTextW(field, &mut buffer) } as usize;
+            assert_eq!(String::from_utf16_lossy(&buffer[..count]), *initial);
+        }
         if let Some(text) = driver.text {
             let value: Vec<_> = text.encode_utf16().chain([0]).collect();
             unsafe { SetDlgItemTextW(dialog, CAPTION_EDIT, PCWSTR(value.as_ptr())).unwrap() };
@@ -1429,6 +1466,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
                 }
                 assert!(found, "read-only dialog did not show the selected equation and bounds");
                 return IDCANCEL;
+            }
+            Action::PictureSize { switch_to, .. } => {
+                let Some((owner, x, y)) = switch_to else { return IDCANCEL; };
+                let mut preview = state.preview.borrow_mut();
+                assert!(preview.begin_text_drag(x, y).is_some());
+                let selected = preview.picture_selection_bounds().unwrap();
+                assert_eq!(preview.page().unwrap().pictures.iter().find(|picture| picture.bounds == selected).unwrap().owner, Some(owner));
             }
             Action::SwitchSelection { point, page_x, page_y } => {
                 click(owner, point);

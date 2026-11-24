@@ -1556,3 +1556,5 @@ mod tests {
         editor.replace_text(ReplaceText { version, range, replacement }).unwrap()
     }
 }
+#[cfg(test)]
+mod line_number_tests;

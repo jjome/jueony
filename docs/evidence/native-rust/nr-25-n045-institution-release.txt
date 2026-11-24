@@ -1,0 +1,20 @@
+{
+  "Status": "OfflineAssetsVerified",
+  "DeclarationSha256": "55fd344674233e48cd99541ed2cd94c2556d9ce400cc4dc10e5e219a2f68cbd1",
+  "PackageManifestSha256": "ab4ee239b59cebd4719f56b378615ef7d18c947edfc7ed4c2c56eaad78835843",
+  "PopplerManifestSha256": null,
+  "InstitutionAssetCount": 6,
+  "Notices": [
+    "package/THIRD_PARTY_NOTICES.md",
+    "institution/NOTICE.txt"
+  ],
+  "RuntimePaths": {
+    "documentCli": "package/jueony-doc.exe",
+    "editor": "package/jueony-editor-native.exe"
+  },
+  "ExternalUrls": []
+}
+PASS institution preflight passed without publishing an installation.
+PASS installed 0.1.0 product CLI inspected hwp (2 pages).
+PASS installed 0.1.0 product CLI inspected hwpx (2 pages).
+PASS tampered candidate rejected before install; published installation, source fixtures, approved kit and manifests preserved.

@@ -35,6 +35,7 @@ pub(crate) enum PendingDocumentEdit {
     DeleteBookmark(DeleteBookmarkReview),
     SplitPrimary(SplitPrimaryReview),
     ReplacePrimary(ReplacePrimaryReview),
+    Subdivision(crate::agent_review::SubdivisionReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -114,7 +115,8 @@ impl ModelSession {
         let result = match &mut pending.review {
             PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
-            | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_) => Ok(()),
+            | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
+            | PendingDocumentEdit::Subdivision(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

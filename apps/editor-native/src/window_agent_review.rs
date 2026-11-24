@@ -81,6 +81,14 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn review_agent_subdivision(
+        &self, hwnd: HWND, target: crate::agent_review::SubdivisionTarget,
+        calls: Option<&[crate::agent_review::SubdivisionCall]>,
+    ) {
+        let staged = self.model_session.prepare_subdivision(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
         let (id, comparison) = match staged {
             Ok(staged) => staged,

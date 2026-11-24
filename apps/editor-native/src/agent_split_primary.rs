@@ -52,7 +52,7 @@ impl SplitPrimaryTarget {
         Self::seal(editor, version, page, cell, format)
     }
 
-    fn seal(editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat) -> Result<Self, AgentEditError> {
+    pub(super) fn seal(editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat) -> Result<Self, AgentEditError> {
         Ok(Self {
             editor: editor.review_identity(), version, cell, page, format,
             fingerprint: fingerprint(editor, version, format)?,
@@ -60,7 +60,7 @@ impl SplitPrimaryTarget {
         })
     }
 
-    fn verify(
+    pub(super) fn verify(
         &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: Option<CellParagraph>, format: DocumentFormat,
     ) -> Result<(), AgentEditError> {
         if self.version != version || self.page != page || cell != Some(self.cell) || format != self.format

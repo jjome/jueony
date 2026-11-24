@@ -630,11 +630,28 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
 
             window.state.open_document_path(window.hwnd, source.clone());
             let initial = version();
+            command(MenuCommand::ParagraphCenter);
+            assert_eq!(version().revision, initial.revision + 1);
+            assert!(macros.load_recording(workspace, name).unwrap().is_none());
+            window.state.open_document_path(window.hwnd, source.clone());
+            let initial = version();
             run(635, Some(false));
             assert!(macros.load_recording(workspace, name).unwrap().is_none());
             run(635, Some(true));
             let record = macros.load_recording(workspace, name).unwrap().unwrap();
             assert_eq!(version(), initial);
+            let path = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let stored = std::fs::read(&path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&stored).unwrap()["schema"], 7);
+            let WorkspaceChange::WorkspaceCreated(other) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("isolated-{ext}") },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(other, name, "전", "후").unwrap();
+            run(636, None);
+            assert_eq!(version(), initial);
+            assert!(macros.load_recording(other, name).unwrap().is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), stored);
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
             let foreign = window.state.preview.borrow().preview_center_paragraph(&record).unwrap().approve();
             assert!(window.state.create_document_tab(window.hwnd, Some(twin)));
             let unchanged = version();
@@ -671,6 +688,7 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
             assert_eq!(version(), undone);
             assert!(window.state.preview.borrow().preview_center_paragraph(&record).is_ok());
             assert_eq!(std::fs::read(source).unwrap(), baseline);
+            assert_eq!(std::fs::read(path).unwrap(), stored);
         }
     });
 }

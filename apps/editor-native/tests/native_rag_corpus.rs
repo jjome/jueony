@@ -1,0 +1,198 @@
+#![cfg(windows)]
+
+use std::{collections::BTreeMap, fs, path::Path};
+
+use jueony_editor_native::{
+    DocumentSourceLocation,
+    temporary_references::{TemporaryReferenceError, TemporaryReferenceId, TemporaryReferences},
+    workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const MANIFEST: &str = include_str!("../../../fixtures/rag-evaluation/manifest.json");
+const CASES: &str = include_str!("../../../fixtures/rag-evaluation/evaluation-cases.json");
+
+fn text(value: &Value) -> &str {
+    value.as_str().expect("fixture string")
+}
+
+fn scope(document: &Value, workspace: &str) -> bool {
+    document["scope"] == "shared" || document["workspaceId"] == workspace
+}
+
+#[derive(Default)]
+struct Totals {
+    answerable: usize,
+    top1_expected_doc: usize,
+    any_expected_doc: usize,
+    complete_evidence: usize,
+    answerable_empty: usize,
+    unanswerable_empty: usize,
+    unanswerable_returned: usize,
+}
+
+#[test]
+fn native_rag_corpus_baseline() {
+    let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+    let evaluation: Value = serde_json::from_str(CASES).unwrap();
+    let documents = manifest["documents"].as_array().unwrap();
+    let cases = evaluation["cases"].as_array().unwrap();
+    assert_eq!((documents.len(), cases.len()), (16, 22));
+    assert_eq!(manifest["synthetic"], true);
+
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rag-evaluation");
+    let scratch = tempfile::tempdir().unwrap();
+    let mut paths = BTreeMap::new();
+    for document in documents {
+        for file in document["files"].as_array().unwrap() {
+            let relative = text(&file["path"]);
+            let source = fs::read(corpus.join(relative)).unwrap();
+            assert_eq!(format!("{:x}", Sha256::digest(&source)), text(&file["sha256"]), "{relative}");
+            let path = scratch.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, source).unwrap();
+            assert!(paths.insert(relative, path).is_none(), "{relative}");
+        }
+    }
+    assert_eq!(paths.len(), 21);
+    println!("{}", json!({
+        "physical_files": paths.len(), "logical_documents": documents.len(), "questions": cases.len(),
+        "manifest_sha256": format!("{:x}", Sha256::digest(MANIFEST)),
+        "questions_sha256": format!("{:x}", Sha256::digest(CASES)),
+    }));
+
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let mut totals = Totals::default();
+    let mut previous_session: Option<(TemporaryReferences, TemporaryReferenceId)> = None;
+    for workspace in ["workspace-service", "workspace-other"] {
+        let WorkspaceChange::WorkspaceCreated(workspace_id) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: workspace }).unwrap()
+        else { panic!("workspace was not created") };
+        if let Some((previous, selected)) = previous_session.take() {
+            assert!(matches!(previous.find(&mut store, &[selected], "2026"), Err(TemporaryReferenceError::WrongChat)));
+        }
+        let original = store.state().workspace(workspace_id).unwrap().active_thread();
+        let mut references = TemporaryReferences::new(&mut store).unwrap();
+        let mut files = BTreeMap::<&str, TemporaryReferenceId>::new();
+        let mut labels = BTreeMap::new();
+
+        for document in documents.iter().filter(|document| scope(document, workspace)) {
+            let id = text(&document["id"]);
+            for file in document["files"].as_array().unwrap() {
+                let relative = text(&file["path"]);
+                let path = &paths[relative];
+                let label = path.file_name().unwrap().to_str().unwrap();
+                assert!(labels.insert(label, id).is_none(), "{label}");
+                let attached = references.attach(&mut store, path)
+                    .unwrap_or_else(|error| panic!("{relative}: {error:?}"));
+                assert!(files.insert(relative, attached).is_none());
+            }
+        }
+
+        // The same workspace's other chat cannot use the attached sources.
+        let scoped = files[text(&documents[0]["primaryFile"])];
+        store.apply(WorkspaceCommand::CreateThread { workspace: workspace_id, title: "Isolation probe" }).unwrap();
+        assert!(matches!(references.find(&mut store, &[scoped], "2026"), Err(TemporaryReferenceError::WrongChat)));
+        // Resume the original session before running the evaluation.
+        store.apply(WorkspaceCommand::SwitchThread { workspace: workspace_id, thread: original }).unwrap();
+
+        let workspace_files: Vec<_> = documents.iter().filter(|doc|
+            scope(doc, workspace) && doc["scope"] != "temporary")
+            .map(|doc| files[text(&doc["primaryFile"])]).collect();
+        let foreign_amount = references.find(&mut store, &workspace_files, "72,000,000").unwrap();
+        assert_eq!(foreign_amount.citations.is_empty(), workspace == "workspace-service");
+        let editions = references.find(&mut store, &workspace_files, "보관 기간").unwrap();
+        let edition_order: Vec<_> = editions.citations.iter().map(|citation| {
+            let (label, _) = references.read_citation(&mut store, citation).unwrap();
+            labels[label]
+        }).collect();
+        assert!(edition_order.contains(&"shared-record-rule-2025"));
+        assert!(edition_order.contains(&"shared-record-rule-2026"));
+        println!("{}", json!({"workspace_control": workspace, "foreign_amount_hits": foreign_amount.citations.len(),
+            "overlap_query": "보관 기간", "edition_order": edition_order}));
+
+        for case in cases.iter().filter(|case| case["workspace"].as_str().unwrap_or("workspace-service") == workspace) {
+            let id = text(&case["id"]);
+            let query = text(&case["query"]);
+            let expected_docs = case["expectedDocs"].as_array().unwrap();
+            let evidence = case["expectedEvidence"].as_array().unwrap();
+            let temporary = case["temporary"] == true;
+            let allowed = |document: &&Value| scope(document, workspace)
+                && (document["scope"] != "temporary" || temporary);
+
+            // Primary copies in manifest order preserve the existing exact-search tie order.
+            let selected: Vec<_> = documents.iter().filter(allowed)
+                .map(|doc| files[text(&doc["primaryFile"])]).collect();
+            let hits = references.find(&mut store, &selected, query).unwrap();
+            let rows: Vec<_> = hits.citations.iter().map(|citation| {
+                let (label, excerpt) = references.read_citation(&mut store, citation).unwrap();
+                let doc = labels[label];
+                assert!(documents.iter().filter(allowed).any(|document| document["id"] == doc));
+                (doc, excerpt)
+            }).collect();
+            let expected = |doc: &str| expected_docs.iter().any(|v| v == doc);
+            let answerable = !expected_docs.is_empty();
+            let empty = rows.is_empty();
+            let top1 = rows.first().is_some_and(|(doc, _)| expected(doc));
+            let hit = rows.iter().any(|(doc, _)| expected(doc));
+            let complete = answerable && evidence.iter().all(|token|
+                rows.iter().any(|(doc, excerpt)| expected(doc) && excerpt.contains(text(token))));
+            let mut controls = Vec::new();
+            for token in evidence {
+                let token = text(token);
+                for document in documents.iter().filter(|doc| expected(text(&doc["id"]))) {
+                    for file in document["files"].as_array().unwrap() {
+                        let relative = text(&file["path"]);
+                        let exact = references.find(&mut store, &[files[relative]], token).unwrap();
+                        assert!(!exact.citations.is_empty(), "{id}: {relative}: {token}");
+                        for citation in exact.citations {
+                            assert_eq!(references.read_citation(&mut store, &citation).unwrap().1, token);
+                            let cell = matches!(citation.location(), DocumentSourceLocation::Cell(_));
+                            if id == "current-equipment" {
+                                let DocumentSourceLocation::Cell(address) = citation.location()
+                                else { panic!("equipment amount must cite a cell") };
+                                let fact = document["facts"].as_array().unwrap().iter()
+                                    .find(|fact| fact["key"] == "equipmentBudgetWon").unwrap();
+                                let expected = &fact["position"];
+                                assert_eq!(
+                                    json!([address.table.anchor.section, address.table.anchor.index,
+                                        address.table.control, address.row, address.column, address.paragraph]),
+                                    json!([expected["section"], expected["paragraph"], expected["control"],
+                                        expected["row"], expected["column"], expected["cellParagraph"]]),
+                                    "{relative}: equipment cell",
+                                );
+                            }
+                            controls.push(json!({
+                                "file": relative, "term": token, "cell": cell,
+                                "location": format!("{:?}", citation.location()),
+                            }));
+                        }
+                    }
+                }
+            }
+
+            totals.answerable += usize::from(answerable);
+            totals.top1_expected_doc += usize::from(top1);
+            totals.any_expected_doc += usize::from(hit);
+            totals.complete_evidence += usize::from(complete);
+            totals.answerable_empty += usize::from(answerable && empty);
+            totals.unanswerable_empty += usize::from(!answerable && empty);
+            totals.unanswerable_returned += usize::from(!answerable && !empty);
+            println!("{}", json!({
+                "id": id, "category": case["category"], "scope": workspace, "temporary": temporary,
+                "top1_doc": rows.first().map(|(doc, _)| doc), "first_is_expected": top1,
+                "expected_doc_returned": hit, "complete_evidence": complete, "hit_count": rows.len(),
+                "truncated": hits.has_more, "literal_controls": controls,
+            }));
+        }
+        previous_session = Some((references, scoped));
+    }
+    assert_eq!(totals.answerable, 18);
+    assert_eq!(totals.unanswerable_empty + totals.unanswerable_returned, 4);
+    println!("{}", json!({
+        "answerable": totals.answerable, "top1_expected_doc": totals.top1_expected_doc, "any_expected_doc": totals.any_expected_doc,
+        "complete_evidence": totals.complete_evidence, "answerable_empty": totals.answerable_empty,
+        "unanswerable_empty": totals.unanswerable_empty, "unanswerable_returned": totals.unanswerable_returned,
+    }));
+}

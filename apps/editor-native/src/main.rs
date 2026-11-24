@@ -5,6 +5,8 @@ mod accessibility;
 #[cfg(windows)]
 mod agent_review;
 #[cfg(windows)]
+mod agent_edit_controller;
+#[cfg(windows)]
 mod auto_recovery;
 #[cfg(windows)]
 mod chat_record;

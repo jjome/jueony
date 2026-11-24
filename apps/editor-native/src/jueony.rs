@@ -360,6 +360,15 @@ impl Jueony {
 
     /// Merges the current body section into its preceding section.
     /// The receipt points to the join in the preceding section.
+    pub fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_remove_empty_section(version, at)
+    }
+
+    /// Removes the proven empty section at the exact body insertion point.
+    pub fn remove_empty_section(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_empty_section(version, at)
+    }
+
     pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
         self.host.merge_section_boundary(version, right_section)
     }

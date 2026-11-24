@@ -1248,6 +1248,25 @@ impl Preview {
         }
     }
 
+    pub(crate) fn empty_section_at_caret(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        let (version, caret) = self.body_insertion()?;
+        if !self.editor.can_remove_empty_section(version, caret) {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((version, caret))
+    }
+
+    pub(crate) fn remove_captured_empty_section(
+        &mut self, target: (DocumentVersion, TextPosition),
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.remove_empty_section(target.0, target.1)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn merge_current_body_section(&mut self) -> bool {
         let Ok((version, at)) = self.body_insertion() else {
             self.show_notice("본문에 캐럿을 놓고 이전 구역과 합치세요.");

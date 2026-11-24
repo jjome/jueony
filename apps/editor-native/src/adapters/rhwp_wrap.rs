@@ -681,6 +681,15 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn can_remove_empty_section(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_remove_empty_section(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn remove_empty_section(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.remove_empty_section(at).map_err(edit_error)?)
+    }
+
     fn merge_section_boundary(&self, document: &mut Document, right_section: usize) -> Result<TextPosition, DocumentError> {
         returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
     }

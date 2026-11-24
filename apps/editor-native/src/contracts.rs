@@ -403,6 +403,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn can_remove_empty_section(&self, document: &Self::Document, at: TextPosition) -> bool;
+
+    fn remove_empty_section(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
     fn merge_section_boundary(
         &self, document: &mut Self::Document, right_section: usize,
     ) -> Result<TextPosition, DocumentError>;

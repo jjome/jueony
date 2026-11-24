@@ -1814,6 +1814,15 @@ impl Document {
 
     /// Merges an eligible body section into its preceding section.
     /// The preceding section's settings are kept and the caret is at the join.
+    pub fn can_remove_empty_section(&self, caret: TextPosition) -> bool {
+        self.inner.can_remove_empty_section(caret)
+    }
+
+    /// Removes one compatible, empty interior section at the exact body caret.
+    pub fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.remove_empty_section(caret)
+    }
+
     pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.merge_section_boundary(right_section)
     }

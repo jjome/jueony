@@ -578,6 +578,20 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn can_remove_empty_section(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_remove_empty_section(&document.document, at)
+    }
+
+    pub(crate) fn remove_empty_section(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.remove_empty_section(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn merge_section_boundary(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
     ) -> Result<EditReceipt, DocumentError> {
@@ -1818,6 +1832,14 @@ mod tests {
         }
 
         fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn can_remove_empty_section(&self, _: &String, _: TextPosition) -> bool {
+            false
+        }
+
+        fn remove_empty_section(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

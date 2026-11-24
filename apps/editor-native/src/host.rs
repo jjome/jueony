@@ -405,6 +405,17 @@ impl Host {
         self.editing.insert_section_break(document, version, at)
     }
 
+    pub(crate) fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|doc| self.editing.can_remove_empty_section(doc, at))
+    }
+
+    pub(crate) fn remove_empty_section(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_empty_section(doc, version, at)
+    }
+
     pub(crate) fn merge_section_boundary(
         &mut self, version: DocumentVersion, right_section: usize,
     ) -> Result<EditReceipt, DocumentError> {

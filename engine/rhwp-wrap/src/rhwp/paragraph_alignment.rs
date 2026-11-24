@@ -196,6 +196,17 @@ impl EngineDocument {
             }).collect()
     }
 
+    pub(super) fn next_body_style_shapes(&self, current: u8) -> Option<(u8, u16, u16)> {
+        let resources = &self.core.document().doc_info;
+        style_shapes(resources, current).ok()?;
+        let next = resources.styles[usize::from(current)].next_style_id;
+        if next == current {
+            return None;
+        }
+        let (paragraph, character) = style_shapes(resources, next).ok()?;
+        Some((next, paragraph, character))
+    }
+
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         let (para_shape_id, char_shape_id) = style_shapes(&self.core.document().doc_info, source)?;
         self.add_paragraph_style(name, para_shape_id, char_shape_id)
@@ -783,6 +794,63 @@ mod tests {
             let target = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
             assert_eq!(target.body_paragraph_style(BODY), Ok(imported));
             assert_eq!(style_shapes(&target.core.document().doc_info, imported), Ok(target_refs));
+        }
+    }
+
+    #[test]
+    fn end_split_follows_one_style_edge_and_middle_split_keeps_source_style() {
+        use crate::TextPosition;
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let defs = document.paragraph_style_declarations();
+        let id = |name| defs.iter().find(|(_, entry)| entry == name).unwrap().0;
+        let first = id("본문");
+        let next = id("머리말");
+        let character_only = document.core.document().doc_info.styles.iter()
+            .position(|style| style.style_type == 1).unwrap() as u8;
+        let other = BodyParagraph { section: 0, paragraph: 1 };
+        document.core.insert_text_native(0, 0, 0, "한🙂글").unwrap();
+        document.core.split_paragraph_native(0, 0, 3, None).unwrap();
+        document.core.insert_text_native(0, 1, 0, "보존").unwrap();
+        document.set_body_paragraph_style(BODY, first).unwrap();
+        document.set_body_paragraph_alignment(BODY, ParagraphAlignment::Center).unwrap();
+        let resources = &mut document.core.document_mut().doc_info;
+        resources.styles[usize::from(first)].next_style_id = next;
+        resources.styles[usize::from(first)].raw_data = None;
+        resources.styles[usize::from(next)].next_style_id = first;
+        resources.styles[usize::from(next)].raw_data = None;
+        resources.raw_stream_dirty = true;
+        for format in FORMATS {
+            let bytes = document.encode(format).unwrap();
+            let mut middle = EngineDocument::open(&bytes).unwrap();
+            middle.split_paragraph(TextPosition { paragraph: BODY, byte: "한🙂".len() }).unwrap();
+            assert_eq!(middle.paragraph_text(BODY), Ok("한🙂"));
+            assert_eq!(middle.paragraph_text(other), Ok("글"));
+            assert_eq!(middle.body_paragraph_style(other), Ok(first));
+            let mut end = EngineDocument::open(&bytes).unwrap();
+            let checkpoint = end.checkpoint().unwrap();
+            let point = TextPosition { paragraph: BODY, byte: "한🙂글".len() };
+            assert_eq!(end.split_paragraph(point).unwrap().insertion_end, Some(TextPosition { paragraph: other, byte: 0 }));
+            let third = BodyParagraph { section: 0, paragraph: 2 };
+            let (para, chars) = style_shapes(&end.core.document().doc_info, next).unwrap();
+            let reopened = EngineDocument::open(&end.encode(format).unwrap()).unwrap();
+            let section = &reopened.core.document().sections[0];
+            assert_eq!(reopened.paragraph_text(BODY), Ok("한🙂글"));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(first));
+            assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(ParagraphAlignment::Center));
+            assert_eq!(reopened.body_paragraph_style(other), Ok(next));
+            assert_eq!(section.paragraphs[1].para_shape_id, para);
+            assert_eq!(section.paragraphs[1].char_shapes[0].char_shape_id, u32::from(chars));
+            assert_eq!(reopened.paragraph_text(third), Ok("보존"));
+            end.split_paragraph(TextPosition { paragraph: other, byte: 0 }).unwrap();
+            assert_eq!(end.body_paragraph_style(third), Ok(first));
+            end.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(end.paragraph_text(other), Ok("보존"));
+            for invalid in [first, u8::MAX, character_only] {
+                let mut source = EngineDocument::open(&bytes).unwrap();
+                source.core.document_mut().doc_info.styles[usize::from(first)].next_style_id = invalid;
+                source.split_paragraph(point).unwrap();
+                assert_eq!(source.body_paragraph_style(other), Ok(first));
+            }
         }
     }
 

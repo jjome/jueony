@@ -47,3 +47,16 @@ cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.
 | integration-2149-cargo-all.log | de0f8efb46035da6ea972d0f6a416c0c0583de65ec02baeb90e8b435b4440645 |
 | integration-2149-pane-retry-pane.log | 24e3c92a93f66366bf678692f1ebbb6ea9368719789f32b1968b273e03056313 |
 | integration-2209-pane-win32-status.log | 10c14dddbeeea6a67e8bbf8d84bb38da3908fac48f237128f81bd1ef2261315d |
+
+## 독립 경로 재검증
+
+기존 ecc9 첨부는 제거 중단 상태라 원위치 복원에 실패했다. 전용 관리 worktree jueony-01-recovery를 만들고 제품 SHA와 근거만 포함하는 codex/jueony-01-recovery를 체크아웃했다. 원래 로그와 PDF 검증 아티팩트는 새 worktree의 build/rhwp-wrap/recovery-evidence에 복사했다.
+
+제품 SHA를 Git tar로 내보내 별도 소스 경로 integration-2209-source를 준비했다. tar의 Git 주석은 150aba6ba38d38dfddad783938d89c58405681b8, SHA-256은 8f5bf9e428a40f841ed56e50fa6314ae3befa022dc92c8db4140f27cf2b43538이다. 준비 엔진 51a97fdb577378f1의 패치 수 254개를 확인하고 엔진과 빌드 캐시를 별도 경로로 복사했다. 경로 변경으로 엔진 일부를 다시 컴파일했다.
+
+위 명령의 일반 릴리스와 전체 오프라인 Cargo는 모두 종료 코드 0이었다. 상위 타깃 56개에서 421건 통과, 0건 실패, 28건 기본 제외였다. 자식 프로세스의 테스트 출력을 중복 합산하지 않았다. 기본 빌드 메뉴 검사도 통과했다.
+
+| 새 worktree의 build/rhwp-wrap/recovery-evidence 로그 | SHA-256 |
+| --- | --- |
+| recovery-release.log | 653bf0250f08a812b831119e8fb14db7a2416a7066927fdfd78c2f21c88a1d43 |
+| recovery-cargo-all.log | f64ca6d7a58f12bdc3e64c0708f352d5440d16a6cf445f09d51c9a64ba8626ea |

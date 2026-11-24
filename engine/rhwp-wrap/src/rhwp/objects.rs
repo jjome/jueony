@@ -442,6 +442,65 @@ mod tests {
     }
 
     #[test]
+    fn textbox_vertical_alignment_bits_survive_native_save() {
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let core = &mut seed.inner.core;
+        core.insert_text_native(0, 0, 0, "인접 본문🙂").unwrap();
+        core.create_shape_control_native(
+            0, 0, 0, 9_000, 6_000, 12_000, 18_000, false, "Square", "textbox", false, false, &[],
+        ).unwrap();
+        let control = core.document().sections[0].paragraphs[0].controls.iter()
+            .position(|item| matches!(item, Control::Shape(_))).unwrap();
+        let owner = BodyObjectAddress { anchor, control };
+        core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "상자𐐷").unwrap();
+
+        let inspect = |document: &crate::Document| {
+            let core = &document.inner.core;
+            let Control::Shape(shape) = &core.document().sections[0].paragraphs[0].controls[control]
+                else { panic!("text box owner changed") };
+            let box_bits = shape.drawing().unwrap().text_box.as_ref().unwrap().list_attr;
+            let properties = core.get_shape_properties_native(0, 0, control).unwrap();
+            (box_bits, serde_json::from_str::<serde_json::Value>(&properties).unwrap())
+        };
+        for (alignment, code) in [("Top", 0), ("Center", 1), ("Bottom", 2)] {
+            seed.inner.core.set_shape_properties_native(
+                0, 0, control, &format!(r#"{{"tbVerticalAlign":"{alignment}"}}"#),
+            ).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let source = seed.encode(format).unwrap();
+                let document = open_document(&source).unwrap();
+                let (bits, properties) = inspect(&document);
+                assert_eq!((bits >> 5) & 3, code);
+                assert_eq!(properties["tbVerticalAlign"], alignment);
+                assert_eq!(properties["tbVerticalAlignKnown"], true);
+                let copy = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(inspect(&copy), (bits, properties));
+                assert_eq!(copy.paragraph_text(anchor).unwrap(), "인접 본문🙂");
+                assert_eq!(copy.body_text_box_text(owner, 0), Ok("상자𐐷"));
+            }
+        }
+
+        const OTHER_BIT: u32 = 1 << 16;
+        let Control::Shape(shape) = &mut seed.inner.core.document_mut().sections[0].paragraphs[0].controls[control]
+            else { panic!("text box owner changed") };
+        shape.drawing_mut().unwrap().text_box.as_mut().unwrap().list_attr = OTHER_BIT | (3 << 5);
+        let reserved = open_document(&seed.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let (bits, properties) = inspect(&reserved);
+        assert_eq!(bits, OTHER_BIT | (3 << 5));
+        assert_eq!(properties["tbVerticalAlignKnown"], false);
+        assert_eq!(inspect(&open_document(&reserved.encode(DocumentFormat::Hwp).unwrap()).unwrap()), (bits, properties));
+        match reserved.encode(DocumentFormat::Hwpx) {
+            Ok(bytes) => {
+                let (converted_bits, converted) = inspect(&open_document(&bytes).unwrap());
+                println!("reserved HWP bits {bits:#x} -> HWPX {converted_bits:#x}, alignment={}, known={}",
+                    converted["tbVerticalAlign"], converted["tbVerticalAlignKnown"]);
+            }
+            Err(error) => println!("reserved HWP to HWPX refused: {error:?}"),
+        }
+    }
+
+    #[test]
     fn edits_only_the_addressed_text_box_in_both_formats() {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = new_document(NewDocument::default()).unwrap();

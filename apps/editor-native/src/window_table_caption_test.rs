@@ -208,6 +208,80 @@ fn clear_quit() {
 }
 
 #[test]
+fn native_textbox_alignment_pixels_survive_same_format_save() {
+    on_caption_desktop("native_textbox_alignment_pixels_survive_same_format_save", || {
+        use jueony_editor_native::PageRect;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let seed = editor.open_document(include_bytes!("../tests/fixtures/textbox-vertical-alignment.hwpx")).unwrap();
+            let source = editor.encode_document(seed, format).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join(format!("alignment.{ext}"));
+            let output = scratch.path().join(format!("copy.{ext}"));
+            std::fs::write(&input, &source).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let layout = || {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let mut boxes = page.text_boxes.clone();
+                boxes.sort_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x));
+                let runs = page.text.iter().filter(|run| run.text.contains("상자") || run.text.contains("인접"))
+                    .map(|run| run.bounds).collect::<Vec<_>>();
+                (boxes, runs)
+            };
+            let (boxes, runs) = layout();
+            assert_eq!(boxes.len(), 3);
+            assert_eq!(runs.len(), 4);
+            let offsets: Vec<_> = boxes.iter().map(|item| {
+                let run = runs.iter().find(|run| run.x > item.bounds.x && run.x < item.bounds.x + item.bounds.width)
+                    .unwrap();
+                run.y - item.bounds.y
+            }).collect();
+            assert!(offsets[0] + 10.0 < offsets[1] && offsets[1] + 10.0 < offsets[2], "{offsets:?}");
+
+            let pixels = || {
+                let pixel = |x, y| {
+                    let packed = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+                    (i32::from(packed as u16), i32::from((packed >> 16) as u16))
+                };
+                let points: Vec<_> = runs.iter().flat_map(|run| {
+                    let (left, top) = pixel(run.x, run.y);
+                    let (right, bottom) = pixel(run.x + run.width, run.y + run.height);
+                    (top..bottom).flat_map(move |y| (left..right).map(move |x| (x, y)))
+                }).collect();
+                state.renderer.borrow_mut().sample_window_pixels(points.to_vec());
+                window.draw_initial_frame().unwrap();
+                let pixels = state.renderer.borrow().sampled_window_pixels().to_vec();
+                assert_eq!(pixels.len(), points.len());
+                assert!(pixels.iter().any(|&color| color < 0x808080), "text pixels missing");
+                (points, pixels)
+            };
+            let before = pixels();
+            let saved_view = state.view.get();
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            state.open_document_path(hwnd, output);
+            state.view.set(saved_view);
+            assert_eq!(layout(), (boxes, runs.clone()));
+            assert!(state.preview.borrow().text_snapshot().unwrap().text.contains("인접 본문🙂"));
+            assert_eq!(pixels(), before);
+            assert_eq!(std::fs::read(input).unwrap(), source);
+            println!("{format:?}: Top/Center/Bottom offsets {offsets:?}, nearby body and HWND pixels survived same-format save");
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
 fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
     on_caption_desktop("native_basic_rectangle_paints_owner_bounds_in_both_formats", || {
         use jueony_editor_native::PageRect;

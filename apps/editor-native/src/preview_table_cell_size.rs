@@ -16,6 +16,13 @@ pub(crate) struct PreparedSimpleRow {
     pub(crate) comparison: crate::agent_review::AgentReviewText,
 }
 
+pub(crate) struct PreparedSimpleColumn {
+    pub(crate) tab: Option<crate::document_tabs::DocumentTabId>,
+    pub(crate) target: TableCellTarget,
+    pub(crate) review: crate::agent_review::agent_simple_column::SimpleColumnReview,
+    pub(crate) comparison: crate::agent_review::AgentReviewText,
+}
+
 pub(crate) struct TableCellTarget {
     editor: Arc<()>,
     version: DocumentVersion,
@@ -45,6 +52,31 @@ impl Preview {
     }
 
     pub(crate) fn apply_agent_simple_row(&mut self, prepared: PreparedSimpleRow) -> Result<bool, DocumentError> {
+        use crate::agent_review::{AgentEditError, agent_cell_width::Selection};
+        let page = prepared.target.page;
+        let format = self.preferred_format();
+        self.apply_to_table_cell(prepared.target, |editor, version, cell| {
+            prepared.review.apply_approved(editor, Selection { version, page, cell, format }).map_err(|error| match error {
+                AgentEditError::Engine(error) => error,
+                _ => DocumentError::StaleVersion,
+            })
+        })
+    }
+
+    pub(crate) fn prepare_agent_simple_column(&self, tab: Option<crate::document_tabs::DocumentTabId>)
+        -> Result<PreparedSimpleColumn, crate::agent_review::AgentEditError>
+    {
+        use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_column::SimpleColumnReview};
+        let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
+        let name = target.file.as_deref().and_then(std::path::Path::file_name)
+            .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
+        let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
+        let (review, mut comparison) = SimpleColumnReview::prepare(&self.editor, selection)?;
+        comparison.before = format!("{name}\r\n{}", comparison.before);
+        Ok(PreparedSimpleColumn { tab, target, review, comparison })
+    }
+
+    pub(crate) fn apply_agent_simple_column(&mut self, prepared: PreparedSimpleColumn) -> Result<bool, DocumentError> {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection};
         let page = prepared.target.page;
         let format = self.preferred_format();

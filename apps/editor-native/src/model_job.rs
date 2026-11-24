@@ -18,6 +18,7 @@ pub(crate) enum ModelOutput {
     OpenAiBookmarkDelete(crate::agent_review::DeleteBookmarkTarget),
     OpenAiSplitPrimary(crate::agent_review::SplitPrimaryTarget),
     OpenAiSimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
+    OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
@@ -42,6 +43,7 @@ pub(crate) enum OpenAiEditRequest {
     Delete(crate::agent_review::DeleteBookmarkTarget),
     SplitPrimary(crate::agent_review::SplitPrimaryTarget),
     SimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
+    SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
@@ -60,6 +62,7 @@ impl OpenAiEditRequest {
             Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
             Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
+            Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
@@ -151,6 +154,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSplitPrimary(target)),
                 OpenAiEditRequest::SimpleRow(target) => provider.generate_simple_row(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),
+                OpenAiEditRequest::SimpleColumn(target) => provider.generate_simple_column(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSimpleColumn(target)),
                 OpenAiEditRequest::CellWidth(target) => provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiCellWidth(target)),
                 OpenAiEditRequest::JoinTables(target) => provider.generate_join_tables(request, &key, cancellation, REQUEST_TIMEOUT)

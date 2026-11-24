@@ -223,6 +223,10 @@ pub(crate) fn confirm_paragraph_style_macro(
     confirm_text_change(owner, "문단 스타일 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "제목 행 반복 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

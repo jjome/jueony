@@ -1430,6 +1430,29 @@ mod tests {
     }
 
     #[test]
+    fn image_check_and_dangling_bullets_are_not_selectable() {
+        use ::rhwp::model::style::Bullet;
+
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "보호 확인").unwrap();
+        let base = Bullet { bullet_char: '●', char_shape_id: 0, ..Bullet::default() };
+        let bullets = &mut document.core.document_mut().doc_info.bullets;
+        let first = bullets.len() as u16 + 1;
+        bullets.extend([
+            Bullet { image_bullet: 1, ..base.clone() },
+            Bullet { check_bullet_char: '✓', ..base.clone() },
+            Bullet { char_shape_id: u32::MAX - 1, ..base },
+        ]);
+        let before = document_resource_state(document.core.document());
+        for id in first..first + 3 {
+            assert!(!document.paragraph_bullet_declarations().iter().any(|entry| entry.0 == id));
+            assert_eq!(document.set_body_paragraph_bullet(BODY, Some(id)), Err(EditDocumentError::UnsupportedContent));
+        }
+        assert_eq!(document.body_paragraph_bullet(BODY), Ok(None));
+        assert!(document_resource_state(document.core.document()) == before);
+    }
+
+    #[test]
     fn basic_character_bullet_applies_clears_and_roundtrips() {
         let mut source = EngineDocument::create(NewDocument::default()).unwrap();
         source.core.insert_text_native(0, 0, 0, "한🙂글").unwrap();

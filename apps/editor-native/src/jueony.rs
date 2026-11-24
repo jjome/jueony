@@ -673,6 +673,28 @@ impl Jueony {
         self.host.inline_png_size(version, owner)
     }
 
+    /// Duplicate one supported direct inline PNG at another body paragraph in this document.
+    /// The insertion creates an embedded asset and one history entry.
+    pub fn duplicate_inline_png(
+        &mut self, version: DocumentVersion, page: u32, source: BodyObjectAddress, at: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if source.anchor == at.paragraph {
+            return Err(DocumentError::InvalidRange);
+        }
+        let png = self.inline_png_for_cut(version, source)?;
+        let (width, height) = self.inline_png_size(version, source)?;
+        let end = page.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
+        let layout = self.page_layout(version, page..end)?;
+        let [page] = layout.pages.as_slice() else { return Err(DocumentError::InvalidPageRange) };
+        if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
+            || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
+            || page.basic_rectangle.is_some()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        self.insert_inline_png(version, at, width, height, &png)
+    }
+
     pub fn inline_png_for_cut(&self, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
         self.host.inline_png_for_cut(version, owner)
     }

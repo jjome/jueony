@@ -562,6 +562,34 @@ impl Host {
         self.editing.inline_png_size(self.current_document(version)?, owner)
     }
 
+    pub(crate) fn export_png_page_transfer(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<rhwp_wrap::PortablePngBodyPage, DocumentError> {
+        let anchor = rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index };
+        self.current_document(version)?.engine_document().export_png_body_page(
+            page, rhwp_wrap::PictureAddress { anchor, control: owner.control },
+        ).map_err(|_| DocumentError::Unsupported)
+    }
+
+    pub(crate) fn check_png_page_transfer_target(
+        &self, version: DocumentVersion, evidence: &rhwp_wrap::PortablePngBodyPage, at: TextPosition,
+    ) -> Result<(), DocumentError> {
+        let paragraph = rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index };
+        self.current_document(version)?.engine_document().check_portable_png_body_page(
+            evidence, rhwp_wrap::TextPosition { paragraph, byte: at.byte },
+        ).map_err(|_| DocumentError::Unsupported)
+    }
+
+    pub(crate) fn append_png_page_transfer(
+        &mut self, version: DocumentVersion, evidence: &rhwp_wrap::PortablePngBodyPage, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.current_document(version)?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.append_png_page_with(document, at, |document, at| {
+            document.append_portable_png_body_page(evidence, at)
+        })
+    }
+
     pub(crate) fn inspect_png_body_page(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<rhwp_wrap::SinglePngBodyPage, DocumentError> {

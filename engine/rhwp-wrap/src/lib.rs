@@ -1841,6 +1841,24 @@ impl Document {
         self.inner.append_single_png_body_page(source, at)
     }
 
+    pub fn export_png_body_page(&self, page: u32, owner: PictureAddress)
+        -> Result<PortablePngBodyPage, EditDocumentError>
+    {
+        self.inner.export_png_body_page(page, owner)
+    }
+
+    pub fn check_portable_png_body_page(&self, evidence: &PortablePngBodyPage, at: TextPosition)
+        -> Result<(), EditDocumentError>
+    {
+        self.inner.check_portable_png_body_page(evidence, at)
+    }
+
+    pub fn append_portable_png_body_page(&mut self, evidence: &PortablePngBodyPage, at: TextPosition)
+        -> Result<TextPosition, EditDocumentError>
+    {
+        self.inner.append_portable_png_body_page(evidence, at)
+    }
+
     pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
         self.inner.body_picture_anchor(address)
     }
@@ -2337,4 +2355,13 @@ pub struct SinglePngBodyPage {
     pub anchor: TextPosition,
     pub embedded_resource_position: u16,
     pub picture: BodyPngPicture,
+}
+/// Validated source projection and document-local formatting for a read-only transfer.
+#[derive(Debug, PartialEq)]
+pub struct PortablePngBodyPage {
+    format: DocumentFormat,
+    source: SinglePngBodyPage,
+    style: [u8; 32],
+    paper: SectionPageSetup,
+    projection: Page,
 }

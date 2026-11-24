@@ -287,7 +287,7 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
         assert_eq!(editor.encode_document(source, format).unwrap(), before);
         assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
         assert_eq!(editor.undo(target), Err(DocumentError::HistoryUnavailable));
-        assert_eq!(std::fs::read(path).unwrap(), original);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
 
         let reopened = rhwp_wrap::open_document(&before).unwrap();
         assert_eq!(reopened.pictures_in_paragraph(first).unwrap(), [address]);
@@ -344,5 +344,60 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
         let undone = editor.undo(pasted.version).unwrap();
         assert_eq!(editor.encode_document(undone, format).unwrap(), before);
         assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+
+        let target_input = scratch.path().join(format!("destination-original.{ext}"));
+        let mut target_fixture = fixture("별도앞별도중별도끝", &["별도앞".len(), "별도중".len()]);
+        target_fixture.insert_inline_png(
+            rhwp_wrap::TextPosition { paragraph: first, byte: "별도중".len() },
+            rhwp_wrap::PageLength(1600), rhwp_wrap::PageLength(1000), &png_bytes,
+        ).unwrap();
+        let target_file = target_fixture.encode(wire).unwrap();
+        std::fs::write(&target_input, &target_file).unwrap();
+        let destination = editor.open_file(target_input.clone()).unwrap();
+        let target_before = editor.encode_document(destination, format).unwrap();
+        let target_layout = editor.page_layout(destination, 0..3).unwrap();
+        let at = TextPosition { byte: "별도끝".len(), ..at };
+        let wrong_wire = if ext == "hwp" { rhwp_wrap::DocumentFormat::Hwpx } else { rhwp_wrap::DocumentFormat::Hwp };
+        let wrong_format = editor.open_document(&target_fixture.encode(wrong_wire).unwrap()).unwrap();
+        assert!(matches!(editor.preview_png_body_page_transfer(undone, 1, owner, wrong_format, at), Err(DocumentError::Unsupported)));
+        let alternate = editor.open_document(&fixture("별도앞별도중별도끝", &["별도앞".len(), "별도중".len()]).encode(wire).unwrap()).unwrap();
+        let mut paper = editor.section_page_setup(alternate, 0).unwrap();
+        paper.paper_height.0 += 1000;
+        let alternate = editor.set_section_page_setup(alternate, 0, paper).unwrap();
+        assert!(matches!(editor.preview_png_body_page_transfer(undone, 1, owner, alternate, at), Err(DocumentError::Unsupported)));
+        let approval = editor.preview_png_body_page_transfer(undone, 1, owner, destination, at).unwrap();
+        let invalid = editor.preview_png_body_page_transfer(undone, 1, owner, destination, at).unwrap();
+        assert_eq!(open().append_png_body_page_transfer(invalid), Err(DocumentError::StaleVersion));
+        let applied = editor.append_png_body_page_transfer(approval).unwrap();
+        assert_eq!(applied.version.revision, destination.revision + 1);
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        let output = scratch.path().join(format!("transferred.{ext}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+        let transferred = BodyParagraph { section: 0, paragraph: 3 };
+        let picture_owner = reopened.pictures_in_paragraph(transferred).unwrap()[0];
+        assert_eq!(reopened.body_png_picture(picture_owner).unwrap(), picture);
+        assert_eq!(reopened.body_picture_anchor(picture_owner).unwrap().byte, "그림본문".len());
+        assert_eq!(reopened.paragraph_text(transferred).unwrap(), "그림본문");
+        assert_eq!(reopened.body_png_picture(reopened.pictures_in_paragraph(first).unwrap()[0]).unwrap().width, rhwp_wrap::PageLength(1600));
+        let after = editor.page_layout(applied.version, 0..4).unwrap();
+        assert_eq!(after.total_pages, 4);
+        assert_eq!(after.pages[..3], target_layout.pages);
+        let restored = editor.undo(applied.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), target_before);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(target_input).unwrap(), target_file);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let stale = editor.preview_png_body_page_transfer(undone, 1, owner, restored, at).unwrap();
+        let changed = editor.paste_body(restored, at, at, "!").unwrap().version;
+        assert_eq!(editor.append_png_body_page_transfer(stale), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.page_layout(changed, 0..3).unwrap().total_pages, 3);
+        let fresh = editor.undo(changed).unwrap();
+        let stale = editor.preview_png_body_page_transfer(undone, 1, owner, fresh, at).unwrap();
+        let front = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        editor.paste_body(undone, front, front, "!").unwrap();
+        assert_eq!(editor.append_png_body_page_transfer(stale), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.encode_document(fresh, format).unwrap(), target_before);
     }
 }

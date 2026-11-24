@@ -2348,12 +2348,20 @@ impl Editing<crate::adapters::RhwpWrap> {
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
         source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
+        self.append_png_page_with(doc, at, |document, at| document.append_single_png_body_page(source, at))
+    }
+
+    pub(crate) fn append_png_page_with(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, at: TextPosition,
+        append: impl FnOnce(&mut rhwp_wrap::Document, rhwp_wrap::TextPosition)
+            -> Result<rhwp_wrap::TextPosition, rhwp_wrap::EditDocumentError>,
+    ) -> Result<EditReceipt, DocumentError> {
         let (version, caret) = self.record_change(doc, |_, document| {
             let at = rhwp_wrap::TextPosition {
                 paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
                 byte: at.byte,
             };
-            document.append_single_png_body_page(source, at).map_err(|error| match error {
+            append(document, at).map_err(|error| match error {
                 rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
                 rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
                 _ => DocumentError::EngineFailure,

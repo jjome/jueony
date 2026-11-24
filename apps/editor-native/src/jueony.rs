@@ -111,6 +111,18 @@ impl PngBodyPageAppendPreview {
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
+/// A read-only source and a distinct destination bound to their exact revisions.
+#[derive(Debug)]
+pub struct PngBodyPageTransferPreview {
+    identity: Arc<()>,
+    source: DocumentVersion,
+    page: u32,
+    owner: BodyObjectAddress,
+    destination: DocumentVersion,
+    at: TextPosition,
+    evidence: rhwp_wrap::PortablePngBodyPage,
+}
+
 impl Jueony {
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
@@ -752,6 +764,31 @@ impl Jueony {
     pub fn append_png_body_page(&mut self, approved: PngBodyPageAppendPreview) -> Result<EditReceipt, DocumentError> {
         if !Arc::ptr_eq(&approved.owner, &self.identity) { return Err(DocumentError::StaleVersion); }
         self.host.append_png_body_page(approved.version, &approved.source, approved.at)
+    }
+
+    pub fn preview_png_body_page_transfer(
+        &self, source: DocumentVersion, page: u32, owner: BodyObjectAddress,
+        destination: DocumentVersion, at: TextPosition,
+    ) -> Result<PngBodyPageTransferPreview, DocumentError> {
+        if source.document == destination.document { return Err(DocumentError::InvalidRange); }
+        let evidence = self.host.export_png_page_transfer(source, page, owner)?;
+        let count = self.page_layout(destination, 0..1)?.total_pages as usize;
+        if at.paragraph.section != 0 || at.paragraph.index.checked_add(1) != Some(count)
+            || self.paragraph(destination, at.paragraph)?.len() != at.byte
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.host.check_png_page_transfer_target(destination, &evidence, at)?;
+        Ok(PngBodyPageTransferPreview {
+            identity: self.host_identity(), source, page, owner, destination, at, evidence,
+        })
+    }
+
+    pub fn append_png_body_page_transfer(&mut self, approval: PngBodyPageTransferPreview) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approval.identity, &self.identity) { return Err(DocumentError::StaleVersion); }
+        let current = self.host.export_png_page_transfer(approval.source, approval.page, approval.owner)?;
+        if current != approval.evidence { return Err(DocumentError::StaleVersion); }
+        self.host.append_png_page_transfer(approval.destination, &approval.evidence, approval.at)
     }
 
     pub fn inline_png_for_cut(&self, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {

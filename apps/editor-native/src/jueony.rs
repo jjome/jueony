@@ -287,6 +287,37 @@ impl Jueony {
         self.host.insert_inline_png(version, at, width, height, png)
     }
 
+    pub fn body_notes(
+        &self, version: DocumentVersion, anchor: Paragraph,
+    ) -> Result<Vec<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.host.body_notes(version, anchor)
+    }
+
+    pub fn body_note_text(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.body_note_text(version, address)
+    }
+
+    /// Navigate between body-owned notes of the same kind without changing the document version.
+    pub fn adjacent_body_note(
+        &self, version: DocumentVersion, from: crate::note_editing::BodyNoteAddress, forward: bool,
+    ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.host.adjacent_body_note(version, from, forward)
+    }
+
+    pub fn body_note_return_position(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<TextPosition, DocumentError> {
+        self.host.body_note_return_position(version, address)
+    }
+
+    pub fn replace_body_note_text(
+        &mut self, request: crate::note_editing::ReplaceBodyNoteText<'_>,
+    ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
+        self.host.replace_body_note_text(request)
+    }
+
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         self.host.header_footers(version, section)
     }
@@ -594,6 +625,15 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_columns(version, section, count, gap)
+    }
+
+    /// Reads a section's uniform solid background as RGB.
+    pub fn section_solid_background(&self, version: DocumentVersion, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_solid_background(version, section)
+    }
+
+    pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_solid_background(version, section, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

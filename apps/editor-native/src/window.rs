@@ -1,3 +1,5 @@
+#[path = "audit_dialog.rs"]
+mod audit_dialog;
 use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -9,6 +11,7 @@ use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -81,6 +84,9 @@ mod window_tabs_test;
 #[path = "window_inherited_story_test.rs"]
 mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_footnote_test.rs"]
+mod window_footnote_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_span_paste_test.rs"]
@@ -106,7 +112,7 @@ use crate::{
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
-        ApprovedModelRequest, confirm_cell_macro_edit, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
+        ApprovedModelRequest, confirm_cell_macro_edit, confirm_form_copy, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
@@ -164,6 +170,7 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
+    SectionSolidBackground,
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -177,9 +184,13 @@ enum FileCommand {
     MacroReplace,
     CompareBody,
     MacroLibrary,
+    EditBodyNote(BodyNoteKind),
+    MoveEndnote { forward: bool },
     EditStory(HeaderFooterKind),
     EditObjectCaption,
+    EditTextBox,
     ResizePicture,
+    InspectEquation,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -583,6 +594,7 @@ impl WindowState {
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
+            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
@@ -606,10 +618,16 @@ impl WindowState {
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
+            MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
+            MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
+            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::EditTextBox => self.run_file_command(hwnd, FileCommand::EditTextBox),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
+            MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
@@ -619,6 +637,7 @@ impl WindowState {
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::AuditCells => self.show_cell_audit(hwnd),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
@@ -1294,6 +1313,7 @@ impl WindowState {
                         })
                     })
                 };
+                let body_span = preview.body_span_fragments();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -1304,11 +1324,12 @@ impl WindowState {
                     anchor,
                     preedit: preedit.as_ref(),
                     search: if preview.has_body_span() {
-                        preview.body_span_fragments()
+                        body_span.as_ref()
                     } else {
                         preview.cell_search_fragments()
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
+                    selected_equation: preview.selected_equation().map(|equation| equation.owner),
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
@@ -1522,7 +1543,18 @@ impl WindowState {
             }
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 {
             let direction = if key == VK_LEFT.0 { Direction::Left } else { Direction::Right };
-            self.run_edit_key(hwnd, |preview| preview.move_horizontal(direction, shift));
+            let mut reveal = None;
+            self.run_edit_key(hwnd, |preview| {
+                let previous = preview.page().map(|page| page.index);
+                preview.move_horizontal(direction, shift);
+                if previous != preview.page().map(|page| page.index) {
+                    reveal = preview.paragraph_snapshot().ok()
+                        .and_then(|snapshot| preview.active_caret_at(snapshot.caret).ok());
+                }
+            });
+            if let Some(rect) = reveal {
+                self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+            }
             return true;
         } else if key == VK_DELETE.0 {
             self.run_edit_key(hwnd, Preview::delete);
@@ -1783,6 +1815,7 @@ impl WindowState {
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
+            FileCommand::SectionSolidBackground => self.change_section_solid_background(hwnd),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -1796,9 +1829,13 @@ impl WindowState {
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
+            FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
+            FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
+            FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
+            FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1840,6 +1877,33 @@ impl WindowState {
         }
     }
 
+    fn show_cell_audit(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let audit = self.preview.borrow().current_cell_audit();
+        let (checked, report) = match audit {
+            Ok(audit) => audit,
+            Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
+        };
+        if report.issues.is_empty() {
+            return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
+        }
+        match audit_dialog::choose(hwnd, &report) {
+            Ok(Some(index)) => {
+                if tab != self.active_document_tab() || !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
+                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                }
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                invalidate(hwnd);
+            }
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
     fn compare_document(&self, hwnd: HWND) {
         let path = match file_dialog::open_document(hwnd) {
             Ok(Some(path)) => path,
@@ -1858,6 +1922,21 @@ impl WindowState {
         };
         let (before, after) = comparison_text(&compared);
         if let Err(error) = show_document_comparison(hwnd, &before, &after) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn inspect_selected_equation(&self, hwnd: HWND) {
+        let equation = self.preview.borrow().selected_equation().cloned();
+        let Some(equation) = equation else {
+            return self.set_notice(hwnd, "본문 직속 수식을 선택하세요.");
+        };
+        let bounds = equation.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(
+            hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
+        ) {
             self.set_notice(hwnd, error.to_string());
         }
     }
@@ -1925,6 +2004,33 @@ impl WindowState {
         }
     }
 
+    fn edit_selected_text_box(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let capture = self.preview.borrow().selected_text_box_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "편집할 본문 글상자를 선택하세요.");
+        };
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용", &capture.original,
+        ) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 글상자 편집을 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "선택한 글상자에 변경을 적용할 수 없습니다."),
+        }
+    }
+
     fn edit_selected_object_caption(&self, hwnd: HWND) {
         let tab = self.active_document_tab();
         let capture = self.preview.borrow().selected_caption_for_edit();
@@ -1951,6 +2057,50 @@ impl WindowState {
         }
     }
 
+    fn move_endnote(&self, hwnd: HWND, forward: bool) {
+        let result = self.preview.borrow_mut().move_between_endnotes(forward);
+        match result {
+            Ok(true) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, if forward { "마지막 미주입니다." } else { "첫 미주입니다." }),
+            Err(_) => self.set_notice(hwnd, "본문 미주 표시 위치에 캐럿을 놓고 이동하세요."),
+        }
+    }
+
+    fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let captured = self.preview.borrow().body_note_for_edit(kind);
+        let (version, address, original) = match captured {
+            Ok(Some(captured)) => captured,
+            Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
+            Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
+        };
+        let edited = crate::story_dialog::edit_single_line(
+            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let edited = match edited {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
+        };
+        let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+
     fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let captured = self.preview.borrow().header_footer_for_edit(kind);
         let (version, address, original) = match captured {
@@ -1958,12 +2108,26 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
-        let edited = match edit_story_text(hwnd, kind, address.pages, &original) {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
+        let restored = self.restored_story_selection(address);
+        let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
+            restored.map(|selection| (selection.anchor, selection.focus))) {
+            Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let result = self.preview.borrow_mut().apply_header_footer_text(version, address, &original, &edited);
+        if edited.as_ref() == Some(&original) {
+            if let Some(range) = range {
+                self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
+            }
+        }
+        let result = edited.as_ref().map(|edited| {
+            self.preview.borrow_mut().apply_header_footer_text(version, address, &original, edited)
+        }).unwrap_or(Ok(false));
+        if let Some(selection) = restored {
+            if result.is_ok() {
+                self.preview.borrow_mut().return_from_story(selection.body_return);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+            }
+        }
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -2112,6 +2276,46 @@ impl WindowState {
                         return Ok(Some("구역을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
+                }
+                MacroLibraryAction::CopyForm(index) => {
+                    use jueony_editor_native::{business_form::BusinessForm, macro_replay::{DocumentMacro, VariableType}};
+                    let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
+                    let (source_path, source_fingerprint, format) = {
+                        let preview = self.preview.borrow();
+                        if preview.file_path().is_none() || preview.has_unsaved_changes() {
+                            return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
+                        }
+                        let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
+                        (source, fingerprint, preview.preferred_format())
+                    };
+                    let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
+                        else { return Ok(None) };
+                    let (needle, replacement) = input.recipe.resolve(&input.variables)?;
+                    if needle == replacement {
+                        return Ok(Some("양식에 적용할 치환 값이 원래 문구와 같습니다."));
+                    }
+                    let mut recipe = DocumentMacro::default();
+                    for name in input.variables.keys() {
+                        recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
+                    }
+                    recipe.add_replacement(definition.needle_template(), definition.replacement_template())
+                        .map_err(|_| "양식 치환 정의를 확인하세요.")?;
+                    let form = BusinessForm::open_template(source_path.clone(), recipe).map_err(file_error_message)?;
+                    if self.preview.borrow().view_source().ok() != Some((source_path, source_fingerprint)) {
+                        return Ok(Some("양식 원본이 변경되었습니다. 다시 여세요."));
+                    }
+                    let review = form.preview(&input.variables).map_err(|error| match error {
+                        jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
+                        _ => "양식 변수와 원본 내용을 확인하세요.",
+                    })?;
+                    if !confirm_form_copy(hwnd, &needle, &replacement)? {
+                        return Ok(None);
+                    }
+                    let Some(output) = file_dialog::save_new_document(hwnd, format)
+                        .map_err(|error| error.to_string())? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    review.approve().save_new_file(output).map_err(file_error_message)?;
+                    Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
                 MacroLibraryAction::Delete(index) => {
                     let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;
@@ -2284,6 +2488,37 @@ impl WindowState {
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        }
+    }
+
+    fn change_section_solid_background(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_solid_background();
+        let Ok((target, color)) = captured else {
+            return self.set_notice(hwnd, "현재 구역의 단색 배경을 읽을 수 없습니다.");
+        };
+        let initial = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+        let input = match crate::story_dialog::edit_single_line(
+            hwnd, "구역 단색 배경", "색상 #RRGGBB (비우면 지우기)", &initial,
+        ) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "배경 설정 창을 열 수 없습니다."),
+        };
+        let color = if input.trim().is_empty() {
+            None
+        } else {
+            let Some(hex) = input.trim().strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) else {
+                return self.set_notice(hwnd, "색상을 #RRGGBB 형식으로 입력하세요.");
+            };
+            let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
+            Some([r, g, b])
+        };
+        let result = self.preview.borrow_mut().apply_solid_background(target, color);
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역의 단색 배경을 바꿀 수 없습니다.");
         } else {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
@@ -2911,6 +3146,10 @@ mod window_section_break_test;
 #[path = "window_section_merge_test.rs"]
 mod window_section_merge_test;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_form_copy_test.rs"]
+mod window_form_copy_test;
+
 #[cfg(test)]
 #[path = "window_section_columns_test.rs"]
 mod window_section_columns_test;
@@ -2927,6 +3166,10 @@ fn parse_section_columns(value: &str) -> Option<(u8, jueony_editor_native::PageL
 #[path = "window_master_page_test.rs"]
 #[cfg(feature = "native-isolated-desktop-tests")]
 mod window_master_page_test;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_solid_background_test.rs"]
+mod window_solid_background_test;
 
 #[cfg(test)]
 mod tests {

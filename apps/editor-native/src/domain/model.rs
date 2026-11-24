@@ -427,6 +427,7 @@ pub struct TableCellRegion {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentPage {
     pub index: u32,
+    pub solid_background: Option<(PageRect, [u8; 3])>,
     /// Coordinates in device-independent pixels, measured from the upper left of the page.
     pub size: PageRect,
     pub text: Vec<PageTextRun>,
@@ -434,6 +435,22 @@ pub struct DocumentPage {
     pub table_cells: Vec<TableCellRegion>,
     pub merged_cells: Vec<TableCellRegion>,
     pub pictures: Vec<PagePicture>,
+    pub equations: Vec<PageEquation>,
+    pub text_boxes: Vec<PageTextBox>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageTextBox {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageEquation {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+    pub script: String,
+    pub svg_content: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -445,6 +462,15 @@ pub struct PagePicture {
 }
 
 impl DocumentPage {
+    /// Find a direct body equation at a page-local DIP point.
+    pub fn equation_at(&self, x: f64, y: f64) -> Option<&PageEquation> {
+        self.equations.iter().rev().find(|equation| {
+            let bounds = equation.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width
+                && y >= bounds.y && y < bounds.y + bounds.height
+        })
+    }
+
     /// Finds a visible direct cell by page-local DIPs, with half-open edges.
     pub fn table_cell_at(&self, x: f64, y: f64) -> Option<&TableCellRegion> {
         Self::cell_at(&self.table_cells, x, y)

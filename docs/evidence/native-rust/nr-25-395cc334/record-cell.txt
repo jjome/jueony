@@ -1,0 +1,2 @@
+PASS installed two columns and one-column reset saved.
+The editor did not open '표 셀 반복 치환 확인'.

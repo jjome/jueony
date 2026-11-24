@@ -16,6 +16,12 @@ fn native_version_conflict_and_insufficient_evidence() {
 fn exercise_evidence() {
     use serde_json::{Value, json};
 
+    let evaluation: Value = serde_json::from_str(include_str!("../../../fixtures/rag-evaluation/evaluation-cases.json")).unwrap();
+    for (id, date) in [("old-end", "2026-11-30"), ("current-end", "2026-12-18")] {
+        let case = evaluation["cases"].as_array().unwrap().iter().find(|case| case["id"] == id).unwrap();
+        assert_eq!(case["expectedEvidence"][0], date);
+    }
+
     let window = Window::create().unwrap();
     let owner = window.hwnd;
     let state = &window.state;
@@ -24,9 +30,9 @@ fn exercise_evidence() {
     let linked = scratch.path().join("linked");
     std::fs::create_dir(&linked).unwrap();
     let sources = [
-        ("a-구본.pdf", pdf::document("FY2026 LIMIT 36000", "FY2026 POLICY DETAIL NOT PROVIDED")),
-        ("b-확정.docx", word::package(&word::XML.replace("미선택 예산 &amp; 😀", "FY2026 LIMIT 48000"))),
-        ("c-재공고.xlsx", excel::fixture_with_text("worksheets/current.xml", "이전", "51000", "FY2026 LIMIT 51000")),
+        ("a-구본.pdf", pdf::document("COMPLETION 2026-11-30", "FY2026 POLICY DETAIL NOT PROVIDED")),
+        ("b-확정.docx", word::package(&word::XML.replace("미선택 예산 &amp; 😀", "COMPLETION 2026-12-18"))),
+        ("c-재공고.xlsx", excel::fixture_with_text("worksheets/current.xml", "이전", "51000", "COMPLETION 2026-12-22")),
     ];
     for (name, bytes) in &sources {
         std::fs::write(linked.join(name), bytes).unwrap();
@@ -52,8 +58,8 @@ fn exercise_evidence() {
 
     let conflict_rows: &[&str] = &["a-구본.pdf · 1쪽", "b-확정.docx · 1번째 문단", "c-재공고.xlsx · 현행!C1"];
     for (query, rows, status) in [
-        ("FY2026 LIMIT", conflict_rows, "판본과 근거 위치를 확인"),
-        ("FY2026 EFFECTIVE 2026-11-25", &[][..], "자료 부족"),
+        ("COMPLETION", conflict_rows, "판본과 근거 위치를 확인"),
+        ("2026-12-24", &[][..], "자료 부족"),
         ("FY2026 POLICY", &["a-구본.pdf · 3쪽"][..], "검색 결과 1개"),
     ] {
         let scenario = pdf_driver::Scenario {
@@ -72,17 +78,49 @@ fn exercise_evidence() {
     }
 
     for (query, label, location, address, excluded) in [
-        ("FY2026 LIMIT 36000", "a-구본.pdf", "1쪽", json!({"kind":"pdf_page","page":1}),
-            &["확정", "재공고", "48000", "51000"][..]),
-        ("FY2026 LIMIT 48000", "b-확정.docx", "1번째 문단", json!({"kind":"word_paragraph","paragraph":1}),
-            &["구본", "재공고", "36000", "51000"][..]),
-        ("FY2026 LIMIT 51000", "c-재공고.xlsx", "현행!C1", json!({"kind":"excel_cell","sheet":"현행","cell":"C1"}),
-            &["구본", "확정", "36000", "48000"][..]),
+        ("COMPLETION 2026-11-30", "a-구본.pdf", "1쪽", json!({"kind":"pdf_page","page":1}),
+            &["확정", "재공고", "2026-12-18", "2026-12-22"][..]),
+        ("COMPLETION 2026-12-18", "b-확정.docx", "1번째 문단", json!({"kind":"word_paragraph","paragraph":1}),
+            &["구본", "재공고", "2026-11-30", "2026-12-22"][..]),
+        ("COMPLETION 2026-12-22", "c-재공고.xlsx", "현행!C1", json!({"kind":"excel_cell","sheet":"현행","cell":"C1"}),
+            &["구본", "확정", "2026-11-30", "2026-12-18"][..]),
     ] {
         let scenario = pdf_driver::Scenario {
             files: 3, hits: 1, selection: 0, expected_rows: &[],
             verify_stale_query: true, insufficient_status: None, needle: query, label, location, excluded,
         };
+        if label.ends_with(".docx") {
+            use jueony_editor_native::temporary_references::TemporaryReferenceError;
+            let hold = || {
+                let ((store, reference, approved), visited) = pdf_driver::drive_reference(owner, scenario, || true, || {
+                    let (mut store, source) = open_reference_source(owner).unwrap().unwrap();
+                    let SelectedReference::Word { reference, citation } = source else { panic!("Word source") };
+                    let review = reference.capture_review(&mut store, &model, &[citation]).unwrap();
+                    let approved = crate::reference_review_dialog::confirm_word_reference_transfer(owner, review)
+                        .unwrap().unwrap();
+                    (store, reference, approved)
+                });
+                assert_eq!(visited, 3);
+                (store, reference, approved)
+            };
+            let (mut old_store, old_reference, changed_token) = hold();
+            let (_, _, retained_token) = hold();
+            let path = linked.join(label);
+            let original = std::fs::read(&path).unwrap();
+            let updated = word::package(&word::XML
+                .replace("미선택 예산 &amp; 😀", query)
+                .replace("다음 줄", "갱신한 본문"));
+            std::fs::write(&path, updated).unwrap();
+            assert!(matches!(old_reference.consume_approval(&mut old_store, &model, changed_token),
+                Err(TemporaryReferenceError::SourceChanged)));
+            let (mut fresh_store, fresh_reference, fresh_token) = hold();
+            assert!(matches!(fresh_reference.consume_approval(&mut fresh_store, &model, retained_token),
+                Err(TemporaryReferenceError::Index(jueony_editor_native::reference_index::ReferenceError::StaleCitation))));
+            assert!(fresh_reference.consume_approval(&mut fresh_store, &model, fresh_token).is_ok());
+            assert!(state.model_job.borrow().is_none());
+            assert!(observed.try_recv().is_err());
+            std::fs::write(path, original).unwrap();
+        }
         let wire = std::rc::Rc::new(RefCell::new(None));
         let delivered = wire.clone();
         let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {

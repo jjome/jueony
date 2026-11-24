@@ -65,3 +65,64 @@ fn creates_one_versioned_empty_story_and_rejects_an_already_declared_kind() {
         assert_eq!(editor.header_footer_text(reopened, stories[0]).unwrap(), "");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn story_selection_rechecks_the_active_owner_and_restores_original_body_caret() {
+    use jueony_editor_native::TextPosition;
+    use jueony_editor_native::view_preferences::{
+        RestoredHeaderFooterSelection, StoredHeaderFooterSelection, ViewPreferencesError, ViewPreferencesStore,
+    };
+    use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+    use std::fs;
+
+    let trial = tempfile::tempdir().unwrap();
+    let mut workspaces = WorkspaceStore::open(trial.path()).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 서식" }).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+    let other_workspace = workspaces.state().active_workspace().unwrap();
+    for (ext, fixture) in [
+        ("hwp", include_bytes!("fixtures/story.hwp").as_slice()),
+        ("hwpx", include_bytes!("fixtures/story.hwpx").as_slice()),
+    ] {
+        let path = trial.path().join(format!("story.{ext}"));
+        fs::write(&path, fixture).unwrap();
+        let path = fs::canonicalize(path).unwrap();
+        let store = ViewPreferencesStore::open_document(trial.path(), workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(fixture).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(path.clone()).unwrap();
+        for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+            let owner = editor.page_header_footer(version, 0, kind).unwrap().unwrap();
+            let text = editor.header_footer_text(version, owner).unwrap();
+            let expected = RestoredHeaderFooterSelection {
+                page: 0, owner, anchor: text.len(), focus: 0,
+                body_return: TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() },
+            };
+            let saved = StoredHeaderFooterSelection::capture(fingerprint, &editor, version, expected).unwrap();
+            let altered = RestoredHeaderFooterSelection { owner: jueony_editor_native::HeaderFooterAddress {
+                control: owner.control + 1, ..owner
+            }, ..expected };
+            assert!(matches!(StoredHeaderFooterSelection::capture(fingerprint, &editor, version, altered),
+                Err(ViewPreferencesError::InvalidEntry)));
+            assert!(matches!(StoredHeaderFooterSelection::capture(fingerprint, &editor, version,
+                RestoredHeaderFooterSelection { page: 999, ..expected }), Err(ViewPreferencesError::InvalidEntry)));
+            use jueony_editor_native::view_preferences::{DocumentViewState, ViewPreferences};
+            store.save_document_story_selection(&store.load().unwrap(), DocumentViewState {
+                view: ViewPreferences::ActualSize, scroll: None, selection: None,
+            }, saved).unwrap();
+            let saved = ViewPreferencesStore::open_document(trial.path(), workspace, &path).unwrap()
+                .load().unwrap().story_selection().unwrap();
+            let reopened = editor.open_file(path.clone()).unwrap();
+            assert_eq!(saved.restore(fingerprint, &editor, reopened).unwrap(), expected);
+            let changed = store.cell_document_fingerprint(b"changed document").unwrap();
+            assert!(matches!(saved.restore(changed, &editor, reopened), Err(ViewPreferencesError::DocumentChanged)));
+            let foreign = ViewPreferencesStore::open_document(trial.path(), other_workspace, &path).unwrap();
+            assert!(foreign.load().unwrap().story_selection().is_none());
+            assert!(matches!(saved.restore(foreign.cell_document_fingerprint(fixture).unwrap(), &editor, reopened),
+                Err(ViewPreferencesError::DocumentChanged)));
+        }
+        assert_eq!(fs::read(path).unwrap(), fixture);
+    }
+}

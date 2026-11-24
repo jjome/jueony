@@ -70,6 +70,10 @@ impl ProfileDirectory {
 
     /// Resolves the current Windows profile without creating directories.
     pub(crate) fn for_current_user(area: ProfileArea) -> Result<Self, ProfileError> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(root) = MACRO_TEST_PROFILE.with_borrow(Clone::clone) {
+            return Self::from_local_app_data(&root, area);
+        }
         windows::core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(
             folder: *const GUID, flags: u32, token: HANDLE, path: *mut PWSTR
         ) -> HRESULT);
@@ -123,6 +127,12 @@ impl ProfileDirectory {
         }
         Ok(Some(path))
     }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static MACRO_TEST_PROFILE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 struct KnownFolderAllocation(PWSTR);

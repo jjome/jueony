@@ -1,0 +1,207 @@
+use super::*;
+use jueony_editor_native::{DocumentSourceLocation, Paragraph};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK,
+    SendMessageW, SetDlgItemTextW,
+};
+
+thread_local! {
+    static DECISION: Cell<Option<bool>> = const { Cell::new(None) };
+    static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn native_body_footnote_modal_restores_owner_and_caret_in_both_formats() {
+    super::window_tabs_test::on_worker_desktop(
+        "native_body_footnote_modal_restores_owner_and_caret_in_both_formats",
+        || {
+            let window = Window::create().unwrap();
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+            let hwp = include_bytes!("../tests/fixtures/win32-body-footnote.hwp");
+            let hwpx = include_bytes!("../tests/fixtures/win32-body-footnote.hwpx");
+            verify_note(&window, "hwp", hwp, BodyNoteKind::Footnote);
+            verify_note(&window, "hwpx", hwpx, BodyNoteKind::Footnote);
+        },
+    );
+}
+
+#[test]
+fn native_body_endnote_modal_restores_owner_and_caret_in_both_formats() {
+    super::window_tabs_test::on_worker_desktop(
+        "native_body_endnote_modal_restores_owner_and_caret_in_both_formats",
+        exercise_native_body_endnote_modal_restores_owner_and_caret_in_both_formats,
+    );
+}
+
+fn exercise_native_body_endnote_modal_restores_owner_and_caret_in_both_formats() {
+    let window = Window::create().unwrap();
+    unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+    let hwp = include_bytes!("../tests/fixtures/win32-body-endnote.hwp");
+    let hwpx = include_bytes!("../tests/fixtures/win32-body-endnote.hwpx");
+    verify_note(&window, "hwp", hwp, BodyNoteKind::Endnote);
+    verify_note(&window, "hwpx", hwpx, BodyNoteKind::Endnote);
+}
+
+#[test]
+fn native_endnote_navigation_moves_body_caret_across_pages_in_both_formats() {
+    super::window_tabs_test::on_worker_desktop(
+        "native_endnote_navigation_moves_body_caret_across_pages_in_both_formats",
+        exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_formats,
+    );
+}
+
+fn exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_formats() {
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    let scratch = tempfile::tempdir().unwrap();
+    let hwp = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp");
+    let hwpx = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwpx");
+    let command = |command: MenuCommand| unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+    };
+    for (extension, bytes) in [("hwp", hwp.as_slice()), ("hwpx", hwpx.as_slice())] {
+        let path = scratch.path().join(format!("navigation.{extension}"));
+        std::fs::write(&path, bytes).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        unsafe {
+            let _ = SetActiveWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(bytes).unwrap();
+        let target = |section| {
+            let anchor = Paragraph { section, index: 0 };
+            let owners = editor.body_notes(source, anchor).unwrap();
+            assert!(owners.iter().any(|owner| owner.kind == BodyNoteKind::Footnote));
+            let owner = owners.into_iter().find(|owner| owner.kind == BodyNoteKind::Endnote).unwrap();
+            let position = editor.body_note_return_position(source, owner).unwrap();
+            let page = editor.caret_rect(source, position).unwrap().page_index;
+            (owner, position, page)
+        };
+        let first = target(0);
+        let second = target(1);
+        assert!(first.2 < second.2);
+        let version = state.preview.borrow().text_snapshot().unwrap().version;
+        command(MenuCommand::NextEndnote);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().caret, 0);
+        let initial_text = editor.paragraph(source, first.1.paragraph).unwrap();
+        for _ in initial_text[..first.1.byte].chars() {
+            window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        }
+        for (menu, (owner, position, page)) in [
+            (MenuCommand::PreviousEndnote, first),
+            (MenuCommand::NextEndnote, second),
+            (MenuCommand::NextEndnote, second),
+            (MenuCommand::PreviousEndnote, first),
+            (MenuCommand::Undo, first),
+        ] {
+            command(menu);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
+            assert_eq!((snapshot.caret, snapshot.anchor, snapshot.version), (position.byte, None, version));
+            assert_eq!(preview.page().unwrap().index, page);
+            assert_eq!(preview.body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap().1, owner);
+            assert!(!preview.has_unsaved_changes());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+}
+
+fn verify_note(window: &Window, extension: &str, bytes: &[u8], kind: BodyNoteKind) {
+    let (edit, marker_prefix, expected_text, wrong_kind) = match kind {
+        BodyNoteKind::Footnote => (MenuCommand::EditFootnote, "가😀", "각주😀끝", BodyNoteKind::Endnote),
+        BodyNoteKind::Endnote => (MenuCommand::EditEndnote, "가😀나", "미주😀끝", BodyNoteKind::Footnote),
+    };
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("footnote.{extension}"));
+    std::fs::write(&path, bytes).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    let command = |command: MenuCommand| unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+    };
+    assert!(state.preview.borrow().body_note_for_edit(kind).unwrap().is_none());
+    for _ in marker_prefix.chars() {
+        window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+    }
+    let (version, owner, original) = state.preview.borrow().body_note_for_edit(kind).unwrap().unwrap();
+    assert!(state.preview.borrow().body_note_for_edit(wrong_kind).unwrap().is_none());
+    let position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: marker_prefix.len() };
+    assert_eq!(owner.anchor, position.paragraph);
+    assert_eq!(owner.kind, kind);
+    assert_eq!(original.trim_start(), expected_text);
+    let replaced = original.replace('😀', "한🙂");
+
+    for apply in [false, true] {
+        DECISION.set(Some(apply));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x351, 25, Some(drive_modal)) }, 0);
+        command(edit);
+        unsafe { let _ = KillTimer(Some(hwnd), 0x351); }
+        assert_eq!(DECISION.take(), None);
+        assert_eq!(OBSERVED.take().as_deref(), Some(original.as_str()));
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
+        assert_eq!((snapshot.caret, snapshot.anchor), (position.byte, None));
+        assert_eq!(snapshot.version.revision, version.revision + u64::from(apply));
+        let (_, current_owner, text) = preview.body_note_for_edit(kind).unwrap().unwrap();
+        assert_eq!(current_owner, owner);
+        assert_eq!(text, if apply { &replaced } else { &original }.as_str());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    state.preview.borrow_mut().save_file().unwrap();
+    let mut editor = jueony_editor_native::open();
+    let source = editor.open_document(bytes).unwrap();
+    let owners = editor.body_notes(source, owner.anchor).unwrap();
+    assert_eq!(owners.len(), 2);
+    assert!(owners.contains(&owner));
+    let sibling_owner = owners.iter().copied().find(|&address| address != owner).unwrap();
+    let sibling = editor.body_note_text(source, sibling_owner).unwrap().to_owned();
+    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(editor.body_notes(saved, owner.anchor).unwrap(), owners);
+    assert_eq!(editor.body_note_text(saved, owner).unwrap(), replaced);
+    assert_eq!(editor.body_note_text(saved, sibling_owner).unwrap(), sibling);
+    assert_eq!(editor.body_note_return_position(saved, owner).unwrap(), position);
+    assert_eq!(editor.paragraph(saved, owner.anchor).unwrap(), "가😀나다");
+
+    command(MenuCommand::Undo);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    state.preview.borrow_mut().save_file().unwrap();
+    let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(editor.body_note_text(restored, owner).unwrap(), original);
+    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);
+}
+
+unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(apply) = DECISION.get() else { return };
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+        return;
+    }
+    let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+    let mut text = [0u16; 64];
+    let len = unsafe { GetWindowTextW(field, &mut text) } as usize;
+    let original = String::from_utf16_lossy(&text[..len]);
+    let edited: Vec<_> = original.replace('😀', "한🙂").encode_utf16().chain([0]).collect();
+    OBSERVED.set(Some(original));
+    DECISION.set(None);
+    let command = if apply { IDOK } else { IDCANCEL };
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        if apply {
+            let _ = SetDlgItemTextW(dialog, 610, PCWSTR(edited.as_ptr()));
+        }
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
+    }
+}

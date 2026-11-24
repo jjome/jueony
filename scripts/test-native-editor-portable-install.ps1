@@ -126,6 +126,7 @@ namespace JueonyPortableQa {
         [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu, int position);
         [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
         [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int position);
+        [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern int GetMenuString(IntPtr menu, uint position, StringBuilder text, int size, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -168,6 +169,26 @@ namespace JueonyPortableQa {
             if (command == uint.MaxValue)
                 throw new InvalidOperationException("Could not invoke menu command: " + label);
             Command(window, command);
+        }
+
+        public static uint CommandId(IntPtr window, string label) {
+            return Find(GetMenu(window), label);
+        }
+
+        static uint FindState(IntPtr menu, uint command) {
+            int count = GetMenuItemCount(menu);
+            for (int position = 0; position < count; position++) {
+                if (GetMenuItemID(menu, position) == command)
+                    return GetMenuState(menu, (uint)position, 0x400);
+                uint state = FindState(GetSubMenu(menu, position), command);
+                if (state != uint.MaxValue) return state;
+            }
+            return uint.MaxValue;
+        }
+
+        public static bool IsCommandEnabled(IntPtr window, uint command) {
+            uint state = FindState(GetMenu(window), command);
+            return state != uint.MaxValue && (state & 3) == 0;
         }
 
         public static void Command(IntPtr window, uint command) {

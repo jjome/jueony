@@ -20,19 +20,10 @@ impl EngineDocument {
         if target.paragraph != 0 {
             return Err(TableCalculationError::InvalidTarget);
         }
-        // The legacy evaluator can accept an expression prefix. A top-level
-        // comma must not silently truncate a decimal.
-        let mut depth = 0usize;
-        for character in formula.chars() {
-            match character {
-                '(' => depth += 1,
-                ')' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => return Err(TableCalculationError::InvalidFormula),
-                _ => {}
-            }
-        }
         super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
         let table = body_table(&self.core, target.table).ok_or(TableCalculationError::InvalidTarget)?;
+        validate_calculation_references(formula, table.row_count, table.col_count)
+            .ok_or(TableCalculationError::InvalidFormula)?;
         let context = TableContext {
             row_count: usize::from(table.row_count),
             col_count: usize::from(table.col_count),
@@ -53,6 +44,48 @@ impl EngineDocument {
             .ok().filter(|number| number.is_finite()).ok_or(TableCalculationError::InvalidFormula)?;
         Ok(format_table_number(value, format))
     }
+}
+
+fn validate_calculation_references(formula: &str, rows: u16, columns: u16) -> Option<()> {
+    let bytes = formula.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let start = index;
+        index += 1;
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            // The legacy evaluator accepts a prefix before a top-level comma.
+            b',' if depth == 0 => return None,
+            b'A'..=b'Z' | b'a'..=b'z' | b'?' => {
+                while bytes.get(index).is_some_and(|b| b.is_ascii_alphanumeric() || matches!(*b, b'?' | b'_')) {
+                    index += 1;
+                }
+                // The engine interprets words immediately followed by '(' as functions.
+                if bytes.get(index) == Some(&b'(') { continue; }
+                let word = &bytes[start..index];
+                let column_len = if byte == b'?' { 1 } else {
+                    word.iter().take_while(|b| b.is_ascii_alphabetic()).count()
+                };
+                let (column, row) = word.split_at(column_len);
+                if row != b"?" && (row.is_empty() || !row.iter().all(u8::is_ascii_digit)) {
+                    continue;
+                }
+                if row != b"?" && !(1..=rows).contains(&std::str::from_utf8(row).ok()?.parse().ok()?) {
+                    return None;
+                }
+                if column != b"?" {
+                    let number = column.iter().try_fold(0u16, |number, letter| {
+                        number.checked_mul(26)?.checked_add(u16::from(letter.to_ascii_uppercase() - b'A' + 1))
+                    })?;
+                    if !(1..=columns).contains(&number) { return None; }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(())
 }
 
 fn format_table_number(value: f64, format: TableNumberFormat) -> String {

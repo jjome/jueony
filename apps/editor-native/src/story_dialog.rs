@@ -4,17 +4,20 @@ use std::fmt;
 use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETLIMITTEXT, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, EndDialog,
+    GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IDCANCEL, IDOK, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
 const EDIT: u16 = 610;
+const RESTORE_SELECTION: u32 = WM_APP + 41;
 const MESSAGE: u16 = 611;
 const APPLY: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -46,14 +49,21 @@ impl std::error::Error for StoryDialogError {
 
 pub(crate) fn edit_story_text(
     owner: HWND, kind: HeaderFooterKind, pages: HeaderFooterPages, original: &str,
-) -> Result<Option<String>, StoryDialogError> {
+    initial_selection: Option<(usize, usize)>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
     let label = match pages {
         HeaderFooterPages::All => "모든 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    edit_single_line(owner, title, label, original)
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection)?;
+    let selection = units.and_then(|(start, end)| {
+        let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
+            .find(|&index| original[..index].encode_utf16().count() == offset);
+        Some((byte(start)?, byte(end)?))
+    });
+    Ok((text, selection))
 }
 
 pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<String>, StoryDialogError> {
@@ -63,19 +73,33 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, title, label, original, false, None).map(|(text, _)| text)
+}
+
+pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
+    show_native_text(owner, title, label, text, true, None).map(|_| ())
+}
+
+fn show_native_text(
+    owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
+    selection: Option<(usize, usize)>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(StoryDialogError::InvalidOwner);
     }
-    if !valid_text(original) {
+    if !read_only && !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
+        selection: Cell::new(selection.and_then(|(a, b)| Some((
+            original.get(..a)?.encode_utf16().count(), original.get(..b)?.encode_utf16().count(),
+        )))),
     };
-    let template = native_template(title, label);
+    let template = native_template(title, label, read_only);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(StoryDialogError::Windows)?;
     // The DWORD-aligned template and modal state stay live through the dialog loop.
     let response = unsafe {
@@ -86,8 +110,8 @@ pub(crate) fn edit_single_line(
         return Err(StoryDialogError::Windows(error));
     }
     match response {
-        response if response == APPLY as isize => Ok(state.applied.into_inner()),
-        response if response == CANCEL as isize => Ok(None),
+        response if response == APPLY as isize => Ok((state.applied.into_inner(), state.selection.get())),
+        response if response == CANCEL as isize => Ok((None, state.selection.get())),
         _ => Err(StoryDialogError::Windows(Error::from_thread())),
     }
 }
@@ -96,6 +120,7 @@ struct DialogState {
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
+    selection: Cell<Option<(usize, usize)>>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
@@ -105,20 +130,35 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let initialized = (|| -> WinResult<()> {
             let edit = unsafe { GetDlgItem(Some(window), EDIT.into())? };
             unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS + 1)), None) };
-            unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr())) }
+            unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr()))? };
+            if state.selection.get().is_some() {
+                unsafe { PostMessageW(Some(window), RESTORE_SELECTION, WPARAM(0), LPARAM(0))? };
+            }
+            Ok(())
         })();
         if let Err(error) = initialized { fail(window, state, error); }
         return 1;
     }
+    let pointer = unsafe { GetWindowLongPtrW(window, STATE) } as *const DialogState;
+    let state = unsafe { pointer.as_ref() };
+    if message == RESTORE_SELECTION {
+        if let Some((anchor, focus)) = state.and_then(|state| state.selection.get()) {
+            if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
+                let _ = unsafe { SetFocus(Some(edit)) };
+                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
+            }
+        }
+        return 1;
+    }
     if message == WM_CLOSE || message == WM_COMMAND && word.0 == usize::from(CANCEL) {
+        if let Some(state) = state { remember_selection(window, state); }
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
     if message != WM_COMMAND || word.0 != usize::from(APPLY) {
         return 0;
     }
-    let pointer = unsafe { GetWindowLongPtrW(window, STATE) } as *const DialogState;
-    if let Some(state) = unsafe { pointer.as_ref() } {
+    if let Some(state) = state {
         if let Err(error) = apply_text(window, state) { fail(window, state, error); }
     }
     1
@@ -133,6 +173,7 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
         if read == length {
             if let Ok(value) = String::from_utf16(&units[..read]) {
                 if valid_text(&value) {
+                    remember_selection(window, state);
                     state.applied.replace(Some(value));
                     return unsafe { EndDialog(window, APPLY as isize) };
                 }
@@ -140,6 +181,16 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
         }
     }
     unsafe { SetDlgItemTextW(window, MESSAGE.into(), w!("한 줄의 일반 텍스트를 입력하세요.")) }
+}
+
+fn remember_selection(window: HWND, state: &DialogState) {
+    let Ok(edit) = (unsafe { GetDlgItem(Some(window), EDIT.into()) }) else { return };
+    let mut start = 0u32;
+    let mut end = 0u32;
+    unsafe { SendMessageW(edit, EM_GETSEL, Some(WPARAM((&mut start as *mut u32) as usize)),
+        Some(LPARAM((&mut end as *mut u32) as isize))) };
+    let reversed = state.selection.get() == Some((end as usize, start as usize));
+    state.selection.set(Some(if reversed { (end as usize, start as usize) } else { (start as usize, end as usize) }));
 }
 
 fn valid_text(value: &str) -> bool {
@@ -195,19 +246,28 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template(title: &str, label: &str) -> Vec<u32> {
+fn native_template(title: &str, label: &str, read_only: bool) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
-    let fields = [
-        (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-        (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
-        (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32, ""),
-        (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
-        (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
-    ];
+    let (height, fields) = if read_only {
+        (144, vec![
+            (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+            (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
+            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+                | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32, ""),
+        ])
+    } else {
+        (100, vec![
+            (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+            (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
+            (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | (ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
+            (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
+            (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
+        ])
+    };
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, 100, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {

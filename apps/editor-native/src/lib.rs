@@ -12,6 +12,7 @@ mod host;
 #[path = "domain/services/history.rs"]
 mod history;
 mod jueony;
+pub mod note_editing;
 pub mod layout_audit;
 pub mod macro_recipe;
 pub mod macro_replay;
@@ -48,6 +49,8 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 pub use model::{
+    PageTextBox,
+    PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,

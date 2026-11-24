@@ -118,7 +118,38 @@ pub(super) fn save(source: &Path, target: &Path, approval: &str) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jueony_editor_native::FileError;
     use std::fs;
+
+    #[test]
+    #[ignore = "requires JUEONY_PDFTOTEXT and an isolated synthetic JUEONY_IMPORT_TEST_PDF fixture"]
+    fn approved_readonly_pdf_import_preserves_source_and_occupied_target() {
+        let fixture = std::env::var_os("JUEONY_IMPORT_TEST_PDF").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("source.pdf");
+        let target = folder.path().join("copy.hwpx");
+        let original = fs::read(fixture).unwrap();
+        fs::write(&source, &original).unwrap();
+        let permissions = fs::metadata(&source).unwrap().permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&source, readonly).unwrap();
+        let plan = review(&source).unwrap();
+        let hash = plan["plan_sha256"].as_str().unwrap();
+        assert!(save(&source, &target, &"0".repeat(64)).is_err());
+        assert!(!target.exists());
+        save(&source, &target, hash).unwrap();
+        let written = fs::read(&target).unwrap();
+        assert!(!fs::metadata(&target).unwrap().permissions().readonly());
+        let mut editor = open();
+        let version = editor.open_file(target.clone()).unwrap();
+        assert!(editor.page_layout(version, 0..1).unwrap().total_pages > 0);
+        assert_eq!(save(&source, &target, hash), Err(CliError::SaveCopy(FileError::TargetExists)));
+        assert_eq!(fs::read(&target).unwrap(), written);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(fs::metadata(&source).unwrap().permissions().readonly());
+        fs::set_permissions(&source, permissions).unwrap();
+    }
 
     #[test]
     fn page_boundaries_and_empty_pages_survive_reopening_without_clobbering() {

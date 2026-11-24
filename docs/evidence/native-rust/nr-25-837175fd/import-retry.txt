@@ -1,0 +1,6 @@
+{"format":"hwpx","losses":["Text only: DOCX styles, fonts, numbering and page layout are omitted.","Table cell paragraphs are flattened in document order; table structure is omitted.","Images, shapes, text boxes, notes, headers, footers and embedded objects are omitted.","Links, fields and tracked changes lose their semantics; removed text and alternate content are omitted."],"paragraph_count":3,"source_format":"docx","source_sha256":"03770966cb831806e32b07db9eea3ea488f2075fa16f40f84eb5c2818423b81c"}
+{"format":"hwpx","page_count":1}
+PASS docx reviewed import, wrong digest and existing output rejected
+{"empty_source_pages":[2],"format":"hwpx","losses":["Text only: uses Poppler extraction order, which may differ from visual reading order.","Original geometry, formatting, tables, columns, images, links, forms and annotations are omitted.","No OCR. Pages without extractable text are listed and become empty page starts.","Original page starts are marked with page breaks; text can reflow onto additional output pages."],"plan_sha256":"453157af49f9a4b1c09792a0e218460deedef8d0405ea9ed0d1c4943af4daa3c","source_format":"pdf","source_page_count":3,"source_sha256":"c459005b39fa4679589b2a95a22a806036e2f4af123340882ba8c8c9bc11786e"}
+{"format":"hwpx","page_count":3}
+PASS pdf reviewed import, wrong digest and existing output rejected

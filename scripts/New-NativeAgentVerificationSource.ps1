@@ -10,6 +10,8 @@ param(
     [switch]$LayoutObjects,
     [switch]$FourProviders,
     [switch]$KeyboardEvidence,
+    [switch]$NotesEquations,
+    [switch]$StyleBackgroundStory,
     [switch]$MacroStyle
 )
 
@@ -42,8 +44,50 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($StyleBackgroundStory) {
+    Update-Source 'window_body_style.rs' {
+        param($text)
+        $text.Replace('    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;', @'
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        point = POINT { x: 32, y: 32 }; // Synthetic point on the inactive desktop.
+    }
+'@).Replace('                std::fs::write(&target_path, editor.encode_document(target, format).unwrap()).unwrap();', @'
+                let target_bytes = editor.encode_document(target, format).unwrap();
+                std::fs::write(&target_path, &target_bytes).unwrap();
+'@).Replace('                state.open_document_path(hwnd, target_path);', '                state.open_document_path(hwnd, target_path.clone());').
+            Replace('                assert!(std::fs::read(&absent).unwrap() == absent_bytes);', @'
+                assert!(std::fs::read(&absent).unwrap() == absent_bytes);
+                assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+                println!("{source_ext} to {extension}: imported={matching_format}; source and target originals unchanged");
+'@)
+    }
+    return
+}
+
+if ($NotesEquations) {
+    Update-Source 'window_footnote_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $text.Replace('    state.preview.borrow_mut().save_file().unwrap();' + "`n" + '    let mut editor', @'
+    let output = path.with_file_name(format!("updated.{extension}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let mut editor
+'@).Replace('    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();', '    let saved = editor.open_file(output).unwrap();').
+            Replace('    state.preview.borrow_mut().save_file().unwrap();' + "`n" + '    let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();', @'
+    let undo = path.with_file_name(format!("undone.{extension}"));
+    state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+    let restored = editor.open_file(undo).unwrap();
+'@).Replace('    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);', @'
+    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    println!("{extension}: note cancel, apply, reopen, Undo and original preserved");
+'@)
+    }
+    return
 }
 
 if ($MacroStyle) {

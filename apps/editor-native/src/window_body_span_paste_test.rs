@@ -45,6 +45,73 @@ fn assert_saved(window: &Window, editor: &mut Jueony, path: &std::path::Path, ex
 }
 
 #[test]
+fn native_shift_selection_across_a_paginated_body_and_undo() {
+    on_test_desktop("BodySpanPage", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let original = ["앞🙂"; 96];
+        let blank = editor.create_document().unwrap();
+        let full = editor.paste_body(blank, at(0, 0), at(0, 0), &original.join("\n")).unwrap().version;
+
+        for (name, format) in [("pages.hwp", DocumentFormat::Hwp), ("pages.hwpx", DocumentFormat::Hwpx)] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(full, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            let next = (1..original.len()).find(|index| {
+                editor.caret_rect(reopened, at(*index, 0)).unwrap().page_index == 1
+            }).expect("fixture must naturally paginate");
+            let start = at(next - 1, "앞".len());
+            let hit = editor.caret_rect(reopened, start).unwrap();
+            assert_eq!(hit.page_index, 0);
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            state.view.set(View::fit());
+            focus(hwnd);
+            window.draw_initial_frame().unwrap();
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let page = state.view.get().page(width, height, state.preview.borrow().sheet());
+            let scale = f64::from(dpi(hwnd)) / 96.0;
+            let x = ((f64::from(page.left) + hit.x * f64::from(page.zoom)) * scale).round() as u16;
+            let y = ((f64::from(page.top) + (hit.y + hit.height / 2.0) * f64::from(page.zoom)) * scale)
+                .round() as u16 + state.tab_height.get() as u16;
+            let point = LPARAM(((y as isize) << 16) | x as isize);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+            let selection = || {
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                let position = TextPosition { paragraph: snapshot.paragraph, byte: snapshot.caret };
+                (position, preview.page().unwrap().index, snapshot.version)
+            };
+            let (_, _, version) = selection();
+            assert_eq!(selection(), (start, 0, version), "{name}");
+            let shift = |key| window_tabs_test::shortcut(state, hwnd, key, false, true);
+            for _ in 0..3 { shift(VK_RIGHT.0); }
+            assert_eq!(selection(), (at(next, "앞".len()), 1, version), "{name}");
+            state.paint(hwnd);
+            assert_eq!(state.paint_error.get(), None, "{name}");
+            assert_eq!(state.renderer.borrow().search_highlight_count(), 1, "{name}");
+            shift(VK_LEFT.0);
+            shift(VK_LEFT.0);
+            assert_eq!(selection(), (at(next - 1, "앞🙂".len()), 0, version), "{name}");
+            shift(VK_RIGHT.0);
+            shift(VK_RIGHT.0);
+            window_tabs_test::shortcut(state, hwnd, VK_DELETE.0, false, false);
+            assert_saved(&window, &mut editor, &path, &original[..original.len() - 1]);
+            window_tabs_test::shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_saved(&window, &mut editor, &path, &original);
+            println!("{name}: keyboard selection crossed a naturally paginated body, then Delete and Undo survived reopening");
+        }
+    });
+}
+
+#[test]
 fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
     on_test_desktop("BodySpanPasteFocus", |_| {
         let window = Window::create().unwrap();

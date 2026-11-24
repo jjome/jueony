@@ -58,6 +58,8 @@ pub struct Preview {
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -67,7 +69,7 @@ pub struct Preview {
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
     cell_search: Option<cell_search::CellSearch>,
-    body_span_overlay: Option<(DocumentVersion, Vec<jueony_editor_native::CellSearchFragment>)>,
+    body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -172,6 +174,8 @@ impl Preview {
             selection: BodySelection::default(),
             cell_focus: None,
             picture_focus: None,
+            equation_focus: None,
+            text_box_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -219,6 +223,25 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.set_section_master_line(target.0, target.1.paragraph.section, text)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn current_solid_background(&self) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
+        let target = self.body_insertion()?;
+        let text = self.editor.section_solid_background(target.0, target.1.paragraph.section)?;
+        Ok((target, text))
+    }
+
+    pub(crate) fn apply_solid_background(
+        &mut self, target: (DocumentVersion, TextPosition), text: Option<[u8; 3]>,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_solid_background(target.0, target.1.paragraph.section, text)?;
         if updated != self.version {
             self.refresh_formatted_body(updated);
         }
@@ -359,6 +382,29 @@ impl Preview {
         Ok(Some((self.version, address, original)))
     }
 
+    pub(crate) fn restore_story_view(
+        &self, fingerprint: CellDocumentFingerprint,
+        saved: jueony_editor_native::view_preferences::StoredHeaderFooterSelection,
+        owner: HeaderFooterAddress,
+    ) -> Option<jueony_editor_native::view_preferences::RestoredHeaderFooterSelection> {
+        let restored = saved.restore(fingerprint, &self.editor, self.version).ok()?;
+        (restored.owner == owner && self.page()?.index == restored.page).then_some(restored)
+    }
+
+    pub(crate) fn capture_story_view(
+        &self, fingerprint: CellDocumentFingerprint, owner: HeaderFooterAddress,
+        (anchor, focus): (usize, usize), body_return: Option<TextPosition>,
+    ) -> Option<jueony_editor_native::view_preferences::StoredHeaderFooterSelection> {
+        use jueony_editor_native::view_preferences::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
+        StoredHeaderFooterSelection::capture(fingerprint, &self.editor, self.version, RestoredHeaderFooterSelection {
+            page: self.page()?.index, owner, anchor, focus, body_return: body_return.unwrap_or(self.caret),
+        }).ok()
+    }
+
+    pub(crate) fn return_from_story(&mut self, body: TextPosition) {
+        self.set_pointer_selection(body, body);
+    }
+
     pub(crate) fn apply_header_footer_text(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {
@@ -394,6 +440,47 @@ impl Preview {
                 .then_some(owner);
         }
         self.selected_direct_table()
+    }
+
+    pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let (version, page, owner) = self.text_box_focus.ok_or(DocumentError::Unsupported)?;
+        if version != self.version || self.page().is_none_or(|current| current.index != page) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let story = BodyObjectStory::TextBox;
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(version, owner, story, paragraph + 1) {
+                Ok(text) => { paragraph += 1; original = text; }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(SelectedCaptionEdit { version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_selected_text_box_text(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let current = self.selected_text_box_for_edit().map_err(|_| DocumentError::StaleVersion)?;
+        if (current.version, current.owner, current.paragraph, &current.original)
+            != (capture.version, capture.owner, capture.paragraph, &capture.original)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == capture.original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&capture.original, edited);
+        let version = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version: capture.version, owner: capture.owner, story: BodyObjectStory::TextBox,
+            paragraph: capture.paragraph, bytes, replacement,
+        })?;
+        self.refresh_story_page(version);
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner))
+            .map(|page| (version, page.index, capture.owner));
+        Ok(version != capture.version)
     }
 
     pub(crate) fn selected_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
@@ -527,6 +614,73 @@ impl Preview {
         if let Some((_, page, owner)) = self.picture_focus {
             self.picture_focus = Some((updated, page, owner));
         }
+        Ok(true)
+    }
+
+    pub(crate) fn body_note_for_edit(
+        &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {
+        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+            return Ok(None);
+        }
+        self.body_note_at(self.caret, kind)?.map(|address| {
+            let text = self.editor.body_note_text(self.version, address)?.to_owned();
+            Ok((self.version, address, text))
+        }).transpose()
+    }
+
+    fn body_note_at(
+        &self, position: TextPosition, kind: jueony_editor_native::note_editing::BodyNoteKind,
+    ) -> Result<Option<jueony_editor_native::note_editing::BodyNoteAddress>, DocumentError> {
+        let mut target = None;
+        for address in self.editor.body_notes(self.version, position.paragraph)? {
+            if address.kind == kind && address.paragraph == 0
+                && self.editor.body_note_return_position(self.version, address)? == position
+            {
+                if target.replace(address).is_some() {
+                    return Err(DocumentError::Unsupported);
+                }
+            }
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn move_between_endnotes(&mut self, forward: bool) -> Result<bool, DocumentError> {
+        use jueony_editor_native::note_editing::BodyNoteKind::Endnote;
+        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let from = self.body_note_at(self.caret, Endnote)?.ok_or(DocumentError::InvalidRange)?;
+        let Some(target) = self.editor.adjacent_body_note(self.version, from, forward)? else {
+            return Ok(false);
+        };
+        let caret = self.editor.body_note_return_position(self.version, target)?;
+        if self.body_note_at(caret, Endnote)? != Some(target) {
+            return Err(DocumentError::Unsupported);
+        }
+        let page_index = self.editor.caret_rect(self.version, caret)?.page_index;
+        let page = document_page(&self.editor, self.version, page_index)?;
+        self.set_pointer_selection(caret, caret).ok_or(DocumentError::InvalidRange)?;
+        self.page = Some(page);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_body_note_text(
+        &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+        original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let target = self.body_note_for_edit(address.kind)?;
+        if !target.is_some_and(|(current, owner, text)| current == version && owner == address && text == original) {
+            return Err(DocumentError::InvalidRange);
+        }
+        if original == edited {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(original, edited);
+        let receipt = self.editor.replace_body_note_text(jueony_editor_native::note_editing::ReplaceBodyNoteText {
+            version, address, bytes, replacement,
+        })?;
+        self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: receipt.return_to }));
         Ok(true)
     }
 
@@ -689,13 +843,15 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.text_box_focus = None;
         self.picture_focus = None;
+        self.equation_focus = None;
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
             if let Ok(Some(span)) = self.selection.span(self.caret) {
                 let at = match direction { Direction::Left => span.start, Direction::Right => span.end };
-                self.set_pointer_selection(at, at);
+                self.set_body_selection(at, at, true);
             }
             return;
         }
@@ -745,11 +901,22 @@ impl Preview {
             let Ok(adjacent) = self.editor.paragraph(self.version, next.paragraph) else { return };
             next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
         }
-        self.set_pointer_selection(next, anchor);
+        self.set_body_selection(next, anchor, true);
+    }
+
+    pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
+        let (version, page_index, owner) = self.equation_focus?;
+        let page = self.page()?;
+        if version != self.version || page_index != page.index {
+            return None;
+        }
+        page.equations.iter().find(|equation| equation.owner == owner)
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.text_box_focus = None;
         let version = self.version;
+        self.equation_focus = None;
         self.picture_focus = None;
         let picture = self.page().and_then(|page| {
             let contains = |bounds: jueony_editor_native::PageRect| {
@@ -771,6 +938,25 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.picture_focus = Some((version, page, owner));
             self.show_notice("그림을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            page.equation_at(x, y).map(|equation| (page.index, equation.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.equation_focus = Some((version, page, owner));
+            self.show_notice("수식을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            page.text_boxes.iter().rev().find(|item| {
+                let bounds = item.bounds;
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            }).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.text_box_focus = Some((version, page, owner));
+            self.show_notice("글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -832,21 +1018,31 @@ impl Preview {
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        self.set_body_selection(caret, anchor, false)
+    }
+
+    fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
+        self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
+        let page = self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index);
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
-            let page = self.editor.caret_rect(self.version, caret).ok()?.page_index;
-            if page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+            let page = page?;
+            if !follow_caret && page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
                 return None;
             }
             let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
-            Some((self.version, fragments))
+            Some((self.version, page, fragments))
         } else {
             None
         };
+        if let Some(page) = page.filter(|index| follow_caret && self.page().map(|page| page.index) != Some(*index)) {
+            self.page = Some(document_page(&self.editor, self.version, page).ok()?);
+        }
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
@@ -862,14 +1058,25 @@ impl Preview {
         self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
     }
 
-    pub(crate) fn body_span_fragments(&self) -> &[jueony_editor_native::CellSearchFragment] {
-        self.body_span_overlay.as_ref()
-            .filter(|(version, _)| *version == self.version && self.has_body_span())
-            .map_or(&[], |(_, fragments)| fragments)
+    pub(crate) fn body_span_fragments(&self) -> std::borrow::Cow<'_, [jueony_editor_native::CellSearchFragment]> {
+        use std::borrow::Cow;
+
+        let Some((_, cached_page, fragments)) = self.body_span_overlay.as_ref()
+            .filter(|(version, _, _)| *version == self.version && self.has_body_span()) else {
+            return Cow::Borrowed(&[]);
+        };
+        let Some(page) = self.page().map(|page| page.index) else { return Cow::Borrowed(&[]) };
+        if page == *cached_page {
+            return Cow::Borrowed(fragments);
+        }
+        let Ok(Some(span)) = self.selection.span(self.caret) else { return Cow::Borrowed(&[]) };
+        Cow::Owned(self.editor.body_span_fragments(self.version, page, span.start, span.end).unwrap_or_default())
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
+        self.equation_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
         self.cell_view = None;
@@ -904,6 +1111,33 @@ impl Preview {
         self.page = Some(page);
         self.cell_view = Some(focus);
         Some(())
+    }
+
+    pub(crate) fn current_cell_audit(
+        &self,
+    ) -> Result<(jueony_editor_native::layout_audit::LayoutAuditReport,
+                 jueony_editor_native::layout_audit::projected_cells::Report), DocumentError> {
+        use jueony_editor_native::layout_audit::{audit_layout, projected_cells};
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let checked = audit_layout(&self.editor, self.version, page..page + 1)
+            .map_err(|_| DocumentError::InvalidPageRange)?;
+        let report = projected_cells::audit(&self.editor, &checked)?;
+        Ok((checked, report))
+    }
+
+    pub(crate) fn follow_cell_audit(
+        &mut self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
+        issue: &jueony_editor_native::layout_audit::projected_cells::Issue,
+    ) -> bool {
+        if checked.version != self.version {
+            return false;
+        }
+        let Ok(Some((path, location, caret))) =
+            jueony_editor_native::layout_audit::projected_cells::caret_target(&self.editor, checked, issue)
+        else { return false };
+        self.publish_cell_view(CellViewFocus {
+            version: self.version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+        }).is_some()
     }
 
     fn set_cell_view(&mut self, path: CellTablePath, location: CellViewLocation) -> Option<()> {
@@ -1942,7 +2176,7 @@ impl Preview {
 
     fn delete_body_selection(&mut self) -> bool {
         let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) else { return false };
-        if self.body_span_overlay.as_ref().is_some_and(|(version, _)| *version == self.version) {
+        if self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version) {
             let result = self.editor.paste_body(self.version, anchor, self.caret, "");
             self.apply_edit(result);
         } else {
@@ -2275,7 +2509,7 @@ mod tests {
     fn exercise_nr23_win32_cell_and_section_modals() {
         use sha2::{Digest, Sha256};
         use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
-            model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};
+            model_dialog::{confirm_cell_macro_edit, confirm_form_copy, confirm_section_macro_edit}};
         use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
             workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
         use std::{cell::RefCell, time::{Duration, Instant}};
@@ -2315,7 +2549,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if matches!(command, 619..=621) {
+                    if matches!(command, 619..=622) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -2480,6 +2714,53 @@ mod tests {
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
             assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
+
+            use jueony_editor_native::{business_form::BusinessForm, macro_replay::VariableType};
+            let mut template = jueony_editor_native::open();
+            let blank = template.create_document().unwrap();
+            let filled = template.replace_text(ReplaceText {
+                version: blank,
+                range: TextRange { paragraph: START.paragraph, bytes: 0..0 },
+                replacement: "보고 건수: COUNT",
+            }).unwrap();
+            let source_path = scratch.path().join(format!("template.{ext}"));
+            template.save_new_file(filled, source_path.clone()).unwrap();
+            let source_hash = Sha256::digest(std::fs::read(&source_path).unwrap());
+            let occupied = scratch.path().join(format!("occupied.{ext}"));
+            std::fs::write(&occupied, b"protected destination").unwrap();
+            let output = scratch.path().join(format!("form-copy.{ext}"));
+            let mut recipe = DocumentMacro::default();
+            recipe.declare_variable("count", VariableType::Integer).unwrap();
+            recipe.add_replacement("COUNT", "${count}").unwrap();
+            let form = BusinessForm::open_template(source_path.clone(), recipe).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 622, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::CopyForm(0)));
+            let values = |count: &str| BTreeMap::from([("count".into(), count.into())]);
+            assert_eq!(form.preview(&values("2.5")).err(), Some(ReplayError::InvalidVariable("count".into())));
+            assert!(!output.exists());
+
+            for accept in [false, true] {
+                let review = form.preview(&values("12")).unwrap();
+                let draft = review.document_bytes(format).unwrap();
+                let draft = template.open_document(&draft).unwrap();
+                let after = template.paragraph(draft, START.paragraph).unwrap();
+                assert_eq!(after, "보고 건수: 12");
+                let command = if accept { IDOK } else { IDCANCEL };
+                let accepted = modal(owner.0, "업무 양식 사본 확인", command.0 as usize, ||
+                    confirm_form_copy(owner.0, "보고 건수: COUNT", after)).unwrap();
+                assert_eq!(accepted, accept);
+                if accepted {
+                    let mut approved = review.approve();
+                    assert_eq!(approved.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+                    approved.save_new_file(output.clone()).unwrap();
+                    let saved = template.open_file(output.clone()).unwrap();
+                    assert_eq!(template.paragraph(saved, START.paragraph).unwrap(), "보고 건수: 12");
+                } else {
+                    assert!(!output.exists());
+                }
+                assert_eq!(std::fs::read(&occupied).unwrap(), b"protected destination");
+                assert_eq!(Sha256::digest(std::fs::read(&source_path).unwrap()), source_hash);
+            }
         }
     }
 

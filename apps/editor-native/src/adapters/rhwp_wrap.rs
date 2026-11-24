@@ -104,6 +104,29 @@ fn engine_story_pages(pages: HeaderFooterPages) -> rhwp_wrap::HeaderFooterPages 
     }
 }
 
+use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
+
+fn note_error(error: rhwp_wrap::BodyNoteError) -> DocumentError {
+    use rhwp_wrap::BodyNoteError::*;
+    match error {
+        BodyNotFound | NoteNotFound | InvalidRange => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
+    rhwp_wrap::BodyNoteAddress {
+        anchor: body_paragraph(address.anchor),
+        control: address.control,
+        paragraph: address.paragraph,
+        kind: match address.kind {
+            BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
+            BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
+        },
+    }
+}
+
 fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
@@ -652,6 +675,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
     }
 
+    fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.section_solid_background(section).map_err(page_setup_error)
+    }
+
+    fn set_section_solid_background(&self, doc: &mut Document, section: usize, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.set_section_solid_background(section, color).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }
@@ -893,6 +924,46 @@ impl DocumentEngine for RhwpWrap {
             .map_err(picture_error)
     }
 
+    fn body_notes(&self, document: &Document, anchor: Paragraph) -> Result<Vec<BodyNoteAddress>, DocumentError> {
+        Ok(document.body_notes(body_paragraph(anchor)).map_err(note_error)?.into_iter().map(|address| {
+            BodyNoteAddress {
+                anchor,
+                control: address.control,
+                paragraph: address.paragraph,
+                kind: match address.kind {
+                    rhwp_wrap::BodyNoteKind::Footnote => BodyNoteKind::Footnote,
+                    rhwp_wrap::BodyNoteKind::Endnote => BodyNoteKind::Endnote,
+                },
+            }
+        }).collect())
+    }
+
+    fn body_note_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        document.body_note_text(engine_note(address)).map_err(note_error)
+    }
+
+    fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
+        Ok(document.adjacent_body_note(engine_note(from), forward).map_err(note_error)?.map(|address| BodyNoteAddress {
+            anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
+            control: address.control,
+            paragraph: address.paragraph,
+            kind: from.kind,
+        }))
+    }
+
+    fn body_note_return_position(&self, document: &Document, address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
+        let position = document.body_note_return_position(engine_note(address)).map_err(note_error)?;
+        Ok(TextPosition { paragraph: address.anchor, byte: position.byte })
+    }
+
+    fn replace_body_note_text(
+        &self, document: &mut Document, address: BodyNoteAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(usize, TextPosition, bool), DocumentError> {
+        let applied = document.replace_body_note_text(engine_note(address), bytes, replacement).map_err(note_error)?;
+        let return_to = TextPosition { paragraph: address.anchor, byte: applied.return_to.byte };
+        Ok((applied.caret_byte, return_to, applied.changed))
+    }
+
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         document.section_header_footers(section).map_err(footer_error)
             .map(|addresses| addresses.into_iter().map(footer_address).collect())
@@ -995,7 +1066,7 @@ impl DocumentEngine for RhwpWrap {
             LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
         })?;
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
-            index: page.index,
+            index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
                 text: run.text,
@@ -1010,6 +1081,22 @@ impl DocumentEngine for RhwpWrap {
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+            }).collect(),
+            equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: equation.owner.anchor.section, index: equation.owner.anchor.paragraph },
+                    control: equation.owner.control,
+                },
+                bounds: page_rect(equation.bounds),
+                script: equation.script,
+                svg_content: equation.svg_content,
+            }).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
                 inline: picture.inline,
                 owner: Some(BodyObjectAddress {

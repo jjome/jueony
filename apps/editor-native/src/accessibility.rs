@@ -223,13 +223,13 @@ mod tests {
     fn example_page(runs: &[(&str, f64)]) -> DocumentPage {
         let bounds = PageRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 };
         DocumentPage {
-            index: 0, size: bounds,
+            index: 0, size: bounds, solid_background: None,
             text: runs.iter().map(|(text, baseline_y)| PageTextRun {
                 text: (*text).into(), bounds, baseline_y: *baseline_y,
                 font_family: "Segoe UI".into(), font_size: 12.0, font_weight: FontWeight::Regular,
                 font_slant: FontSlant::Upright, underline: BodyUnderline::Off,
             }).collect(),
-            tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(),
+            tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new(),
         }
     }
 }

@@ -3,6 +3,7 @@ use super::*;
 mod window_agent_review_test;
 #[path = "window_table_caption_test.rs"]
 mod window_table_caption_test;
+pub(super) use window_table_caption_test::on_caption_desktop as on_worker_desktop;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::time::Duration;
@@ -89,6 +90,125 @@ fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats() {
         verify(&mut editor, "undo-clear", numbered);
         command(hwnd, MenuCommand::Undo);
         verify(&mut editor, "undo-apply", None);
+    });
+}
+
+#[test]
+fn native_story_range_and_body_return_restore_in_both_formats() {
+    use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
+    thread_local! { static STORY_RANGE: Cell<Option<usize>> = const { Cell::new(None) }; }
+    thread_local! { static STORY_TICKS: Cell<u32> = const { Cell::new(0) }; }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }).ok().filter(|popup| *popup != owner)
+            else { return };
+        let Ok(edit) = (unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(popup), 610) }) else { return };
+        let mut start = 0u32;
+        let mut end = 0u32;
+        unsafe { SendMessageW(edit, EM_GETSEL, Some(WPARAM((&mut start as *mut u32) as usize)),
+            Some(LPARAM((&mut end as *mut u32) as isize))) };
+        let range = start as usize | ((end as usize) << 16);
+        if STORY_RANGE.get().is_some() && range == 0 && STORY_TICKS.get() < 25 {
+            STORY_TICKS.set(STORY_TICKS.get() + 1);
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        if STORY_RANGE.get().is_none() {
+            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1))) };
+        }
+        STORY_RANGE.set(Some(range));
+        unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None) };
+    }
+    on_test_desktop("StorySelection", |_| {
+        use jueony_editor_native::{Paragraph, TextPosition};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 서식" }).unwrap();
+        for (ext, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/story.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/story.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("story.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            let open = || {
+                use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_QUIT};
+                let mut quit = MSG::default();
+                // Destroying a test window posts WM_QUIT to this shared test thread.
+                while unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+                let window = Window::create().unwrap();
+                window.state.enable_document_tabs(window.hwnd).unwrap();
+                window.state.load_view_profile(profile.clone());
+                window.state.open_document_path(window.hwnd, path.clone());
+                let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+                window
+            };
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let body = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
+                let first = open();
+                first.state.preview.borrow_mut().return_from_story(body);
+                STORY_RANGE.set(None);
+                assert_ne!(unsafe { SetTimer(Some(first.hwnd), 191, 20, Some(drive)) }, 0);
+                first.state.edit_header_footer(first.hwnd, kind);
+                assert!(STORY_RANGE.get().is_some());
+                drop(first);
+                let second = open();
+                let owner = second.state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().1;
+                let saved = second.state.restored_story_selection(owner).expect("saved story selection");
+                assert_eq!((saved.anchor, saved.focus), (0, 3));
+                STORY_TICKS.set(0);
+                assert_ne!(unsafe { SetTimer(Some(second.hwnd), 192, 20, Some(drive)) }, 0);
+                second.state.edit_header_footer(second.hwnd, kind);
+                assert_eq!(STORY_RANGE.get(), Some(1 << 16));
+                assert_eq!(second.state.preview.borrow().text_snapshot().unwrap().caret, body.byte);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires the two-warning HWP/HWPX pair in JUEONY_AUDIT_FIXTURES"]
+fn audit_menu_selects_second_actual_warning_in_both_formats() {
+    on_test_desktop("AuditMenu", |_| {
+        use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetDlgItem, GetWindow,
+            IDOK, KillTimer, LB_GETCOUNT, LB_SETCURSEL, SetTimer};
+        unsafe extern "system" fn select(owner: HWND, _: u32, _: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if dialog == owner { return; }
+            let Ok(list) = (unsafe { GetDlgItem(Some(dialog), 440) }) else { return };
+            let count = unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0;
+            if count >= 2 {
+                unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None); }
+            }
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+        }
+
+        let directory = PathBuf::from(std::env::var_os("JUEONY_AUDIT_FIXTURES").unwrap());
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let path = directory.join(format!("merged-overflow-{ext}.{ext}"));
+            let before = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let (checked, report) = state.preview.borrow().current_cell_audit().unwrap();
+            assert_eq!(report.issues.len(), 2, "{ext}");
+            assert_ne!(report.issues[0].cell.model_cell, report.issues[1].cell.model_cell);
+            assert!(state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));
+            let expected = state.preview.borrow().cell_view_overlay().0.unwrap();
+            assert!(state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[0]));
+            assert_ne!(state.preview.borrow().cell_view_overlay().0, Some(expected));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 10, Some(select)) }, 0);
+            command(hwnd, MenuCommand::AuditCells);
+            let _ = unsafe { KillTimer(Some(hwnd), 127) };
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(expected), "{ext}");
+            assert_eq!(std::fs::read(path).unwrap(), before);
+            command(hwnd, MenuCommand::New);
+            assert!(!state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));
+        }
     });
 }
 

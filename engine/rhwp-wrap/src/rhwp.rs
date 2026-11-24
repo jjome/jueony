@@ -8,7 +8,9 @@ mod nested_cell;
 mod columns;
 mod header_footer;
 mod master_page;
+mod page_background;
 mod page_break;
+mod notes;
 mod page_setup;
 mod section_tabs;
 mod section_merge;
@@ -572,8 +574,18 @@ impl EngineDocument {
         let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
+            solid_background: tree.root.children.iter().find_map(|node| {
+                let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
+                if background.gradient.is_some() || background.image.is_some() {
+                    return None;
+                }
+                let [r, g, b, _] = background.background_color?.to_le_bytes();
+                Some((page_rect(node.bbox), [r, g, b]))
+            }),
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             pictures: Vec::new(),
+            equations: Vec::new(),
+            text_boxes: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -582,11 +594,8 @@ impl EngineDocument {
 
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
-        let paragraph = editable_paragraph(&self.core, target).map_err(|error| match error {
-            EditDocumentError::ParagraphNotFound => CaretRectError::ParagraphNotFound,
-            _ => CaretRectError::UnsupportedContent,
-        })?;
-        if has_unmapped_annotations(paragraph) {
+        let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
+        if has_unmapped_annotations(paragraph) || !notes::supports_body_caret(paragraph) {
             return Err(CaretRectError::UnsupportedContent);
         }
         let scalar_offset = paragraph
@@ -595,9 +604,10 @@ impl EngineDocument {
             .ok_or(CaretRectError::InvalidPosition)?
             .chars()
             .count();
+        let logical_offset = notes::body_caret_offset(paragraph, scalar_offset);
         let response = self
             .core
-            .get_cursor_rect_native(target.section, target.paragraph, scalar_offset)
+            .get_cursor_rect_native(target.section, target.paragraph, logical_offset)
             .map_err(|_| CaretRectError::GeometryUnavailable)?;
         parse_body_caret_rect(&response)
             .filter(|rect| rect.page_index < self.core.page_count())
@@ -1208,6 +1218,16 @@ fn collect_preview(
                 pictures::preview_picture(core, node, image, clip, picture_budget)
             }) {
                 page.pictures.push(picture);
+            }
+        }
+        RenderNodeType::Rectangle(rectangle) if include_content => {
+            if let Some(text_box) = hit_clip.and_then(|clip| objects::preview_text_box(core, node, rectangle, clip)) {
+                page.text_boxes.push(text_box);
+            }
+        }
+        RenderNodeType::Equation(equation) if include_content => {
+            if let Some(equation) = hit_clip.and_then(|clip| objects::preview_equation(core, node, equation, clip)) {
+                page.equations.push(equation);
             }
         }
         RenderNodeType::Body { clip_rect: Some(clip) } => {

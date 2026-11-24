@@ -110,6 +110,101 @@ impl EngineDocument {
         Ok((rows, columns))
     }
 
+    pub(crate) fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let anchor = front.anchor;
+        if rear.anchor.section != anchor.section || anchor.paragraph.checked_add(2) != Some(rear.anchor.paragraph)
+            || rear.control != 0
+        {
+            return Err(InvalidRange);
+        }
+        let first = body_table(&self.core, front).ok_or(InvalidRange)?;
+        let second = body_table(&self.core, rear).ok_or(InvalidRange)?;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let before = copy_section_model(section);
+        let gap = &section.paragraphs[anchor.paragraph + 1];
+        let rear_host = &section.paragraphs[rear.anchor.paragraph];
+        let height = first.common.height.checked_add(second.common.height)
+            .filter(|&height| height <= i32::MAX as u32 / 2).ok_or(UnsupportedContent)?;
+
+        let mut metadata = second.clone();
+        metadata.common.instance_id = first.common.instance_id;
+        if let (Some(rear_id), Some(front_id)) =
+            (metadata.raw_ctrl_data.get_mut(32..36), first.raw_ctrl_data.get(32..36))
+        {
+            rear_id.copy_from_slice(front_id);
+        }
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+            || document.sections.len() != 1 || self.core.page_count() != 1
+            || !document.bin_data_content.is_empty() || !document.doc_info.bin_data_list.is_empty()
+            || !raw_section_can_rebuild(section, &before) || !simple_table_anchor(&self.core, front)
+            || !gap.text.is_empty() || !gap.controls.is_empty() || has_unmapped_annotations(gap)
+            || !rear_host.text.is_empty() || rear_host.controls.len() != 1 || has_unmapped_annotations(rear_host)
+            || gap.para_shape_id != rear_host.para_shape_id || gap.style_id != rear_host.style_id
+            || section.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                index != anchor.paragraph && index != rear.anchor.paragraph && !paragraph.controls.is_empty()
+            })
+            || first.common.instance_id == second.common.instance_id
+            || first.common.horizontal_offset != 0 || first.common.vertical_offset != 0
+            || ![first, second].iter().all(|table| (table.row_count, table.col_count) == (1, 2)
+                && supports_simple_table(table) && table.get_raw_row_heights() == [table.common.height]
+                && table.cells.iter().all(|cell| !cell.editable_in_form()))
+            || first.get_column_widths() != second.get_column_widths()
+            || table_metadata(first) != table_metadata(&metadata)
+        {
+            return Err(UnsupportedContent);
+        }
+        let page = self.core.build_page_render_tree(0).map_err(|_| EditFailed)?;
+        let left = complete_table_fragment(&page.root, front, 1, 2).map_err(|_| UnsupportedContent)?.ok_or(UnsupportedContent)?;
+        let right = complete_table_fragment(&page.root, rear, 1, 2).map_err(|_| UnsupportedContent)?.ok_or(UnsupportedContent)?;
+        let (left, right) = (page_rect(left.bbox), page_rect(right.bbox));
+        if (left.x - right.x).abs() > 0.02 || (left.width - right.width).abs() > 0.02
+            || left.y + left.height > right.y + 0.02
+        {
+            return Err(UnsupportedContent);
+        }
+
+        let original_metadata = table_metadata(first);
+        let mut cells = first.cells.clone();
+        cells.extend(second.cells.iter().cloned().map(|mut cell| { cell.row = 1; cell }));
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            core.merge_table_with_next_native(anchor.section, anchor.paragraph, front.control).map_err(|_| EditFailed)?;
+            let model = core.document();
+            let section = &model.sections[anchor.section];
+            let table = body_table(core, front).ok_or(EditFailed)?;
+            if model.sections.len() != 1 || document_resource_state(model) != resources
+                || record_digest(&section.section_def) != record_digest(&before.section_def)
+                || section.paragraphs.len() + 2 != before.paragraphs.len()
+                || (table.row_count, table.col_count, table.common.height) != (2, 2, height)
+                || !supports_simple_table(table) || table_metadata(table) != original_metadata
+                || record_digest(&table.cells) != record_digest(&cells)
+                || core.page_count() != 1 || !complete_table_on_one_page(core, front, 2, 2)?
+            {
+                return Err(EditFailed);
+            }
+            for (index, actual) in section.paragraphs.iter().enumerate() {
+                let mut actual = actual.clone();
+                let mut original = before.paragraphs[index + if index > anchor.paragraph { 2 } else { 0 }].clone();
+                if index == anchor.paragraph {
+                    actual.controls.remove(front.control);
+                    original.controls.remove(front.control);
+                    original.line_segs.clone_from(&actual.line_segs);
+                } else {
+                    for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
+                        old.vertical_pos = new.vertical_pos;
+                    }
+                }
+                actual.source_line_seg_vertical_pos.clone_from(&original.source_line_seg_vertical_pos);
+                if record_digest(&actual) != record_digest(&original) {
+                    return Err(EditFailed);
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn split_table_at_row(&mut self, address: TableAddress, row: u16) -> Result<TableAddress, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
 
@@ -573,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn a048_pinned_split_native_round_trips_two_table_hosts() {
+    fn a048_split_and_a049_compatible_join_round_trip() {
         let mut fixture = EngineDocument::create(NewDocument::default()).unwrap();
         let address = create_table(&mut fixture);
         for (cell, text) in ["앞🙂", "상단", "뒤🦀", "하단"].into_iter().enumerate() {
@@ -625,6 +720,33 @@ mod tests {
             let page = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
             assert_eq!(page.tables.len(), 2);
             assert!(page.tables[0].y + page.tables[0].height <= page.tables[1].y);
+            let mut pair = EngineDocument::open(&edited).unwrap();
+            let front = pair.tables_in_paragraph(FIRST).unwrap()[0];
+            let rear = pair.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 2 }).unwrap()[0];
+            let split_bytes = pair.encode(format).unwrap();
+            if format == DocumentFormat::Hwpx {
+                let mut occupied = EngineDocument::open(&edited).unwrap();
+                occupied.core.insert_text_native(0, 1, 0, "구분 내용").unwrap();
+                let occupied_bytes = occupied.encode(format).unwrap();
+                assert_eq!(occupied.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(occupied.encode(format).unwrap(), occupied_bytes);
+                let pair_undo = pair.checkpoint().unwrap();
+                assert_eq!(pair.join_table_with_next(front, front), Err(EditDocumentError::InvalidRange));
+                assert_eq!(pair.encode(format).unwrap(), split_bytes);
+                pair.join_table_with_next(front, rear).unwrap();
+                let joined = pair.encode(format).unwrap();
+                let reopened = EngineDocument::open(&joined).unwrap();
+                let table = body_table(&reopened.core, front).unwrap();
+                assert_eq!((table.row_count, table.col_count, table.common.height), (2, 2, source.common.height));
+                assert_eq!(table.cells[2].paragraphs[0].text, "뒤🦀");
+                assert_eq!(reopened.core.document().sections[0].paragraphs.last().unwrap().text, "인접 본문");
+                assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages[0].tables.len(), 1);
+                pair.restore_checkpoint(&pair_undo).unwrap();
+                assert_eq!(pair.encode(format).unwrap(), split_bytes);
+            } else {
+                assert_eq!(pair.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(pair.encode(format).unwrap(), split_bytes);
+            }
             let redo = document.checkpoint().unwrap();
             document.restore_checkpoint(&undo).unwrap();
             assert_eq!(document.encode(format).unwrap(), original);

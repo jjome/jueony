@@ -1230,6 +1230,75 @@ fn native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_file
 
 const VIEW_RESTART_PROFILE: &str = "JUEONY_G111_SYNTHETIC_PROFILE";
 
+#[test]
+fn native_startup_view_rejects_source_replacement_during_approval() {
+    use crate::file_dialog::{AFTER_VIEW_BACKUP_APPROVAL, VIEW_BACKUP_REQUEST};
+    use jueony_editor_native::view_preferences::ZoomPercent;
+    use std::{fs, process::Command, rc::Rc};
+
+    on_worker_desktop("native_startup_view_rejects_source_replacement_during_approval", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let hwnd = window.hwnd;
+        let source = scratch.path().join("approved.json");
+        let competing = scratch.path().join("competing.json");
+        let document = scratch.path().join("original.hwp");
+        let original = include_bytes!("../tests/fixtures/win32-point-memo.hwp");
+        fs::write(&document, original).unwrap();
+        state.open_document_path(hwnd, document.clone());
+        let a = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"percent","percent":175}}"#;
+        let approved = ViewPreferences::Percent(ZoomPercent::new(175).unwrap());
+        for b in [
+            br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"actual_size"}}"#.as_slice(),
+            br#"{"format":"jueony-startup-view","version":9,"view":{"mode":"actual_size"}}"#,
+        ] {
+            store.save(&store.load().unwrap(), ViewPreferences::FitPage).unwrap();
+            let current_view = state.view.get().preference();
+            fs::write(&source, a).unwrap();
+            fs::write(&competing, b).unwrap();
+            let result = Rc::new(RefCell::new(None));
+            let observed = result.clone();
+            let (source_path, competing_path) = (source.clone(), competing.clone());
+            AFTER_VIEW_BACKUP_APPROVAL.replace(Some(Box::new(move || {
+                let code = r#"
+                    $ErrorActionPreference='Stop'
+                    try {
+                        [IO.File]::WriteAllBytes($env:G034_APPROVED, [IO.File]::ReadAllBytes($env:G034_COMPETING))
+                        exit 9
+                    } catch [IO.IOException] {
+                        if (($_.Exception.HResult -band 65535) -ne 32) { throw }
+                    }
+                    try {
+                        [IO.File]::Move($env:G034_COMPETING, $env:G034_APPROVED, $true)
+                        exit 8
+                    } catch {
+                        if (($_.Exception.InnerException.HResult -band 65535) -notin @(5, 32)) { throw }
+                    }
+                    exit 0
+                "#;
+                let output = Command::new("pwsh.exe").args(["-NoProfile", "-NonInteractive", "-Command", code])
+                    .env("G034_APPROVED", &source_path).env("G034_COMPETING", &competing_path).output();
+                observed.replace(Some(output));
+            })));
+            VIEW_BACKUP_REQUEST.set(Some((source.clone(), false)));
+            command(hwnd, MenuCommand::ImportStartupView);
+            assert!(AFTER_VIEW_BACKUP_APPROVAL.with_borrow(Option::is_none));
+            let output = result.take().unwrap().unwrap();
+            assert!(output.status.success(), "{:?}: {}", output.status, String::from_utf8_lossy(&output.stderr));
+            assert_eq!(store.load().unwrap().value(), Some(approved));
+            assert_eq!(state.view.get().preference(), current_view);
+            assert_eq!(fs::read(&source).unwrap(), a);
+            assert_eq!(fs::read(&competing).unwrap(), b);
+            assert_eq!(fs::read(&document).unwrap(), original);
+        }
+        fs::rename(&source, scratch.path().join("released.json")).unwrap();
+    });
+}
+
 const G025_PROFILE: &str = "JUEONY_G025_SYNTHETIC_PROFILE";
 const G025_RESTART: &str = "window::window_tabs_test::g025_restart_probe";
 

@@ -862,8 +862,15 @@ impl BodySelectionProposal {
     ) -> Result<Self, ReplayError> {
         let paragraph = editor.paragraph(version, range.paragraph)
             .map_err(|error| ReplayError::Recipe(document_error(error)))?;
-        if expected.is_empty() || expected == after || paragraph.get(range.bytes.clone()) != Some(expected) {
+        if expected == after || paragraph.get(range.bytes.clone()) != Some(expected) {
             return Err(ReplayError::ChangedText);
+        }
+        if range.bytes.is_empty() {
+            let at = range.bytes.start;
+            let beside_tab = paragraph[..at].ends_with('\t') || paragraph[at..].starts_with('\t');
+            if !beside_tab || after.chars().count() != 1 || after.chars().any(char::is_control) {
+                return Err(ReplayError::ChangedText);
+            }
         }
         Ok(Self { owner: editor.host_identity(), version, range, before: expected.into(), after: after.into() })
     }

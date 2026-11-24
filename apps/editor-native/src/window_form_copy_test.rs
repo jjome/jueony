@@ -1510,10 +1510,9 @@ fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
                 let at = TextPosition { paragraph, byte };
                 window.state.preview.borrow_mut().return_from_story(at);
                 let before = current();
-                run(628, None);
+                run(628, Some(false));
                 assert_eq!(current(), before);
                 assert!(macros.load_recording(workspace, "입력").unwrap().is_none());
-                assert_eq!(window.state.preview.borrow().notice(), Some("기록과 일치하는 한 문단의 본문 범위를 선택하세요."));
 
                 unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('Q' as usize)), Some(LPARAM(1))); }
                 assert_eq!(current().1, expected);
@@ -1534,6 +1533,10 @@ fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
                 undo();
                 assert_eq!(current(), undone);
 
+                window.state.preview.borrow_mut().return_from_story(at);
+                run(628, Some(true));
+                assert_eq!(current().1, expected);
+                open(&source);
                 let staged = editor.open_document(&original).unwrap();
                 let mut recipe = jueony_editor_native::macro_replay::DocumentMacro::default();
                 recipe.record_replace(&mut editor, ReplaceText {
@@ -1555,8 +1558,22 @@ fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
                 open(&source);
                 window.state.preview.borrow_mut().return_from_story(at);
                 let playback = current();
-                run(629, None);
+                run(629, Some(false));
                 assert_eq!(current(), playback);
+                run(629, Some(true));
+                assert_eq!(current().1, expected);
+                assert_eq!(current().0.revision, playback.0.revision + 1);
+                let result = scratch.path().join(format!("replayed-{byte}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(result.clone()).unwrap();
+                let reopened = editor.open_file(result).unwrap();
+                assert_eq!(editor.paragraph(reopened, paragraph), Ok(expected));
+                for marker in ['L', 'R'] {
+                    let layout = editor.page_layout(reopened, 0..1).unwrap();
+                    let run = layout.pages[0].text.iter().find(|run| run.text.contains(marker)).unwrap();
+                    assert_eq!((run.font_weight, run.font_slant), (FontWeight::Bold, FontSlant::Italic));
+                }
+                undo();
+                assert_eq!(current().1, "Lx\tyR");
                 assert_eq!(std::fs::read(source).unwrap(), original);
                 assert_eq!(macros.load_recording(workspace, "입력").unwrap(), Some(recipe));
             }

@@ -3156,8 +3156,9 @@ impl WindowState {
                             .ok_or("이 정의에 저장된 본문 선택 기록이 없습니다.")?;
                         self.preview.borrow().preview_body_recording(None, Some(&recording))
                     }.map_err(|_| "기록과 일치하는 한 문단의 본문 범위를 선택하세요.")?;
-                    let (before, after) = proposal.review();
-                    if !crate::model_dialog::confirm_body_selection_macro(hwnd, before, after)? {
+                    let (before, after) = self.preview.borrow().body_recording_review(&proposal)
+                        .map_err(|_| "대상 문단을 읽을 수 없습니다.")?;
+                    if !crate::model_dialog::confirm_body_selection_macro(hwnd, &before, &after)? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::macro_store::MacroStore;
@@ -64,6 +64,8 @@ mod window_table_calculation;
 mod window_table_pagination;
 #[path = "window_table_cell_size.rs"]
 mod window_table_cell_size;
+#[path = "window_table_cell_padding.rs"]
+mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
 #[path = "window_format_copy.rs"]
@@ -194,6 +196,7 @@ enum FileCommand {
     SectionColumnsDialog,
     SectionMasterLine,
     SectionMasterPosition,
+    SectionPageGradient(Option<jueony_editor_native::BackgroundParity>),
     SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     InsertPng,
     InsertSymbol,
@@ -225,6 +228,7 @@ enum FileCommand {
     ResizePicture,
     InspectEquation,
     CreateStory(HeaderFooterKind),
+    DeleteStory(HeaderFooterKind),
     Close,
 }
 
@@ -636,6 +640,9 @@ impl WindowState {
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
             MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionPageGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(None)),
+            MenuCommand::SectionOddGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Even))),
             MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
@@ -653,6 +660,7 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::TableCellPadding => self.run_table_cell_padding(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -691,6 +699,8 @@ impl WindowState {
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
+            MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
+            MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -1109,9 +1119,14 @@ impl WindowState {
             if preview.has_body_span() {
                 return None;
             }
-            match (preview.picture_selection_bounds().is_some(), preview.selected_equation().is_some()) {
-                (true, false) => Some(FileCommand::ResizePicture),
-                (false, true) => Some(FileCommand::InspectEquation),
+            match (
+                preview.picture_selection_bounds().is_some(),
+                preview.selected_equation().is_some(),
+                preview.selected_text_box_for_edit().is_ok(),
+            ) {
+                (true, false, false) => Some(FileCommand::ResizePicture),
+                (false, true, false) => Some(FileCommand::InspectEquation),
+                (false, false, true) => Some(FileCommand::EditTextBox),
                 _ => None,
             }
         });
@@ -1792,6 +1807,7 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::TableCellPadding.set_available(menu, preview.is_some_and(|preview| preview.table_cell_padding_target().is_some()));
         true
     }
 
@@ -1949,6 +1965,7 @@ impl WindowState {
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
+            FileCommand::SectionPageGradient(parity) => self.change_section_page_gradient(hwnd, parity),
             FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -1980,6 +1997,7 @@ impl WindowState {
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
+            FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2535,6 +2553,38 @@ impl WindowState {
             }
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
+        }
+    }
+
+    fn delete_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_for_deletion(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "삭제하려면 정의가 있는 구역의 쪽을 표시하세요. 상속된 머리말·꼬리말은 이 위치에서 삭제할 수 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 정의를 삭제할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_header_footer(target);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 정의를 삭제할 수 없습니다."),
         }
     }
 
@@ -4453,3 +4503,6 @@ mod window_page_border_policy;
 
 #[path = "window_master_position.rs"]
 mod window_master_position;
+
+#[path = "window_page_gradient.rs"]
+mod window_page_gradient;

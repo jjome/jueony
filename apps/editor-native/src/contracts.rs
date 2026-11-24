@@ -394,9 +394,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn direct_page_header_footer(
+        &self, _document: &Self::Document, _page: u32, _kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn delete_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn body_object_owners(
         &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
@@ -466,6 +476,14 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_cell_padding(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_cell_padding(&self, _document: &mut Self::Document, _cell: CellParagraph, _padding: Option<[i16; 4]>) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_cell_size(
         &self, _document: &Self::Document, _cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
@@ -593,6 +611,14 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_parity_background(
         &self, document: &mut Self::Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
+    fn section_page_gradient(
+        &self, document: &Self::Document, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError>;
+
+    fn set_section_page_gradient(
+        &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

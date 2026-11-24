@@ -716,6 +716,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
+    }
+
+    fn set_table_cell_padding(&self, document: &mut Document, cell: CellParagraph, padding: Option<[i16; 4]>) -> Result<(), DocumentError> {
+        document.set_table_cell_padding(engine_table(cell.table), (cell.row, cell.column), padding).map_err(edit_error)
+    }
+
     fn table_cell_size(
         &self, document: &Document, cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
@@ -900,8 +908,16 @@ impl DocumentEngine for RhwpWrap {
         doc.section_parity_background(section, parity).map_err(page_setup_error)
     }
 
+    fn section_page_gradient(&self, doc: &Document, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        doc.section_page_gradient(section, parity).map_err(page_setup_error)
+    }
+
     fn set_section_parity_background(&self, doc: &mut Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         doc.set_section_parity_background(section, parity, color).map_err(page_setup_error)
+    }
+
+    fn set_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<bool, DocumentError> {
+        doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -1296,6 +1312,17 @@ impl DocumentEngine for RhwpWrap {
             .map(footer_address).map_err(footer_error)
     }
 
+    fn direct_page_header_footer(
+        &self, document: &Document, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        document.direct_page_header_footer(page, engine_story_kind(kind))
+            .map(|address| address.map(footer_address)).map_err(footer_error)
+    }
+
+    fn delete_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        document.delete_header_footer(engine_footer(address)).map_err(footer_error)
+    }
+
     fn body_object_owners(
         &self, document: &Self::Document, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
@@ -1495,6 +1522,7 @@ impl DocumentEngine for RhwpWrap {
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            gradient_background: page.gradient_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {

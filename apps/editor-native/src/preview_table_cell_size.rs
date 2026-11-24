@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) struct TableCellSizeTarget {
+pub(crate) struct TableCellTarget {
     editor: Arc<()>,
     version: DocumentVersion,
     file: Option<PathBuf>,
@@ -11,7 +11,7 @@ pub(crate) struct TableCellSizeTarget {
 }
 
 impl Preview {
-    pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellSizeTarget, (PageLength, PageLength))> {
+    fn single_table_cell_target(&self) -> Option<TableCellTarget> {
         let (path, location) = self.cell_view_location()?;
         let page = self.page()?.index;
         if !path.owners().is_empty() {
@@ -28,8 +28,7 @@ impl Preview {
             }
         }
         let cell = CellParagraph { table: path.root(), row: coordinate.row, column: coordinate.column, paragraph: 0 };
-        let size = self.editor.table_cell_size(self.version, cell).ok()?;
-        let target = TableCellSizeTarget {
+        Some(TableCellTarget {
             editor: self.editor.review_identity(),
             version: self.version,
             file: self.file.clone(),
@@ -37,12 +36,36 @@ impl Preview {
             cell,
             location,
             text_focus: self.cell_focus,
-        };
+        })
+    }
+
+    pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellTarget, (PageLength, PageLength))> {
+        let target = self.single_table_cell_target()?;
+        let size = self.editor.table_cell_size(self.version, target.cell).ok()?;
         Some((target, size))
     }
 
+    pub(crate) fn table_cell_padding_target(&self) -> Option<(TableCellTarget, jueony_editor_native::CellPadding)> {
+        let target = self.single_table_cell_target()?;
+        let padding = self.editor.table_cell_padding(self.version, target.cell).ok()?;
+        Some((target, padding))
+    }
+
     pub(crate) fn apply_table_cell_size(
-        &mut self, target: TableCellSizeTarget, size: (PageLength, PageLength),
+        &mut self, target: TableCellTarget, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
+    }
+
+    pub(crate) fn apply_table_cell_padding(
+        &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
+    }
+
+    fn apply_to_table_cell(
+        &mut self, target: TableCellTarget,
+        edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,
     ) -> Result<bool, DocumentError> {
         if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
             || self.version != target.version
@@ -56,13 +79,16 @@ impl Preview {
         if !path.owners().is_empty() || path.root() != target.cell.table || location != target.location {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.set_table_cell_size(target.version, target.cell, size)?;
+        let version = edit(&mut self.editor, target.version, target.cell)?;
         if version == target.version {
             return Ok(false);
         }
         let caret = TextPosition { paragraph: target.cell.table.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         self.set_cell_view(path, location);
+        if let Some(CellFocus { caret, anchor: Some(anchor) }) = target.text_focus {
+            self.set_cell_selection(caret, anchor);
+        }
         Ok(true)
     }
 }

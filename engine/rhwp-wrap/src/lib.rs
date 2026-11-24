@@ -489,6 +489,7 @@ pub struct CaretRect {
 pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
+    pub gradient_background: Option<PageGradientPaint>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -684,6 +685,14 @@ pub enum TableStructureError {
     UnsupportedContent,
     UpdateFailed,
     RecoveryFailed,
+}
+
+/// Margins in HWP units, ordered left, right, top, bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellPadding {
+    pub stored: [i16; 4],
+    pub table_default: [i16; 4],
+    pub custom: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1110,7 +1119,14 @@ impl Document {
     pub fn page_header_footer(
         &self, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
-        self.inner.page_header_footer(page, kind)
+        self.inner.page_header_footer(page, kind, false)
+    }
+
+    /// Resolve a displayed declaration only when the page owns it directly.
+    pub fn direct_page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.page_header_footer(page, kind, true)
     }
 
     /// Creates one plain, empty declaration when the section has no existing declaration of this kind.
@@ -1194,6 +1210,11 @@ impl Document {
 
     pub fn delete_body_memo(&mut self, address: BodyMemoAddress) -> Result<(), BodyMemoError> {
         self.inner.delete_body_memo(address)
+    }
+
+    /// Delete one exact directly owned header or footer declaration.
+    pub fn delete_header_footer(&mut self, address: HeaderFooterAddress) -> Result<(), HeaderFooterError> {
+        self.inner.delete_header_footer(address)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
@@ -1417,6 +1438,16 @@ impl Document {
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
         self.inner.calculate_table_cell(target, formula, format)
+    }
+
+    pub fn table_cell_padding(&self, table: TableAddress, cell: (u16, u16)) -> Result<CellPadding, EditDocumentError> {
+        self.inner.table_cell_padding(table, cell)
+    }
+
+    pub fn set_table_cell_padding(&mut self, table: TableAddress, cell: (u16, u16), padding: Option<[i16; 4]>)
+        -> Result<(), EditDocumentError>
+    {
+        self.inner.set_table_cell_padding(table, cell, padding)
     }
 
     pub fn table_cell_size(
@@ -1840,6 +1871,14 @@ impl Document {
     }
 
     /// Returns the section's uniform page background as RGB, or no fill.
+    pub fn section_page_gradient(&self, section: usize, parity: Option<BackgroundParity>) -> Result<Option<PageGradient>, PageSetupError> {
+        self.inner.section_page_gradient(section, parity)
+    }
+
+    pub fn set_section_page_gradient(&mut self, section: usize, parity: Option<BackgroundParity>, gradient: PageGradient) -> Result<bool, PageSetupError> {
+        self.inner.set_section_page_gradient(section, parity, gradient)
+    }
+
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
         self.inner.section_solid_background(section)
     }
@@ -1918,4 +1957,21 @@ impl Document {
     pub fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         self.inner.encode(format)
     }
+}
+
+
+/// Two distinct RGB endpoints and the HWP linear gradient angle in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageGradient {
+    pub start: [u8; 3],
+    pub end: [u8; 3],
+    pub angle: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageGradientPaint {
+    pub bounds: Rect,
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub stops: Vec<(f64, [u8; 3])>,
 }

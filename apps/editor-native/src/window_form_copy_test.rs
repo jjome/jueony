@@ -1498,6 +1498,68 @@ fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
                 assert_eq!(std::fs::read(source).unwrap(), original);
                 assert_eq!(macros.load_recording(workspace, "삭제").unwrap(), Some(record));
             }
+            for (byte, expected) in [(2, "LxQ\tyR"), (3, "Lx\tQyR")] {
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &format!("{ext}-input-{byte}") },
+                ).unwrap() else { panic!("workspace creation") };
+                macros.save(workspace, "입력", "x", "Q").unwrap();
+                let source = scratch.path().join(format!("input-{byte}.{ext}"));
+                let original = editor.encode_document(valid, format).unwrap();
+                std::fs::write(&source, &original).unwrap();
+                open(&source);
+                let at = TextPosition { paragraph, byte };
+                window.state.preview.borrow_mut().return_from_story(at);
+                let before = current();
+                run(628, None);
+                assert_eq!(current(), before);
+                assert!(macros.load_recording(workspace, "입력").unwrap().is_none());
+                assert_eq!(window.state.preview.borrow().notice(), Some("기록과 일치하는 한 문단의 본문 범위를 선택하세요."));
+
+                unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('Q' as usize)), Some(LPARAM(1))); }
+                assert_eq!(current().1, expected);
+                assert_eq!(current().0.revision, before.0.revision + 1);
+                let output = scratch.path().join(format!("input-result-{byte}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph(reopened, paragraph), Ok(expected));
+                let pages = editor.page_layout(reopened, 0..1).unwrap();
+                for marker in ['L', 'R'] {
+                    let run = pages.pages[0].text.iter().find(|run| run.text.contains(marker)).unwrap();
+                    assert_eq!((run.font_weight, run.font_slant), (FontWeight::Bold, FontSlant::Italic));
+                }
+                let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+                undo();
+                assert_eq!(current().1, "Lx\tyR");
+                let undone = current();
+                undo();
+                assert_eq!(current(), undone);
+
+                let staged = editor.open_document(&original).unwrap();
+                let mut recipe = jueony_editor_native::macro_replay::DocumentMacro::default();
+                recipe.record_replace(&mut editor, ReplaceText {
+                    version: staged, range: TextRange { paragraph, bytes: byte..byte }, replacement: "Q",
+                }).unwrap();
+                macros.save_recording(workspace, "입력", &recipe).unwrap();
+                let stored = macros.load_recording(workspace, "입력").unwrap().unwrap();
+                assert_eq!(stored, recipe);
+                let replayed = stored.replay(&original, format, &std::collections::BTreeMap::new()).unwrap();
+                let replayed = editor.open_document(&replayed).unwrap();
+                assert_eq!(editor.paragraph(replayed, paragraph), Ok(expected));
+                let fresh = editor.open_document(&original).unwrap();
+                let changed = editor.replace_text(ReplaceText {
+                    version: fresh, range: TextRange { paragraph, bytes: 0..1 }, replacement: "N",
+                }).unwrap();
+                let altered = editor.encode_document(changed, format).unwrap();
+                assert_eq!(stored.replay(&altered, format, &std::collections::BTreeMap::new()),
+                    Err(jueony_editor_native::macro_replay::ReplayError::ChangedText));
+                open(&source);
+                window.state.preview.borrow_mut().return_from_story(at);
+                let playback = current();
+                run(629, None);
+                assert_eq!(current(), playback);
+                assert_eq!(std::fs::read(source).unwrap(), original);
+                assert_eq!(macros.load_recording(workspace, "입력").unwrap(), Some(recipe));
+            }
         }
     });
 }

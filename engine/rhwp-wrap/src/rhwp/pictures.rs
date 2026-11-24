@@ -101,6 +101,63 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn append_single_png_body_page(
+        &mut self, source: &crate::SinglePngBodyPage, at: TextPosition,
+    ) -> Result<TextPosition, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let count = self.core.page_count();
+        let current = self.inspect_single_png_body_page(source.page, source.owner).map_err(|_| unsupported)?;
+        if &current != source { return Err(EditDocumentError::InvalidRange); }
+        let document = self.core.document();
+        let section = &document.sections[0];
+        let last = section.paragraphs.last().ok_or(unsupported)?;
+        let destination = BodyParagraph { section: 0, paragraph: count as usize };
+        if at.paragraph.section != 0 || at.paragraph.paragraph.checked_add(1) != Some(destination.paragraph)
+            || at.byte != last.text.len()
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let origin = &section.paragraphs[source.owner.anchor.paragraph];
+        // This narrow append inherits the final paragraph's existing default formatting.
+        if origin.para_shape_id != last.para_shape_id || origin.style_id != last.style_id
+            || origin.para_shape_id != 0 || origin.style_id != 0
+            || [origin, last].into_iter().any(|p| {
+                character_shapes(p).is_none_or(|ids| ids.iter().any(|&id| id != 0))
+            })
+        {
+            return Err(unsupported);
+        }
+        let expected_resource = u16::try_from(document.bin_data_content.len() + 1).map_err(|_| unsupported)?;
+        let previous = self.layout(crate::PageRange(0..count)).map_err(|_| failed)?;
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            let start = TextPosition { paragraph: destination, byte: 0 };
+            if self.insert_page_break(at)?.insertion_end != Some(start) { return Err(failed); }
+            self.replace_text(crate::TextRange { paragraph: destination, bytes: 0..0 }, &source.text)?;
+            let anchor = TextPosition { paragraph: destination, byte: source.anchor.byte };
+            let owner = self.insert_inline_png(anchor, source.picture.width, source.picture.height, &source.picture.png)
+                .map_err(|_| failed)?;
+            let next = self.layout(crate::PageRange(0..count + 1)).map_err(|_| failed)?;
+            let mut new_page = previous.pages[source.page as usize].clone();
+            new_page.index = count;
+            new_page.pictures[0].address = owner;
+            if self.core.page_count() != count + 1 || next.pages.len() != count as usize + 1
+                || next.pages[..count as usize] != previous.pages || next.pages.last() != Some(&new_page)
+                || self.body_picture_anchor(owner).map_err(|_| failed)? != anchor
+                || body_picture(&self.core, owner).map_err(|_| failed)?.image_attr.bin_data_id != expected_resource
+            {
+                return Err(failed);
+            }
+            Ok(anchor)
+        })();
+        if result.is_err() {
+            self.restore_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        result
+    }
+
     pub(crate) fn inline_png_for_cut(&self, address: PictureAddress) -> Result<Vec<u8>, PictureError> {
         let picture = body_picture(&self.core, address)?;
         let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;

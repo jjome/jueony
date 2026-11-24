@@ -315,5 +315,34 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
         let restored = editor.undo(copied).unwrap();
         assert_eq!(editor.encode_document(restored, format).unwrap(), before);
         assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+
+        assert!(matches!(editor.preview_png_body_page_append(restored, 1, owner, at), Err(DocumentError::InvalidRange)));
+        let at = TextPosition { byte: "뒤쪽".len(), ..at };
+        let complex = editor.open_document(&before).unwrap();
+        let complex = editor.insert_table(complex, TextPosition { byte: 0, ..at }, 1, 1).unwrap();
+        let protected = editor.encode_document(complex, format).unwrap();
+        assert!(matches!(editor.preview_png_body_page_append(complex, 1, owner, at), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(complex, format).unwrap(), protected);
+        let approval = editor.preview_png_body_page_append(restored, 1, owner, at).unwrap();
+        let foreign = editor.preview_png_body_page_append(restored, 1, owner, at).unwrap();
+        assert_eq!(open().append_png_body_page(foreign), Err(DocumentError::StaleVersion));
+        let pasted = editor.append_png_body_page(approval).unwrap();
+        assert_eq!(pasted.version.revision, restored.revision + 1);
+        assert_eq!(pasted.caret, TextPosition { paragraph: Paragraph { section: 0, index: 3 }, byte: "그림본문".len() });
+        let output = scratch.path().join(format!("whole-png-page.{ext}"));
+        editor.save_new_file(pasted.version, output.clone()).unwrap();
+        let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+        let appended = BodyParagraph { section: 0, paragraph: 3 };
+        let new_owner = reopened.pictures_in_paragraph(appended).unwrap()[0];
+        assert_eq!(reopened.paragraph_text(appended).unwrap(), "그림본문");
+        assert_eq!(reopened.body_picture_anchor(new_owner).unwrap().byte, "그림본문".len());
+        assert_eq!(reopened.body_png_picture(new_owner).unwrap(), picture);
+        assert_eq!(reopened.body_png_picture(address).unwrap(), picture);
+        let pages = reopened.layout(rhwp_wrap::PageRange(0..4)).unwrap();
+        assert_eq!(pages.total_pages, 4);
+        assert_eq!(pages.pages[..3], layout.pages);
+        let undone = editor.undo(pasted.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
     }
 }

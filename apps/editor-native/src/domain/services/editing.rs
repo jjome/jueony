@@ -2342,3 +2342,28 @@ mod tests {
         assert_eq!(editing.encode(&doc, DocumentFormat::Hwp).unwrap(), "각주한글".as_bytes());
     }
 }
+
+impl Editing<crate::adapters::RhwpWrap> {
+    pub(crate) fn append_png_body_page(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let (version, caret) = self.record_change(doc, |_, document| {
+            let at = rhwp_wrap::TextPosition {
+                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+                byte: at.byte,
+            };
+            document.append_single_png_body_page(source, at).map_err(|error| match error {
+                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+                _ => DocumentError::EngineFailure,
+            })
+        })?;
+        Ok(EditReceipt {
+            version, caret: TextPosition {
+                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
+                byte: caret.byte,
+            },
+        })
+    }
+}

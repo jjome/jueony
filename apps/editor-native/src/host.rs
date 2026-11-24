@@ -562,6 +562,23 @@ impl Host {
         self.editing.inline_png_size(self.current_document(version)?, owner)
     }
 
+    pub(crate) fn inspect_png_body_page(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<rhwp_wrap::SinglePngBodyPage, DocumentError> {
+        let anchor = rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index };
+        self.current_document(version)?.engine_document().inspect_single_png_body_page(
+            page, rhwp_wrap::PictureAddress { anchor, control: owner.control },
+        ).map_err(|_| DocumentError::Unsupported)
+    }
+
+    pub(crate) fn append_png_body_page(
+        &mut self, version: DocumentVersion, source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.current_document(version)?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.append_png_body_page(document, source, at)
+    }
+
     pub(crate) fn inline_png_for_cut(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Vec<u8>, DocumentError> {

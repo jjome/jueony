@@ -2185,6 +2185,10 @@ fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
                     capture = Some(selection);
                 } else {
                     assert_eq!(capture, Some(selection));
+                    let mut alternate = jueony_editor_native::open();
+                    let earlier = alternate.open_document(&original).unwrap();
+                    let earlier = DraftSnapshot::capture(&alternate, earlier, format).unwrap();
+                    assert!(!Preview::check_later_text_box_evidence(&earlier, page, selection));
                 }
                 let snapshot = DraftSnapshot::capture(&editor, version, format).unwrap()
                     .with_text_box_selection(capture);
@@ -2211,10 +2215,20 @@ fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
                     assert_eq!(preview.page().unwrap().index, 0);
                     assert!(preview.selected_text_box_for_edit().is_err());
                     drop(preview);
+                    let first = select_text_box_for_view(&window);
+                    assert_ne!(first, target.owner);
+                    let wrong = window.state.preview.borrow().selected_text_box_for_edit().unwrap();
                     command(window.hwnd, MenuCommand::NextPage);
                     command(window.hwnd, MenuCommand::NextPage);
                     assert_eq!(window.state.preview.borrow().page().unwrap().index, 2);
                     assert_eq!(select_text_box_for_view(&window), target.owner);
+                    let preview = window.state.preview.borrow();
+                    assert!(preview.capture_later_text_box_evidence(&wrong, (0, 7)).is_none());
+                    let current = preview.selected_text_box_for_edit().unwrap();
+                    let (_, captured_page, captured_selection) =
+                        preview.capture_later_text_box_evidence(&current, (0, 7)).unwrap();
+                    assert_eq!((captured_page, captured_selection), (2, selection));
+                    drop(preview);
                     assert_eq!(textbox_p_range(&window, None, false), (0, 0));
                 }
                 drop(window);

@@ -29,6 +29,7 @@ const RUN_CELL: u16 = 619;
 const RECORD_SECTION: u16 = 620;
 const RUN_SECTION: u16 = 621;
 const COPY_FORM: u16 = 622;
+pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
 const FAILED: isize = 3;
@@ -37,6 +38,7 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MacroLibraryAction {
     NewDefinition,
+    ImportDefinition,
     Run(usize),
     RunCell(usize),
     RecordSection(usize),
@@ -151,6 +153,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
+        (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
         (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
@@ -293,9 +296,10 @@ fn native_template() -> Vec<u32> {
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
         (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
+        (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 286, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 310, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

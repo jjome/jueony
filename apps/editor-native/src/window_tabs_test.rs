@@ -20,6 +20,91 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
+    thread_local! {
+        static APPROVE: Cell<bool> = const { Cell::new(false) };
+        static REVIEWED: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }).ok().filter(|popup| *popup != owner)
+            else { return };
+        let mut title = [0u16; 96];
+        let length = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+        let title = String::from_utf16_lossy(&title[..length]);
+        if title == "저장된 반복 치환" {
+            let id = crate::macro_library_dialog::IMPORT_DEFINITION;
+            assert!(unsafe { GetDlgItem(Some(popup), i32::from(id)) }.is_ok());
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(id as usize)), None) };
+        } else if title == "이전 반복 치환 정의 미리 보기" {
+            REVIEWED.set(true);
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            let cmd = if APPROVE.get() { IDOK } else { IDCANCEL };
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(cmd.0 as usize)), None) };
+        }
+    }
+    on_test_desktop("MacroImport", |_| {
+        use crate::file_dialog::VIEW_BACKUP_REQUEST;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        for (ext, original) in [
+            ("hwp", include_bytes!("../tests/fixtures/story.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/story.hwpx").as_slice()),
+        ] {
+            let trial = tempfile::tempdir_in(scratch.path()).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(trial.path(), ProfileArea::Workspaces).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.ensure().unwrap()).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+            let other = workspaces.state().active_workspace().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let macro_path = profile.with_area(ProfileArea::MacroDefinitions).ensure().unwrap();
+            let store = MacroStore::open(&macro_path).unwrap();
+            store.save(other, "유지", "원문", "대체").unwrap();
+            let input = trial.path().join("legacy.json");
+            let bytes = serde_json::to_vec(&serde_json::json!({"schema":1,"workspace":workspace,"definitions":[
+                {"name":"합성 정의","needle_template":"본문","replacement_template":"정리"}
+            ]})).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let document = trial.path().join(format!("story.{ext}"));
+            std::fs::write(&document, original).unwrap();
+            let open = || {
+                use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_QUIT};
+                let mut quit = MSG::default();
+                while unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+                let window = Window::create().unwrap();
+                window.state.open_document_path(window.hwnd, document.clone());
+                window
+            };
+            let window = open();
+            let run = |window: &Window, approve| {
+                APPROVE.set(approve);
+                REVIEWED.set(false);
+                VIEW_BACKUP_REQUEST.set(Some((input.clone(), false)));
+                assert_ne!(unsafe { SetTimer(Some(window.hwnd), 223, 20, Some(drive)) }, 0);
+                window.state.open_macro_library_in(window.hwnd, Ok(profile.clone()));
+                assert!(REVIEWED.get());
+            };
+            run(&window, false);
+            assert!(store.list(workspace).unwrap().is_empty());
+            run(&window, true);
+            assert_eq!(store.list(workspace).unwrap()[0].name(), "합성 정의");
+            let saved = macro_path.join(format!("macro-definitions-{}.json", workspace.get()));
+            let committed = std::fs::read(&saved).unwrap();
+            drop(window);
+            let reopened = open();
+            assert_eq!(reopened.state.preview.borrow().paragraph_snapshot().unwrap().text, "본문 유지");
+            run(&reopened, true);
+            assert!(reopened.state.preview.borrow().notice().unwrap().contains("변경되었습니다"));
+            assert_eq!(std::fs::read(saved).unwrap(), committed);
+            assert_eq!(store.list(other).unwrap()[0].name(), "유지");
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(document).unwrap(), original);
+        }
+    });
+}
+
+#[test]
 fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
     use crate::window::window_body_font::tests::operate_popup;
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment,
@@ -1056,18 +1141,18 @@ fn exercise_document_view(desktop: usize) {
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무" }).unwrap() else { panic!("workspace") };
     workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first_workspace }).unwrap();
     state.load_view_profile(profile.clone());
-    let first = scratch.path().join("첫 문서.hwpx");
+    let first = scratch.path().join("첫 문서.hwp");
     let second = scratch.path().join("둘째 문서.hwpx");
-    let encode = |text: &str| {
+    let encode = |text: &str, format| {
         let mut editor = jueony_editor_native::open();
         let version = editor.create_document().unwrap();
         let version = editor.replace_text(ReplaceText {
             version, replacement: text, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
         }).unwrap();
-        editor.encode_document(version, DocumentFormat::Hwpx).unwrap()
+        editor.encode_document(version, format).unwrap()
     };
-    std::fs::write(&first, encode("한📝글")).unwrap();
-    std::fs::write(&second, encode("다른 문서")).unwrap();
+    std::fs::write(&first, encode("한📝글", DocumentFormat::Hwp)).unwrap();
+    std::fs::write(&second, encode("다른 문서", DocumentFormat::Hwpx)).unwrap();
     state.open_document_path(hwnd, first.clone());
     let zoom = ViewPreferences::Percent(ZoomPercent::new(200).unwrap());
     state.change_view(hwnd, |view, width, height, sheet| {
@@ -1103,7 +1188,7 @@ fn exercise_document_view(desktop: usize) {
     assert!(carets.iter().any(|caret| caret.position == selection.start));
     command(hwnd, MenuCommand::CloseTab);
 
-    std::fs::write(&first, encode("새😀문")).unwrap();
+    std::fs::write(&first, encode("새😀문", DocumentFormat::Hwp)).unwrap();
     assert!(state.create_document_tab(hwnd, Some(first.clone())));
     assert_scope(&window, desktop, &first, "새😀문", 1);
     assert_eq!(state.view.get().preference(), zoom);
@@ -1128,7 +1213,7 @@ fn exercise_tabs(desktop: usize) {
     let scratch = tempfile::tempdir().unwrap();
     let recovery = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
     state.recovery.replace(Some(AutoRecovery::new(recovery.clone())));
-    let first = scratch.path().join("첫 탭.hwpx");
+    let first = scratch.path().join("첫 탭.hwp");
     let second = scratch.path().join("둘째 탭.hwpx");
     let mut editor = jueony_editor_native::open();
     for path in [&first, &second] {
@@ -1198,7 +1283,7 @@ fn exercise_tabs(desktop: usize) {
 }
 
 fn verify_recovery(window: &Window, profile: &ProfileDirectory) {
-    use jueony_editor_native::{DraftRecovery, Paragraph};
+    use jueony_editor_native::{DocumentFormat, DraftRecovery, Paragraph};
 
     let state = &window.state;
     let now = Instant::now();
@@ -1223,8 +1308,11 @@ fn verify_recovery(window: &Window, profile: &ProfileDirectory) {
     };
     let restored: std::collections::BTreeSet<_> = drafts.iter().map(|id| {
         let mut editor = jueony_editor_native::open();
-        let version = store.read(id).unwrap().unwrap().restore(&mut editor).unwrap();
-        editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap().to_owned()
+        let snapshot = store.read(id).unwrap().unwrap();
+        let version = snapshot.restore(&mut editor).unwrap();
+        let text = editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap();
+        assert_eq!(snapshot.format(), if text == "첫📝" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx });
+        text.to_owned()
     }).collect();
     assert_eq!(restored, ["둘".to_owned(), "첫📝".to_owned()].into());
 }

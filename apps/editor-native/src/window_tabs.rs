@@ -4,45 +4,33 @@ use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
-use crate::auto_recovery::{AutoRecovery, RecoveryUpdate};
-use crate::document_tabs::{DocumentTab, DocumentTabId, DocumentTabs, DocumentTabsError, MAX_LABEL_UNITS};
+use crate::auto_recovery::AutoRecovery;
+use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
 use crate::file_dialog;
-use crate::page::View;
 use crate::preview::Preview;
 
-use super::{DocumentViewBinding, RECOVERY_FAILED, WindowState, client_size, dpi, file_error_message, show_file_error};
+use super::document_tab_session::{DocumentTabSession, TabDocument};
+use super::{WindowState, client_size, dpi, file_error_message, show_file_error};
 
 pub(super) struct WindowTabs {
     strip: DocumentTabs,
-    entries: Vec<DocumentTab>,
-    active: DocumentTabId,
-    next: u64,
-    inactive: Vec<InactiveTab>,
-}
-
-struct InactiveTab {
-    id: DocumentTabId,
-    preview: Preview,
-    view: View,
-    recovery: Option<AutoRecovery>,
-    document_view: Option<DocumentViewBinding>,
+    session: DocumentTabSession,
 }
 
 impl WindowState {
     pub(super) fn active_document_tab(&self) -> Option<DocumentTabId> {
-        self.tabs.borrow().as_ref().map(|tabs| tabs.active)
+        self.tabs.borrow().as_ref().map(|tabs| tabs.session.active())
     }
 
     pub(super) fn enable_document_tabs(&self, hwnd: HWND) -> Result<(), DocumentTabsError> {
         let mut strip = DocumentTabs::attach(hwnd)?;
-        let id = DocumentTabId::new(1).unwrap();
-        let entries = vec![DocumentTab { id, label: tab_label(&self.preview.borrow(), id) }];
+        let session = DocumentTabSession::new(&self.preview.borrow());
         if let Some(size) = client_size(hwnd) {
             strip.resize(size.width, dpi(hwnd))?;
         }
-        strip.replace(&entries, Some(id))?;
+        strip.replace(session.entries(), Some(session.active()))?;
         self.tab_height.set(strip.height_px());
-        self.tabs.replace(Some(WindowTabs { strip, entries, active: id, next: 2, inactive: Vec::new() }));
+        self.tabs.replace(Some(WindowTabs { strip, session }));
         Ok(())
     }
 
@@ -58,17 +46,10 @@ impl WindowState {
 
     pub(super) fn update_tab_name(&self) {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
-        let Some(tabs) = session.as_mut() else { return };
-        let label = tab_label(&self.preview.borrow(), tabs.active);
-        let Some(index) = tabs.entries.iter().position(|entry| entry.id == tabs.active) else { return };
-        if tabs.entries[index].label == label {
-            return;
-        }
-        let mut entries = tabs.entries.clone();
-        entries[index].label = label;
-        if tabs.strip.replace(&entries, Some(tabs.active)).is_ok() {
-            self.tab_height.set(tabs.strip.height_px());
-            tabs.entries = entries;
+        let Some(WindowTabs { strip, session }) = session.as_mut() else { return };
+        let changed = session.rename_active(&self.preview, |entries, id| strip.replace(entries, Some(id)));
+        if matches!(changed, Ok(true)) {
+            self.tab_height.set(strip.height_px());
         }
     }
 
@@ -109,18 +90,14 @@ impl WindowState {
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
-            let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let id = DocumentTabId::new(tabs.next).ok_or(DocumentTabsError::TooManyTabs)?;
-            let mut entries = tabs.entries.clone();
-            entries.push(DocumentTab { id, label: tab_label(&preview, id) });
-            tabs.strip.replace(&entries, Some(id))?;
-            self.tab_height.set(tabs.strip.height_px());
+            let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
             let recovery = self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document);
-            let old = self.exchange_tab(tabs.active, preview, view, recovery, document_view);
-            tabs.inactive.push(old);
-            tabs.entries = entries;
-            tabs.active = id;
-            tabs.next = tabs.next.checked_add(1).unwrap_or(0);
+            session.open(
+                TabDocument { preview, view, recovery, document_view },
+                |entries, id| strip.replace(entries, Some(id)),
+                |document| self.exchange_tab(document),
+            )?;
+            self.tab_height.set(strip.height_px());
             Ok::<_, DocumentTabsError>(())
         })();
         match result {
@@ -151,12 +128,7 @@ impl WindowState {
     }
 
     pub(super) fn cycle_document_tab(&self, hwnd: HWND, backwards: bool) {
-        let next = self.tabs.borrow().as_ref().and_then(|tabs| {
-            let index = tabs.entries.iter().position(|entry| entry.id == tabs.active)?;
-            let len = tabs.entries.len();
-            let target = if backwards { (index + len - 1) % len } else { (index + 1) % len };
-            (target != index).then_some(tabs.entries[target].id)
-        });
+        let next = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.neighbor(backwards));
         if let Some(next) = next {
             self.request_tab(hwnd, next);
         }
@@ -180,19 +152,14 @@ impl WindowState {
     }
 
     fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
-        if self.tabs.borrow().as_ref().is_some_and(|tabs| tabs.active == id) {
+        if self.active_document_tab() == Some(id) {
             return Ok(());
         }
         self.persist_document_view();
         {
             let mut session = self.tabs.borrow_mut();
-            let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let index = tabs.inactive.iter().position(|tab| tab.id == id).ok_or(DocumentTabsError::UnknownSelection)?;
-            tabs.strip.select(Some(id))?;
-            let target = tabs.inactive.swap_remove(index);
-            let old = self.exchange_tab(tabs.active, target.preview, target.view, target.recovery, target.document_view);
-            tabs.inactive.push(old);
-            tabs.active = id;
+            let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
+            session.activate(id, |id| strip.select(Some(id)), |document| self.exchange_tab(document))?;
         }
         self.refresh_active_tab(hwnd);
         Ok(())
@@ -202,7 +169,7 @@ impl WindowState {
         if self.tab_change_blocked(hwnd) {
             return;
         }
-        let multi = self.tabs.borrow().as_ref().is_some_and(|tabs| tabs.entries.len() > 1);
+        let multi = self.tabs.borrow().as_ref().is_some_and(|tabs| tabs.session.entries().len() > 1);
         if !multi {
             self.new_document(hwnd);
             return;
@@ -213,18 +180,12 @@ impl WindowState {
         self.persist_document_view();
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
-            let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let position = tabs.entries.iter().position(|entry| entry.id == tabs.active).ok_or(DocumentTabsError::UnknownSelection)?;
-            let mut entries = tabs.entries.clone();
-            entries.remove(position);
-            let neighbor = entries[position.min(entries.len() - 1)].id;
-            let next = tabs.inactive.iter().position(|tab| tab.id == neighbor).ok_or(DocumentTabsError::UnknownSelection)?;
-            tabs.strip.replace(&entries, Some(neighbor))?;
-            let target = tabs.inactive.swap_remove(next);
-            self.exchange_tab(tabs.active, target.preview, target.view, target.recovery, target.document_view);
-            self.tab_height.set(tabs.strip.height_px());
-            tabs.entries = entries;
-            tabs.active = neighbor;
+            let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
+            session.close_active(
+                |entries, id| strip.replace(entries, Some(id)),
+                |document| self.exchange_tab(document),
+            )?;
+            self.tab_height.set(strip.height_px());
             Ok::<_, DocumentTabsError>(())
         })();
         match result {
@@ -234,14 +195,8 @@ impl WindowState {
     }
 
     pub(super) fn confirm_all_documents(&self, hwnd: HWND) -> bool {
-        let pending = self.tabs.borrow().as_ref().map(|tabs| {
-            let mut dirty = Vec::new();
-            if self.preview.borrow().has_unsaved_changes() {
-                dirty.push(tabs.active);
-            }
-            dirty.extend(tabs.inactive.iter().filter(|tab| tab.preview.has_unsaved_changes()).map(|tab| tab.id));
-            (tabs.active, dirty)
-        });
+        let pending = self.tabs.borrow().as_ref()
+            .map(|tabs| (tabs.session.active(), tabs.session.dirty_tabs(&self.preview.borrow())));
         let Some((initial, dirty)) = pending else { return self.confirm_document_change(hwnd) };
         for id in dirty {
             if self.activate_document_tab(hwnd, id).is_err() || !self.confirm_document_change(hwnd) {
@@ -257,15 +212,7 @@ impl WindowState {
     pub(super) fn poll_background_tabs(&self, now: Instant) {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         let Some(tabs) = session.as_mut() else { return };
-        for tab in &mut tabs.inactive {
-            if let Some(recovery) = tab.recovery.as_mut() {
-                let preview = &mut tab.preview;
-                let state = recovery.poll(now, preview.dirty_version(), |version| preview.recovery_snapshot(version));
-                if state == RecoveryUpdate::Failed {
-                    preview.show_notice(RECOVERY_FAILED);
-                }
-            }
-        }
+        tabs.session.poll_parked_recovery(now);
     }
 
     fn tab_change_blocked(&self, hwnd: HWND) -> bool {
@@ -276,18 +223,12 @@ impl WindowState {
         busy
     }
 
-    fn exchange_tab(
-        &self, active: DocumentTabId, preview: Preview, view: View, recovery: Option<AutoRecovery>,
-        document_view: Option<DocumentViewBinding>,
-    ) -> InactiveTab {
-        let mut previous = self.preview.replace(preview);
-        previous.cancel_pending_input();
-        InactiveTab {
-            id: active,
-            preview: previous,
-            view: self.view.replace(view),
-            recovery: self.recovery.replace(recovery),
-            document_view: self.document_view.replace(document_view),
+    fn exchange_tab(&self, document: TabDocument) -> TabDocument {
+        TabDocument {
+            preview: self.preview.replace(document.preview),
+            view: self.view.replace(document.view),
+            recovery: self.recovery.replace(document.recovery),
+            document_view: self.document_view.replace(document.document_view),
         }
     }
 
@@ -298,18 +239,4 @@ impl WindowState {
         let _ = unsafe { SetFocus(Some(hwnd)) };
         self.refresh_file_view(hwnd);
     }
-}
-
-fn tab_label(preview: &Preview, id: DocumentTabId) -> String {
-    let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
-        return format!("제목 없음 {}", id.get());
-    };
-    let name = name.to_string_lossy();
-    let mut remaining = MAX_LABEL_UNITS;
-    name.chars().take_while(|character| {
-        let needed = character.len_utf16();
-        if remaining < needed { return false }
-        remaining -= needed;
-        true
-    }).map(|character| if character.is_control() { ' ' } else { character }).collect()
 }

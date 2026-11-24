@@ -263,6 +263,56 @@ mod tests {
     use jueony_editor_native::DocumentError;
 
     #[test]
+    fn n004_replace_primary_distinguishes_owners_and_rejects_reshaped_targets() {
+        let (mut editor, merged, cell) = split_primary_fixture();
+        let covered = CellParagraph { column: 1, ..cell };
+        let ordinary = CellParagraph { row: 1, ..cell };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let source = editor.encode_document(merged, format).unwrap();
+            let version = editor.open_document(&source).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+            assert!(page.merged_cells.iter().any(|entry| entry.table == cell.table
+                && (entry.row, entry.column) == (cell.row, cell.column)));
+            assert!(!page.table_cells.iter().any(|entry| entry.table == cell.table
+                && (entry.row, entry.column) == (covered.row, covered.column)));
+            assert_eq!(editor.cell_paragraph(version, ordinary), Ok("이웃"));
+            for rejected in [ordinary, covered] {
+                assert!(ReplacePrimaryTarget::capture(&editor, version, 0, rejected, format, 0, 0..3).is_err());
+            }
+            assert!(editor.cell_paragraph(version, covered).is_err());
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            let original = editor.merged_primary_paragraph(version, cell).unwrap().to_owned();
+            let proposal = |editor: &Jueony, version| {
+                let target = ReplacePrimaryTarget::capture(editor, version, 0, cell, format, 0, 0.."주".len()).unwrap();
+                let (review, text) = target.propose(editor, version, 0, Some(cell), format,
+                    &[ReplacePrimaryCall { slot: 0, replacement: "앞".into() }]).unwrap();
+                assert_eq!(text.changed, 1);
+                review.approve()
+            };
+
+            let stale = proposal(&editor, version);
+            let reshaped = editor.edit_table_span(version, cell.table,
+                TableSpanEdit::Split { cell: (cell.row, cell.column) }).unwrap();
+            let reshaped_bytes = editor.encode_document(reshaped, format).unwrap();
+            assert_eq!(stale.apply(&mut editor, reshaped, 0, cell, format), Err(AgentEditError::ChangedContext));
+            assert_eq!(editor.encode_document(reshaped, format).unwrap(), reshaped_bytes);
+            let restored = editor.undo(reshaped).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), before);
+
+            let updated = proposal(&editor, restored).apply(&mut editor, restored, 0, cell, format).unwrap();
+            assert_eq!(updated.revision, restored.revision + 1);
+            let after = editor.encode_document(updated, format).unwrap();
+            let readback = editor.open_document(&after).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(readback, cell).unwrap(), format!("앞{}", &original["주".len()..]));
+            assert_eq!(editor.cell_paragraph(readback, ordinary), Ok("이웃"));
+            assert!(editor.cell_paragraph(readback, covered).is_err());
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn split_primary_copy_failure_keeps_original_and_history() {
         let (mut editor, merged, cell) = split_primary_fixture();
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {

@@ -5,6 +5,7 @@ mod agent_master_line;
 #[allow(dead_code)] // The typed Agent port has no provider or menu registration.
 #[path = "preview_agent_solid_background.rs"]
 mod agent_solid_background;
+pub(crate) use agent_solid_background::SolidBackgroundAgentReview;
 
 #[path = "preview_selection_read.rs"]
 mod selection_read;

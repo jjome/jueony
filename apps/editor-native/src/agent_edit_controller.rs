@@ -121,6 +121,26 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_solid_background(
+        &self, preview: &Preview, tab: Option<u64>, original_tab: Option<u64>,
+        target: crate::preview::SolidBackgroundAgentReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            if tab != original_tab || !preview.check_agent_solid_background(&target) {
+                return Err("확인한 단색 배경 구역이나 문서가 바뀌었습니다.".into());
+            }
+            let change = target.review();
+            let describe = |color: Option<[u8; 3]>| color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
+                .unwrap_or_else(|| "배경 없음".into());
+            let comparison = AgentReviewText {
+                before: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.before)),
+                after: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.after)),
+                changed: 1,
+            };
+            Ok((PendingDocumentEdit::SolidBackground(original_tab, target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -173,6 +193,14 @@ impl ModelSession {
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::JoinTables(review) => preview.apply_agent_join_tables(review.approve()).map(|()| true)
                 .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SolidBackground(original_tab, target) => {
+                if tab != original_tab || !preview.check_agent_solid_background(&target) {
+                    Err("확인한 단색 배경 구역이나 문서가 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_solid_background(target.respond(true).unwrap())
+                        .map(|()| true).map_err(|error| format!("{error:?}"))
+                }
+            }
             PendingDocumentEdit::LineNumbers(target) => preview.apply_agent_line_numbers(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())

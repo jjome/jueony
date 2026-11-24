@@ -38,6 +38,7 @@ pub(crate) enum PendingDocumentEdit {
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
     LineNumbers(crate::agent_review::LineNumberTarget),
+    SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -116,7 +117,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) => Ok(()),
+            | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

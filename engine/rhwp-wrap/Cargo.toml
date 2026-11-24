@@ -10,6 +10,7 @@ resolver = "2"
 
 [dependencies]
 png = "=0.18.1"
+serde = "=1.0.229"
 serde_json = "=1.0.151"
 rhwp = { version = "=0.8.7", path = "../../build/rhwp-wrap/pinned-rhwp", default-features = false }
 

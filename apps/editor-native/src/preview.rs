@@ -1507,6 +1507,24 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn convert_tabular_text(&mut self) {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            return;
+        }
+        let Ok(Some(span)) = self.selection.span(self.caret) else {
+            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            return;
+        };
+        match self.editor.convert_tabular_text(self.version, span.start, span.end) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                self.show_notice("선택한 문자열을 표로 바꿨습니다.");
+            }
+            Err(_) => self.show_notice("한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요."),
+        }
+    }
+
     pub(crate) fn insert_picture(
         &mut self, version: DocumentVersion, at: TextPosition, size: (PageLength, PageLength), png: &[u8],
     ) -> Result<(), DocumentError> {

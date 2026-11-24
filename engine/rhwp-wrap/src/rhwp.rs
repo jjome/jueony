@@ -229,6 +229,7 @@ impl EngineDocument {
             DocumentEdit::SplitParagraph { at } => self.split_paragraph(at),
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
+            DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end),
         }
     }
 
@@ -532,6 +533,89 @@ impl EngineDocument {
             affected_from: target,
             insertion_end: None,
         })
+    }
+
+    fn convert_tabular_text(&mut self, start: TextPosition, end: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let first = start.paragraph;
+        let last = end.paragraph;
+        if start.byte != 0 || first.section != last.section || first.paragraph > last.paragraph
+            || end.byte == 0 && first == last
+            || last.paragraph - first.paragraph >= 32 || self.core.page_count() != 1
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if editable_paragraph(&self.core, last)?.text.len() != end.byte {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let document = self.core.document();
+        let section = &document.sections[first.section];
+        if document.sections.len() != 1 || section.section_def.text_direction != 0
+            || !preservation::raw_section_can_rebuild(section, &preservation::copy_section_model(section))
+            || !preservation::doc_info_can_rebuild(document)
+            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+                .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let base = editable_paragraph(&self.core, first)?;
+        let mut rows = Vec::new();
+        let mut columns = None;
+        for paragraph in first.paragraph..=last.paragraph {
+            let source = editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?;
+            if has_unmapped_annotations(source) || source.text.len() > 4096
+                || source.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
+                || source.char_shapes.iter().any(|shape| shape.char_shape_id != 0)
+                || source.para_shape_id != base.para_shape_id || source.style_id != base.style_id
+                || source.numbering_restart.is_some()
+                || (paragraph != first.paragraph && (!source.controls.is_empty()
+                    || source.column_type != ColumnBreakType::None || source.raw_break_type != 0))
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let cells = source.text.split('\t').map(str::to_owned).collect::<Vec<_>>();
+            if !(2..=32).contains(&cells.len()) || columns.is_some_and(|count| count != cells.len()) {
+                return Err(EditDocumentError::InvalidTableSize);
+            }
+            columns = Some(cells.len());
+            rows.push((source.text.chars().count(), cells));
+        }
+        let row_count = rows.len() as u16;
+        let column_count = columns.ok_or(EditDocumentError::InvalidTableSize)? as u16;
+        let paragraph_count = section.paragraphs.len();
+        self.atomic_edit(|core| {
+            for (offset, (count, _)) in rows.iter().enumerate() {
+                let target = BodyParagraph { paragraph: first.paragraph + offset, ..first };
+                replace_body_scalars(core, target, 0..*count, "")?;
+                require_body_text(core, target, "")?;
+            }
+            for _ in 1..row_count {
+                core.merge_paragraph_native(first.section, first.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            core.create_table_native(first.section, first.paragraph, 0, row_count, column_count)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraph = body_paragraph(core, first).ok_or(EditDocumentError::EditFailed)?;
+            let control = paragraph.controls.iter().position(|control| matches!(control, Control::Table(_)))
+                .ok_or(EditDocumentError::EditFailed)?;
+            let table = TableAddress { anchor: first, control };
+            let created = body_table(core, table).ok_or(EditDocumentError::EditFailed)?;
+            // Native table insertion retains a new empty paragraph below the table.
+            if (created.row_count, created.col_count) != (row_count, column_count)
+                || core.document().sections[first.section].paragraphs.len() != paragraph_count + 2 - rows.len()
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            for (row, (_, values)) in rows.iter().enumerate() {
+                for (column, value) in values.iter().enumerate() {
+                    let cell = CellParagraph { table, row: row as u16, column: column as u16, paragraph: 0 };
+                    Self::replace_cell_text_in(core, CellTextRange { paragraph: cell, bytes: 0..0 }, value)?;
+                }
+            }
+            if core.page_count() != 1 {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
 
     fn atomic_edit<Outcome>(

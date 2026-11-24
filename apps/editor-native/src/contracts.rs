@@ -444,6 +444,12 @@ pub(crate) trait DocumentEngine {
         columns: u16,
     ) -> Result<(), DocumentError>;
 
+    fn convert_tabular_text(
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Creates one table and returns its current address, dimensions, and exact width.
     /// On failure the open document retains its original contents.
     fn insert_table_with_width(

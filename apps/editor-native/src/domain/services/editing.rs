@@ -679,6 +679,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableCreationReceipt { version, table, dimensions, width })
     }
 
+    pub(crate) fn convert_tabular_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.convert_tabular_text(document, start, end))?;
+        Ok(EditReceipt { version, caret: start })
+    }
+
     pub(crate) fn tables(
         &self,
         document: &EngineDocument<E>,

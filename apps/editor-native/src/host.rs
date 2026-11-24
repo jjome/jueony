@@ -835,6 +835,14 @@ impl Host {
         self.editing.edit_table_span(doc, version, table, edit)
     }
 
+    pub(crate) fn split_table_span_for_preview(
+        &mut self, version: DocumentVersion, cell: CellParagraph, page: u32,
+        validate: impl FnOnce(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, crate::DocumentPage), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_table_span_for_preview(document, version, cell, page, validate)
+    }
+
     pub(crate) fn can_edit_nested_table_span(
         &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
     ) -> bool {

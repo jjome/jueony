@@ -50,7 +50,7 @@ pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSea
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{BodyPageRemovalPreview, Jueony, open};
-pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
+pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot, DraftTextBoxSelection};
 pub use model::{
     PageBasicRectangle, PageTextBox,
     PageEquation,

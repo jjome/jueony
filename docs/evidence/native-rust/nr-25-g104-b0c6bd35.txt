@@ -1,0 +1,11 @@
+
+running 1 test
+Hwp: Windows Some(32), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwpx: Windows Some(32), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwp: Windows Some(5), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwpx: Windows Some(5), preserved dirty selection/history and bytes, retried discard and closed HWND
+test window::recovery_process_test::failed_discard_keeps_both_open_tabs_and_undo_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 377 filtered out; finished in 2.27s
+
+Executable SHA-256 f918d828d82d830527326673c1357ea811c63b20842e0e3d28e86045b1c5658b

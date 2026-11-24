@@ -131,20 +131,24 @@ fn complex_page_signature(preview: &mut crate::preview::Preview) -> [String; 2] 
 #[test]
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn failed_discard_keeps_both_open_tabs_and_undo_history() {
-    super::window_tabs_test::on_test_desktop("FailedDiscardHwp", |_| exercise_failed_discard(DocumentFormat::Hwp));
-    super::window_tabs_test::on_test_desktop("FailedDiscardHwpx", |_| exercise_failed_discard(DocumentFormat::Hwpx));
+    let run = super::window_tabs_test::on_test_desktop;
+    run("FailedDiscardHwpShare", |_| exercise_failed_discard(DocumentFormat::Hwp, false));
+    run("FailedDiscardHwpxShare", |_| exercise_failed_discard(DocumentFormat::Hwpx, false));
+    run("FailedDiscardHwpAcl", |_| exercise_failed_discard(DocumentFormat::Hwp, true));
+    run("FailedDiscardHwpxAcl", |_| exercise_failed_discard(DocumentFormat::Hwpx, true));
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
-fn exercise_failed_discard(format: DocumentFormat) {
+fn exercise_failed_discard(format: DocumentFormat, acl: bool) {
     use jueony_editor_native::DraftSnapshot;
-    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    use windows::Win32::UI::{Input::KeyboardAndMouse::VK_LEFT, WindowsAndMessaging::{IsWindow, KillTimer, SetTimer, WM_CLOSE}};
 
+    let scratch = tempfile::tempdir().unwrap();
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
     let window = show_test_window();
     let state = &window.state;
     let hwnd = window.hwnd;
     state.enable_document_tabs(hwnd).unwrap();
-    let scratch = tempfile::tempdir().unwrap();
     let first = source_path(scratch.path(), format);
     let second = restored_path(scratch.path(), format);
     let original = write_fixture(&first, format);
@@ -155,11 +159,15 @@ fn exercise_failed_discard(format: DocumentFormat) {
         unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
     }
     let before = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
+    let original_revision = state.preview.borrow().text_snapshot().unwrap().version;
     assert_ne!(before, ORIGINAL);
+    super::window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
     let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+    assert!(selection.start < selection.end);
     let active_tab = state.active_document_tab().unwrap();
-    let directory = scratch.path().join("recovery");
-    fs::create_dir(&directory).unwrap();
+    let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
+    let directory = profile.ensure().unwrap();
+    state.recovery.replace(Some(crate::auto_recovery::AutoRecovery::new(profile)));
     let store = DraftRecovery::open(&directory).unwrap();
     let mut editor = open();
     let version = editor.open_file(first.clone()).unwrap();
@@ -170,21 +178,22 @@ fn exercise_failed_discard(format: DocumentFormat) {
     let bytes = fs::read(&entry).unwrap();
     // Windows can authorize deletion through either the entry or its parent.
     let denied = [(entry.as_path(), "*S-1-1-0:(DE)"), (directory.as_path(), "*S-1-1-0:(DC)")];
-    for (path, rights) in denied {
-        set_discard_acl(path, "/deny", rights);
+    let lock = if acl {
+        for (path, rights) in denied { set_discard_acl(path, "/deny", rights); }
+        None
+    } else {
+        // Permit reads and writes, but exclude FILE_SHARE_DELETE.
+        Some(fs::OpenOptions::new().read(true).share_mode(3).open(&entry).unwrap())
+    };
+    let error_code = fs::remove_file(&entry).unwrap_err().raw_os_error();
+    let failure_phase = run_discard_menu(hwnd, false);
+    drop(lock);
+    if acl {
+        for (path, _) in denied { set_discard_acl(path, "/remove:d", "*S-1-1-0"); }
     }
-    assert_eq!(fs::remove_file(&entry).unwrap_err().raw_os_error(), Some(5));
-    DISCARD_DRIVER.set((0, 0));
-    DISCARD_MANAGER.set(HWND::default());
-    let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
-    assert_ne!(timer, 0);
-    let result = crate::recovery_manager::show_recovery_manager(hwnd, &directory);
-    let _ = unsafe { KillTimer(Some(hwnd), timer) };
-    for (path, _) in denied {
-        set_discard_acl(path, "/remove:d", "*S-1-1-0");
-    }
-    assert!(result.unwrap().is_none());
-    assert_eq!(DISCARD_DRIVER.get().0, 4, "discard failure status was not observed");
+    assert_eq!(failure_phase, 4, "discard failure status was not observed");
+    assert_eq!(error_code, Some(if acl { 5 } else { 32 }));
+    assert!(unsafe { IsWindow(Some(hwnd)).as_bool() });
     assert_eq!(store.drafts().unwrap(), vec![id]);
     assert_eq!(fs::read(&entry).unwrap(), bytes);
 
@@ -193,8 +202,17 @@ fn exercise_failed_discard(format: DocumentFormat) {
     assert_eq!(preview.file_path(), Some(second.as_path()));
     assert_eq!(preview.preferred_format(), format);
     assert_eq!(preview.paragraph_snapshot().unwrap().text, before);
+    assert_eq!(preview.text_snapshot().unwrap().version, original_revision);
     assert!(preview.has_unsaved_changes());
     drop(preview);
+    assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+    assert_eq!(fs::read(&first).unwrap(), original);
+    assert_eq!(fs::read(&second).unwrap(), neighbor);
+    assert_eq!(run_discard_menu(hwnd, true), 4, "discard success status was not observed");
+    assert!(store.drafts().unwrap().is_empty());
+    assert!(!entry.exists());
+    assert_eq!(state.active_document_tab(), Some(active_tab));
+    assert!(state.preview.borrow().has_unsaved_changes());
     assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
     state.cycle_document_tab(hwnd, false);
     assert_eq!(state.preview.borrow().file_path(), Some(first.as_path()));
@@ -205,11 +223,35 @@ fn exercise_failed_discard(format: DocumentFormat) {
     state.run_edit_key(hwnd, |preview| preview.restore_history(false));
     state.run_edit_key(hwnd, |preview| preview.restore_history(false));
     assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
+    state.run_edit_key(hwnd, |preview| preview.restore_history(true));
+    state.run_edit_key(hwnd, |preview| preview.restore_history(true));
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, before);
+    assert!(state.preview.borrow().has_unsaved_changes());
+    DISCARD_DRIVER.set((5, 0));
+    let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
+    assert_ne!(timer, 0);
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    let _ = unsafe { KillTimer(Some(hwnd), timer) };
+    assert_eq!(DISCARD_DRIVER.get().0, 6, "close confirmation was not answered");
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     assert_eq!(fs::read(first).unwrap(), original);
     assert_eq!(fs::read(second).unwrap(), neighbor);
-    eprintln!("{format:?}: confirmed discard denial, preserved active and neighboring tabs, and undid edit");
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    eprintln!("{format:?}: Windows {error_code:?}, preserved dirty selection/history and bytes, retried discard and closed HWND");
 }
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn run_discard_menu(hwnd: HWND, succeeds: bool) -> u8 {
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    DISCARD_DRIVER.set((0, 0));
+    DISCARD_MANAGER.set(HWND::default());
+    DISCARD_SUCCEEDS.set(succeeds);
+    let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
+    assert_ne!(timer, 0);
+    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(super::MenuCommand::Recover as usize)), None); }
+    let _ = unsafe { KillTimer(Some(hwnd), timer) };
+    DISCARD_DRIVER.get().0
+}
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn set_discard_acl(path: &Path, command: &str, principal: &str) {
     let output = Command::new("icacls.exe")
@@ -221,13 +263,14 @@ fn set_discard_acl(path: &Path, command: &str, principal: &str) {
 thread_local! {
     static DISCARD_DRIVER: std::cell::Cell<(u8, u16)> = const { std::cell::Cell::new((0, 0)) };
     static DISCARD_MANAGER: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    static DISCARD_SUCCEEDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize, _: u32) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GW_ENABLEDPOPUP, GetDlgItemTextW, IDCANCEL, KillTimer, LB_GETCOUNT, LB_SETCURSEL, LBN_SELCHANGE,
-        PostQuitMessage,
+        IDNO, PostQuitMessage,
     };
     let (phase, ticks) = DISCARD_DRIVER.get();
     if ticks >= 400 {
@@ -263,11 +306,20 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
             let mut status = [0_u16; 128];
             let count = unsafe { GetDlgItemTextW(manager, 531, &mut status) } as usize;
             let Ok(list) = (unsafe { GetDlgItem(Some(manager), 530) }) else { return };
-            if String::from_utf16_lossy(&status[..count]).contains("복구 항목은 보존했습니다")
-                && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == 1
+            let (message, remaining) = if DISCARD_SUCCEEDS.get() { ("폐기했습니다", 0) } else { ("복구 항목은 보존했습니다", 1) };
+            if String::from_utf16_lossy(&status[..count]).contains(message)
+                && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == remaining
                 && send(manager, IDCANCEL.0 as usize).is_ok()
             {
                 DISCARD_DRIVER.set((4, ticks));
+            }
+        }
+        5 => {
+            let Ok(confirm) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return; };
+            if confirm != owner && unsafe { GetDlgItem(Some(confirm), IDNO.0) }.is_ok()
+                && send(confirm, IDNO.0 as usize).is_ok()
+            {
+                DISCARD_DRIVER.set((6, ticks));
             }
         }
         _ => {}
@@ -770,7 +822,7 @@ fn write_signal(root: &Path, filename: &str, bytes: &[u8]) {
     fs::rename(temporary, root.join(filename)).unwrap();
 }
 
-fn find_recovery_yes(owner: HWND, process: u32) -> Option<(HWND, HWND)> {
+pub(super) fn find_recovery_yes(owner: HWND, process: u32) -> Option<(HWND, HWND)> {
     let mut actual_process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut actual_process)) };
     if thread == 0 || actual_process != process || !class_is(owner, "JueonyNativeWindow") {

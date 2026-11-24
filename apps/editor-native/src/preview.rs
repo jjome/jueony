@@ -599,7 +599,7 @@ impl Preview {
         Ok(true)
     }
 
-    pub(crate) fn body_bookmark_for_rename(
+    pub(crate) fn body_bookmark_at_caret(
         &self,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::bookmark_editing::BodyBookmark)>, DocumentError> {
         if self.cell_focus.is_some() || self.selection.anchor().is_some() {
@@ -617,7 +617,7 @@ impl Preview {
     pub(crate) fn rename_body_bookmark(
         &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
     ) -> Result<bool, DocumentError> {
-        if self.body_bookmark_for_rename()? != Some((version, bookmark.clone())) {
+        if self.body_bookmark_at_caret()? != Some((version, bookmark.clone())) {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.rename_body_bookmark(version, bookmark.address, name)?;
@@ -626,6 +626,17 @@ impl Preview {
         }
         self.refresh_story_page(updated);
         Ok(true)
+    }
+
+    pub(crate) fn delete_body_bookmark(
+        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark,
+    ) -> Result<(), DocumentError> {
+        if self.body_bookmark_at_caret()?.as_ref() != Some(&(version, bookmark.clone())) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_body_bookmark(version, bookmark.address)?;
+        self.refresh_story_page(updated);
+        Ok(())
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {

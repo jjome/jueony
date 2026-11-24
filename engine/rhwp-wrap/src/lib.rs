@@ -1046,7 +1046,7 @@ impl Document {
         self.inner.replace_body_note_text(address, bytes, replacement)
     }
 
-    /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
+    /// Read the directly owned point bookmarks in document order.
     pub fn body_bookmarks(&self) -> Result<Vec<BodyBookmark>, BodyBookmarkError> {
         self.inner.body_bookmarks()
     }
@@ -1063,6 +1063,7 @@ impl Document {
         self.inner.delete_body_bookmark(address)
     }
 
+    /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
     pub fn replace_header_footer_text(
         &mut self,
         address: HeaderFooterAddress,

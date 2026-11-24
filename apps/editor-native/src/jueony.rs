@@ -1138,6 +1138,13 @@ impl Jueony {
         self.host.set_section_master_position(version, section, position)
     }
 
+    pub(crate) fn set_master_position_with_recording<E>(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        self.host.set_master_position_with_recording(version, section, position, publish)
+    }
+
     pub fn section_page_setup(
         &self,
         version: DocumentVersion,

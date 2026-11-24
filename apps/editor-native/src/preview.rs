@@ -350,15 +350,24 @@ impl Preview {
     pub(crate) fn apply_master_position_macro(
         &mut self, captured: (DocumentVersion, TextPosition),
         approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
-    ) -> Result<DocumentMacro, ReplayError> {
+        save: Option<(&jueony_editor_native::macro_store::MacroStore, jueony_editor_native::workspaces::WorkspaceId, &str)>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
         if self.body_insertion().ok() != Some(captured) {
             return Err(ReplayError::ChangedMasterPosition);
         }
-        let mut recording = DocumentMacro::default();
-        let updated = recording.record_master_position(&mut self.editor, captured.0, approved)?;
+        let updated = if let Some((store, workspace, name)) = save {
+            match approved.apply_with_recording(&mut self.editor, captured.0, |recipe| {
+                store.insert_recording(workspace, name, recipe)
+            })? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, captured.0)?
+        };
         self.cancel_pending_input();
         self.refresh_formatted_body(updated);
-        Ok(recording)
+        Ok(Ok(()))
     }
 
     pub(crate) fn preview_background_recording(

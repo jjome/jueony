@@ -1122,6 +1122,14 @@ impl Host {
         self.editing.set_section_master_position(document, version, section, position)
     }
 
+    pub(crate) fn set_master_position_with_recording<E>(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_master_position_with_recording(document, version, section, position, publish)
+    }
+
     pub(crate) fn set_section_png_background(
         &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
     ) -> Result<DocumentVersion, DocumentError> {

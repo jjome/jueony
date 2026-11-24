@@ -5,6 +5,9 @@ use jueony_editor_native::{
 
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 
+#[path = "support/cell_subdivision_fixture.rs"]
+mod row_fixture;
+
 fn first_cell(editor: &Jueony, version: DocumentVersion) -> CellParagraph {
     let tables = editor.tables(version, BODY).unwrap();
     assert_eq!(tables.len(), 1);
@@ -91,6 +94,104 @@ fn row_insertion_moves_the_existing_cell_and_restores_with_one_undo() {
         assert_eq!(editor.cell_paragraph(reopened, shifted).unwrap(), "기존 셀");
         assert_eq!(editor.cell_paragraph(reopened, original).unwrap(), "");
     }
+}
+
+#[test]
+fn a035_simple_row_insertion_preserves_both_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let seed = editor.insert_table(blank, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+    let old_cell = CellParagraph { row: 1, column: 1, ..first_cell(&editor, seed) };
+    let seed = editor.replace_cell_text(ReplaceCellText {
+        version: seed, range: CellTextRange { paragraph: old_cell, bytes: 0..0 }, replacement: "기존 한😀",
+    }).unwrap().version;
+    let plain = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+    let merged = editor.open_document(&plain).unwrap();
+    let merged = editor.edit_table_span(merged, old_cell.table, jueony_editor_native::TableSpanEdit::Merge {
+        start: (0, 0), end: (0, 1),
+    }).unwrap();
+    let protected = editor.open_document(&protect_first_cell(&plain)).unwrap();
+    let tall = editor.open_document(&row_fixture::fixture(24000, false)).unwrap();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let input = dir.path().join(format!("source.{ext}"));
+        let bytes = editor.encode_document(seed, format).unwrap();
+        std::fs::write(&input, &bytes).unwrap();
+        let version = editor.open_file(input.clone()).unwrap();
+        let table = first_cell(&editor, version).table;
+        let before = editor.page_layout(version, 0..1).unwrap();
+        let foreign = jueony_editor_native::TableAddress { control: table.control + 1, ..table };
+        assert_eq!(editor.insert_simple_table_row(version, foreign, 1), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.insert_simple_table_row(version, table, 3), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        for index in [1, 2] {
+            let fresh = editor.open_file(input.clone()).unwrap();
+            let row = editor.insert_simple_table_row(fresh, table, index).unwrap();
+            assert_eq!(editor.insert_simple_table_row(fresh, table, index), Err(DocumentError::StaleVersion));
+            assert_eq!((row.table, row.inserted_row, row.dimensions.rows, row.dimensions.columns), (table, index, 3, 2));
+            let output = dir.path().join(format!("edited-{index}.{ext}"));
+            editor.save_new_file(row.version, output.clone()).unwrap();
+            let mut reader = open();
+            let saved = reader.open_file(output).unwrap();
+            let pages = reader.page_layout(saved, 0..1).unwrap();
+            assert_eq!(pages.total_pages, 1);
+            assert_eq!(pages.pages[0].table_cells.len(), 6);
+            assert!(pages.pages[0].table_cells.iter().all(|cell| cell.table == table));
+            assert_eq!(pages.pages[0].tables[0].width, before.pages[0].tables[0].width);
+            assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: if index == 1 { 2 } else { 1 }, ..old_cell }).unwrap(), "기존 한😀");
+            for column in 0..2 {
+                assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: index, column, ..old_cell }).unwrap(), "");
+            }
+            let undone = editor.undo(row.version).unwrap();
+            assert_eq!(editor.page_layout(undone, 0..1).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        }
+        assert_eq!(std::fs::read(input).unwrap(), bytes);
+        let nested = editor.open_document(include_bytes!("fixtures/g132-nested-span.hwpx")).unwrap();
+        for unsupported in [merged, protected, nested] {
+            let bytes = editor.encode_document(unsupported, format).unwrap();
+            let fresh = editor.open_document(&bytes).unwrap();
+            let target = editor.page_layout(fresh, 0..1).unwrap().pages[0].table_cells[0].table;
+            let snapshot = editor.encode_document(fresh, format).unwrap();
+            assert_eq!(editor.insert_simple_table_row(fresh, target, 1), Err(DocumentError::Unsupported));
+            assert_eq!(editor.encode_document(fresh, format).unwrap(), snapshot);
+            assert_eq!(editor.undo(fresh), Err(DocumentError::HistoryUnavailable));
+        }
+        let tall_bytes = editor.encode_document(tall, format).unwrap();
+        let fresh = editor.open_document(&tall_bytes).unwrap();
+        let table = first_cell(&editor, fresh).table;
+        let page = editor.page_layout(fresh, 0..1).unwrap();
+        assert_eq!(page.total_pages, 1);
+        assert_eq!(page.pages[0].table_cells.len(), 4);
+        let snapshot = editor.encode_document(fresh, format).unwrap();
+        assert!(editor.insert_simple_table_row(fresh, table, 2).is_err());
+        assert_eq!(editor.page_layout(fresh, 0..1).unwrap(), page);
+        assert_eq!(editor.encode_document(fresh, format).unwrap(), snapshot);
+        assert_eq!(editor.undo(fresh), Err(DocumentError::HistoryUnavailable));
+    }
+}
+
+fn protect_first_cell(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let cell = tree.descendants().find(|node| node.tag_name().name() == "tc").unwrap();
+            let protect = cell.attributes().find(|attribute| attribute.name() == "protect").unwrap().range_value();
+            xml.replace_range(protect, "1");
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
 }
 
 #[test]

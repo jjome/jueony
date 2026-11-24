@@ -594,6 +594,12 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn insert_simple_table_row(
+        &self, _: &mut Self::Document, _: TableAddress, _: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_formulas(
         &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError>;

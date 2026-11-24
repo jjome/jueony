@@ -1089,12 +1089,18 @@ impl<E: DocumentEngine> Editing<E> {
         version: DocumentVersion,
         table: TableAddress,
         row: u16,
+        simple_only: bool,
     ) -> Result<TableRowReceipt, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, dimensions) =
-            self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
+        let (version, dimensions) = self.record_change(document, |engine, document| {
+            if simple_only {
+                engine.insert_simple_table_row(document, table, row)
+            } else {
+                engine.insert_table_row(document, table, row)
+            }
+        })?;
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 

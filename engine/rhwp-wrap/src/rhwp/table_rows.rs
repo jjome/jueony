@@ -392,10 +392,29 @@ impl EngineDocument {
         Ok(AppliedTableRowInsertion { table: address, inserted_row: 1, rows: 3, columns: 2 })
     }
 
+    pub(crate) fn insert_simple_table_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        if !supports_simple_table(table) {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        self.insert_table_row_checked(address, index, true)
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         address: TableAddress,
         index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.insert_table_row_checked(address, index, false)
+    }
+
+    fn insert_table_row_checked(
+        &mut self,
+        address: TableAddress,
+        index: u16,
+        preserve_page: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
@@ -412,11 +431,10 @@ impl EngineDocument {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
-        if !complete_table_on_one_page(&self.core, address, table.row_count, columns)
+        let page = simple_grid_page(&self.core, address, table.row_count, columns)
             .map_err(|_| TableStructureError::UpdateFailed)?
-        {
-            return Err(TableStructureError::UnsupportedContent);
-        }
+            .ok_or(TableStructureError::UnsupportedContent)?;
+        let page_count = self.core.page_count();
 
         let section_index = address.anchor.section;
         let section = &document.sections[section_index];
@@ -442,8 +460,11 @@ impl EngineDocument {
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
-                || !complete_table_on_one_page(core, address, rows, columns)?
             {
+                return Err(EditDocumentError::EditFailed);
+            }
+            let new_page = simple_grid_page(core, address, rows, columns)?.ok_or(EditDocumentError::EditFailed)?;
+            if preserve_page && (new_page != page || core.page_count() != page_count) {
                 return Err(EditDocumentError::EditFailed);
             }
             Ok(())
@@ -610,8 +631,14 @@ fn complete_table_on_one_page(
     rows: u16,
     columns: u16,
 ) -> Result<bool, EditDocumentError> {
+    Ok(simple_grid_page(core, address, rows, columns)?.is_some())
+}
+
+fn simple_grid_page(
+    core: &DocumentCore, address: TableAddress, rows: u16, columns: u16,
+) -> Result<Option<u32>, EditDocumentError> {
     let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).collect();
-    complete_grid_on_one_page(core, address, rows, columns, &coordinates)
+    complete_grid_page(core, address, rows, columns, &coordinates)
 }
 
 pub(super) fn complete_grid_on_one_page(
@@ -1080,6 +1107,7 @@ mod tests {
             }
             let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
             let before = formats.map(|format| document.encode(format).unwrap());
+            assert_eq!(document.insert_simple_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(document.insert_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
         }

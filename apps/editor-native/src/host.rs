@@ -869,7 +869,14 @@ impl Host {
         row: u16,
     ) -> Result<TableRowReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_table_row(doc, version, table, row)
+        self.editing.insert_table_row(doc, version, table, row, false)
+    }
+
+    pub(crate) fn insert_simple_table_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_row(doc, version, table, row, true)
     }
 
     pub(crate) fn preview_table_formulas(

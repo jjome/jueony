@@ -81,6 +81,7 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+    use crate::preview::CalculationFormat;
     use super::super::window_tabs_test::{click_table_cell, shortcut};
     use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision, TextPosition};
     use windows::Win32::Foundation::HANDLE;
@@ -98,6 +99,7 @@ mod tests {
         FormulaApply,
         FormulaCancel,
         CalculationUnchanged,
+        RecalculateAdjacentSum,
         CalculationOverflow,
         FormulaOverflow,
     }
@@ -444,7 +446,45 @@ mod tests {
                 assert_eq!(current(), previous);
                 state.preview.borrow_mut().restore_history(false);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "3.0");
+
+                click_table_cell(&window, 0, 2, false);
+                let stale = state.preview.borrow().calculation_target().unwrap();
+                click_table_cell(&window, 1, 0, false);
+                shortcut(state, owner, windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT.0, false, false);
+                assert!(state.preview.borrow_mut().committed_unit(u16::from(b'0')));
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "20");
+                click_table_cell(&window, 0, 2, false);
+                let before_recalculation = current();
+                assert_eq!(state.preview.borrow_mut().apply_calculation(
+                    stale, "=SUM(A1:A2)", CalculationFormat::default(), "3.00",
+                ), Err(DocumentError::StaleVersion));
+                assert_eq!(current(), before_recalculation);
+                let before_result = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+                assert_eq!(before_result, "3.0");
+                DRIVER.with(|driver| driver.replace(Some(Driver {
+                    preview: &state.preview, mode: Mode::RecalculateAdjacentSum, cancel: false, attempts: 0, observed: false,
+                })));
+                assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::CalculateTableCell as usize)), None) };
+                let _ = unsafe { KillTimer(Some(owner), 223) };
+                assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                assert_eq!(current().revision, before_recalculation.revision + 1);
+                let after_result = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+                assert_eq!(after_result, "21.00");
+                let output = scratch.path().join(format!("recalculated.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = fixture.open_file(output).unwrap();
+                let result = CellParagraph { table, row: 0, column: 2, paragraph: 0 };
+                assert_eq!(fixture.cell_paragraph(reopened, result).unwrap(), after_result);
+                assert_eq!(fixture.cell_paragraph(reopened, CellParagraph { row: 1, column: 0, ..result }).unwrap(), "20");
+                assert_eq!(fixture.adjacent_stored_sum(reopened, result).as_deref(), Some("=SUM(A1:A2)"));
+                state.preview.borrow_mut().restore_history(false);
+                click_table_cell(&window, 0, 2, false);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, before_result);
+                click_table_cell(&window, 1, 0, false);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "20");
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
+                println!("{extension}: numeric input edit, explicit adjacent SUM recalculation, reopen and Undo");
             }
         });
     }
@@ -494,6 +534,19 @@ mod tests {
                 press(dialog::PREVIEW.into());
                 label().is_some_and(|text| text == "결과  3.00 · 기존 값과 같음")
             };
+            DRIVER.with(|driver| {
+                if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
+            });
+            press(if observed { IDOK.0 } else { IDCANCEL.0 } as usize);
+            return;
+        }
+        if matches!(mode, Some(Mode::RecalculateAdjacentSum)) {
+            let mut initial = [0_u16; 64];
+            let field = unsafe { GetDlgItem(Some(dialog), dialog::FORMULA.into()) }.unwrap();
+            let length = unsafe { GetWindowTextW(field, &mut initial) } as usize;
+            press(dialog::PREVIEW.into());
+            let observed = String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
+                && label().is_some_and(|text| text == "결과  21.00 · 기존 값과 다름");
             DRIVER.with(|driver| {
                 if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
             });

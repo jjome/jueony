@@ -148,6 +148,7 @@ pub(crate) enum MenuCommand {
     SectionPageGradient = 1579,
     DeleteHeader = 1580,
     DeleteFooter = 1581,
+    WorkspaceChatPane = 1582,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -300,6 +301,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
+        (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
     ]),

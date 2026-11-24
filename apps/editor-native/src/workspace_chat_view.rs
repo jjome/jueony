@@ -142,7 +142,7 @@ fn initialize(window: HWND, state: &ViewState) -> Result<(), WorkspaceChatViewEr
     Ok(())
 }
 
-fn recent_transcript(messages: &[ChatMessage]) -> (Vec<u16>, usize) {
+pub(crate) fn recent_transcript(messages: &[ChatMessage]) -> (Vec<u16>, usize) {
     if messages.is_empty() {
         return ("저장된 메시지가 없습니다.".encode_utf16().chain([0]).collect(), 0);
     }

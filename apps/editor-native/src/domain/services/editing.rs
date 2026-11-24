@@ -1049,6 +1049,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_table_strip(document, cell, by_row))
     }
 
+    pub(crate) fn can_join_table_with_next(
+        &self, document: &EngineDocument<E>, front: TableAddress, rear: TableAddress,
+    ) -> bool {
+        self.engine.can_join_table_with_next(&document.document, front, rear)
+    }
+
     pub(crate) fn join_table_with_next(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, front: TableAddress, rear: TableAddress,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -82,6 +82,22 @@ impl Preview {
         self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, notice);
     }
 
+    pub(crate) fn next_table_join_target(&self) -> Option<(TableCellTarget, TableAddress)> {
+        let target = self.single_table_cell_target()?;
+        let front = target.cell.table;
+        let anchor = Paragraph { index: front.anchor.index.checked_add(2)?, ..front.anchor };
+        let tables = self.editor.tables(self.version, anchor).ok()?;
+        let [rear] = tables.as_slice() else { return None };
+        self.editor.can_join_table_with_next(self.version, front, *rear).then_some((target, *rear))
+    }
+
+    pub(crate) fn join_selected_with_next(&mut self, target: TableCellTarget, rear: TableAddress) -> Result<(), DocumentError> {
+        self.verify_table_cell_target(&target)?;
+        let version = self.editor.join_table_with_next(target.version, target.cell.table, rear)?;
+        self.finish_table_structure(version, CellTextPosition { paragraph: target.cell, byte: 0 }, "다음 표를 붙였습니다.");
+        Ok(())
+    }
+
     pub(crate) fn table_row_split_target(&self) -> Option<TableCellTarget> {
         let target = self.single_table_cell_target()?;
         let page = self.page()?;

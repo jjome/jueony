@@ -575,6 +575,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn can_join_table_with_next(&self, _: &Self::Document, _: TableAddress, _: TableAddress) -> bool {
+        false
+    }
+
     fn join_table_with_next(&self, _: &mut Self::Document, _: TableAddress, _: TableAddress) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }

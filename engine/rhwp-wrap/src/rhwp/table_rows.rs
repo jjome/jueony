@@ -110,7 +110,7 @@ impl EngineDocument {
         Ok((rows, columns))
     }
 
-    pub(crate) fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
+    pub(crate) fn check_table_join(&self, front: TableAddress, rear: TableAddress) -> Result<u32, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let anchor = front.anchor;
         if rear.anchor.section != anchor.section || anchor.paragraph.checked_add(2) != Some(rear.anchor.paragraph)
@@ -165,6 +165,17 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
 
+        Ok(height)
+    }
+
+    pub(crate) fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        let height = self.check_table_join(front, rear)?;
+        let anchor = front.anchor;
+        let first = body_table(&self.core, front).ok_or(EditFailed)?;
+        let second = body_table(&self.core, rear).ok_or(EditFailed)?;
+        let document = self.core.document();
+        let before = copy_section_model(&document.sections[anchor.section]);
         let original_metadata = table_metadata(first);
         let mut cells = first.cells.clone();
         cells.extend(second.cells.iter().cloned().map(|mut cell| { cell.row = 1; cell }));

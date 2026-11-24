@@ -12,12 +12,26 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) enum ModelOutput {
-    OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
+    OpenAiBookmark(BookmarkRequest, String),
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
+}
+
+pub(crate) enum BookmarkRequest {
+    Add(crate::agent_review::BookmarkTarget),
+    Rename(crate::agent_review::RenameBookmarkTarget),
+}
+
+impl BookmarkRequest {
+    pub(crate) fn prompt(&self) -> &'static str {
+        match self {
+            Self::Add(_) => "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.",
+            Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
+        }
+    }
 }
 
 type ModelResult = Result<ModelOutput, ModelFailure>;
@@ -61,7 +75,7 @@ pub(crate) struct ModelJob {
 
 impl ModelJob {
     pub(crate) fn spawn_openai_bookmark(
-        target: crate::agent_review::BookmarkTarget, selection: ModelSelection,
+        target: BookmarkRequest, selection: ModelSelection,
         prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
@@ -71,7 +85,10 @@ impl ModelJob {
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            let name = provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT)?;
+            let name = match &target {
+                BookmarkRequest::Add(_) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT),
+                BookmarkRequest::Rename(_) => provider.generate_bookmark_rename(request, &key, cancellation, REQUEST_TIMEOUT),
+            }?;
             Ok(ModelOutput::OpenAiBookmark(target, name))
         })
     }

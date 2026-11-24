@@ -229,11 +229,41 @@ impl EngineDocument {
         if source.next_style_id == next {
             return Ok(false);
         }
+        let mut updated = source.clone();
+        updated.next_style_id = next;
+        self.replace_paragraph_style_definition(id, updated)
+    }
+
+    pub(crate) fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        style_shapes(resources, id)?;
+        let source = &resources.styles[usize::from(id)];
+        if id == 0 || source.lock_form || !self.core.collect_all_fields().is_empty()
+            || source.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(source))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let name = normalized_style_name(name)?;
+        if !valid_style_name(&name) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        for style in &resources.styles {
+            if normalized_style_name(&style.local_name)? == name || normalized_style_name(&style.english_name)? == name {
+                return Err(EditDocumentError::InvalidRange);
+            }
+        }
+        let mut updated = source.clone();
+        updated.local_name = name;
+        self.replace_paragraph_style_definition(id, updated)
+    }
+
+    fn replace_paragraph_style_definition(&mut self, id: u8, mut updated: Style) -> Result<bool, EditDocumentError> {
+        let document = self.core.document();
+        let resources = &document.doc_info;
         if !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let mut updated = source.clone();
-        updated.next_style_id = next;
         updated.raw_data = None;
         let mut planned = resources.clone();
         planned.styles[usize::from(id)] = updated.clone();
@@ -331,9 +361,7 @@ impl EngineDocument {
     fn add_paragraph_style(
         &mut self, name: &str, para_shape_id: u16, char_shape_id: u16,
     ) -> Result<u8, EditDocumentError> {
-        if name.is_empty() || name.trim() != name || name.encode_utf16().count() > 80
-            || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-        {
+        if !valid_style_name(name) {
             return Err(EditDocumentError::InvalidRange);
         }
         let document = self.core.document();
@@ -617,6 +645,43 @@ fn shift_line_positions(section: &mut Section, first: usize, delta: i32) -> Resu
         }
     }
     Ok(())
+}
+
+fn valid_style_name(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && name.encode_utf16().count() <= 80
+        && !name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
+#[cfg(windows)]
+fn normalized_style_name(name: &str) -> Result<String, EditDocumentError> {
+    #[link(name = "normaliz")]
+    extern "system" {
+        fn NormalizeString(form: i32, source: *const u16, length: i32, target: *mut u16, capacity: i32) -> i32;
+    }
+
+    const NFC: i32 = 1;
+    if name.is_empty() {
+        return Ok(String::new());
+    }
+    let source: Vec<_> = name.encode_utf16().collect();
+    let length = i32::try_from(source.len()).map_err(|_| EditDocumentError::InvalidRange)?;
+    // Windows reports the NFC output size when called without a destination buffer.
+    let capacity = unsafe { NormalizeString(NFC, source.as_ptr(), length, std::ptr::null_mut(), 0) };
+    if capacity <= 0 {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    let mut output = vec![0; capacity as usize];
+    // Both UTF-16 buffers remain live and the supplied lengths are in code units.
+    let written = unsafe { NormalizeString(NFC, source.as_ptr(), length, output.as_mut_ptr(), capacity) };
+    if written <= 0 || written > capacity {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    String::from_utf16(&output[..written as usize]).map_err(|_| EditDocumentError::InvalidRange)
+}
+
+#[cfg(not(windows))]
+fn normalized_style_name(name: &str) -> Result<String, EditDocumentError> {
+    Ok(name.to_owned())
 }
 
 fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
@@ -908,6 +973,39 @@ mod tests {
             corrupt.split_paragraph(point).unwrap();
             assert_eq!(corrupt.body_paragraph_style(other), Ok(first));
         }
+    }
+
+    #[test]
+    fn paragraph_style_rename_changes_only_local_name_and_rejects_protected_definitions() {
+        let mut document = EngineDocument::create(crate::NewDocument::default()).unwrap();
+        let id = document.create_paragraph_style(0, "기존 이름").unwrap();
+        document.create_paragraph_style(0, "Café").unwrap();
+        let index = usize::from(id);
+        let resources = &mut document.core.document_mut().doc_info;
+        resources.styles[index].english_name = "Original English".into();
+        resources.styles[index].next_style_id = 0;
+        resources.styles[index].lang_id = 1033;
+        let other = resources.styles.iter().find(|style| !style.english_name.is_empty()
+            && style.english_name != "Original English").unwrap().english_name.clone();
+        let character_id = resources.styles.iter().position(|style| style.style_type == 1).unwrap() as u8;
+        let before = resources.styles[index].clone();
+        assert_eq!(document.rename_paragraph_style(id, &other), Err(EditDocumentError::InvalidRange));
+        #[cfg(windows)]
+        assert_eq!(document.rename_paragraph_style(id, "Cafe\u{301}"), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.rename_paragraph_style(character_id, "새 이름"), Err(EditDocumentError::InvalidRange));
+        document.core.document_mut().doc_info.styles[index].lock_form = true;
+        assert_eq!(document.rename_paragraph_style(id, "새 이름"), Err(EditDocumentError::UnsupportedContent));
+        let style = &mut document.core.document_mut().doc_info.styles[index];
+        style.lock_form = false;
+        let mut raw = serialize_style(style);
+        raw.extend_from_slice(&[0x34, 0x12]);
+        style.raw_data = Some(raw);
+        assert_eq!(document.rename_paragraph_style(id, "새 이름"), Err(EditDocumentError::UnsupportedContent));
+        document.core.document_mut().doc_info.styles[index].raw_data = None;
+        assert_eq!(document.rename_paragraph_style(id, "새 이름"), Ok(true));
+        let mut expected = before;
+        expected.local_name = "새 이름".into();
+        assert_eq!(record_digest(&document.core.document().doc_info.styles[index]), record_digest(&expected));
     }
 
     #[test]

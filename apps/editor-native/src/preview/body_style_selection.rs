@@ -92,6 +92,12 @@ impl Preview {
         Ok((self.version, self.editor.paragraph_style_declarations(self.version)?))
     }
 
+    pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
+        let version = self.editor.rename_paragraph_style(self.version, id, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn export_body_style(
         &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
     ) -> Result<(), jueony_editor_native::FileError> {

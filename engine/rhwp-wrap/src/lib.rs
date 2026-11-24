@@ -1262,6 +1262,10 @@ impl Document {
         self.inner.paragraph_style_declarations()
     }
 
+    pub fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        self.inner.rename_paragraph_style(id, name)
+    }
+
     pub fn character_style_declarations(&self) -> Vec<(u8, String)> {
         self.inner.character_style_declarations()
     }

@@ -68,6 +68,8 @@ mod window_table_cell_size;
 mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_special_input.rs"]
+mod window_special_input;
 #[path = "window_format_copy.rs"]
 mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -374,7 +376,16 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                    if window.state.route_find_dialog(&message) {
+                        continue;
+                    }
+                    if message.hwnd == window.hwnd
+                        && window_special_input::special_character(message.message, message.wParam).is_some()
+                    {
+                        DispatchMessageW(&message);
+                        continue;
+                    }
+                    if window.state.route_tsf_key(&message)
                         || window.state.route_object_properties_key(window.hwnd, &message)
                     {
                         continue;
@@ -583,6 +594,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
@@ -722,6 +734,7 @@ impl WindowState {
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
@@ -2730,6 +2743,39 @@ impl WindowState {
                         return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
+                }
+                MacroLibraryAction::SaveBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let captured = self.preview.borrow().body_insertion()
+                        .map_err(|_| "빈 본문 문단에 캐럿을 놓으세요.")?;
+                    let Some(options) = insert_table_options(hwnd)? else { return Ok(None) };
+                    let recipe = self.preview.borrow().blank_table_recipe(captured, options.dimensions, options.width)
+                        .map_err(|_| "빈 본문 문단과 표 크기를 확인하세요.")?;
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    store.save_recording(workspace, definition.name(), &recipe)?;
+                    Ok(Some("빈 표 레시피를 저장했습니다. 목록에서 실행할 수 있습니다."))
+                }
+                MacroLibraryAction::RunBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let recipe = store.load_recording(workspace, definition.name())?
+                        .ok_or("이 정의에 저장된 빈 표 레시피가 없습니다.")?;
+                    let proposal = self.preview.borrow().preview_blank_table_recipe(&recipe)
+                        .map_err(|_| "레시피의 빈 본문 문단과 표 크기를 확인하세요.")?;
+                    let (paragraph, rows, columns, width) = proposal.review();
+                    let width = width.map_or_else(|| "자동".into(), |width| format!("{} HWPUNIT", width.0));
+                    let detail = format!("구역 {} · 문단 {}\n{}행 × {}열 · 너비 {width}",
+                        paragraph.section.saturating_add(1), paragraph.index.saturating_add(1), rows, columns);
+                    if !crate::model_dialog::confirm_blank_table_recipe(hwnd, &detail)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.preview.borrow_mut().apply_blank_table_recipe(proposal.approve())
+                        .map_err(|_| "선택 또는 문서가 바뀌었거나 이 위치에는 표를 만들 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("빈 표를 만들었습니다."))
                 }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

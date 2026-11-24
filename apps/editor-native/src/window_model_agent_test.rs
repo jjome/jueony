@@ -19,6 +19,8 @@ mod window_agent_error_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_delete_test.rs"]
 mod window_agent_delete_test;
+#[path = "window_agent_receipt_test.rs"]
+mod window_agent_receipt_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_snapshot_test.rs"]
 mod window_agent_snapshot_test;

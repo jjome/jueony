@@ -1148,6 +1148,34 @@ impl Preview {
         Ok((version, caret, setup))
     }
 
+    pub(crate) fn blank_table_recipe(
+        &self, captured: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        DocumentMacro::blank_table(&self.editor, captured.0, captured.1, dimensions, width)
+    }
+
+    pub(crate) fn preview_blank_table_recipe(
+        &self, recording: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::BlankTableProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedTableTarget)?;
+        recording.preview_blank_table(&self.editor, version, at)
+    }
+
+    pub(crate) fn apply_blank_table_recipe(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBlankTable,
+    ) -> Result<(), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedTableTarget)?;
+        let updated = approved.apply(&mut self.editor, version, at)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        }
+        Ok(())
+    }
+
     pub(crate) fn insert_table(
         &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<(), DocumentError> {
@@ -2653,6 +2681,23 @@ impl Preview {
             return true;
         }
         self.decode_unit(unit).is_some_and(|character| self.insert_character(character))
+    }
+
+    pub(crate) fn insert_special_input(&mut self, character: char) {
+        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return;
+        }
+        if let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) {
+            self.cancel_pending_input();
+            let result = self.editor.paste_body(
+                self.version, anchor, self.caret, character.encode_utf8(&mut [0; 4]),
+            );
+            self.apply_edit(result);
+        } else {
+            self.insert_character(character);
+        }
     }
 
     pub fn insert_character(&mut self, character: char) -> bool {

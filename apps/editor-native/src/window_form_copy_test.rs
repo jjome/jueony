@@ -17,6 +17,7 @@ struct ModalSteps {
 }
 
 thread_local! {
+    static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
@@ -42,9 +43,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 622 | 630 | 631) {
+            if matches!(command, 622 | 630 | 631 | 632 | 633) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+            } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
+                let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
+                SetDlgItemTextW(popup, 580, PCWSTR(rows.as_ptr())).unwrap();
+                SetDlgItemTextW(popup, 581, w!("2")).unwrap();
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok() {
                 SetDlgItemTextW(popup, 610, w!("#CFE5FA")).unwrap();
             } else if GetDlgItem(Some(popup), 592).is_ok() {
@@ -340,6 +345,85 @@ fn native_background_recording_menu_round_trip() {
             assert_eq!(current().1, untouched.1);
             assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
             assert_eq!(macros.load_recording(workspace, "z-legacy").unwrap(), Some(legacy));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_blank_table_recipe_creates_one_undoable_table() {
+    use jueony_editor_native::CellParagraph;
+    on_test_desktop("BlankTableRecipe", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspaces).unwrap();
+        let macros = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let run = |steps: &[(&str, usize)]| run_macro_steps(&window, steps.iter().copied().collect(),
+            Some((scratch.path().join("unexpected.hwpx"), true)), false);
+        let save = ("저장된 반복 치환", 632);
+        let execute = ("저장된 반복 치환", 633);
+        let inputs = ("표 만들기", IDOK.0 as usize);
+        let review = |accept| ("빈 표 레시피 실행 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize);
+        let version = || window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        let mut previous_workspace = None;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = "빈 표";
+            if let Some(previous) = previous_workspace {
+                assert!(macros.load_recording(previous, name).unwrap().is_some());
+                assert!(macros.load_recording(workspace, name).unwrap().is_none());
+            }
+            previous_workspace = Some(workspace);
+            macros.save(workspace, name, "기존", "정의").unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let source = scratch.path().join(format!("blank.{ext}"));
+            editor.save_new_file(blank, source.clone()).unwrap();
+            let baseline = std::fs::read(&source).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let before = version();
+            run(&[execute]);
+            assert_eq!(version(), before);
+            TABLE_ROWS.set(0);
+            run(&[save, inputs, ("표 만들기", IDCANCEL.0 as usize)]);
+            assert_eq!(version(), before);
+            assert!(macros.load_recording(workspace, name).unwrap().is_none());
+
+            TABLE_ROWS.set(2);
+            run(&[save, inputs]);
+            let stored = macros.load_recording(workspace, name).unwrap().unwrap();
+            run(&[save, inputs]);
+            assert_eq!(macros.load_recording(workspace, name).unwrap(), Some(stored.clone()));
+            TABLE_ROWS.set(3);
+            run(&[save, inputs]);
+            assert_eq!(macros.load_recording(workspace, name).unwrap(), Some(stored));
+            assert_eq!(version(), before);
+            assert_eq!(window.state.preview.borrow().notice(), Some("이 업무에 같은 이름의 반복 치환 정의가 있습니다."));
+            run(&[execute, review(false)]);
+            assert_eq!(version(), before);
+            run(&[execute, review(true)]);
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1);
+            run(&[execute]);
+            assert_eq!(version(), applied);
+            let output = scratch.path().join(format!("table.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            let table = editor.tables(reopened, paragraph).unwrap()[0];
+            assert!(editor.encode_document(reopened, format).is_ok());
+            assert_eq!(editor.cell_paragraph(reopened, CellParagraph { table, row: 1, column: 1, paragraph: 0 }), Ok(""));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            let undone = version();
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "");
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(version(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), baseline);
         }
     });
 }

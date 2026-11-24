@@ -186,6 +186,16 @@ impl ReferenceIndex {
         Ok(())
     }
 
+    /// Invalidates citations after the caller has verified that the source bytes are unchanged.
+    pub fn expire_citations(
+        &mut self, workspace: WorkspaceId, reference: ReferenceId,
+    ) -> Result<(), ReferenceError> {
+        self.require_workspace(workspace)?;
+        let item = self.references.get_mut(&reference).ok_or(ReferenceError::UnknownReference)?;
+        item.generation = item.generation.checked_add(1).ok_or(ReferenceError::LimitReached)?;
+        Ok(())
+    }
+
     pub fn remove(&mut self, workspace: WorkspaceId, reference: ReferenceId) -> Result<(), ReferenceError> {
         self.require_workspace(workspace)?;
         let item = self.references.remove(&reference).ok_or(ReferenceError::UnknownReference)?;

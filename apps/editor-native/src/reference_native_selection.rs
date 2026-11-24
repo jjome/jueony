@@ -57,13 +57,20 @@ impl NativeSources {
             let source = &mut self.slots[position];
             let digest = snapshot.as_ref().map(|(bytes, _)| Sha256::digest(bytes).into());
             let identity = snapshot.as_ref().map(|(_, identity)| *identity);
-            if (digest, identity) == (source.digest, source.identity) {
+            if digest == source.digest {
+                if identity != source.identity {
+                    if let Some(id) = source.reference {
+                        // The fresh read verified the original bytes even though the file ID changed.
+                        self.index.expire_citations(self.workspace, id).map_err(|error| error.to_string())?;
+                    }
+                    source.identity = identity;
+                }
                 continue;
             }
 
             source.digest = digest;
             source.identity = identity;
-            // Decode only a newly observed file identity or SHA. An unreadable or damaged source loses its old citation.
+            // An unreadable or damaged source loses its old citation.
             let decoded = snapshot.as_ref().and_then(|(bytes, _)| {
                 let expected = path_format(source.path.as_path())?;
                 if bytes_format(bytes) != Some(expected) {
@@ -359,6 +366,7 @@ mod tests {
         std::fs::write(&first, &same_bytes).unwrap();
         assert_eq!(sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations, initial);
 
+        let indexed_text = sources.read(&initial[0]).unwrap().1.as_ptr();
         let previous_identity = sources.slots[0].identity;
         let previous_digest = sources.slots[0].digest;
         let parked = first.with_extension("parked");
@@ -372,6 +380,7 @@ mod tests {
         assert_ne!(sources.slots[0].identity, previous_identity);
         assert_eq!(replaced[0].reference(), id);
         assert_ne!(replaced[0], initial[0]);
+        assert_eq!(sources.read(&replaced[0]).unwrap().1.as_ptr(), indexed_text);
         assert_eq!(replaced[1], unchanged);
         assert!(sources.read(&initial[0]).is_err());
         assert!(sources.bind_original(&mut store, &initial[0]).is_err());

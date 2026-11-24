@@ -372,6 +372,8 @@ struct WindowState {
     preview: RefCell<Preview>,
     body_page_text: Cell<Option<window_body_page_text::CapturedBodyPageText>>,
     inline_png: Cell<Option<window_inline_png_copy::CapturedInlinePng>>,
+    png_capture_scope: Cell<Option<window_inline_png_copy::PngTabScope>>,
+    png_tab_scope: RefCell<std::collections::HashMap<crate::document_tabs::DocumentTabId, window_inline_png_copy::PngTabScope>>,
     png_body_page: Cell<Option<window_inline_png_copy::CapturedInlinePng>>,
     accessibility: RefCell<Option<PageAccessibility>>,
     accessible_version: Cell<Option<(DocumentVersion, u32)>>,
@@ -494,6 +496,8 @@ impl Window {
             preview: RefCell::new(preview),
             body_page_text: Cell::new(None),
             inline_png: Cell::new(None),
+            png_capture_scope: Cell::new(None),
+            png_tab_scope: RefCell::new(std::collections::HashMap::new()),
             png_body_page: Cell::new(None),
             accessibility: RefCell::new(None),
             accessible_version: Cell::new(None),
@@ -3661,6 +3665,7 @@ impl WindowState {
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
         match self.document_file_session().open(path, self.document_viewport(hwnd)) {
             Ok(()) => {
+                self.stamp_png_tab_scope();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);

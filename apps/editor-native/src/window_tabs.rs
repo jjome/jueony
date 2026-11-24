@@ -14,7 +14,7 @@ use super::{WindowState, client_size, dpi, file_error_message, show_file_error};
 
 pub(super) struct WindowTabs {
     strip: DocumentTabs,
-    session: DocumentTabSession,
+    pub(super) session: DocumentTabSession,
 }
 
 impl WindowState {
@@ -31,6 +31,8 @@ impl WindowState {
         strip.replace(session.entries(), Some(session.active()))?;
         self.tab_height.set(strip.height_px());
         self.tabs.replace(Some(WindowTabs { strip, session }));
+        self.png_tab_scope.borrow_mut().clear();
+        self.stamp_png_tab_scope();
         Ok(())
     }
 
@@ -111,6 +113,7 @@ impl WindowState {
         })();
         match result {
             Ok(()) => {
+                self.stamp_png_tab_scope();
                 self.refresh_active_tab(hwnd);
                 true
             }

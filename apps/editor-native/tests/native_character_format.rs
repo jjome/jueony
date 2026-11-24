@@ -100,6 +100,11 @@ fn declared_character_style_applies_to_reverse_body_selection_and_round_trips() 
     let at = |byte| TextPosition { paragraph: BODY, byte };
     let neighbor = Paragraph { index: 1, ..BODY };
     let text = editor.paste_body(blank, at(0), at(0), "한😀글\n이웃").unwrap().version;
+    let (text, source_style) = editor.create_paragraph_style(text, 0, "N012 원형").unwrap();
+    let (text, next_style) = editor.create_paragraph_style(text, 0, "N012 다음").unwrap();
+    let text = editor.set_next_paragraph_style(text, source_style, next_style).unwrap();
+    let text = editor.set_paragraph_style(text, BODY, source_style).unwrap();
+    let text = editor.set_paragraph_style(text, neighbor, next_style).unwrap();
     let range = TextRange { paragraph: BODY, bytes: 0.."한😀글".len() };
     let marked = editor.set_body_underline(text, range, true).unwrap();
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -112,9 +117,12 @@ fn declared_character_style_applies_to_reverse_body_selection_and_round_trips() 
         let style = editor.paragraph_style(source, BODY).unwrap();
         let declared = editor.character_style_declarations(source).unwrap();
         let paragraph_styles = editor.paragraph_style_declarations(source).unwrap();
+        let next_geometry = editor.paragraph_geometry(source, neighbor).unwrap();
         let id = declared.first().unwrap().0;
         let select = |anchor, caret| CharacterStyleSelection::Body { anchor: at(anchor), caret: at(caret) };
         assert_eq!(editor.apply_character_style(source, select(7, 4), id), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.apply_character_style(source, select(3, 3), id), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.apply_character_style(source, select(7, 3), u8::MAX), Err(DocumentError::InvalidRange));
         assert_eq!(editor.apply_character_style(source, select(7, 3), style), Err(DocumentError::InvalidRange));
         assert_eq!(editor.apply_character_style(source, CharacterStyleSelection::Body {
             anchor: at(3), caret: TextPosition { paragraph: neighbor, byte: 0 },
@@ -131,6 +139,9 @@ fn declared_character_style_applies_to_reverse_body_selection_and_round_trips() 
             assert_eq!(editor.paragraph(reopened, BODY), Ok("한😀글"));
             assert_eq!(editor.paragraph(reopened, neighbor), Ok("이웃"));
             assert_eq!(editor.paragraph_style(reopened, BODY), Ok(style));
+            assert_eq!(editor.next_paragraph_style(reopened, style), Ok(Some(next_style)));
+            assert_eq!(editor.paragraph_style(reopened, neighbor), Ok(next_style));
+            assert_eq!(editor.paragraph_geometry(reopened, neighbor), Ok(next_geometry));
             assert_eq!(editor.character_style_declarations(reopened), Ok(declared.clone()));
             assert_eq!(editor.paragraph_style_declarations(reopened), Ok(paragraph_styles.clone()));
             assert_eq!(editor.body_underline_at(reopened, at(0)), Ok(BodyUnderline::Single));

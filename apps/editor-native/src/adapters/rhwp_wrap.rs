@@ -502,7 +502,7 @@ impl DocumentEngine for RhwpWrap {
         let bytes = |anchor: usize, caret: usize| anchor.min(caret)..anchor.max(caret);
         let target = match selection {
             CharacterStyleSelection::Body { anchor, caret } => {
-                if anchor.paragraph != caret.paragraph {
+                if anchor.paragraph != caret.paragraph || anchor.byte == caret.byte {
                     return Err(DocumentError::InvalidRange);
                 }
                 CharacterStyleRange::Body(rhwp_wrap::TextRange {

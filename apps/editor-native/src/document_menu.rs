@@ -131,6 +131,7 @@ pub(crate) enum MenuCommand {
     NextBodyMemo = 1562,
     PreviousFootnote = 1563,
     NextFootnote = 1564,
+    AddFootnote = 1565,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -230,6 +231,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
+        (MenuCommand::AddFootnote, w!("새 각주 삽입")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),

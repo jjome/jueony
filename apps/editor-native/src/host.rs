@@ -21,7 +21,7 @@ use crate::model::{
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use crate::note_editing::{BodyNoteAddress, BodyNoteEditReceipt, ReplaceBodyNoteText};
+use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEditReceipt, BodyNoteKind, ReplaceBodyNoteText};
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
@@ -86,6 +86,17 @@ impl Host {
 
     pub(crate) fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.editing.next_paragraph_style(self.current_document(version)?, style)
+    }
+
+    pub(crate) fn set_next_paragraph_style(
+        &mut self, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_next_paragraph_style(doc, version, style, next)
     }
 
     pub(crate) fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
@@ -364,6 +375,13 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn add_body_note(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_body_note(document, version, at, kind)
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
     ) -> Result<Option<BodyNoteAddress>, DocumentError> {
@@ -614,6 +632,17 @@ impl Host {
         &self, version: DocumentVersion, needle: &str,
     ) -> Result<crate::NestedCellTextMatches, DocumentError> {
         self.editing.find_nested_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editing.delete_cell_word(document, address, bytes, join_next)
     }
 
     pub(crate) fn replace_nested_cell_match(

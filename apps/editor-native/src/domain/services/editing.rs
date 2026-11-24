@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -77,6 +78,21 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<u8, DocumentError> {
         self.engine.paragraph_style(&document.document, paragraph)
+    }
+
+    pub(crate) fn next_paragraph_style(&self, document: &EngineDocument<E>, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.engine.next_paragraph_style(&document.document, style)
+    }
+
+    pub(crate) fn set_next_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_next_paragraph_style(doc, style, next).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
@@ -538,6 +554,16 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&'a str, DocumentError> {
         self.engine.body_note_text(&document.document, address)
+    }
+
+    pub(crate) fn add_body_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| engine.add_body_note(document, at, kind))?;
+        Ok(BodyNoteCreationReceipt { version, address })
     }
 
     pub(crate) fn adjacent_body_note(

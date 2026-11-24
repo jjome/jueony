@@ -1121,6 +1121,11 @@ impl Document {
         self.inner.body_notes(anchor)
     }
 
+    /// Insert a body-owned note at a UTF-8 byte boundary and return its first paragraph.
+    pub fn add_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
+        self.inner.add_body_note(at, kind)
+    }
+
     /// Find the next or previous body-owned note of the same kind in document order.
     /// The destination is its first paragraph. Navigation stops at document boundaries.
     pub fn adjacent_body_note(
@@ -1208,6 +1213,16 @@ impl Document {
         &mut self, paragraph: BodyParagraph, tabs: ParagraphTabs,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
+    }
+
+    /// Read the stored next style, if it resolves to a valid paragraph style.
+    pub fn next_paragraph_style(&self, style: u8) -> Result<Option<u8>, EditDocumentError> {
+        self.inner.next_paragraph_style(style)
+    }
+
+    /// Change one existing paragraph style's next-style link.
+    pub fn set_next_paragraph_style(&mut self, style: u8, next: u8) -> Result<bool, EditDocumentError> {
+        self.inner.set_next_paragraph_style(style, next)
     }
 
     pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
@@ -1614,6 +1629,12 @@ impl Document {
 
     pub fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
         self.inner.nested_cell_text(address)
+    }
+
+    pub fn delete_cell_word(
+        &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, EditDocumentError> {
+        self.inner.delete_cell_word(address, bytes, join_next)
     }
 
     pub fn replace_nested_cell_ranges(

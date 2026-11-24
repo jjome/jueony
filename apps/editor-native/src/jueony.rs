@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -84,6 +85,16 @@ impl Jueony {
     }
 
     /// Lists stored paragraph-style IDs and display names for this revision.
+    pub fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.host.next_paragraph_style(version, style)
+    }
+
+    pub fn set_next_paragraph_style(
+        &mut self, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_next_paragraph_style(version, style, next)
+    }
+
     pub fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.host.paragraph_style_declarations(version)
     }
@@ -320,6 +331,10 @@ impl Jueony {
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {
         self.host.body_note_text(version, address)
+    }
+
+    pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        self.host.add_body_note(version, at, kind)
     }
 
     /// Navigate between body-owned notes of the same kind without changing the document version.
@@ -574,6 +589,13 @@ impl Jueony {
         &self, version: DocumentVersion, needle: &str,
     ) -> Result<crate::NestedCellTextMatches, DocumentError> {
         self.host.find_nested_cell_text(version, needle)
+    }
+
+    pub fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        self.host.delete_cell_word(version, address, bytes, join_next)
     }
 
     /// Verify the revision, path, and literal before replacing this result.

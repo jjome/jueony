@@ -10,7 +10,7 @@ use crate::model::{
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
-use crate::note_editing::BodyNoteAddress;
+use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
@@ -55,6 +55,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn body_note_text<'a>(&self, _document: &'a Self::Document, _address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn add_body_note(&self, _document: &mut Self::Document, _at: TextPosition, _kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -149,6 +153,16 @@ pub(crate) trait DocumentEngine {
     }
 
     fn paragraph_style(&self, _: &Self::Document, _: Paragraph) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn next_paragraph_style(&self, _: &Self::Document, _: u8) -> Result<Option<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_next_paragraph_style(
+        &self, _: &mut Self::Document, _: u8, _: u8,
+    ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -260,6 +274,13 @@ pub(crate) trait DocumentEngine {
     fn nested_cell_text<'a>(
         &self, _document: &'a Self::Document, _address: &crate::NestedCellAddress,
     ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn delete_cell_word(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
+        _bytes: Option<Range<usize>>, _join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

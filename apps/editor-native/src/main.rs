@@ -88,6 +88,8 @@ mod window;
 mod workspace_chat_view;
 #[cfg(windows)]
 mod workspace_dialog;
+#[cfg(windows)]
+mod workspace_session;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

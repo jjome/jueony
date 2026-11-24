@@ -123,10 +123,14 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
         anchor: body_paragraph(address.anchor),
         control: address.control,
         paragraph: address.paragraph,
-        kind: match address.kind {
-            BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
-            BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
-        },
+        kind: engine_note_kind(address.kind),
+    }
+}
+
+fn engine_note_kind(kind: BodyNoteKind) -> rhwp_wrap::BodyNoteKind {
+    match kind {
+        BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
+        BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
     }
 }
 
@@ -440,6 +444,16 @@ impl DocumentEngine for RhwpWrap {
 
     fn paragraph_style(&self, document: &Document, paragraph: Paragraph) -> Result<u8, DocumentError> {
         document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn next_paragraph_style(&self, document: &Document, style: u8) -> Result<Option<u8>, DocumentError> {
+        document.next_paragraph_style(style).map_err(edit_error)
+    }
+
+    fn set_next_paragraph_style(
+        &self, document: &mut Document, style: u8, next: u8,
+    ) -> Result<bool, DocumentError> {
+        document.set_next_paragraph_style(style, next).map_err(edit_error)
     }
 
     fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
@@ -875,6 +889,13 @@ impl DocumentEngine for RhwpWrap {
         document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
     }
 
+    fn delete_cell_word(
+        &self, document: &mut Document, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
+        document.delete_cell_word(&engine_nested_cell(address), bytes, join_next).map_err(edit_error)
+    }
+
     fn replace_nested_cell_matches(
         &self, document: &mut Document, matches: &[crate::NestedCellTextMatch], replacement: &str,
     ) -> Result<usize, DocumentError> {
@@ -1035,6 +1056,11 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_note_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
         document.body_note_text(engine_note(address)).map_err(note_error)
+    }
+
+    fn add_body_note(&self, document: &mut Document, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {
+        let address = document.add_body_note(engine_position(at), engine_note_kind(kind)).map_err(note_error)?;
+        Ok(BodyNoteAddress { anchor: at.paragraph, control: address.control, paragraph: address.paragraph, kind })
     }
 
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {

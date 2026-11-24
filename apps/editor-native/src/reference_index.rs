@@ -109,6 +109,38 @@ impl ReferenceIndex {
         editor: &Jueony,
         document: DocumentVersion,
     ) -> Result<ReferenceId, ReferenceError> {
+        self.check_attachment(workspace, &label)?;
+        let (blocks, bytes) = collect_document(
+            editor, document, MAX_INDEX_BYTES - self.bytes, MAX_BLOCKS - self.block_count(),
+        )?;
+        self.insert_attachment(label, blocks, bytes)
+    }
+
+    pub(crate) fn attach_text(
+        &mut self, workspace: WorkspaceId, label: String, text: &str,
+    ) -> Result<ReferenceId, ReferenceError> {
+        self.check_attachment(workspace, &label)?;
+        let block_limit = MAX_BLOCKS - self.block_count();
+        let byte_limit = MAX_INDEX_BYTES - self.bytes;
+        let mut blocks = Vec::new();
+        let mut bytes = 0;
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            if blocks.len() == block_limit || line.len() > byte_limit - bytes {
+                return Err(ReferenceError::LimitReached);
+            }
+            bytes += line.len();
+            blocks.push(TextBlock {
+                location: DocumentSourceLocation::Body(crate::Paragraph { section: 0, index }),
+                text: line.to_owned(),
+            });
+        }
+        self.insert_attachment(label, blocks, bytes)
+    }
+
+    fn check_attachment(&self, workspace: WorkspaceId, label: &str) -> Result<(), ReferenceError> {
         self.require_workspace(workspace)?;
         if label.trim().is_empty() || label.len() > 512 || label.chars().any(char::is_control) {
             return Err(ReferenceError::InvalidLabel);
@@ -116,9 +148,12 @@ impl ReferenceIndex {
         if self.references.len() == MAX_ATTACHMENTS {
             return Err(ReferenceError::LimitReached);
         }
-        let (blocks, bytes) = collect_document(
-            editor, document, MAX_INDEX_BYTES - self.bytes, MAX_BLOCKS - self.block_count(),
-        )?;
+        Ok(())
+    }
+
+    fn insert_attachment(
+        &mut self, label: String, blocks: Vec<TextBlock>, bytes: usize,
+    ) -> Result<ReferenceId, ReferenceError> {
         let id = ReferenceId(self.next);
         self.next = self.next.checked_add(1).ok_or(ReferenceError::LimitReached)?;
         self.bytes += bytes;

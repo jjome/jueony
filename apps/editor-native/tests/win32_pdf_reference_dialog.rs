@@ -38,7 +38,7 @@ fn win32_pdf_search_preview_and_explicit_approval() {
         WS_POPUP, 0, 0, 100, 100, None, None, None, None) }.unwrap();
     for approved in [false, true] {
         let (_, visited) = driver::drive(owner, false, move || approved, || {
-            let source = select_workspace_citation(owner, &mut store, Some(&extractor), WorkspaceStore::read_linked_document)
+            let source = select_workspace_citation(owner, &mut store, Some(&extractor), WorkspaceStore::read_linked_document, |_| Ok(None))
                 .unwrap().expect("no PDF was selected");
             let SelectedReference::Pdf { references, citation } = source else { panic!("expected PDF citation") };
             assert_eq!(citation.pdf().unwrap().page(), 2);

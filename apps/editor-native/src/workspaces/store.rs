@@ -354,7 +354,7 @@ fn legacy_digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn read_legacy_source(source: &Path) -> Result<(File, Vec<u8>), WorkspaceStoreError> {
+pub(super) fn read_legacy_source(source: &Path) -> Result<(File, Vec<u8>), WorkspaceStoreError> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     if !source.is_absolute()

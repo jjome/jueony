@@ -3,6 +3,8 @@ pub(crate) use linked_folders::CheckedDirectory;
 mod model;
 mod legacy_import;
 mod store;
+mod style_gallery_preview;
+pub use style_gallery_preview::{StyleGalleryPreview, StyleGalleryPreviewError};
 
 pub use linked_folders::{
     FolderEntry, FolderEntryKind, FolderId, FolderListing, FolderRelativePath, LinkedFolder,

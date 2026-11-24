@@ -246,3 +246,55 @@ fn same_document_page_selection_preserves_weight_and_rejects_unrepresented_forma
         assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
+    let first = BodyParagraph { section: 0, paragraph: 1 };
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+    }
+    let mut input = fixture("앞쪽그림본문뒤쪽", &["앞쪽".len(), "그림본문".len()]);
+    let size = (rhwp_wrap::PageLength(1800), rhwp_wrap::PageLength(1200));
+    let address = input.insert_inline_png(
+        rhwp_wrap::TextPosition { paragraph: first, byte: "그림".len() },
+        size.0, size.1, &png_bytes,
+    ).unwrap();
+    let picture = input.body_png_picture(address).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, ext) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let original = input.encode(wire).unwrap();
+        let path = scratch.path().join(format!("png-page.{ext}"));
+        std::fs::write(&path, &original).unwrap();
+        let source = editor.open_file(path.clone()).unwrap();
+        let target = editor.open_document(&fixture("별도 대상", &[]).encode(wire).unwrap()).unwrap();
+        let target_before = editor.encode_document(target, format).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        assert!(matches!(editor.preview_body_page_text_copy(source, 1, target, at), Err(DocumentError::Unsupported)));
+        assert!(matches!(editor.preview_body_page_text_copy(source, 1, source, at), Err(DocumentError::Unsupported)));
+        assert!(matches!(editor.preview_body_page_weight_copy(source, 1, 0.."그림".len(), at), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(target, format).unwrap(), target_before);
+        assert_eq!(editor.encode_document(source, format).unwrap(), before);
+        assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(editor.undo(target), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+
+        let reopened = rhwp_wrap::open_document(&before).unwrap();
+        assert_eq!(reopened.pictures_in_paragraph(first).unwrap(), [address]);
+        assert_eq!(reopened.body_png_picture(address).unwrap(), picture);
+        let layout = reopened.layout(rhwp_wrap::PageRange(0..3)).unwrap();
+        assert_eq!(layout.total_pages, 3);
+        assert!(layout.pages[0].pictures.is_empty() && layout.pages[2].pictures.is_empty());
+        assert_eq!(layout.pages[1].pictures[0].address, address);
+    }
+}

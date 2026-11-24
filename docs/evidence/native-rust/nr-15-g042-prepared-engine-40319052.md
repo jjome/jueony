@@ -39,6 +39,13 @@ pdfinfo "$o/cargo-release-g042.pdf"
 pdftoppm -f 1 -l 1 -r 72 -singlefile -png "$o/cargo-release-g042.pdf" "$o/cargo-release-g042-page"
 ```
 
+같은 정식 준비 소스에서 에디터와 래퍼의 기본 Cargo 전체 스위트가 각각 종료 코드 0을 반환했다. 에디터는 통합 테스트 실행 대상 56개, 래퍼는 27개였으며 두 로그에서 실패 요약은 0건이었다. 기본 `#[ignore]` 경계는 유지했다. 별도의 Win32 G042 하니스만 지정한 네 테스트에 `--include-ignored`를 사용했다.
+
+```powershell
+cargo test --release --locked --offline --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir $target -- --test-threads=1
+cargo test --release --locked --offline --jobs 2 --target x86_64-pc-windows-gnu --manifest-path engine/rhwp-wrap/Cargo.toml --target-dir $target -- --test-threads=1
+```
+
 로그와 하니스 재현 명령은 `build/rhwp-wrap/nr15-g042-prepared`에 있다.
 
 | 로그 | SHA-256 |
@@ -52,3 +59,5 @@ pdftoppm -f 1 -l 1 -r 72 -singlefile -png "$o/cargo-release-g042.pdf" "$o/cargo-
 | `cargo-release.log` | `9c24b8ac9412207640e5131c9ed549222cc66eea317aab5084051cf2ad5e1ec8` |
 | `cargo-release-pdf.log` | `d1d5b1513761cf80de181f33ef306a607a475b63999a2f100889185f432cb8a2` |
 | `cargo-release-pdf-raster.log` | `f089d559229cc3fb0b838118c7af328cab13c33760b481c97a5aa33ff68ea53c` |
+| `cargo-editor-tests.log` | `5bf2725028ce7e6b7e6d9ca460001c357f39e30dc308d3cce9a3e3eaef678ea4` |
+| `cargo-wrapper-tests.log` | `25d3e5f2849904288f0b6add56b75b619ee9f97dcdd737e776027772ecbfdc60` |

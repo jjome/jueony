@@ -128,11 +128,22 @@ pub(crate) fn save_new_document(
 ) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_save_dialog(format)?;
+    show_new_document_dialog(&dialog, owner)
+}
+
+pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];
+    let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("문단 스타일 사본 내보내기"))?;
+    show_new_document_dialog(&dialog, owner)
+}
+
+fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = modal_test::FORM_SAVE_REQUEST.take() {
-        return modal_test::drive_form_save(&dialog, owner, &path, cancel).map(new_destination).transpose();
+        return modal_test::drive_form_save(dialog, owner, &path, cancel).map(new_destination).transpose();
     }
-    selected_path(&dialog, owner)?.map(new_destination).transpose()
+    selected_path(dialog, owner)?.map(new_destination).transpose()
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {

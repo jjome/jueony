@@ -20,6 +20,75 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats() {
+    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+    use jueony_editor_native::{FileError, Paragraph};
+    use jueony_editor_native::view_preferences::ZoomPercent;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+
+    on_worker_desktop("native_current_file_session_preserves_failed_saves_and_rebinds_both_formats", || {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "저장 검사" }).unwrap() else { panic!("workspace") };
+        state.load_view_profile(profile.clone());
+        let preference = ViewPreferences::Percent(ZoomPercent::new(175).unwrap());
+
+        for extension in ["hwp", "hwpx"] {
+            let source = scratch.path().join(format!("원본.{extension}"));
+            let copy = scratch.path().join(format!("사본.{extension}"));
+            let occupied = scratch.path().join(format!("기존.{extension}"));
+            let cancelled = scratch.path().join(format!("취소.{extension}"));
+            let mut editor = jueony_editor_native::open();
+            let empty = editor.create_document().unwrap();
+            editor.save_new_file(empty, source.clone()).unwrap();
+            let source_bytes = std::fs::read(&source).unwrap();
+            std::fs::write(&occupied, b"occupied").unwrap();
+            state.open_document_path(hwnd, source.clone());
+            state.view.set(View::from_preference(preference));
+            write_text(hwnd, "한📝글");
+            let dirty = state.preview.borrow().dirty_version().unwrap();
+
+            assert!(matches!(state.document_file_session().save(Some(occupied.clone())), Err(FileError::TargetExists)));
+            assert!(matches!(state.document_file_session().open(
+                scratch.path().join(format!("없는 파일.{extension}")), state.document_viewport(hwnd),
+            ), Err(FileError::NotFound)));
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+
+            FORM_SAVE_REQUEST.set(Some((cancelled.clone(), true)));
+            command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert!(!cancelled.exists());
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+            command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert_eq!(state.preview.borrow().file_path(), Some(copy.as_path()));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(state.view.get().preference(), preference);
+            assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+            let store = ViewPreferencesStore::open_document(
+                &profile.ensure().unwrap(), workspace, &copy.canonicalize().unwrap(),
+            ).unwrap();
+            assert_eq!(store.load().unwrap().value(), Some(preference));
+
+            write_text(hwnd, "끝");
+            command(hwnd, MenuCommand::Save);
+            let reopened = editor.open_file(copy).unwrap();
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "한📝글끝");
+            assert!(!state.preview.borrow().has_unsaved_changes());
+        }
+    });
+}
+
+#[test]
 fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
     thread_local! {

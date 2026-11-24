@@ -55,7 +55,7 @@ use window_tabs::WindowTabs;
 mod document_tab_session;
 #[path = "window_document_view.rs"]
 mod window_document_view;
-use window_document_view::DocumentViewBinding;
+use window_document_view::{DocumentViewBinding, FileSaveOutcome};
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
 #[path = "window_body_font.rs"]
@@ -196,7 +196,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditBodyNote(BodyNoteKind),
-    MoveEndnote { forward: bool },
+    MoveBodyNote { kind: BodyNoteKind, forward: bool },
     RenameBodyBookmark,
     DeleteBodyBookmark,
     AddBodyBookmark,
@@ -643,8 +643,10 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
-            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
-            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
+            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
+            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
+            MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
+            MenuCommand::NextFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: true }),
             MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
@@ -683,6 +685,7 @@ impl WindowState {
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
+            MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
@@ -1884,7 +1887,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
-            FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
+            FileCommand::MoveBodyNote { kind, forward } => self.move_body_note(hwnd, kind, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
@@ -2159,8 +2162,9 @@ impl WindowState {
         }
     }
 
-    fn move_endnote(&self, hwnd: HWND, forward: bool) {
-        let result = self.preview.borrow_mut().move_between_endnotes(forward);
+    fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let result = self.preview.borrow_mut().move_between_notes(kind, forward);
         match result {
             Ok(true) => {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
@@ -2170,8 +2174,11 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => self.set_notice(hwnd, if forward { "마지막 미주입니다." } else { "첫 미주입니다." }),
-            Err(_) => self.set_notice(hwnd, "본문 미주 표시 위치에 캐럿을 놓고 이동하세요."),
+            Ok(false) => {
+                let boundary = if forward { "마지막" } else { "첫" };
+                self.set_notice(hwnd, format!("{boundary} {name}입니다."));
+            }
+            Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
         }
     }
 
@@ -2658,11 +2665,8 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
-        self.persist_document_view();
-        let result = self.preview.borrow_mut().open_file(path);
-        match result {
+        match self.document_file_session().open(path, self.document_viewport(hwnd)) {
             Ok(()) => {
-                self.replace_document_view(hwnd, true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
@@ -3000,33 +3004,22 @@ impl WindowState {
     }
 
     fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
-        let (has_path, modified, format) = {
-            let preview = self.preview.borrow();
-            (preview.file_path().is_some(), preview.has_unsaved_changes(), preview.preferred_format())
-        };
-        let result = if new_path || !has_path {
-            let path = match file_dialog::save_new_document(hwnd, format) {
-                Ok(Some(path)) => path,
+        let session = self.document_file_session();
+        let target = if let Some(format) = session.save_dialog_format(new_path) {
+            match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) => Some(path),
                 Ok(None) => return false,
                 Err(error) => {
                     show_file_error(hwnd, &error.to_string());
                     return false;
                 }
-            };
-            self.persist_document_view();
-            self.preview.borrow_mut().save_new_file(path)
-        } else if modified {
-            self.preview.borrow_mut().save_file()
+            }
         } else {
-            self.persist_document_view();
-            return true;
+            None
         };
-        match result {
-            Ok(()) => {
-                if new_path || !has_path {
-                    self.replace_document_view(hwnd, false);
-                }
-                self.persist_document_view();
+        match session.save(target) {
+            Ok(FileSaveOutcome::Unchanged) => true,
+            Ok(FileSaveOutcome::Written) => {
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
                 true

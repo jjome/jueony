@@ -54,4 +54,24 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/cross-style-target --test native_paragraph_style_import -- --nocapture
 ```
 
-고정 엔진 Windows GNU 환경에서 도메인 테스트 **3건 통과**. HWP와 HWPX 원본의 본문과 원본 바이트, 새 파일 전용 저장, 같은 숫자 ID에 다른 글꼴이 있는 원본의 거절, 대상 선언 ID 및 이름 충돌을 확인했다. HWPX 사본을 HWP와 HWPX에 각각 가져온 뒤 Undo/Redo와 저장·재열기도 검증했다. 로그는 `build/rhwp-wrap/style-copy-roundtrip.log`다. 이번 기능은 편집기 공개 API 범위다. Win32 내보내기 메뉴, 대상에 없는 리소스 복제 및 스타일 연결 그래프 이식은 후속 범위다.
+고정 엔진 Windows GNU 환경에서 도메인 테스트 **3건 통과**. HWP와 HWPX 원본의 본문과 원본 바이트, 새 파일 전용 저장, 같은 숫자 ID에 다른 글꼴이 있는 원본의 거절, 대상 선언 ID 및 이름 충돌을 확인했다. HWPX 사본을 HWP와 HWPX에 각각 가져온 뒤 Undo/Redo와 저장·재열기도 검증했다. 로그는 `build/rhwp-wrap/style-copy-roundtrip.log`다. 대상에 없는 리소스 복제와 스타일 연결 그래프 이식은 후속 범위다.
+
+## 12422cd0 기반 Win32 내보내기
+
+**편집 → 문단 스타일 사본 내보내기**(`1530`)에서 원본 문단 스타일과 사본의 스타일 이름을 고른다. Windows 파일 저장 창의 형식은 HWPX이며 새 경로만 저장할 수 있다. 격리 창 검사는 실제 `IFileSaveDialog::Show`를 열어 Shell의 승인·취소를 구동한다. 기존 파일 거절은 실제 창에서 경로를 선택한 뒤 수행한다.
+
+HWPX 원본의 **본문** 스타일을 선택해 사본을 만들고 HWP 대상에 가져왔다. 기존 스타일 적용 팝업에서 가져온 항목을 선택해 문단 모양을 대조했다. Undo 첫 번째는 대상의 스타일 연결과 문단 모양을 복원하고, 두 번째는 가져온 선언을 제거한다. 각 단계를 저장·재열기했다. 팝업·저장 창 취소, 원본 경로와 기존 사본 경로 선택, 새 사본 생성 후에 원본 리비전과 파일 연결이 유지됐고 원본과 기존 사본의 파일 바이트도 확인했다.
+
+```powershell
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/cross-style-target --features native-isolated-desktop-tests --bin jueony-editor-native -- native_style_export_save_dialog_and_import_roundtrip import_body_style_menu native_startup_view_backup_menu win32_menu_ids_match_only_genuine_menu_commands --nocapture --test-threads=1
+```
+
+**4건 통과, 0건 실패**. Win32 내보내기·왕복, 교차 형식 포함 기존 가져오기, 보기 백업과 메뉴 ID를 검사했다. 로그는 `build/rhwp-wrap/style-copy-export-win32.log`다. 기준에 있던 보기 백업 동명 테스트 중복은 격리 워커 테스트를 남기는 별도 커밋 `fed31c2f`로 정리했다.
+
+## 4c376492 기능 단독 인계
+
+기능 후보 `9c79d384a87d514a20c2e42e0891cd8b0b565650`의 직접 부모는 `4c376492`다. 메뉴 번호는 `1530`이다. 공유 창 코드는 메뉴 분기 한 줄을 추가한다. 파일 대화상자는 기존 새 경로 검사와 Shell 저장 창을 공유한다. 이 기준의 Session 구현과 회귀 테스트에는 차이가 없다.
+
+사본 범위는 동등한 기존 리소스로 표현할 수 있는 문단·글자 모양 정의 한 개다. 다음 스타일은 새 정의 자신을 참조한다. 새 리소스 복제, 연결된 스타일 묶음과 번호·글머리표가 필요한 구조는 별도 범위다.
+
+위 Win32 명령에 `document_tab_session` 필터를 추가해 **5건 통과**했다. 실제 저장 창의 새 대상·취소·원본과 기존 사본 보호, 사본 이식·적용·두 번의 Undo, 기존 가져오기 네 형식 조합, 보기 백업, 메뉴 ID, Session을 확인했다. 위 도메인 명령 `--test native_paragraph_style_import`는 **3건 통과**했다. HWP와 HWPX 원본에서 사본을 만들고, 각각의 대상 형식에 가져오기·Undo/Redo·재열기를 대조했다. 로그는 `build/rhwp-wrap/style-copy-4c-win32.log`와 `build/rhwp-wrap/style-copy-4c-domain.log`다.

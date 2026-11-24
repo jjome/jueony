@@ -50,10 +50,27 @@ fn native_endnote_navigation_moves_body_caret_across_pages_in_both_formats() {
     );
 }
 
+#[test]
+fn native_footnote_navigation_moves_body_caret_across_pages_in_both_formats() {
+    super::window_tabs_test::on_worker_desktop(
+        "native_footnote_navigation_moves_body_caret_across_pages_in_both_formats",
+        || exercise_note_navigation(BodyNoteKind::Footnote),
+    );
+}
+
 fn exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_formats() {
+    exercise_note_navigation(BodyNoteKind::Endnote);
+}
+
+fn exercise_note_navigation(kind: BodyNoteKind) {
+    let (previous, next, other_kind) = match kind {
+        BodyNoteKind::Footnote => (MenuCommand::PreviousFootnote, MenuCommand::NextFootnote, BodyNoteKind::Endnote),
+        BodyNoteKind::Endnote => (MenuCommand::PreviousEndnote, MenuCommand::NextEndnote, BodyNoteKind::Footnote),
+    };
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
     unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
     let scratch = tempfile::tempdir().unwrap();
     let hwp = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp");
@@ -74,8 +91,8 @@ fn exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_form
         let target = |section| {
             let anchor = Paragraph { section, index: 0 };
             let owners = editor.body_notes(source, anchor).unwrap();
-            assert!(owners.iter().any(|owner| owner.kind == BodyNoteKind::Footnote));
-            let owner = owners.into_iter().find(|owner| owner.kind == BodyNoteKind::Endnote).unwrap();
+            assert!(owners.iter().any(|owner| owner.kind == other_kind));
+            let owner = owners.into_iter().find(|owner| owner.kind == kind).unwrap();
             let position = editor.body_note_return_position(source, owner).unwrap();
             let page = editor.caret_rect(source, position).unwrap().page_index;
             (owner, position, page)
@@ -84,17 +101,17 @@ fn exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_form
         let second = target(1);
         assert!(first.2 < second.2);
         let version = state.preview.borrow().text_snapshot().unwrap().version;
-        command(MenuCommand::NextEndnote);
+        command(next);
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().caret, 0);
         let initial_text = editor.paragraph(source, first.1.paragraph).unwrap();
         for _ in initial_text[..first.1.byte].chars() {
             window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
         }
         for (menu, (owner, position, page)) in [
-            (MenuCommand::PreviousEndnote, first),
-            (MenuCommand::NextEndnote, second),
-            (MenuCommand::NextEndnote, second),
-            (MenuCommand::PreviousEndnote, first),
+            (previous, first),
+            (next, second),
+            (next, second),
+            (previous, first),
             (MenuCommand::Undo, first),
         ] {
             command(menu);
@@ -104,10 +121,34 @@ fn exercise_native_endnote_navigation_moves_body_caret_across_pages_in_both_form
             assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
             assert_eq!((snapshot.caret, snapshot.anchor, snapshot.version), (position.byte, None, version));
             assert_eq!(preview.page().unwrap().index, page);
-            assert_eq!(preview.body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap().1, owner);
+            assert_eq!(preview.body_note_for_edit(kind).unwrap().unwrap().1, owner);
             assert!(!preview.has_unsaved_changes());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+        command(next);
+        let note_tab = state.active_document_tab().unwrap();
+        command(MenuCommand::NewTab);
+        let blank_tab = state.active_document_tab().unwrap();
+        assert_ne!(blank_tab, note_tab);
+        command(next);
+        assert!(state.preview.borrow().file_path().is_none());
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().caret, 0);
+        window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, true);
+        assert_eq!(state.active_document_tab(), Some(note_tab));
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        {
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(preview.file_path(), Some(path.as_path()));
+            assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(second.1.paragraph));
+            assert_eq!((snapshot.caret, snapshot.version), (second.1.byte, version));
+            assert_eq!(preview.page().unwrap().index, second.2);
+            assert_eq!(preview.body_note_for_edit(kind).unwrap().unwrap().1, second.0);
+        }
+        window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, false);
+        assert_eq!(state.active_document_tab(), Some(blank_tab));
+        command(MenuCommand::CloseTab);
+        assert_eq!(state.active_document_tab(), Some(note_tab));
     }
 }
 

@@ -2625,7 +2625,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_drag_stays_in_its_paragraph_and_revision() {
+    fn mouse_drag_spans_paragraphs_only_for_its_revision() {
         let mut preview = Preview::new().unwrap();
         for unit in "한\r둘".encode_utf16() {
             assert!(preview.committed_unit(unit));
@@ -2635,10 +2635,11 @@ mod tests {
         let hit_y = |rect: BodyCaretRect| rect.y + rect.height / 2.0;
         let drag = preview.begin_text_drag(source.x, hit_y(source)).unwrap();
         assert_eq!(preview.caret, START);
-        assert!(!preview.extend_text_drag(drag, other.x, hit_y(other)));
-        assert_eq!(preview.caret, START);
-        assert!(preview.selection.anchor().is_none());
+        assert!(preview.extend_text_drag(drag, other.x, hit_y(other)));
+        assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 });
+        assert_eq!(preview.selection.anchor(), Some(START));
 
+        assert!(preview.begin_text_drag(source.x, hit_y(source)).is_some());
         assert!(preview.committed_unit('새' as u16));
         let current = preview.caret;
         assert!(!preview.extend_text_drag(drag, source.x, hit_y(source)));

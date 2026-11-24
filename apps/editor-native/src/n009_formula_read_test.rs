@@ -58,6 +58,11 @@ fn n009_formula_read_compares_cells_and_rejects_unsupported_targets() {
             TableFormulaComparison { target: cell(0, 1), expression: "=SUM(A1:A2)".into(), stored: "9".into(), calculated: "5".into() },
             TableFormulaComparison { target: cell(1, 1), expression: "=SUM(A1:A2)".into(), stored: "5".into(), calculated: "5".into() },
         ]);
+        let compare = |editor: &Jueony, version, target| editor.sum_preview_matches_stored(
+            version, target, "=SUM(A1:A2)", TablePrecision::Integer, false, "5",
+        );
+        assert_eq!(compare(&editor, current, cell(0, 1)), Some(false));
+        assert_eq!(compare(&editor, current, cell(1, 1)), Some(true));
         assert_eq!(editor.compare_table_formula_plan(current, TableFormulaFill {
             first: cell(1, 1), through: (0, 1), ..request
         }), Err(DocumentError::InvalidRange));
@@ -66,12 +71,16 @@ fn n009_formula_read_compares_cells_and_rejects_unsupported_targets() {
         assert!(editor.encode_document(current, format).unwrap() == before);
         assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
         let locked = reopen(&mut editor, protected);
+        assert_eq!(editor.sum_preview_matches_stored(
+            locked, cell(0, 0), "=SUM(B1:B2)", TablePrecision::Integer, false, "14",
+        ), None);
         assert_eq!(editor.compare_table_formula_plan(locked, TableFormulaFill {
             first: cell(0, 0), through: (0, 0), template: "=B1", ..request
         }), Err(DocumentError::Unsupported));
         let nested = reopen(&mut editor, nested);
         let nested_table = (0..8).find_map(|index| editor.tables(nested, Paragraph { section: 0, index })
             .ok()?.first().copied()).unwrap();
+        assert_eq!(compare(&editor, nested, CellParagraph { table: nested_table, ..cell(0, 0) }), None);
         assert_eq!(editor.compare_table_formula_plan(nested, TableFormulaFill {
             first: CellParagraph { table: nested_table, ..cell(0, 0) }, through: (0, 0),
             template: "=1", ..request

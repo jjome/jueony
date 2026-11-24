@@ -59,4 +59,16 @@ impl Preview {
         self.set_cell_selection(CellTextPosition { paragraph, byte: approved_value.len() }, approved_value.len());
         Ok(true)
     }
+
+    pub(crate) fn sum_preview_matches_stored(
+        &self, target: CalculationTarget, formula: &str, format: CalculationFormat, calculated: &str,
+    ) -> Option<bool> {
+        if self.calculation_target() != Some(target) {
+            return None;
+        }
+        self.editor.sum_preview_matches_stored(
+            target.version, target.focus.caret.paragraph, formula,
+            format.precision, format.group_thousands, calculated,
+        )
+    }
 }

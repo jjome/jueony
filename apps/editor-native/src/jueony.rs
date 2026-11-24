@@ -1100,6 +1100,24 @@ impl Jueony {
         self.host.preview_table_calculation(version, target, formula, precision, group_thousands)
     }
 
+    /// Report whether a supported SUM range preview matches the current cell text.
+    #[doc(hidden)]
+    pub fn sum_preview_matches_stored(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool, calculated: &str,
+    ) -> Option<bool> {
+        let formula = formula.trim();
+        if !formula.starts_with("=SUM(") || !formula.contains(':') {
+            return None;
+        }
+        let plan = self.compare_table_formula_plan(version, crate::model::TableFormulaFill {
+            first: target, through: (target.row, target.column), template: formula,
+            precision, group_thousands,
+        }).ok()?;
+        let row = plan.first()?;
+        (row.expression == formula && row.calculated == calculated).then(|| row.stored == calculated)
+    }
+
     /// Read the destination dates for the specified selection and interval.
     pub fn preview_table_dates(
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,

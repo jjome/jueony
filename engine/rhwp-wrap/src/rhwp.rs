@@ -1,3 +1,4 @@
+mod memos;
 mod fields;
 mod bookmarks;
 mod cell_geometry;
@@ -559,6 +560,19 @@ impl EngineDocument {
         });
     }
 
+    pub(super) fn page_after_caret(
+        &self, position: TextPosition, displayed: u32,
+    ) -> Result<(Option<CaretRect>, PageLayout), LayoutDocumentError> {
+        let caret = self.caret_rect(position).ok();
+        let index = caret.as_ref().map_or(displayed, |rect| rect.page_index);
+        let total_pages = self.core.page_count();
+        if index >= total_pages {
+            return Err(LayoutDocumentError::InvalidPageRange);
+        }
+        let page = self.project_page_inner(index, true, index == displayed && caret.is_some())?;
+        Ok((caret, PageLayout { total_pages, pages: vec![page] }))
+    }
+
     pub(super) fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         let total_pages = self.core.page_count();
         if range.0.start > range.0.end || range.0.end > total_pages {
@@ -573,7 +587,15 @@ impl EngineDocument {
     }
 
     fn project_page(&self, index: u32, include_content: bool) -> Result<Page, LayoutDocumentError> {
-        let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
+        self.project_page_inner(index, include_content, false)
+    }
+
+    fn project_page_inner(&self, index: u32, include_content: bool, reuse_tree: bool) -> Result<Page, LayoutDocumentError> {
+        let tree = if reuse_tree {
+            self.core.reuse_cached_page_render_tree(index)
+        } else {
+            self.core.build_page_render_tree(index)
+        }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
             solid_background: tree.root.children.iter().find_map(|node| {
@@ -598,7 +620,7 @@ impl EngineDocument {
         let target = position.paragraph;
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
         if has_unmapped_paragraph_metadata(paragraph)
-            || !(paragraph.field_ranges.is_empty() && notes::supports_body_caret(paragraph)
+            || !(notes::supports_body_caret(paragraph)
                 || fields::supports_body_caret(paragraph))
         {
             return Err(CaretRectError::UnsupportedContent);

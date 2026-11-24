@@ -81,6 +81,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_point_memo_test.rs"]
+mod window_point_memo_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_input_field_test.rs"]
 mod window_input_field_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -196,6 +199,8 @@ enum FileCommand {
     DeleteBodyBookmark,
     AddBodyBookmark,
     EditBodyInputField,
+    EditBodyMemo,
+    DeleteBodyMemo,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     EditTextBox,
@@ -640,6 +645,8 @@ impl WindowState {
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
+            MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
+            MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -670,6 +677,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);
@@ -1857,6 +1865,8 @@ impl WindowState {
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
+            FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
+            FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
@@ -2221,6 +2231,52 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 책갈피에 이 이름을 적용할 수 없습니다."),
+        }
+    }
+
+    fn delete_body_memo(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_memo_at_caret();
+        let Ok(Some((version, memo))) = target else {
+            return self.set_notice(hwnd, "삭제할 하나의 본문 메모 위치에 캐럿을 놓으세요.");
+        };
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("캐럿 위치의 본문 메모를 삭제할까요?"), w!("메모 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        };
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if answer != IDYES {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_body_memo(version, memo);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 메모를 삭제할 수 없습니다."),
+        }
+    }
+
+    fn edit_body_memo(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_memo_at_caret();
+        let Ok(Some((version, memo))) = target else {
+            return self.set_notice(hwnd, "편집할 하나의 본문 메모 위치에 캐럿을 놓으세요.");
+        };
+        let text = crate::story_dialog::edit_single_line(hwnd, "본문 메모 편집", "캐럿 위치의 메모에 적용", &memo.text);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let text = match text {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "한 줄의 메모 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().update_body_memo(version, memo, &text);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 메모에 이 내용을 적용할 수 없습니다."),
         }
     }
 

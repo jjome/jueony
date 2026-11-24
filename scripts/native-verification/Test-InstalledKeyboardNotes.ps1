@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms','Recovery')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly,[switch]$SaveNewStyle)
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms','Recovery','DocumentMenus')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly,[switch]$SaveNewStyle)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -75,29 +75,29 @@ public static class OwnedEditorKeys {
         },IntPtr.Zero);
         return found;
     }
-    public static void OpenEditMenu(IntPtr window) {
+    public static void OpenMenu(IntPtr window,char mnemonic) {
         SetForegroundWindow(window);
         Verify(window);
-        if(!PostMessageW(window,0x112,(UIntPtr)0xF100,(IntPtr)'e'))
-            throw new InvalidOperationException("Could not send the Edit menu mnemonic.");
+        if(!PostMessageW(window,0x112,(UIntPtr)0xF100,(IntPtr)mnemonic))
+            throw new InvalidOperationException("Could not send the menu mnemonic.");
     }
-    public static void ChooseStyleMenuItem(IntPtr window) {
+    public static void ChooseMenuItem(IntPtr window,int menuIndex,uint command) {
         Verify(window);
         var gui = new GuiThreadInfo { size=Marshal.SizeOf<GuiThreadInfo>() };
         if(!GetGUIThreadInfo(GetWindowThreadProcessId(window,out _),ref gui) ||
             gui.menuOwner!=window || (gui.flags & 4)==0)
             throw new InvalidOperationException("The editor thread did not enter native menu mode.");
-        IntPtr menu=GetSubMenu(GetMenu(window),1);
+        IntPtr menu=GetSubMenu(GetMenu(window),menuIndex);
         int count=GetMenuItemCount(menu);
         for(int i=0;i<count;i++) {
-            uint state=GetMenuState(menu,1515,0);
+            uint state=GetMenuState(menu,command,0);
             if(state!=uint.MaxValue && (state & 0x80)!=0) {
                 MenuKey(window,0x0D);
                 return;
             }
             MenuKey(window,0x28);
         }
-        throw new InvalidOperationException("Style command did not highlight in the Edit menu.");
+        throw new InvalidOperationException("The command did not highlight in the native menu.");
     }
     static void MenuKey(IntPtr window,uint key) {
         if(!PostMessageW(window,0x100,(UIntPtr)key,(IntPtr)1))
@@ -152,6 +152,14 @@ function Copy-TestFixture([string]$Source,[string]$Leaf) {
     $target = Join-Path $scratch $Leaf
     [IO.File]::Copy($Source,$target)
     return $target
+}
+function Invoke-NativeDocumentMenu([IntPtr]$Window,[string]$Menu,[string]$Label,[uint32]$Command) {
+    if ([JueonyPortableQa.Menu]::CommandId($Window,$Label) -ne $Command) { throw "Unexpected menu ID for '$Label'." }
+    $index = if ($Menu -eq 'File') { 0 } else { 1 }
+    $mnemonic = if ($Menu -eq 'File') { 'f' } else { 'e' }
+    [OwnedEditorKeys]::OpenMenu($Window,$mnemonic)
+    Start-Sleep -Milliseconds 350
+    [OwnedEditorKeys]::ChooseMenuItem($Window,$index,$Command)
 }
 function Read-HwpxEntry([string]$Path,[string]$Entry) {
     $zip = [IO.Compression.ZipFile]::OpenRead($Path)
@@ -210,9 +218,7 @@ if ($Mode -eq 'NewStyle') {
                 [JueonyPortableQa.Menu]::Invoke($window,'새 문단 스타일')
                 Write-Host 'Control run posted style command 1515.'
             } else {
-                [OwnedEditorKeys]::OpenEditMenu($window)
-                Start-Sleep -Milliseconds 350
-                [OwnedEditorKeys]::ChooseStyleMenuItem($window)
+                Invoke-NativeDocumentMenu $window Edit '새 문단 스타일' 1515
                 Write-Host 'Native menu mode verified and highlighted style item invoked.'
             }
             $dialog = Wait-EditorWindow $editor '새 문단 스타일'
@@ -257,6 +263,74 @@ if ($Mode -eq 'NewStyle') {
     $null = & "$run/kit/Package-NativeEditor.ps1" -VerifyDirectory $install.Directory -ExpectedManifestSha256 $receipt.ManifestSha256
     'PASS installed package hashes preserved.'
     return
+} elseif ($Mode -eq 'DocumentMenus') {
+    $source = (Resolve-Path "$PSScriptRoot/fixtures/business-form.docx").Path
+    $originals += Get-FileHash -LiteralPath $source
+    $layoutHwpx = [IO.Path]::Combine($scratch,'layout.hwpx')
+    $layoutHwp = [IO.Path]::Combine($scratch,'layout.hwp')
+    $null = & $install.CommandLineExecutable import-docx --accept-text-loss $source $layoutHwpx $originals[0].Hash.ToLowerInvariant()
+    if ($LASTEXITCODE) { throw 'Could not import the layout seed.' }
+    $null = & $install.CommandLineExecutable convert $layoutHwpx $layoutHwp
+    if ($LASTEXITCODE) { throw 'Could not prepare the HWP layout seed.' }
+    $menus = @(
+        @{ Top='File'; Label='홀수 쪽 단색 배경...'; Title='홀수 쪽 단색 배경'; Id=1525; Value='#CFE5FA' },
+        @{ Top='File'; Label='짝수 쪽 단색 배경...'; Title='짝수 쪽 단색 배경'; Id=1526; Value='#EBCDB3' },
+        @{ Top='Edit'; Label='문단 번호 설정...'; Title='문단 번호 설정'; Id=1524; Value='1:1' }
+    )
+    foreach ($format in $Formats) {
+        $layout = [IO.Path]::Combine($scratch,"layout.$format")
+        $field = (Resolve-Path "$fixtures/win32-input-field.$format").Path
+        $originals += Get-FileHash -LiteralPath @($layout,$field)
+        $output = [IO.Path]::Combine($scratch,"layout-edited.$format")
+        Use-Editor $layout {
+            param($editor,$window)
+            foreach ($entry in $menus) {
+                Invoke-NativeDocumentMenu $window $entry.Top $entry.Label $entry.Id
+                $dialog = Wait-EditorWindow $editor $entry.Title
+                Save-WindowEvidence $dialog "$format-$($entry.Id)-entry"
+                Set-DialogValue $dialog $entry.Value
+            }
+            Save-TestDocument $window $editor $output
+        }
+        Use-Editor $output {
+            param($editor,$window)
+            foreach ($entry in $menus) {
+                Invoke-NativeDocumentMenu $window $entry.Top $entry.Label $entry.Id
+                $dialog = Wait-EditorWindow $editor $entry.Title
+                $actual = [JueonyPortableQa.Menu]::DialogText($dialog,610)
+                if ($actual -cne $entry.Value) { throw "$format $($entry.Title): expected $($entry.Value), read '$actual'." }
+                Save-WindowEvidence $dialog "$format-$($entry.Id)-reopened"
+                End-Dialog $dialog 2
+                "PASS $format $($entry.Id) $($entry.Title) reopened with $actual."
+            }
+        }
+        $fieldCopy = Copy-TestFixture $field "field.$format"
+        $originals += Get-FileHash -LiteralPath $fieldCopy
+        $fieldOutput = [IO.Path]::Combine($scratch,"field-edited.$format")
+        Use-Editor $fieldCopy {
+            param($editor,$window)
+            [OwnedEditorKeys]::Right($window,2)
+            Invoke-NativeDocumentMenu $window Edit '캐럿 위치의 누름틀 편집' 1557
+            $dialog = Wait-EditorWindow $editor '누름틀 값 편집'
+            if ([JueonyPortableQa.Menu]::DialogText($dialog,610) -cne '기존') { throw 'Unexpected input field source value.' }
+            Set-DialogValue $dialog '새🙂'
+            Save-TestDocument $window $editor $fieldOutput
+        }
+        Use-Editor $fieldOutput {
+            param($editor,$window)
+            [OwnedEditorKeys]::Right($window,2)
+            Invoke-NativeDocumentMenu $window Edit '캐럿 위치의 누름틀 편집' 1557
+            $dialog = Wait-EditorWindow $editor '누름틀 값 편집'
+            if ([JueonyPortableQa.Menu]::DialogText($dialog,610) -cne '새🙂') { throw 'Edited field value did not survive reopening.' }
+            Save-WindowEvidence $dialog "$format-1557-reopened"
+            End-Dialog $dialog 2
+            "PASS $format 1557 누름틀 reopened with 새🙂."
+        }
+        foreach ($saved in $output,$fieldOutput) {
+            $inspection = & $install.CommandLineExecutable inspect $saved
+            if ($LASTEXITCODE -or ($inspection | ConvertFrom-Json).format -cne $format) { throw "Unexpected saved format for '$saved'." }
+        }
+    }
 } elseif ($Mode -eq 'Recovery') {
     $source = (Resolve-Path "$PSScriptRoot/fixtures/business-form.docx").Path
     $originals += Get-FileHash -LiteralPath $source

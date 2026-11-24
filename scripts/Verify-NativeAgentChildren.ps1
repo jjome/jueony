@@ -14,6 +14,9 @@ param(
     [switch]$StyleBackgroundStory,
     [switch]$PageTextboxAudit,
     [switch]$ReleaseDesktop,
+    [switch]$ParityNumberingFields,
+    [switch]$MemoViewBackup,
+    [switch]$BulletMemoDelete,
     [string]$AuditFixtures,
     [switch]$MacroStyle,
     [string]$PdfToText,
@@ -22,7 +25,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop, $ParityNumberingFields, $MemoViewBackup, $BulletMemoDelete) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -60,6 +63,11 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
+    if ($ParityNumberingFields -or $MemoViewBackup -or $BulletMemoDelete) {
+        $start.Environment['LOCALAPPDATA'] = $scratch
+        $start.Environment['APPDATA'] = $scratch
+    }
+    if ($MemoViewBackup) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
     if ($ReleaseDesktop) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
@@ -94,7 +102,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($ReleaseDesktop) { 180000 } elseif ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit) { 75000 } else { 30000 }
+        $timeout = if ($ReleaseDesktop) { 180000 } elseif ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit -or $ParityNumberingFields -or $MemoViewBackup) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -118,10 +126,22 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop -and !$ParityNumberingFields -and !$MemoViewBackup -and !$BulletMemoDelete) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($ReleaseDesktop) {
+if ($BulletMemoDelete) {
+    $results += Invoke-Scenario 'character-bullet' 'window::window_tabs_test::native_character_bullet_popup_preserves_numbering_styles_and_history' -Unignored
+    $results += Invoke-Scenario 'point-memo-delete' 'window::window_point_memo_test::native_point_memo_delete_roundtrips_both_formats' -Unignored -Marker 'hwpx: memo undone reopened, original preserved'
+} elseif ($MemoViewBackup) {
+    $results += Invoke-Scenario 'point-memo' 'window::window_point_memo_test::native_point_memo_modal_roundtrips_both_formats' -Unignored -Marker 'hwpx: memo undone reopened, original preserved'
+    $results += Invoke-Scenario 'startup-view-backup' 'window::window_tabs_test::native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files' -Unignored -Marker 'startup view: Shell cancel, backup, import and both document originals preserved'
+} elseif ($ParityNumberingFields) {
+    $results += Invoke-Scenario 'parity-background' 'window::window_solid_background_test::solid_background_menu_preserves_master_and_neighbor_in_both_formats' -Unignored
+    foreach ($extension in 'hwp', 'hwpx') {
+        $results += Invoke-Scenario "numbering-$extension" 'window::window_tabs_test::native_paragraph_numbering_dialog_applies_and_clears_in_both_formats' -Unignored -Scenario $extension -Marker "${extension}: numbering apply, clear, Undo and original preserved"
+    }
+    $results += Invoke-Scenario 'input-field' 'window::window_input_field_test::native_body_input_field_modal_roundtrips_both_formats' -Unignored -Marker 'hwpx: field undone reopened, original preserved'
+} elseif ($ReleaseDesktop) {
     $results += Invoke-Scenario 'cross-page-selection' 'window::body_span_paste_test::native_shift_selection_across_a_paginated_body_and_undo' -Unignored -Marker 'pages.hwpx: keyboard selection crossed'
     foreach ($action in 'add', 'rename', 'delete') {
         $results += Invoke-Scenario "bookmark-$action" "window::window_bookmark_test::native_point_bookmark_${action}_roundtrips_both_formats" -Unignored

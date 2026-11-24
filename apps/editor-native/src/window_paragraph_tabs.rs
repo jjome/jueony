@@ -5,6 +5,43 @@ use super::{HWND, WindowState};
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
 
 impl WindowState {
+    pub(super) fn change_paragraph_bullet(&self, hwnd: HWND) {
+        use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().bullet_target();
+        let Ok((version, paragraph, current)) = target else {
+            return self.set_notice(hwnd, "문자 글머리표를 편집할 일반 본문 문단을 확인하세요.");
+        };
+        let choices = self.preview.borrow().bullet_choices(version);
+        let Ok(choices) = choices else {
+            return self.set_notice(hwnd, "문서의 글머리표 정의를 읽을 수 없습니다.");
+        };
+        if choices.len() == 1 {
+            return self.set_notice(hwnd, "문서에 저장된 문자 글머리표가 없습니다.");
+        }
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return self.set_notice(hwnd, "글머리표 메뉴 위치를 확인할 수 없습니다.");
+        }
+        self.file_prompt.set(true);
+        let selected = crate::preview::body_font_menu::choose_declaration(
+            hwnd, point.x, point.y, &choices, Some(current.unwrap_or(0)),
+        );
+        self.file_prompt.set(false);
+        match selected {
+            Ok(Some(id)) => self.run_edit_key(hwnd, |preview| {
+                if preview.apply_bullet(version, paragraph, (id != 0).then_some(id)).is_err() {
+                    preview.show_notice("현재 문단에 글머리표를 적용할 수 없습니다.");
+                }
+            }),
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "글머리표 메뉴를 열 수 없습니다."),
+        }
+    }
+
     pub(super) fn change_paragraph_numbering(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

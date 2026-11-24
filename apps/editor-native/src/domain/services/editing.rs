@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -35,6 +36,8 @@ pub(crate) struct OpenDocument<D, C> {
 }
 
 impl<D, C> OpenDocument<D, C> {
+    pub(crate) fn document(&self) -> &D { &self.document }
+
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
     }
@@ -150,6 +153,26 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn paragraph_numbering_definition_count(&self, document: &EngineDocument<E>) -> u16 {
         self.engine.paragraph_numbering_definition_count(&document.document)
+    }
+
+    pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
+        self.engine.paragraph_bullet_declarations(&document.document)
+    }
+
+    pub(crate) fn paragraph_bullet(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.engine.paragraph_bullet(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_bullet(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_bullet(doc, paragraph, definition).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_numbering(
@@ -568,6 +591,31 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.delete_body_bookmark(document, address))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn body_memos(&self, document: &EngineDocument<E>) -> Result<Vec<BodyMemo>, DocumentError> {
+        self.engine.body_memos(&document.document)
+    }
+
+    pub(crate) fn update_body_memo(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyMemoAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.update_body_memo(document, address, text).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn delete_body_memo(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyMemoAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_body_memo(document, address))
             .map(|(version, ())| version)
     }
 

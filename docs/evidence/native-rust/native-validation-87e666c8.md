@@ -20,3 +20,9 @@ N039의 두 오류는 재발하지 않았다. 정확한 87 제품의 기본 바�
 수정 후 같은 일반 `cargo check --release --all-targets`가 종료 코드 0으로 통과했다. 로그는 `87-pdf-fix-check.log`에 있다. 255패치 엔진의 기존 릴리스 rlib와 의존성만 재사용해 최신 래퍼·앱 라이브러리·PDF 테스트를 직접 빌드했다. `87-pdf-build.ps1` 및 `87-pdf-probe/build-input-sha256.json`에 이 빌드의 재현 정보가 있다. 앞선 별도 기능 프로브는 래퍼의 현재 `sha2` 의존성을 전달하지 않아 중단됐으며, PDF 프로브는 해당 의존성을 전달해 빌드했다.
 
 고정 로컬 Poppler와 합성 PDF를 사용해 폐기 프로필과 비활성 Win32 데스크톱에서 `pdf-integration.exe --exact win32_pdf_search_preview_and_explicit_approval --ignored --test-threads=1 --nocapture`를 실행했다. 종료 코드 0, 1건 통과, 0건 실패였다. 원시 로그는 `87-pdf-run.log`, 바이너리·도구·합성 PDF의 SHA-256은 `87-pdf-inputs.sha256`에 있다. 초기 PDF 실행 예약의 PowerShell 조건 인자 해석 오류는 테스트를 시작하지 않았으며, 동일 바이너리를 직접 실행해 성공했다.
+
+## 격리 Windows 회귀
+
+검증된 엔진 rlib와 수정 후보 래퍼를 재사용해 `87-win-retry-build.ps1`로 격리 앱 테스트 바이너리를 만들었다. 첫 링크 시도에서 새 PDF 코드의 `miniz_oxide`·`pdf_writer`가 누락되어 재시도 스크립트에 Cargo 매니페스트와 같은 릴리스 의존성을 추가했다. `87-win-retry.ps1`로 G063 탭 사이 PNG 본문 쪽, A043 출시 로컬 승인, A049 수동 및 출시 로컬 승인, N013 스타일 번호 배정, 메뉴 ID를 순차 실행해 6건이 통과했다. 결과는 `87-win-retry-win32-status.log`, 실행 파일 해시는 `87-win-retry.sha256`다.
+
+같은 바이너리( SHA-256 `7df847f14c77c12e49398ca2b185fd14c640c7435ca4312780c510871cb05f7a`)에서 G127 메모리 GDI 행렬, 2쪽·4쪽 PDF 사본의 순서·용지·빈 슬롯, 실제 Win32 미리보기 3개 표적이 통과했다. 최초 런처에서는 PowerShell의 중복 타입 선언이 시험 전에 실패했고, 독립 PowerShell 프로세스에서 재실행했다. `87-run-g127.ps1`, `87-g127-final.log` 및 `87-g127-final` 아래 개별 로그가 재현 근거다. 물리 프린터, 실제 제공자·사용자 환경, 전체 Cargo 테스트 실행을 포함하지 않는다.

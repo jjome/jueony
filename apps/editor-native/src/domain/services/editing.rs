@@ -725,6 +725,22 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(HeaderFooterReceipt { version, address })
     }
 
+    pub(crate) fn direct_page_header_footer(
+        &self, document: &EngineDocument<E>, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.engine.direct_page_header_footer(&document.document, page, kind)
+    }
+
+    pub(crate) fn delete_header_footer(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_header_footer(document, address))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn body_object_owners(
         &self, document: &EngineDocument<E>, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {

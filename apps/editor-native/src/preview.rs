@@ -113,6 +113,15 @@ pub(crate) struct SelectedCaptionEdit {
     pub(crate) original: String,
 }
 
+pub(crate) struct HeaderFooterDeletion {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    caret: TextPosition,
+    pub(crate) address: HeaderFooterAddress,
+    original: String,
+}
+
 pub(crate) struct PictureResize {
     version: DocumentVersion,
     owner: BodyObjectAddress,
@@ -571,6 +580,31 @@ impl Preview {
         let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
+    }
+
+    pub(crate) fn header_footer_for_deletion(
+        &self, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterDeletion>, DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let (version, caret) = self.body_insertion()?;
+        let Some(address) = self.editor.direct_page_header_footer(version, page, kind)? else { return Ok(None) };
+        let original = self.editor.header_footer_text(version, address)?.to_owned();
+        Ok(Some(HeaderFooterDeletion { owner: self.formatting_owner.clone(), version, page, caret, address, original }))
+    }
+
+    pub(crate) fn delete_header_footer(&mut self, target: HeaderFooterDeletion) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.formatting_owner, &target.owner) || self.version != target.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let current = self.header_footer_for_deletion(target.address.kind)?.ok_or(DocumentError::StaleVersion)?;
+        if (current.page, current.caret, current.address, current.original) !=
+            (target.page, target.caret, target.address, target.original)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_header_footer(target.version, target.address)?;
+        self.refresh_story_page(updated);
+        Ok(())
     }
 
     pub(crate) fn restore_story_view(

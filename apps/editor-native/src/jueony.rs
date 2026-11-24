@@ -464,6 +464,18 @@ impl Jueony {
     }
 
     /// Replaces one existing direct header or footer and records one history entry if it changes.
+    pub fn direct_page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.direct_page_header_footer(version, page, kind)
+    }
+
+    pub fn delete_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_header_footer(version, address)
+    }
+
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_header_footer_text(request)
     }

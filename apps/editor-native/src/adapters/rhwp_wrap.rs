@@ -1312,6 +1312,17 @@ impl DocumentEngine for RhwpWrap {
             .map(footer_address).map_err(footer_error)
     }
 
+    fn direct_page_header_footer(
+        &self, document: &Document, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        document.direct_page_header_footer(page, engine_story_kind(kind))
+            .map(|address| address.map(footer_address)).map_err(footer_error)
+    }
+
+    fn delete_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        document.delete_header_footer(engine_footer(address)).map_err(footer_error)
+    }
+
     fn body_object_owners(
         &self, document: &Self::Document, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {

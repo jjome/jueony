@@ -146,6 +146,8 @@ pub(crate) enum MenuCommand {
     SectionEvenGradient = 1577,
     TableCellPadding = 1578,
     SectionPageGradient = 1579,
+    DeleteHeader = 1580,
+    DeleteFooter = 1581,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -283,6 +285,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),
         (MenuCommand::CreateFooter, w!("꼬리말 만들기")),
+        (MenuCommand::DeleteHeader, w!("현재 구역 머리말 삭제...")),
+        (MenuCommand::DeleteFooter, w!("현재 구역 꼬리말 삭제...")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),
@@ -484,6 +488,8 @@ mod tests {
             (1576, MenuCommand::SectionOddGradient),
             (1577, MenuCommand::SectionEvenGradient),
             (1579, MenuCommand::SectionPageGradient),
+            (1580, MenuCommand::DeleteHeader),
+            (1581, MenuCommand::DeleteFooter),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

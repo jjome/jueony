@@ -1119,7 +1119,14 @@ impl Document {
     pub fn page_header_footer(
         &self, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
-        self.inner.page_header_footer(page, kind)
+        self.inner.page_header_footer(page, kind, false)
+    }
+
+    /// Resolve a displayed declaration only when the page owns it directly.
+    pub fn direct_page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.page_header_footer(page, kind, true)
     }
 
     /// Creates one plain, empty declaration when the section has no existing declaration of this kind.
@@ -1203,6 +1210,11 @@ impl Document {
 
     pub fn delete_body_memo(&mut self, address: BodyMemoAddress) -> Result<(), BodyMemoError> {
         self.inner.delete_body_memo(address)
+    }
+
+    /// Delete one exact directly owned header or footer declaration.
+    pub fn delete_header_footer(&mut self, address: HeaderFooterAddress) -> Result<(), HeaderFooterError> {
+        self.inner.delete_header_footer(address)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.

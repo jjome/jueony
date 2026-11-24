@@ -394,9 +394,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn direct_page_header_footer(
+        &self, _document: &Self::Document, _page: u32, _kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn delete_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn body_object_owners(
         &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,

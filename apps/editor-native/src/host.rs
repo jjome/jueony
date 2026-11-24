@@ -513,6 +513,19 @@ impl Host {
         self.editing.header_footer_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn direct_page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.editing.direct_page_header_footer(self.current_document(version)?, page, kind)
+    }
+
+    pub(crate) fn delete_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_header_footer(document, version, address)
+    }
+
     pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_header_footer_text(doc, request)

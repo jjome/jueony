@@ -552,6 +552,19 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.editing.table_cell_size(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_cell_size(doc, version, cell, size)
+    }
+
     pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.editing.table_pagination(self.current_document(version)?, table)
     }

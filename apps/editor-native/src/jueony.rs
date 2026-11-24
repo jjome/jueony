@@ -506,7 +506,20 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
-    /// Check whether the selected span can be edited.
+    /// Read the selected cell's declared width and height in HWP units.
+    pub fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.host.table_cell_size(version, cell)
+    }
+
+    /// Resize the selected cell's column and row together on a simple grid.
+    pub fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_size(version, cell, size)
+    }
+
     pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.host.table_pagination(version, table)
     }
@@ -515,6 +528,7 @@ impl Jueony {
         self.host.set_table_pagination(version, table, options)
     }
 
+    /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {

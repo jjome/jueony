@@ -139,6 +139,7 @@ pub(crate) enum MenuCommand {
     BackBodyBookmark = 1570,
     ForwardBodyBookmark = 1571,
     SectionPageBorderPolicy = 1572,
+    TableCellSize = 1573,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -229,6 +230,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
+        (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -459,6 +461,7 @@ mod tests {
             (1566, MenuCommand::SectionLineNumbers),
             (1567, MenuCommand::FindBodyBookmark),
             (1572, MenuCommand::SectionPageBorderPolicy),
+            (1573, MenuCommand::TableCellSize),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

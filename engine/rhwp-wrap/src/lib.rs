@@ -1396,6 +1396,18 @@ impl Document {
         self.inner.calculate_table_cell(target, formula, format)
     }
 
+    pub fn table_cell_size(
+        &self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(PageLength, PageLength), EditDocumentError> {
+        self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn set_table_cell_size(
+        &mut self, table: TableAddress, cell: (u16, u16), size: (PageLength, PageLength),
+    ) -> Result<(), EditDocumentError> {
+        self.inner.set_table_cell_size(table, cell, size)
+    }
+
     pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {
         self.inner.table_pagination(table)
     }

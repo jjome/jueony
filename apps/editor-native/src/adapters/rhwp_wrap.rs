@@ -680,6 +680,22 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_cell_size(
+        &self, document: &Document, cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        document.table_cell_size(engine_table(cell.table), (cell.row, cell.column))
+            .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn set_table_cell_size(
+        &self, document: &mut Document, cell: CellParagraph, size: (PageLength, PageLength),
+    ) -> Result<(), DocumentError> {
+        let (width, height) = size;
+        document.set_table_cell_size(
+            engine_table(cell.table), (cell.row, cell.column), (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0)),
+        ).map_err(edit_error)
+    }
+
     fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         document.table_pagination(engine_table(table)).map_err(table_structure_error)
     }

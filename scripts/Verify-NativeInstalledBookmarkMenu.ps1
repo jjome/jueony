@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string[]]$Documents,
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [switch]$DocumentApprovalMenus,
-    [switch]$BookmarkDeleteMenu
+    [switch]$BookmarkDeleteMenu,
+    [switch]$PrimarySplitMenu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +37,9 @@ if ($DocumentApprovalMenus) {
 }
 if ($BookmarkDeleteMenu) {
     $expected.Add('OpenAI 점 책갈피 삭제 제안…', 1611)
+}
+if ($PrimarySplitMenu) {
+    $expected.Add('OpenAI 가로 병합 셀 분할 제안…', 1614)
 }
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document

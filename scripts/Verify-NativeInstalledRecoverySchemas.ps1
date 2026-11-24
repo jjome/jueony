@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$ManifestSha256,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string[]]$Documents,
-    [Parameter(Mandatory)][string]$ScratchDirectory
+    [Parameter(Mandatory)][string]$ScratchDirectory,
+    [switch]$IntegritySchema
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +44,9 @@ $published = foreach ($original in $hashes) {
     $tag = switch ($ext) { '.hwp' { 1 }; '.hwpx' { 2 }; default { throw "Unexpected format $ext." } }
     $payload = [IO.File]::ReadAllBytes($original.Path)
     $source = Assert-InstalledCli $install @($original.Path) $scratch -Report
-    foreach ($schema in 1, 2) {
+    $legacySaveHash = $null
+    $schemas = if ($IntegritySchema) { 1, 2, 3 } else { 1, 2 }
+    foreach ($schema in $schemas) {
         $key = '0123456789ABCDEFGHIJKLMN'
         $draft = Join-Path $recovery "draft-$key.snapshot"
         if (Test-Path -LiteralPath $draft) { throw 'A snapshot already exists at the test key.' }
@@ -61,8 +64,47 @@ $published = foreach ($original in $hashes) {
             $metadata = [byte[]]::new(52)
             [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('unrelated synthetic text box')).CopyTo($metadata, 20)
         }
+        if ($schema -eq 3) {
+            $header[11] = 2
+            $name = [Text.Encoding]::UTF8.GetBytes("합성 G101 $ext")
+            $prefix = [byte[]]::new(19)
+            $prefix[8] = 1
+            [BitConverter]::GetBytes([uint64]1795564800000).CopyTo($prefix, 9)
+            [BitConverter]::GetBytes([uint16]$name.Length).CopyTo($prefix, 17)
+            $metadata = [byte[]]($prefix + $name)
+        }
         $digest = [Security.Cryptography.SHA256]::HashData([byte[]]($header + $payload + $metadata))
-        [IO.File]::WriteAllBytes($draft, [byte[]]($header + $digest + $payload + $metadata))
+        $envelope = [byte[]]($header + $digest + $payload + $metadata)
+        if ($schema -eq 3) {
+            $damaged = [byte[]]$envelope.Clone()
+            $damaged[$damaged.Length - 1] = $damaged[$damaged.Length - 1] -bxor 1
+            [IO.File]::WriteAllBytes($draft, $damaged)
+            $damagedHash = (Get-FileHash -LiteralPath $draft).Hash
+            $editor = Start-TestProcess $install.EditorExecutable @() $scratch
+            try {
+                $owner = Wait-EditorWindow $editor 'Jueony'
+                if ([JueonyPortableQa.Menu]::FindWindow($editor.Id, 'Jueony 자동 복구') -ne [IntPtr]::Zero) {
+                    throw "Tampered $ext snapshot was offered for restoration."
+                }
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $editor.Refresh()
+                    if ($editor.MainWindowHandle -eq $owner -and $editor.CloseMainWindow()) { break }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Main window for tampered $ext was not ready to close." }
+                    Start-Sleep -Milliseconds 100
+                } while (!$editor.HasExited)
+                if (!$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) {
+                    throw "Editor with a tampered $ext snapshot did not close normally."
+                }
+            } finally { Stop-TestProcess $editor; $editor.Dispose() }
+            $damageEvidence = Join-Path $scratch "schema-3-$tag-tampered.snapshot"
+            [IO.File]::Copy($draft, $damageEvidence)
+            if ((Get-FileHash -LiteralPath $damageEvidence).Hash -ne $damagedHash) { throw 'Tampered snapshot changed.' }
+            [IO.File]::Delete($draft)
+            Write-Host "PASS schema 3 $ext with modified display name was excluded and preserved. SHA-256 $damagedHash."
+            Get-FileHash -LiteralPath $damageEvidence
+        }
+        [IO.File]::WriteAllBytes($draft, $envelope)
         $draftHash = (Get-FileHash -LiteralPath $draft).Hash
         $saved = Join-Path $scratch "schema-$schema$ext"
         $editor = Start-TestProcess $install.EditorExecutable @() $scratch
@@ -84,6 +126,11 @@ $published = foreach ($original in $hashes) {
         $restored = Assert-InstalledCli $install @($saved) $scratch -Report
         if (($source | ConvertTo-Json -Depth 10 -Compress) -cne ($restored | ConvertTo-Json -Depth 10 -Compress)) {
             throw "Schema $schema $ext recovery changed the CLI inspection result."
+        }
+        if ($IntegritySchema) {
+            $savedHash = (Get-FileHash -LiteralPath $saved).Hash
+            if ($schema -eq 1) { $legacySaveHash = $savedHash }
+            if ($savedHash -ne $legacySaveHash) { throw "Schema $schema $ext saved bytes differ from the legacy recovery." }
         }
         $archived = Join-Path $scratch "schema-$schema-$tag.snapshot"
         [IO.File]::Copy($draft, $archived)

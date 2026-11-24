@@ -114,7 +114,7 @@ def main():
         (vector,) = encode(session, tokenizer, ["query: " + query["text"]])
         scores = [(key, float(indexed[key] @ vector)) for key in query["allowed"]]
         scores.sort(key=lambda entry: (-entry[1], entry[0]))
-        evaluated.append({"id": query["id"], "ranked": [key for key, _ in scores], "milliseconds": (perf_counter() - start) * 1000})
+        evaluated.append({"id": query["id"], "ranked": [key for key, _ in scores], "scores": scores, "milliseconds": (perf_counter() - start) * 1000})
 
     print(json.dumps({
         "model": "intfloat/multilingual-e5-small",

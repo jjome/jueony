@@ -51,7 +51,19 @@ impl<'a> Index<'a> {
         (self.passages.len(), text_bytes, self.postings.len(), postings)
     }
 
+    pub fn passages(&self) -> impl Iterator<Item = (&'a str, &str)> {
+        self.passages.iter().map(|(label, text, _)| (*label, text.as_str()))
+    }
+
     pub fn find(&self, query: &str) -> (Vec<(&'a str, &str)>, bool) {
+        let (ids, has_more) = self.find_ids(query);
+        (ids.into_iter().map(|i| {
+            let (label, text, _) = &self.passages[i];
+            (*label, text.as_str())
+        }).collect(), has_more)
+    }
+
+    pub fn find_ids(&self, query: &str) -> (Vec<usize>, bool) {
         const K1: f64 = 1.2;
         const B: f64 = 0.75;
         const LIMIT: usize = 64;
@@ -76,10 +88,7 @@ impl<'a> Index<'a> {
         matches.sort_by(|(left_id, left), (right_id, right)|
             right.total_cmp(left).then_with(|| left_id.cmp(right_id)));
         let has_more = matches.len() > LIMIT;
-        let rows = matches.into_iter().take(LIMIT).map(|(i, _)| {
-            let (label, text, _) = &self.passages[i];
-            (*label, text.as_str())
-        }).collect();
+        let rows = matches.into_iter().take(LIMIT).map(|(i, _)| i).collect();
         (rows, has_more)
     }
 }

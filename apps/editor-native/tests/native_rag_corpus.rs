@@ -13,6 +13,19 @@ use jueony_editor_native::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+fn export_experiment(row: impl FnOnce() -> Value) {
+    if std::env::var_os("JUEONY_N036_EXPORT").is_some() {
+        println!("N036 {}", row());
+    }
+}
+
+fn export_passages(scope: &str, index: &bm25::Index<'_>) {
+    if std::env::var_os("JUEONY_N036_EXPORT").is_some() {
+        let passages: Vec<_> = index.passages().map(|(doc, text)| json!({"doc":doc, "text":text})).collect();
+        export_experiment(|| json!({"scope":scope, "passages":passages}));
+    }
+}
+
 const MANIFEST: &str = include_str!("../../../fixtures/rag-evaluation/manifest.json");
 const CASES: &str = include_str!("../../../fixtures/rag-evaluation/evaluation-cases.json");
 
@@ -132,6 +145,7 @@ fn evaluate(method: Method) {
                 println!("{}", json!({"bm25_index_scope":workspace, "temporary":temporary, "files":picked.len(),
                     "build_us":build_us, "passages":passages, "text_bytes":text_bytes,
                     "terms":terms, "postings":postings}));
+                export_passages(&format!("{workspace}/{temporary}"), &index);
                 index
             };
             let has_temporary_case = cases.iter().any(|case| case["temporary"] == true
@@ -192,6 +206,14 @@ fn evaluate(method: Method) {
                 }
             };
             query_times.push(start.elapsed().as_micros());
+            if let Some((regular, temporary_index)) = &bm25 {
+                let index = if temporary { temporary_index.as_ref().unwrap() } else { regular };
+                export_experiment(|| json!({"scope":format!("{workspace}/{temporary}"), "id":id,
+                    "query":query, "expected_docs":expected_docs, "evidence":evidence,
+                    "latest":case["category"] == "version" && documents.iter().any(|doc|
+                        expected_docs.contains(&doc["id"]) && doc["status"] == "current"),
+                    "bm25":index.find_ids(query).0}));
+            }
             assert!(rows.iter().all(|(id, _)| documents.iter().filter(allowed).any(|doc| doc["id"] == *id)));
             let expected = |doc: &str| expected_docs.iter().any(|v| v == doc);
             let answerable = !expected_docs.is_empty();
@@ -350,6 +372,7 @@ fn question_search_independent_variants() {
     let (passages, text_bytes, terms, postings) = holdout_bm25.costs();
     println!("{}", json!({"bm25_index_scope":"holdout", "build_us":build_us, "passages":passages,
         "text_bytes":text_bytes, "terms":terms, "postings":postings}));
+    export_passages("holdout", &holdout_bm25);
     for method in [Method::Exact, Method::Ranked, Method::Bm25] {
         let mut correct = 0;
         let mut top1 = 0;
@@ -357,7 +380,7 @@ fn question_search_independent_variants() {
         let mut latest = false;
         let mut holdout_query_us = 0;
         let mut false_positives = 0;
-        for (query, expected) in cases {
+        for (case, (query, expected)) in cases.into_iter().enumerate() {
             let start = Instant::now();
             let rows = match method {
                 Method::Bm25 => holdout_bm25.find(query).0,
@@ -368,6 +391,13 @@ fn question_search_independent_variants() {
                 }
             };
             holdout_query_us += start.elapsed().as_micros();
+            if method == Method::Bm25 {
+                let (docs, evidence) = expected.map_or_else(|| (Vec::new(), Vec::new()),
+                    |(label, word)| (vec![label], vec![word]));
+                export_experiment(|| json!({"scope":"holdout", "id":format!("holdout-{case}"), "query":query,
+                    "expected_docs":docs, "evidence":evidence, "latest":docs.contains(&"autumn.md"),
+                    "bm25":holdout_bm25.find_ids(query).0}));
+            }
             let first = rows.first().copied();
             if let Some((label, word)) = expected {
                 let found = first.is_some_and(|(actual, _)| actual == label);

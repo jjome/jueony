@@ -46,14 +46,22 @@ fn check_inserted(editor: &Jueony, version: DocumentVersion, inserted_column: u1
 
 #[test]
 fn left_and_right_columns_are_single_edits_reopened_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
     let mut editor = open();
     let fixture_version = editor.open_document(FIXTURE).unwrap();
     let hwp = editor.encode_document(fixture_version, DocumentFormat::Hwp).unwrap();
 
-    for input in [hwp.as_slice(), FIXTURE] {
+    for (format, ext, input) in [
+        (DocumentFormat::Hwp, "hwp", hwp.as_slice()),
+        (DocumentFormat::Hwpx, "hwpx", FIXTURE),
+    ] {
+        let source = scratch.path().join(format!("source.{ext}"));
+        std::fs::write(&source, input).unwrap();
         for (side, index) in [(TableColumnSide::Left, 0), (TableColumnSide::Right, 1)] {
-            let original = editor.open_document(input).unwrap();
+            let original = editor.open_file(source.clone()).unwrap();
             let table = editor.tables(original, TABLE_HOST).unwrap()[0];
+            let original_layout = editor.page_layout(original, 0..1).unwrap();
+            assert_eq!(original_layout.total_pages, 1);
             let before = both_encodings(&editor, original);
             let receipt = editor.insert_table_column(original, table, 0, side).unwrap();
             assert_eq!(receipt.version.document, original.document);
@@ -65,9 +73,17 @@ fn left_and_right_columns_are_single_edits_reopened_in_both_formats() {
             check_inserted(&editor, receipt.version, index);
 
             let inserted = both_encodings(&editor, receipt.version);
+            let copy = scratch.path().join(format!("inserted-{index}.{ext}"));
+            assert_eq!(editor.save_new_file(receipt.version, copy.clone()).unwrap().format, format);
+            let mut reader = open();
+            let reopened = reader.open_file(copy).unwrap();
+            assert_eq!(reader.tables(reopened, TABLE_HOST).unwrap(), [table]);
+            assert_eq!(reader.page_layout(reopened, 0..1).unwrap().total_pages, 1);
+            check_inserted(&reader, reopened, index);
             let undone = editor.undo(receipt.version).unwrap();
             assert_eq!(undone.revision, receipt.version.revision + 1);
             assert_eq!(both_encodings(&editor, undone), before);
+            assert_eq!(editor.page_layout(undone, 0..1).unwrap(), original_layout);
             assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
             let redone = editor.redo(undone).unwrap();
             assert_eq!(redone.revision, undone.revision + 1);
@@ -77,7 +93,37 @@ fn left_and_right_columns_are_single_edits_reopened_in_both_formats() {
                 let reopened = editor.open_document(&bytes).unwrap();
                 check_inserted(&editor, reopened, index);
             }
+            assert_eq!(std::fs::read(&source).unwrap(), input);
         }
+    }
+}
+
+#[test]
+fn a036_captioned_tables_are_rejected_without_changes_in_both_formats() {
+    use jueony_editor_native::{BodyObjectAddress, BodyObjectStory};
+    let scratch = tempfile::tempdir().unwrap();
+    for (format, ext, input) in [
+        (DocumentFormat::Hwp, "hwp", include_bytes!("fixtures/object-stories.hwp").as_slice()),
+        (DocumentFormat::Hwpx, "hwpx", include_bytes!("fixtures/object-stories.hwpx").as_slice()),
+    ] {
+        let source = scratch.path().join(format!("caption.{ext}"));
+        std::fs::write(&source, input).unwrap();
+        let mut editor = open();
+        let original = editor.open_file(source.clone()).unwrap();
+        let table = editor.tables(original, TABLE_HOST).unwrap()[0];
+        let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+        let before = editor.page_layout(original, 0..1).unwrap();
+        let bytes = editor.encode_document(original, format).unwrap();
+        let caption = editor.body_object_text(original, owner, BodyObjectStory::Caption, 0).unwrap().to_owned();
+        assert!(!caption.trim().is_empty());
+        for side in [TableColumnSide::Left, TableColumnSide::Right] {
+            assert_eq!(editor.insert_table_column(original, table, 0, side), Err(DocumentError::Unsupported));
+            assert_eq!(editor.body_object_text(original, owner, BodyObjectStory::Caption, 0), Ok(caption.as_str()));
+            assert_eq!(editor.page_layout(original, 0..1).unwrap(), before);
+            assert_eq!(editor.encode_document(original, format).unwrap(), bytes);
+        }
+        assert_eq!(editor.undo(original), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(source).unwrap(), input);
     }
 }
 

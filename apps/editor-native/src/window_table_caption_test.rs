@@ -66,7 +66,10 @@ fn native_selected_textbox_modal_recovers_both_formats() {
             (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
         ] {
             exercise_text_box(format, ext, source);
-            println!("{format:?}: wrong owner, selection, cancel, approve, reopen and Undo passed");
+            println!("{format:?}: text box P, wrong owner, TSF guard, cancel, approve, reopen and Undo passed");
+            clear_quit();
+            exercise_grouped_text_box(format, ext);
+            println!("{format:?}: P did not open properties for a grouped text box");
             clear_quit();
         }
     });
@@ -88,7 +91,14 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
         let [text_box] = page.text_boxes.as_slice() else { panic!("expected one visible direct text box") };
         (text_box.owner, text_box.bounds, page.table_cells[0].table, version)
     };
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    let key = properties_key(hwnd, 1);
+    assert!(!state.route_object_properties_key(hwnd, &key));
     click(hwnd, point_for(&window, table).0);
+    assert!(!state.route_object_properties_key(hwnd, &key));
     command(hwnd, MenuCommand::EditTextBox);
     assert_eq!(state.preview.borrow().notice(), Some("편집할 본문 글상자를 선택하세요."));
     assert!(state.preview.borrow().is_current_version(version));
@@ -97,11 +107,34 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
     let point = point_for_bounds(&window, bounds).0;
     click(hwnd, point);
     let read = || state.preview.borrow().selected_text_box_for_edit().unwrap().original;
+    let caret = || {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (snapshot.paragraph, snapshot.caret, snapshot.anchor, snapshot.text.to_owned())
+    };
     assert_eq!(read(), "가😀다");
-    modal_command(&window, MenuCommand::EditTextBox, Action::Cancel);
+    let before = caret();
+    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+    assert!(service.start().unwrap());
+    assert!(!state.route_object_properties_key(hwnd, &key));
+    service.end().unwrap();
+    assert!(state.drain_tsf(hwnd, false));
+    assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
+    let open = || {
+        assert!(!state.route_tsf_key(&key));
+        assert!(state.route_object_properties_key(hwnd, &key));
+    };
+    drive_object_modal(&window, Action::Cancel, Some(REPLACEMENT), open);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
     assert_eq!(read(), "가😀다");
     assert!(state.preview.borrow().is_current_version(version));
-    modal_command(&window, MenuCommand::EditTextBox, Action::Apply);
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().is_current_version(version));
+    drive_object_modal(&window, Action::Apply, Some(REPLACEMENT), open);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
     assert_eq!(read(), REPLACEMENT);
     assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
 
@@ -122,6 +155,48 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
     let undone = scratch.path().join(format!("undone.{ext}"));
     state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
     assert_eq!(std::fs::read(undone).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), source);
+    command(hwnd, MenuCommand::New);
+    assert!(!state.route_object_properties_key(hwnd, &key));
+    unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('p' as usize)), Some(LPARAM(1))) };
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
+    command(hwnd, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+}
+
+fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/grouped-textbox.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("grouped.{ext}"));
+    std::fs::write(&input, &source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let (version, bounds) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        assert!(page.text_boxes.is_empty());
+        let grouped = page.text.iter().find(|run| run.text.contains("그룹 표시")).unwrap();
+        (version, grouped.bounds)
+    };
+    click(hwnd, point_for_bounds(&window, bounds).0);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+    let key = properties_key(hwnd, 1);
+    assert!(!state.route_tsf_key(&key));
+    assert!(!state.route_object_properties_key(hwnd, &key));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
     assert_eq!(std::fs::read(input).unwrap(), source);
 }
 

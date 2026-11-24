@@ -1119,9 +1119,14 @@ impl WindowState {
             if preview.has_body_span() {
                 return None;
             }
-            match (preview.picture_selection_bounds().is_some(), preview.selected_equation().is_some()) {
-                (true, false) => Some(FileCommand::ResizePicture),
-                (false, true) => Some(FileCommand::InspectEquation),
+            match (
+                preview.picture_selection_bounds().is_some(),
+                preview.selected_equation().is_some(),
+                preview.selected_text_box_for_edit().is_ok(),
+            ) {
+                (true, false, false) => Some(FileCommand::ResizePicture),
+                (false, true, false) => Some(FileCommand::InspectEquation),
+                (false, false, true) => Some(FileCommand::EditTextBox),
                 _ => None,
             }
         });

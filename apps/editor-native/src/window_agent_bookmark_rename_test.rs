@@ -4,6 +4,10 @@ use crate::agent_review::RenameBookmarkCall;
 const NEW: &str = "새 이름";
 const OTHER: &str = "다른 책갈피";
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_bookmark_rename_wire_test.rs"]
+mod wire_test;
+
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_agent_point_bookmark_rename_approval() {

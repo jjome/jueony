@@ -49,6 +49,22 @@ impl OpenAiResponses {
     pub fn generate_bookmark(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
+        self.generate_bookmark_name(request, key, cancellation, timeout, TOOL,
+            "Propose one point bookmark name at the locally selected body caret.")
+    }
+
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_bookmark_rename_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        Self::loopback(port).generate_bookmark_name(request, key, cancellation, timeout, "rename_body_bookmark",
+            "Propose one new name for the existing point bookmark selected locally.")
+    }
+
+    fn generate_bookmark_name(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        tool: &str, description: &str,
+    ) -> Result<String, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
@@ -57,8 +73,8 @@ impl OpenAiResponses {
         }
         let mut payload = request_payload(&request, json!(request.prompt));
         payload["tools"] = json!([{
-            "type": "function", "name": TOOL, "strict": true,
-            "description": "Propose one point bookmark name at the locally selected body caret.",
+            "type": "function", "name": tool, "strict": true,
+            "description": description,
             "parameters": {
                 "type": "object",
                 "properties": {"slot":{"type":"integer","enum":[0]}, "name":{"type":"string"}},
@@ -66,22 +82,22 @@ impl OpenAiResponses {
                 "additionalProperties": false
             }
         }]);
-        payload["tool_choice"] = json!({"type":"function","name":TOOL});
+        payload["tool_choice"] = json!({"type":"function","name":tool});
         payload["parallel_tool_calls"] = json!(false);
         let bytes = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_tool_json(
             self.endpoint, request.selection, key, bytes, &budget,
         )?;
         budget.remaining()?;
-        decode_bookmark(&response)
+        decode_bookmark(&response, tool)
     }
 }
 
-fn decode_bookmark(bytes: &[u8]) -> Result<String, ModelFailure> {
+fn decode_bookmark(bytes: &[u8], tool: &str) -> Result<String, ModelFailure> {
     let response: BookmarkResponse = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
     complete(&response.status)?;
     let [item] = response.output.as_slice() else { return Err(ModelFailure::InvalidResponse) };
-    if item.kind != "function_call" || item.name != TOOL || item.call_id.is_empty() || item.call_id.len() > 128
+    if item.kind != "function_call" || item.name != tool || item.call_id.is_empty() || item.call_id.len() > 128
         || !item.call_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
     {
         return Err(ModelFailure::InvalidResponse);

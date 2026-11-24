@@ -9,3 +9,14 @@ git diff --check 통과. Windows FreePhysicalMemory는 시작 시 636800 KiB, �
     cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native linked_question_ranks_explicit_editions_and_expires_superseded_generations -- --test-threads=1 --nocapture
 
 제품 점수는 변경하지 않았다. 실제 모델·외부 호출은 범위 밖이다.
+
+## 재개 결과
+
+후보 a240a41378d81e80844bcd5723905d7336c985da에서 신규 검사 한 건만 실행했다. 공식 엔진 14adbbf83c779371의 패치 255개와 캐시 엔진 SHA-256을 대조했다. Windows GNU Rust 1.93.1에서 래퍼, 라이브러리와 독립 검색창 하니스를 순차 실행했다. 직접 rustc 호출은 코드 생성 단위 하나를 사용했다. 단계 시작 가용 메모리는 각각 4262548, 3395576, 2354904 KiB로 2 GiB 이상이었다. 클립보드와 전체 앱은 하니스 범위 밖이다.
+
+    build/nr22-n033-edition-single/n033.exe linked_question_ranks_explicit_editions_and_expires_superseded_generations --test-threads=1 --nocapture
+
+1건 통과, 0건 실패, 0.20초. 본문의 버전 3 및 구본 상태가 각각 최신·과거 요청의 첫 결과를 결정했다. 날짜 없는 초안 단독은 질문 검색 무답이며 정확 검색 한 건이었다. 원문 변경 시 이전 세대는 거절되고 구본 인용은 유지됐다. 업무 전환 후 원본 읽기는 0회였다.
+
+- build/nr22-n033-edition-single/test.log · SHA-256 4842538471D037B195A82CC103098E637BE8B92D9571D8F62CFE2C7F6FC45378
+- build/nr22-n033-edition-single/memory.log · SHA-256 7A9A52F9F28B7CAF5C01E29057F7D288921920D84E777955C82467E015F74CC0

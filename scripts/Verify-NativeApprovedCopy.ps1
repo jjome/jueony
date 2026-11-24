@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Cli,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$RuntimeDirectory,
-    [string]$FixtureDirectory = "$PSScriptRoot/../apps/editor-native/tests/fixtures"
+    [string]$FixtureDirectory = "$PSScriptRoot/../apps/editor-native/tests/fixtures",
+    [switch]$Delete
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +19,7 @@ $profile = (New-Item -ItemType Directory -Path "$out/profile").FullName
 $outside = (New-Item -ItemType Directory -Path "$out/other-work").FullName
 $binary = (Get-FileHash -LiteralPath $Cli).Hash
 $expected = "검토 🧭 e$([char]0x301)"
-$replacement = '승인된 본문 🧭'
+$replacement = if ($Delete) { '' } else { '승인된 본문 🧭' }
 $unchanged = '선택 밖 본문'
 $utf8 = [Text.UTF8Encoding]::new($false)
 $results = [Collections.Generic.List[object]]::new()
@@ -221,6 +222,18 @@ try {
         $null = Invoke-Cli "$format-cli-normalized" $changedArgs 1 'approved hash or paragraph'
         $null = Invoke-Cli "$format-cli-protected" @('replace-copy', '--approve', $protected, $protectedTarget,
             $protectedHash, '0', '0', $protectedText, $replacement) 1 'Unsupported'
+        if ($Delete) {
+            $invalid = $argsForCopy.Clone()
+            $invalid[6] = '999999'
+            $null = Invoke-Cli "$format-cli-out-of-range" $invalid 1 'Cannot apply'
+            $invalid = $argsForCopy.Clone()
+            $invalid[7] = '가' * 161
+            $null = Invoke-Cli "$format-cli-overlong-expected" $invalid 1 'approved hash or paragraph'
+            $invalid[7] = "`n"
+            $null = Invoke-Cli "$format-cli-special-expected" $invalid 1 'approved hash or paragraph'
+            $invalid[7] = ''
+            $null = Invoke-Cli "$format-cli-empty-against-nonempty" $invalid 1 'approved hash or paragraph'
+        }
         foreach ($item in @(@('same', $source), @('existing', $occupied))) {
             $changedArgs = $argsForCopy.Clone()
             $changedArgs[3] = $item[1]
@@ -231,6 +244,13 @@ try {
         if ($cliReply.source_format -cne $format -or $cliReply.format -cne $other -or
             $cliReply.section -ne 0 -or $cliReply.paragraph -ne 0) { throw 'CLI report did not identify the selected edit.' }
         Check-Body $copy $replacement "$format-cli-copy"
+        $cliCopyHash = Digest $copy
+        if ($Delete) {
+            $noop = "$root/cli-noop-$format.$format"
+            $null = Invoke-Cli "$format-cli-empty-noop" @('replace-copy', '--approve', $copy, $noop,
+                $cliCopyHash, '0', '0', '', '')
+            Check-Body $noop '' "$format-cli-noop"
+        }
 
         $child = Start-Child @('mcp', $root) -Stdio
         try {
@@ -251,6 +271,18 @@ try {
                 stale=@{source="changed.$format"}; outside=@{source='../other-work/separate.hwp';sourceSha256=$outsideHash}
                 forged=@{approved=$true}; normalized=@{expected='검토 🧭 é'}
             }
+            if ($Delete) {
+                $negative['out-of-range'] = @{paragraph=999999}
+                $negative['overlong-expected'] = @{expected=('가' * 161)}
+                $negative['special-expected'] = @{expected="`n"}
+                $negative['empty-against-nonempty'] = @{expected=''}
+                $missing = $base.Clone()
+                $missing.Remove('replacement')
+                $missingReply = Invoke-Mcp $child "$format-mcp-missing-replacement" $missing
+                if ($missingReply.isError -ne $true -or $missingReply.content[0].text -ne 'Invalid edit proposal.') {
+                    throw 'MCP accepted an omitted replacement field.'
+                }
+            }
             foreach ($name in ($negative.Keys | Sort-Object)) {
                 $request = $base.Clone()
                 foreach ($key in $negative[$name].Keys) { $request[$key] = $negative[$name][$key] }
@@ -266,7 +298,8 @@ try {
             $protectedReply = Invoke-Mcp $child "$format-mcp-protected" $protectedRequest 6
             if ($protectedReply.isError -ne $true -or $protectedReply.content[0].text -notmatch 'Unsupported' -or
                 (Test-Path -LiteralPath $protectedTarget)) { throw 'Protected range was not rejected as an edit.' }
-            if ((Invoke-Mcp $child "$format-mcp-cancel" $base 7).isError -ne $true -or
+            $cancelled = Invoke-Mcp $child "$format-mcp-cancel" $base 7
+            if ($cancelled.isError -ne $true -or $cancelled.content[0].text -ne 'Local approval was cancelled.' -or
                 (Test-Path -LiteralPath "$root/$($base.target)")) { throw 'Cancel created output.' }
             $race = $base.Clone()
             $race.target = "claimed-$format.$other"
@@ -290,13 +323,30 @@ try {
                 throw 'MCP output report mismatch.'
             }
             Check-Body $mcpCopy $replacement "$format-mcp-copy"
+            if ($Delete) {
+                $mcpCopyHash = Digest $mcpCopy
+                $noopRequest = $base.Clone()
+                $noopRequest.source = $base.target
+                $noopRequest.sourceSha256 = $mcpCopyHash
+                $noopRequest.target = "mcp-noop-$format.$format"
+                $noopRequest.expected = ''
+                $response = Invoke-Mcp $child "$format-mcp-empty-noop" $noopRequest 6
+                if ($response.Contains('isError')) { throw 'Approved empty range failed to save a new copy.' }
+                $noopPath = "$root/$($noopRequest.target)"
+                $noopReport = $response.content[0].text | ConvertFrom-Json -AsHashtable
+                if ($noopReport.outputSha256 -cne (Digest $noopPath) -or (Digest $mcpCopy) -cne $mcpCopyHash) {
+                    throw 'MCP empty range copy or source digest mismatch.'
+                }
+                Check-Body $noopPath '' "$format-mcp-noop"
+            }
             $child.StandardInput.Close()
             if (!$child.WaitForExit(20000) -or $child.ExitCode -ne 0) { throw 'MCP did not close cleanly.' }
             $results.Add(@{id="$format-mcp-process";exitCode=$child.ExitCode;stderr=$stderr.GetAwaiter().GetResult()})
         } finally { Stop-Child $child }
 
         if ((Digest $source) -cne $hash -or (Digest $occupied) -cne $occupiedHash -or
-            (Digest $changedSource) -cne $changedHash -or (Digest $protected) -cne $protectedHash) {
+            (Digest $changedSource) -cne $changedHash -or (Digest $protected) -cne $protectedHash -or
+            (Digest $copy) -cne $cliCopyHash) {
             throw 'A source or existing target changed.'
         }
         $results.Add(@{id="$format-file-hashes";source=$hash;existing=$occupiedHash;changed=$changedHash;
@@ -312,6 +362,6 @@ foreach ($keyFile in $keyDigests.Keys) {
 if ((Digest "$outside/separate.hwp") -cne $outsideHash -or (Digest $Cli) -cne $binary.ToLowerInvariant()) {
     throw 'An unrelated file or CLI binary changed.'
 }
-[ordered]@{status='PASS';binarySha256=$binary;otherWorkSha256=$outsideHash;
+[ordered]@{status='PASS';deletion=[bool]$Delete;binarySha256=$binary;otherWorkSha256=$outsideHash;
     syntheticCredentialSlots=$keyDigests.Count;cases=$results} |
     ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$out/result.json" -Encoding utf8

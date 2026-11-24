@@ -550,7 +550,7 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
 
         let review = BusinessForm::new(bytes.clone(), loaded).preview(&empty).unwrap();
         let output = scratch.path().join(format!("output.{ext}"));
-        review.approve().save_new_file(output.clone()).unwrap();
+        assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
         let reopened_output = other.open_file(output).unwrap();
         assert_eq!(other.cell_paragraph(reopened_output, target).unwrap(), text);
         assert_eq!(fs::read(source).unwrap(), bytes);
@@ -570,5 +570,122 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
         assert_eq!(legacy.replay(&wrong_geometry, format, &empty), Err(ReplayError::MissingCellGeometry));
         assert_eq!(fs::read(snapshot).unwrap(), legacy_bytes);
         assert_eq!(fs::read(wrong_path).unwrap(), wrong_geometry);
+    }
+}
+
+#[test]
+fn r11_legacy_v1_reopens_through_macro_and_form_ports_in_both_formats() {
+    use std::collections::BTreeMap;
+    use crate::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+    use crate::business_form::BusinessForm;
+    use crate::macro_replay::ReplayError;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "합성 v1");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let export = scratch.path().join("macro-v1.json");
+    let bytes = serde_json::to_vec(&json!({"schema":1,"workspace":workspace,"definitions":[
+        {"name":"v1","needle_template":"${target}","replacement_template":"${value}"}
+    ]})).unwrap();
+    fs::write(&export, &bytes).unwrap();
+    let approved = MacroStore::preview_definition_export(&export, workspace).unwrap();
+    store.import_definition_export(&export, workspace, &approved).unwrap();
+    assert!(store.list(other).unwrap().is_empty());
+    let definitions = store.list(workspace).unwrap();
+    let definition = &definitions[0];
+    let replace = BodyReplacementRecipe::new(definition.needle_template(), definition.replacement_template()).unwrap();
+
+    let first = json!({
+        "kind":"replace","section":0,"paragraph":0,"start":0,"end":2,
+        "paragraph_before":"AA BB AA","replacement":"picked"
+    });
+    let recordings = json!({"schema":1,"workspace":workspace,"definitions":[
+        {"name":"a-selection","recipe":{"variables":{},"commands":[first.clone()]}},
+        {"name":"b-failing","recipe":{"variables":{},"commands":[first,
+            {"kind":"replace","section":0,"paragraph":0,"start":0,"end":2,
+             "paragraph_before":"stale","replacement":"unexpected"}
+        ]}},
+        {"name":"c-form","recipe":{"variables":{"target":"text","value":"text"},"commands":[
+            {"kind":"replace_all","needle":"${target}","replacement":"${value}"}
+        ]}}
+    ]});
+    let recording_path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let recording_bytes = serde_json::to_vec(&recordings).unwrap();
+    fs::write(&recording_path, &recording_bytes).unwrap();
+    assert!(store.load_recording(other, "a-selection").unwrap().is_none());
+    let selection = store.load_recording(workspace, "a-selection").unwrap().unwrap();
+    let failing = store.load_recording(workspace, "b-failing").unwrap().unwrap();
+    let form_recipe = store.load_recording(workspace, "c-form").unwrap().unwrap();
+
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let initial = "AA BB AA";
+    let values = |target: &str, value: &str| BTreeMap::from([
+        ("target".into(), target.into()), ("value".into(), value.into()),
+    ]);
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let seeded = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: initial,
+        }).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+        let current = editor.open_file(source.clone()).unwrap();
+
+        for (target, matches) in [("missing", 0), ("BB", 1), ("AA", 2)] {
+            let proposal = replace.preview(&editor, current, &values(target, "new")).unwrap();
+            assert_eq!(proposal.review().matches, matches);
+        }
+        let stale = replace.preview(&editor, current, &values("BB", "stale")).unwrap().approve();
+        let proposal = replace.preview(&editor, current, &values("AA", "new")).unwrap();
+        let edited = proposal.approve().apply(&mut editor, current).unwrap().version;
+        assert_eq!(edited.revision, current.revision + 1);
+        assert_eq!(editor.paragraph(edited, paragraph), Ok("new BB new"));
+        assert!(stale.apply(&mut editor, edited).is_err());
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.paragraph(undone, paragraph), Ok(initial));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.paragraph(redone, paragraph), Ok("new BB new"));
+
+        let current = editor.open_document(&original).unwrap();
+        let wrong = TextRange { paragraph, bytes: 6..8 };
+        assert!(matches!(selection.preview_recorded_body(&editor, current, wrong), Err(ReplayError::ChangedText)));
+        let exact = TextRange { paragraph, bytes: 0..2 };
+        let approved = selection.preview_recorded_body(&editor, current, exact).unwrap()
+            .approve();
+        let selected = DocumentMacro::default().record_approved_body(&mut editor, current, approved).unwrap();
+        assert_eq!(editor.paragraph(selected, paragraph), Ok("picked BB AA"));
+        let restored = editor.undo(selected).unwrap();
+        assert_eq!(editor.paragraph(restored, paragraph), Ok(initial));
+        let invalid = BusinessForm::open_template(source.clone(), failing.clone()).unwrap();
+        assert!(matches!(invalid.preview(&BTreeMap::new()), Err(ReplayError::ChangedText)));
+        let form = BusinessForm::open_template(source.clone(), form_recipe.clone()).unwrap();
+        assert!(matches!(form.preview(&values("missing", "new")), Err(ReplayError::MissingMatch)));
+        assert!(matches!(form.preview(&BTreeMap::new()), Err(ReplayError::InvalidVariable(_))));
+        let output = scratch.path().join(format!("approved.{ext}"));
+        let cancelled = form.preview(&values("BB", "cancelled")).unwrap();
+        drop(cancelled);
+        assert!(!output.exists());
+        let review = form.preview(&values("BB", "new")).unwrap();
+        assert_eq!(review.paragraph(paragraph), Ok("AA new AA"));
+        assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(reopened, paragraph), Ok("AA new AA"));
+        assert_eq!(fs::read(source).unwrap(), original);
+        assert_eq!(fs::read(&recording_path).unwrap(), recording_bytes);
+        assert_eq!(fs::read(&export).unwrap(), bytes);
+    }
+
+    // An unknown command and a known post-v1 command are both rejected in v1.
+    for kind in ["unknown_command", "set_section_background"] {
+        let mut invalid = recordings.clone();
+        invalid["definitions"][0]["recipe"]["commands"][0] =
+            json!({"kind":kind,"section":0,"before":null,"after":[1,2,3]});
+        let invalid_bytes = serde_json::to_vec(&invalid).unwrap();
+        fs::write(&recording_path, &invalid_bytes).unwrap();
+        assert!(matches!(store.load_recording(workspace, "a-selection"), Err(MacroStoreError::CorruptSnapshot)));
+        assert_eq!(fs::read(&recording_path).unwrap(), invalid_bytes);
     }
 }

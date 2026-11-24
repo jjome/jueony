@@ -56,6 +56,7 @@ pub struct Paragraph {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum ParagraphAlignment {
     Justify,
     Left,

@@ -16,3 +16,22 @@ $out = 'build/rhwp-wrap/nr23-n039'
 
 첫 표적은 합성 HWP·HWPX의 실제 승인 모달, 취소, 잘못된 선택과 오래된 승인 거절, 한 번의 Undo, 업무 기록을 다시 읽어 실행한 결과의 별도 파일 저장 및 재열기를 확인한다. 업무 버튼 전체를 한 번에 구동하는 별도 종단간, 클립보드나 키 입력의 자동 녹화, 다문단 및 표 내부 선택은 이번 범위 밖이다. 로그는 같은 디렉터리의 build.log와 desktop.log다.
 위 두 Windows 표적이 각각 통과했다.
+
+## 문단 가운데 정렬 기록
+
+b4ba077f에서 기존 문단 정렬 포트에 한 명령을 연결했다. 일반 본문 문단의 캐럿에서 문단 가운데 정렬 기록을 선택하면 구역, 문단, 원문, 기존 정렬 및 적용할 정렬을 검토한다. 승인한 기록은 해당 업무의 정의 이름으로 저장한다. 문단 정렬 기록 실행에서 다시 검토하고 승인하면 한 번의 편집으로 가운데 정렬을 적용한다.
+
+캡처한 문단 주소, 원문과 이전 정렬이 모두 일치해야 한다. 승인 적용 시 같은 편집기와 문서 리비전 및 현재 문단을 확인한다. 빈 문단, 표가 놓인 문단, 이미 가운데 정렬된 대상은 제외한다. 기록 취소와 동명 충돌은 편집 이력을 만들지 않는다. 기존 명령 태그와 스키마 1–6을 유지하고 새 명령이 들어 있는 기록에만 스키마 7을 사용한다.
+
+### Windows 검증
+
+```powershell
+$out = 'build/rhwp-wrap/nr23-alignment'
+& "$out/window-tests.exe" native_center_paragraph_recipe_replays_with_one_undo --include-ignored --test-threads=1
+& "$out/window-tests.exe" native_cell_recording_replays_in_both_formats_and_rejects_complex_cell --include-ignored --test-threads=1
+& "$out/window-tests.exe" native_blank_table_recipe_creates_one_undoable_table --include-ignored --test-threads=1
+& "$out/window-tests.exe" nr23_win32 --include-ignored --test-threads=1
+```
+
+합성 HWP·HWPX에서 실제 업무 메뉴, 기록·실행 취소, 동명 충돌, 원문이 다른 문단, 동일 내용의 다른 탭 및 오래된 리비전의 승인 거절, 사본 저장·재열기와 한 번의 Undo를 확인한다. 다른 정렬 방향, 다문단 서식 기록, 실제 사용자 프로필과 설치 패키지는 검사하지 않는다. 로그는 같은 디렉터리의 build.log와 desktop.log다.
+Windows GNU 빌드와 위 표적 4개가 통과했다. 같은 바이너리에서 native_background_recording_menu_round_trip도 통과했다.

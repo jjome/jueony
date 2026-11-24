@@ -21,6 +21,7 @@ pub enum ReplayError {
     ChangedText,
     ChangedSectionPageSetup,
     ChangedSectionBackground,
+    ChangedAlignmentTarget,
     InvalidTableSize,
     ChangedTableTarget,
     ChangedCellText,
@@ -50,6 +51,7 @@ enum Command {
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
     SetSectionBackground(SectionBackgroundChange),
+    CenterParagraph(CenterParagraphRecipe),
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
 }
@@ -327,6 +329,63 @@ impl ApprovedBlankTable {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+struct CenterParagraphRecipe {
+    paragraph: Paragraph,
+    before_text: String,
+    before_alignment: crate::ParagraphAlignment,
+}
+
+impl CenterParagraphRecipe {
+    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        let failure = |error| ReplayError::Recipe(document_error(error));
+        if self.before_alignment == crate::ParagraphAlignment::Center || self.before_text.is_empty()
+            || editor.paragraph(version, self.paragraph).map_err(failure)? != self.before_text
+            || editor.paragraph_alignment(version, self.paragraph).map_err(failure)? != self.before_alignment
+            || !editor.tables(version, self.paragraph).map_err(failure)?.is_empty()
+        {
+            return Err(ReplayError::ChangedAlignmentTarget);
+        }
+        Ok(())
+    }
+
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version)?;
+        editor.set_paragraph_alignment(version, self.paragraph, crate::ParagraphAlignment::Center)
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct CenterParagraphProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    recipe: CenterParagraphRecipe,
+}
+
+impl CenterParagraphProposal {
+    pub fn review(&self) -> (Paragraph, &str, crate::ParagraphAlignment) {
+        (self.recipe.paragraph, &self.recipe.before_text, self.recipe.before_alignment)
+    }
+
+    pub fn approve(self) -> ApprovedCenterParagraph {
+        ApprovedCenterParagraph(self)
+    }
+}
+
+pub struct ApprovedCenterParagraph(CenterParagraphProposal);
+
+impl ApprovedCenterParagraph {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<DocumentVersion, ReplayError> {
+        let proposal = self.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        if proposal.recipe.paragraph != paragraph {
+            return Err(ReplayError::ChangedAlignmentTarget);
+        }
+        proposal.recipe.apply(editor, version)
+    }
+}
+
 pub struct BodySelectionProposal {
     owner: Arc<()>,
     version: DocumentVersion,
@@ -365,6 +424,31 @@ impl ApprovedBodySelection {
 }
 
 impl DocumentMacro {
+    pub fn center_paragraph(
+        editor: &Jueony, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<Self, ReplayError> {
+        let failure = |error| ReplayError::Recipe(document_error(error));
+        let recipe = CenterParagraphRecipe {
+            paragraph,
+            before_text: editor.paragraph(version, paragraph).map_err(failure)?.into(),
+            before_alignment: editor.paragraph_alignment(version, paragraph).map_err(failure)?,
+        };
+        recipe.check(editor, version)?;
+        Ok(Self { variables: BTreeMap::new(), commands: vec![Command::CenterParagraph(recipe)] })
+    }
+
+    pub fn preview_center_paragraph(
+        &self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<CenterParagraphProposal, ReplayError> {
+        let [Command::CenterParagraph(recipe)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedAlignmentTarget);
+        };
+        if !self.variables.is_empty() || recipe.paragraph != paragraph {
+            return Err(ReplayError::ChangedAlignmentTarget);
+        }
+        recipe.check(editor, version)?;
+        Ok(CenterParagraphProposal { owner: editor.host_identity(), version, recipe: recipe.clone() })
+    }
     pub fn preview_recorded_cell(
         &self, editor: &Jueony, version: DocumentVersion, target: CellParagraph,
     ) -> Result<CellParagraphProposal, ReplayError> {
@@ -507,6 +591,7 @@ impl DocumentMacro {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
             Command::SetSectionBackground(_) => 5,
+            Command::CenterParagraph(_) => 7,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
         }).max().unwrap_or(1)
@@ -569,6 +654,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
                 Command::SetSectionBackground(change) => change.before != change.after,
+                Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
             })
@@ -638,6 +724,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
+                Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
             };

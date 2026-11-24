@@ -1254,6 +1254,30 @@ impl Preview {
         Ok((version, caret, setup))
     }
 
+    pub(crate) fn capture_center_paragraph(&self) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn preview_center_paragraph(
+        &self, recipe: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::CenterParagraphProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        recipe.preview_center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn apply_center_paragraph(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedCenterParagraph,
+    ) -> Result<(), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        let updated = approved.apply(&mut self.editor, version, at.paragraph)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn blank_table_recipe(
         &self, captured: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<DocumentMacro, ReplayError> {

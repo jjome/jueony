@@ -1,0 +1,209 @@
+use std::cell::Cell;
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{MapWindowPoints, ScreenToClient},
+        UI::{
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_HOME, VK_UP},
+            Shell::{DefSubclassProc, SetWindowSubclass},
+            WindowsAndMessaging::{
+                DLGC_WANTARROWS, GetClientRect, GetParent, GetWindowRect, IDC_SIZENS, LB_GETTOPINDEX, LB_SETTOPINDEX, LoadCursorW, MINMAXINFO, MapDialogRect, MoveWindow, SendMessageW, SetCursor, WM_GETDLGCODE, WM_KEYDOWN, WM_SETCURSOR,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            },
+        },
+    },
+    core::{Error, Result},
+};
+use super::{CONTROLS, FOLDER_HEADING, FOLDER_SPLITTER, INLINE_FOLDERS, THREADS, WORKSPACES, control};
+
+const DEFAULT_SHARE: i32 = 570;
+pub(super) const RELAYOUT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 77;
+
+pub(super) struct FolderSplit {
+    share: Cell<i32>,
+    dpi_scroll: Cell<Option<[isize; 2]>>,
+}
+
+impl Default for FolderSplit {
+    fn default() -> Self { Self { share: Cell::new(DEFAULT_SHARE), dpi_scroll: Cell::new(None) } }
+}
+
+fn units(window: HWND, x: i32, y: i32) -> Result<(i32, i32)> {
+    let mut rect = RECT { right: x, bottom: y, ..RECT::default() };
+    unsafe { MapDialogRect(window, &mut rect)? };
+    Ok((rect.right, rect.bottom))
+}
+
+struct Limits {
+    start: i32,
+    total: i32,
+    minimum: i32,
+}
+
+impl Limits {
+    fn new(window: HWND) -> Result<Self> {
+        let mut client = RECT::default();
+        unsafe { GetClientRect(window, &mut client)? };
+        let start = units(window, 0, 28)?.1;
+        let footer = units(window, 0, 119)?.1;
+        let gap = units(window, 0, 22)?.1;
+        Ok(Self { start, total: (client.bottom - footer - start - gap).max(0), minimum: units(window, 0, 28)?.1 })
+    }
+
+    fn upper(&self, share: i32) -> i32 {
+        let (low, high) = self.bounds();
+        (self.total * share / 1000).clamp(low, high)
+    }
+
+    fn bounds(&self) -> (i32, i32) {
+        let min = self.minimum.min(self.total / 2);
+        (min, self.total - min)
+    }
+}
+
+impl FolderSplit {
+    pub(super) fn install(&self, window: HWND) -> Result<()> {
+        let grip = control(window, FOLDER_SPLITTER)?;
+        if !unsafe { SetWindowSubclass(grip, Some(grip_proc), 1, self as *const Self as usize) }.as_bool() {
+            return Err(Error::from_thread());
+        }
+        self.layout(window)
+    }
+
+    pub(super) fn limit_window(window: HWND, info: &mut MINMAXINFO) -> Result<()> {
+        let mut client = RECT::default();
+        let mut frame = RECT::default();
+        unsafe {
+            GetClientRect(window, &mut client)?;
+            GetWindowRect(window, &mut frame)?;
+        }
+        let (width, height) = units(window, 392, 242)?;
+        info.ptMinTrackSize.x = width + frame.right - frame.left - client.right;
+        info.ptMinTrackSize.y = height + frame.bottom - frame.top - client.bottom;
+        Ok(())
+    }
+
+    pub(super) fn capture_dpi_scroll(&self, window: HWND) {
+        if self.dpi_scroll.get().is_none() {
+            self.dpi_scroll.set(Some([THREADS, INLINE_FOLDERS].map(|id| {
+                control(window, id).map_or(-1, list_top)
+            })));
+        }
+    }
+
+    pub(super) fn finish_dpi_layout(&self, window: HWND) -> Result<()> {
+        self.layout(window)?;
+        if let Some(indices) = self.dpi_scroll.take() {
+            for (id, top) in [THREADS, INLINE_FOLDERS].into_iter().zip(indices) {
+                restore_top(control(window, id)?, top);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn layout(&self, window: HWND) -> Result<()> {
+        let limits = Limits::new(window)?;
+        let upper = limits.upper(self.share.get());
+        let y = limits.start + upper;
+        let (left, grip) = units(window, 202, 8)?;
+        let (right, label) = units(window, 380, 14)?;
+        let width = right - left;
+        let move_control = |id, x, top, width, height: i32| unsafe {
+            MoveWindow(control(window, id)?, x, top, width, height.max(0), true)
+        };
+        resize_list(control(window, THREADS)?, left, limits.start, width, upper)?;
+        move_control(FOLDER_SPLITTER, left, y, width, grip)?;
+        move_control(FOLDER_HEADING, left, y + grip, width, label)?;
+        resize_list(control(window, INLINE_FOLDERS)?, left, y + grip + label, width, limits.total - upper)?;
+        let mut client = RECT::default();
+        unsafe { GetClientRect(window, &mut client)? };
+        let footer = units(window, 0, 119)?.1;
+        let bottom = client.bottom - footer;
+        let (x, _) = units(window, 12, 0)?;
+        let (width, _) = units(window, 178, 0)?;
+        move_control(WORKSPACES, x, limits.start, width, bottom - limits.start)?;
+        for &(id, _, [x, y, w, h], _, _) in CONTROLS.iter().filter(|item| item.2[1] >= 200) {
+            let (x, y) = units(window, x.into(), i32::from(y) - 200)?;
+            let (w, h) = units(window, w.into(), h.into())?;
+            move_control(id, x, bottom + y, w, h)?;
+        }
+        Ok(())
+    }
+
+    fn adjust(&self, window: HWND, limits: &Limits, upper: i32) {
+        if limits.total == 0 { return; }
+        let (low, high) = limits.bounds();
+        self.share.set((upper.clamp(low, high) * 1000 + limits.total / 2) / limits.total);
+        let _ = self.layout(window);
+    }
+}
+
+fn list_top(list: HWND) -> isize {
+    unsafe { SendMessageW(list, LB_GETTOPINDEX, None, None) }.0
+}
+
+fn restore_top(list: HWND, top: isize) {
+    if top >= 0 && list_top(list) != top {
+        unsafe { SendMessageW(list, LB_SETTOPINDEX, Some(WPARAM(top as usize)), None) };
+    }
+}
+
+fn resize_list(list: HWND, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
+    let top = list_top(list);
+    unsafe { MoveWindow(list, x, y, width, height, true)? };
+    restore_top(list, top);
+    Ok(())
+}
+
+unsafe extern "system" fn grip_proc(
+    grip: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, reference: usize,
+) -> LRESULT {
+    let split = unsafe { &*(reference as *const FolderSplit) };
+    if let Ok(window) = unsafe { GetParent(grip) } {
+        match message {
+            WM_GETDLGCODE => {
+                let original = unsafe { DefSubclassProc(grip, message, word, data) };
+                return LRESULT(original.0 | DLGC_WANTARROWS as isize);
+            }
+            WM_SETCURSOR => {
+                if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_SIZENS) } {
+                    let _ = unsafe { SetCursor(Some(cursor)) };
+                    return LRESULT(1);
+                }
+            }
+            WM_LBUTTONDOWN => {
+                unsafe { let _ = SetFocus(Some(grip)); let _ = SetCapture(grip); }
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if unsafe { GetCapture() } == grip => {
+                let mut point = POINT { x: i32::from(data.0 as i16), y: i32::from((data.0 >> 16) as i16) };
+                unsafe { MapWindowPoints(Some(grip), None, std::slice::from_mut(&mut point)); }
+                if unsafe { ScreenToClient(window, &mut point) }.as_bool() && let Ok(limits) = Limits::new(window) {
+                    split.adjust(window, &limits, point.y - limits.start);
+                }
+                if message == WM_LBUTTONUP { let _ = unsafe { ReleaseCapture() }; }
+                return LRESULT(0);
+            }
+            WM_KEYDOWN => {
+                let Ok(limits) = Limits::new(window) else {
+                    return unsafe { DefSubclassProc(grip, message, word, data) };
+                };
+                let step = units(window, 0, 8).map_or(1, |(_, pixels)| pixels.max(1));
+                let upper = limits.upper(split.share.get());
+                let wanted = match word.0 as u16 {
+                    key if key == VK_UP.0 => Some(upper - step),
+                    key if key == VK_DOWN.0 => Some(upper + step),
+                    key if key == VK_HOME.0 => Some(0),
+                    key if key == VK_END.0 => Some(limits.total),
+                    _ => None,
+                };
+                if let Some(wanted) = wanted {
+                    split.adjust(window, &limits, wanted);
+                    return LRESULT(0);
+                }
+            }
+            _ => {}
+        }
+    }
+    unsafe { DefSubclassProc(grip, message, word, data) }
+}

@@ -17,11 +17,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, MB_DEFBUTTON2, MB_OKCANCEL,
     MessageBoxW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
     WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    MINMAXINFO, PostMessageW, WM_DPICHANGED, WM_GETMINMAXINFO, WM_SIZE,
 };
 use windows::core::{Error, PCWSTR, w};
 
 use crate::folder_picker::{FolderPickerError, pick_folder};
+
+#[path = "workspace_folder_split.rs"]
+mod folder_split;
+use folder_split::{FolderSplit, RELAYOUT};
 
 const WORKSPACES: u16 = 300;
 const THREADS: u16 = 301;
@@ -38,6 +43,11 @@ const STATUS: u16 = 311;
 const THREAD_HEADING: u16 = 312;
 const MANAGE_FOLDERS: u16 = 313;
 const IMPORT_WORKSPACES: u16 = 314;
+const FOLDER_SPLITTER: u16 = 315;
+const INLINE_FOLDERS: u16 = 316;
+const FOLDER_HEADING: u16 = 317;
+const WORKSPACE_NAME_LABEL: u16 = 318;
+const THREAD_NAME_LABEL: u16 = 319;
 const CLOSE: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
 const MAX_NAME_UNITS: usize = 512;
@@ -82,9 +92,10 @@ pub(crate) fn show_workspace_dialog(owner: HWND, store: &mut WorkspaceStore) -> 
         store: RefCell::new(store),
         rows: RefCell::new(Rows::default()),
         busy: Cell::new(false),
+        split: FolderSplit::default(),
         failure: RefCell::new(None),
     };
-    let template = native_template("업무 및 채팅", 251, &CONTROLS);
+    let template = native_template_with_style("업무 및 채팅", 309, &CONTROLS, WS_THICKFRAME.0);
     // The modal call ends before its borrowed state and template go out of scope.
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
         .map_err(WorkspaceDialogError::Windows)?;
@@ -119,6 +130,7 @@ struct DialogState<'a> {
     store: RefCell<&'a mut WorkspaceStore>,
     rows: RefCell<Rows>,
     busy: Cell<bool>,
+    split: FolderSplit,
     failure: RefCell<Option<Error>>,
 }
 
@@ -146,6 +158,27 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    match message {
+        WM_SIZE => {
+            let _ = state.split.layout(window);
+            return 1;
+        }
+        WM_GETMINMAXINFO => {
+            let Some(info) = (unsafe { (parameter.0 as *mut MINMAXINFO).as_mut() }) else { return 0 };
+            return isize::from(FolderSplit::limit_window(window, info).is_ok());
+        }
+        RELAYOUT => {
+            let _ = state.split.finish_dpi_layout(window);
+            return 1;
+        }
+        WM_DPICHANGED => {
+            state.split.capture_dpi_scroll(window);
+            // Run after the dialog manager has applied the new font and scale.
+            let _ = unsafe { PostMessageW(Some(window), RELAYOUT, WPARAM(0), LPARAM(0)) };
+            return 0;
+        }
+        _ => {}
+    }
     let command = word.0 as u16;
     if message == WM_CLOSE || message == WM_COMMAND && command == CLOSE {
         if !state.busy.get() {
@@ -171,6 +204,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND, state: &DialogState<'_>) -> windows::core::Result<()> {
+    state.split.install(window)?;
     for id in [WORKSPACE_NAME, THREAD_NAME] {
         let edit = control(window, id)?;
         unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_NAME_UNITS)), None) };
@@ -210,7 +244,7 @@ fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::
             return set_text(window, STATUS, "업무를 먼저 만들어 주세요.");
         };
         return match show_folder_dialog(window, &mut store, workspace, FolderPrompts::native()) {
-            Ok(()) => Ok(()),
+            Ok(()) => populate_inline_folders(window, &store),
             Err(_) => set_text(window, STATUS, "연결 폴더 대화상자를 표시할 수 없습니다."),
         };
     }
@@ -302,6 +336,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
     let selected_workspace = selection.workspace.or(state.active_workspace());
     let selected_thread = selection.thread.or_else(|| active.map(|workspace| workspace.active_thread()));
     let heading = active.map_or_else(|| "채팅".to_owned(), |workspace| format!("{}의 채팅", workspace.name()));
+    populate_inline_folders(window, &store)?;
     drop(store);
 
     replace_rows(window, WORKSPACES, &workspaces, selected_workspace)?;
@@ -319,6 +354,14 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
         threads: threads.into_iter().map(|(id, _)| id).collect(),
     };
     Ok(())
+}
+
+fn populate_inline_folders(window: HWND, store: &WorkspaceStore) -> windows::core::Result<()> {
+    let state = store.state();
+    let roots = state.active_workspace().and_then(|id| state.workspace(id))
+        .map_or_else(Vec::new, |workspace| workspace.linked_folders().iter()
+            .map(|folder| (folder.id(), display_path(folder.directory()))).collect());
+    replace_rows(window, INLINE_FOLDERS, &roots, None)
 }
 
 fn row_label(name: &str, active: bool) -> String {
@@ -679,26 +722,29 @@ const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
 type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
 
-const CONTROLS: [ControlSpec; 19] = [
+const CONTROLS: [ControlSpec; 22] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
     (THREADS, LIST, [202, 28, 178, 104], LIST_STYLE, ""),
-    (LABEL, STATIC, [12, 142, 178, 10], 0, "업무 이름"),
-    (WORKSPACE_NAME, EDIT, [12, 154, 178, 14], EDIT_STYLE, ""),
-    (LABEL, STATIC, [202, 142, 178, 10], 0, "채팅 이름"),
-    (THREAD_NAME, EDIT, [202, 154, 178, 14], EDIT_STYLE, ""),
-    (ADD_WORKSPACE, BUTTON, [12, 176, 52, 15], BUTTON_STYLE, "새 업무"),
-    (RENAME_WORKSPACE, BUTTON, [69, 176, 56, 15], BUTTON_STYLE, "이름 변경"),
-    (SWITCH_WORKSPACE, BUTTON, [130, 176, 60, 15], BUTTON_STYLE, "업무 전환"),
-    (ADD_THREAD, BUTTON, [202, 176, 52, 15], BUTTON_STYLE, "새 채팅"),
-    (RENAME_THREAD, BUTTON, [259, 176, 56, 15], BUTTON_STYLE, "이름 변경"),
-    (SWITCH_THREAD, BUTTON, [320, 176, 60, 15], BUTTON_STYLE, "채팅 전환"),
-    (STATUS, STATIC, [12, 199, 368, 18], 0, ""),
-    (REFRESH, BUTTON, [12, 224, 74, 16], BUTTON_STYLE, "새로 고침"),
-    (MANAGE_FOLDERS, BUTTON, [92, 224, 74, 16], BUTTON_STYLE, "연결 폴더"),
-    (IMPORT_WORKSPACES, BUTTON, [172, 224, 104, 16], BUTTON_STYLE, "이전 업무 가져오기"),
-    (CLOSE, BUTTON, [306, 224, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
+    (FOLDER_SPLITTER, BUTTON, [202, 132, 178, 8], BUTTON_STYLE, "↕"),
+    (FOLDER_HEADING, STATIC, [202, 140, 178, 14], 0, "연결 폴더"),
+    (INLINE_FOLDERS, LIST, [202, 154, 178, 40], LIST_STYLE, ""),
+    (WORKSPACE_NAME_LABEL, STATIC, [12, 200, 178, 10], 0, "업무 이름"),
+    (WORKSPACE_NAME, EDIT, [12, 212, 178, 14], EDIT_STYLE, ""),
+    (THREAD_NAME_LABEL, STATIC, [202, 200, 178, 10], 0, "채팅 이름"),
+    (THREAD_NAME, EDIT, [202, 212, 178, 14], EDIT_STYLE, ""),
+    (ADD_WORKSPACE, BUTTON, [12, 234, 52, 15], BUTTON_STYLE, "새 업무"),
+    (RENAME_WORKSPACE, BUTTON, [69, 234, 56, 15], BUTTON_STYLE, "이름 변경"),
+    (SWITCH_WORKSPACE, BUTTON, [130, 234, 60, 15], BUTTON_STYLE, "업무 전환"),
+    (ADD_THREAD, BUTTON, [202, 234, 52, 15], BUTTON_STYLE, "새 채팅"),
+    (RENAME_THREAD, BUTTON, [259, 234, 56, 15], BUTTON_STYLE, "이름 변경"),
+    (SWITCH_THREAD, BUTTON, [320, 234, 60, 15], BUTTON_STYLE, "채팅 전환"),
+    (STATUS, STATIC, [12, 257, 368, 18], 0, ""),
+    (REFRESH, BUTTON, [12, 282, 74, 16], BUTTON_STYLE, "새로 고침"),
+    (MANAGE_FOLDERS, BUTTON, [92, 282, 74, 16], BUTTON_STYLE, "연결 폴더"),
+    (IMPORT_WORKSPACES, BUTTON, [172, 282, 104, 16], BUTTON_STYLE, "이전 업무 가져오기"),
+    (CLOSE, BUTTON, [306, 282, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
 const FOLDER_CONTROLS: [ControlSpec; 12] = [
@@ -717,7 +763,11 @@ const FOLDER_CONTROLS: [ControlSpec; 12] = [
 ];
 
 fn native_template(title: &str, height: u16, controls: &[ControlSpec]) -> Vec<u32> {
-    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
+    native_template_with_style(title, height, controls, 0)
+}
+
+fn native_template_with_style(title: &str, height: u16, controls: &[ControlSpec], extra_style: u32) -> Vec<u32> {
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32 | extra_style;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 392, height, 0, 0];
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
@@ -907,6 +957,177 @@ mod tests {
         assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
         assert!(!confirm_detach(owner.0, scratch.path()).unwrap());
         driver.result.borrow_mut().take().expect("inspected the actual confirmation").unwrap();
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn workspace_folder_split_preserves_native_lists_and_sources() {
+        use windows::{Win32::Foundation::HANDLE, core::BOOL};
+        use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+        use std::ffi::c_void;
+
+        const CHILD: &str = "JUEONY_G014_DESKTOP_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "workspace_dialog::tests::workspace_folder_split_preserves_native_lists_and_sources"])
+                .env(CHILD, "1")
+                .output().unwrap();
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+            mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> BOOL);
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> BOOL);
+        windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+
+        let original = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+        assert!(!original.is_invalid());
+        let name: Vec<_> = format!("Jueony-WorkspaceSplit-{}", std::process::id())
+            .encode_utf16().chain([0]).collect();
+        let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(),
+            std::ptr::null(), 0, 0x0087, std::ptr::null()) };
+        assert!(!desktop.is_invalid(), "{}", Error::from_thread());
+        assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+        let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let outcome = std::panic::catch_unwind(verify_folder_split);
+        unsafe { SetThreadDpiAwarenessContext(dpi) };
+        assert!(unsafe { SetThreadDesktop(original) }.as_bool(), "{}", Error::from_thread());
+        if !unsafe { CloseDesktop(desktop) }.as_bool() {
+            // User32 can retain the desktop until this dedicated test process exits.
+            let error = Error::from_thread();
+            assert_eq!(error.code().0 as u32, 0x8007_00AA, "{error}");
+        }
+        outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_folder_split() {
+        use std::fs;
+        let scratch = tempfile::tempdir().unwrap();
+        let session = scratch.path().join("profile");
+        fs::create_dir(&session).unwrap();
+        let mut store = WorkspaceStore::open(&session).unwrap();
+        let separate = add_workspace(&mut store, "다른 업무");
+        store.attach_folder(separate, scratch.path()).unwrap();
+        let active = add_workspace(&mut store, "합성 업무");
+        for index in 0..24 {
+            let root = scratch.path().join(format!("합성 {index:02}"));
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join("원본.txt"), index.to_string()).unwrap();
+            store.attach_folder(active, &root).unwrap();
+            store.apply(WorkspaceCommand::CreateThread { workspace: active, title: &format!("채팅 {index:02}") }).unwrap();
+        }
+        let snapshot = session.join("workspaces.json");
+        let before = fs::read(&snapshot).unwrap();
+        for _ in 0..2 {
+            let driver = Driver { exercise: drive_split, attempts: Cell::new(0), result: RefCell::new(None) };
+            let owner = Owner::new(&driver).unwrap();
+            assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+            show_workspace_dialog(owner.0, &mut store).unwrap();
+            driver.result.borrow_mut().take().expect("received split commands").unwrap();
+        }
+        assert_eq!(fs::read(snapshot).unwrap(), before);
+        assert_eq!(WorkspaceStore::open(&session).unwrap().state(), store.state());
+
+        let sparse = scratch.path().join("sparse");
+        fs::create_dir(&sparse).unwrap();
+        let mut sparse_store = WorkspaceStore::open(&sparse).unwrap();
+        add_workspace(&mut sparse_store, "빈 연결 폴더");
+        let driver = Driver { exercise: drive_split, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        show_workspace_dialog(owner.0, &mut sparse_store).unwrap();
+        driver.result.borrow_mut().take().expect("received sparse split commands").unwrap();
+
+        for index in 0..24 {
+            let root = scratch.path().join(format!("합성 {index:02}"));
+            assert_eq!(fs::read(root.join("원본.txt")).unwrap(), index.to_string().as_bytes());
+        }
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_split(dialog: HWND) -> Result<(), String> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::{
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_HOME},
+            WindowsAndMessaging::{
+                GetClientRect, GetWindowRect, LB_GETTOPINDEX, LB_SETTOPINDEX,
+                MoveWindow, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            },
+        };
+        let child = |id| control(dialog, id).map_err(|error| error.to_string());
+        let threads = child(THREADS)?;
+        let folders = child(INLINE_FOLDERS)?;
+        let grip = child(FOLDER_SPLITTER)?;
+        let send = |window, msg, word, data| unsafe {
+            SendMessageW(window, msg, Some(WPARAM(word)), Some(LPARAM(data))).0
+        };
+        let height = |window| {
+            let mut rect = RECT::default();
+            unsafe { GetClientRect(window, &mut rect) }.map_err(|error| error.to_string())?;
+            Ok::<_, String>(rect.bottom)
+        };
+        let expect = |correct: bool, label: &str| correct.then_some(()).ok_or_else(|| label.to_owned());
+        let chat_count = send(threads, LB_GETCOUNT, 0, 0);
+        if chat_count == 1 {
+            expect(send(folders, LB_GETCOUNT, 0, 0) == 0, "empty folder list contains a root")?;
+            let lower = height(folders)?;
+            send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+            return expect(height(threads)? > 0 && height(folders)? > lower, "sparse lists did not resize");
+        }
+        expect(chat_count == 25, "chat rows changed")?;
+        expect(send(folders, LB_GETCOUNT, 0, 0) == 24, "folder roots leaked across workspaces")?;
+        for list in [threads, folders] {
+            send(list, LB_SETCURSEL, 4, 0);
+            send(list, LB_SETTOPINDEX, 2, 0);
+        }
+        let check_scroll = |phase| {
+            for (name, list) in [("chat", threads), ("folder", folders)] {
+                let top = send(list, LB_GETTOPINDEX, 0, 0);
+                expect(top == 2, &format!("{phase}: {name} list scroll changed to {top}, list height {}", height(list)?))?;
+            }
+            Ok::<_, String>(())
+        };
+        check_scroll("before drag")?;
+        let upper = height(threads)?;
+        let lower = height(folders)?;
+        expect(upper > lower, "default split was not restored on open")?;
+        send(grip, WM_LBUTTONDOWN, 0, 0);
+        send(grip, WM_MOUSEMOVE, 0, 32000 << 16);
+        send(grip, WM_LBUTTONUP, 0, 32000 << 16);
+        expect(height(threads)? > upper && height(folders)? < lower && height(folders)? > 0, "drag did not clamp lower list")?;
+        expect(unsafe { GetFocus() } == grip, "separator lost focus during drag")?;
+        unsafe { let _ = SetFocus(Some(grip)); }
+        send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        expect(height(threads)? < upper && height(threads)? > 0 && height(folders)? > lower, "Home did not clamp upper list")?;
+
+        check_scroll("after drag and Home")?;
+        let mut frame = RECT::default();
+        unsafe { GetWindowRect(dialog, &mut frame) }.map_err(|error| error.to_string())?;
+        let min = &mut MINMAXINFO::default();
+        send(dialog, WM_GETMINMAXINFO, 0, min as *mut MINMAXINFO as isize);
+        expect(min.ptMinTrackSize.y > 0 && min.ptMinTrackSize.y < frame.bottom - frame.top, "invalid minimum frame")?;
+        unsafe { MoveWindow(dialog, frame.left, frame.top, min.ptMinTrackSize.x, min.ptMinTrackSize.y, true) }
+            .map_err(|error| error.to_string())?;
+        expect(height(threads)? > 0 && height(folders)? > 0, "minimum frame hid a list")?;
+        check_scroll("after minimum resize")?;
+        unsafe { GetWindowRect(dialog, &mut frame) }.map_err(|error| error.to_string())?;
+        let dpi = unsafe { GetDpiForWindow(dialog) } as usize;
+        expect(dpi > 0, "missing dialog DPI")?;
+        send(dialog, WM_DPICHANGED, dpi | (dpi << 16), &frame as *const RECT as isize);
+        send(dialog, RELAYOUT, 0, 0);
+        expect(height(threads)? > 0 && height(folders)? > 0, "DPI relayout hid a list")?;
+        for list in [threads, folders] {
+            expect(send(list, LB_GETCURSEL, 0, 0) == 4, "list selection changed")?;
+
+        }
+        check_scroll("after DPI relayout")?;
+        expect(unsafe { GetFocus() } == grip, "separator lost focus during resize")
     }
 
     fn add_workspace(store: &mut WorkspaceStore, name: &str) -> WorkspaceId {

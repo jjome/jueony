@@ -68,6 +68,13 @@ pub struct ParagraphGeometry {
     pub spacing_after: i32,
 }
 
+/// A document-local definition ID and zero-based numbering level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphNumbering {
+    pub definition_id: u16,
+    pub level: u8,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,

@@ -229,19 +229,27 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn current_solid_background(&self) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
+    pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
-        let text = self.editor.section_solid_background(target.0, target.1.paragraph.section)?;
+        let section = target.1.paragraph.section;
+        let text = match parity {
+            Some(parity) => self.editor.section_parity_background(target.0, section, parity),
+            None => self.editor.section_solid_background(target.0, section),
+        }?;
         Ok((target, text))
     }
 
     pub(crate) fn apply_solid_background(
-        &mut self, target: (DocumentVersion, TextPosition), text: Option<[u8; 3]>,
+        &mut self, target: (DocumentVersion, TextPosition), parity: Option<jueony_editor_native::BackgroundParity>, text: Option<[u8; 3]>,
     ) -> Result<(), DocumentError> {
         if self.body_insertion()? != target {
             return Err(DocumentError::StaleVersion);
         }
-        let updated = self.editor.set_section_solid_background(target.0, target.1.paragraph.section, text)?;
+        let section = target.1.paragraph.section;
+        let updated = match parity {
+            Some(parity) => self.editor.set_section_parity_background(target.0, section, parity, text),
+            None => self.editor.set_section_solid_background(target.0, section, text),
+        }?;
         if updated != self.version {
             self.refresh_formatted_body(updated);
         }
@@ -733,6 +741,36 @@ impl Preview {
         let receipt = self.editor.add_body_bookmark(target.0, target.1, name)?;
         self.refresh_story_page(receipt.version);
         Ok(())
+    }
+
+    pub(crate) fn input_field_at_caret(
+        &self,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::field_editing::BodyField)>, DocumentError> {
+        let (version, position) = self.body_insertion()?;
+        let mut fields = self.editor.body_fields(version)?.into_iter().filter(|field| {
+            field.range.paragraph == position.paragraph
+                && field.range.bytes.start <= position.byte && position.byte <= field.range.bytes.end
+        });
+        let target = fields.next();
+        if fields.next().is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(target.map(|field| (version, field)))
+    }
+
+    pub(crate) fn replace_input_field_value(
+        &mut self, version: DocumentVersion, field: jueony_editor_native::field_editing::BodyField, value: &str,
+    ) -> Result<bool, DocumentError> {
+        if !self.input_field_at_caret()?.is_some_and(|(current, target)| current == version && target == field) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.replace_body_field_value(version, field.address, value)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let caret = TextPosition { paragraph: field.range.paragraph, byte: field.range.bytes.start };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(true)
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
@@ -1575,6 +1613,34 @@ impl Preview {
             Ok(_) => self.show_notice(unchanged_notice),
             Err(_) => self.show_notice(failure_notice),
         }
+    }
+
+    pub(crate) fn current_paragraph_numbering(
+        &self,
+    ) -> Result<(DocumentVersion, Paragraph, Option<jueony_editor_native::ParagraphNumbering>, u16), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        let numbering = self.editor.paragraph_numbering(self.version, paragraph)?;
+        let definitions = self.editor.paragraph_numbering_definition_count(self.version)?;
+        Ok((self.version, paragraph, numbering, definitions))
+    }
+
+    pub(crate) fn apply_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+        numbering: Option<jueony_editor_native::ParagraphNumbering>,
+    ) -> Result<(), DocumentError> {
+        if self.current_paragraph_numbering().map(|(current, target, _, _)| (current, target))
+            != Ok((version, paragraph))
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_numbering(version, paragraph, numbering)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
     }
 
     pub(crate) fn current_paragraph_tabs(

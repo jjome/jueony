@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
@@ -9,7 +10,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -123,6 +124,22 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
+    }
+
+    pub fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
+        self.host.paragraph_numbering_definition_count(version)
+    }
+
+    pub fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        self.host.paragraph_numbering(version, paragraph)
+    }
+
+    /// Applies an existing numbering definition to one body paragraph.
+    /// Reapplying its current numbering leaves the version unchanged.
+    pub fn set_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_numbering(version, paragraph, numbering)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.
@@ -301,6 +318,16 @@ impl Jueony {
         &mut self, request: crate::note_editing::ReplaceBodyNoteText<'_>,
     ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
         self.host.replace_body_note_text(request)
+    }
+
+    pub fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.host.body_fields(version)
+    }
+
+    pub fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_field_value(version, address, value)
     }
 
     pub fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
@@ -641,6 +668,14 @@ impl Jueony {
 
     pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_solid_background(version, section, color)
+    }
+
+    pub fn section_parity_background(&self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_parity_background(version, section, parity)
+    }
+
+    pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_parity_background(version, section, parity, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

@@ -106,14 +106,18 @@ pub(crate) enum MenuCommand {
     EditEndnote = 1551,
     PreviousEndnote = 1552,
     NextEndnote = 1553,
+    EditBodyInputField = 1557,
     InspectEquation = 1519,
     SectionSolidBackground = 1520,
+    SectionOddBackground = 1525,
+    SectionEvenBackground = 1526,
     ParagraphStyleImport = 1521,
     EditTextBox = 1522,
     AuditCells = 1523,
     RenameBodyBookmark = 1554,
     DeleteBodyBookmark = 1555,
     AddBodyBookmark = 1556,
+    ParagraphNumbering = 1524,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -151,6 +155,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
+        (MenuCommand::SectionOddBackground, w!("홀수 쪽 단색 배경...")),
+        (MenuCommand::SectionEvenBackground, w!("짝수 쪽 단색 배경...")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
@@ -178,6 +184,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
+        (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
@@ -208,6 +215,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
+        (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
@@ -388,6 +396,13 @@ mod tests {
             (1017, MenuCommand::Replace),
             (1070, MenuCommand::CalculateTableCell),
             (1500, MenuCommand::InsertSectionBreak),
+            (1516, MenuCommand::ResizePicture),
+            (1517, MenuCommand::SectionColumnsDialog),
+            (1518, MenuCommand::SectionMasterLine),
+            (1521, MenuCommand::ParagraphStyleImport),
+            (1522, MenuCommand::EditTextBox),
+            (1523, MenuCommand::AuditCells),
+            (1524, MenuCommand::ParagraphNumbering),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

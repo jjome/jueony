@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
@@ -13,7 +14,7 @@ use crate::model::{
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength,
-    Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
+    Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
@@ -121,6 +122,21 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
+    }
+
+    pub(crate) fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
+        Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
+    }
+
+    pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_numbering(doc, version, paragraph, numbering)
     }
 
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
@@ -337,6 +353,17 @@ impl Host {
     pub(crate) fn replace_body_note_text(&mut self, request: ReplaceBodyNoteText<'_>) -> Result<BodyNoteEditReceipt, DocumentError> {
         let document = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_body_note_text(document, request)
+    }
+
+    pub(crate) fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.editing.body_fields(self.current_document(version)?)
+    }
+
+    pub(crate) fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_field_value(document, version, address, value)
     }
 
     pub(crate) fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
@@ -688,6 +715,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_solid_background(document, version, section, color)
+    }
+
+    pub(crate) fn section_parity_background(
+        &self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.section_parity_background(self.current_document(version)?, section, parity)
+    }
+
+    pub(crate) fn set_section_parity_background(
+        &mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_parity_background(document, version, section, parity, color)
     }
 
     pub(crate) fn section_page_setup(

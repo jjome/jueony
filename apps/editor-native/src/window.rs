@@ -81,6 +81,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_input_field_test.rs"]
+mod window_input_field_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_bookmark_test.rs"]
 mod window_bookmark_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -173,7 +176,7 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
-    SectionSolidBackground,
+    SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -192,6 +195,7 @@ enum FileCommand {
     RenameBodyBookmark,
     DeleteBodyBookmark,
     AddBodyBookmark,
+    EditBodyInputField,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     EditTextBox,
@@ -602,7 +606,9 @@ impl WindowState {
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
-            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground),
+            MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
@@ -632,6 +638,7 @@ impl WindowState {
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
             MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
+            MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
@@ -662,6 +669,7 @@ impl WindowState {
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
+            MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);
@@ -1827,7 +1835,7 @@ impl WindowState {
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
-            FileCommand::SectionSolidBackground => self.change_section_solid_background(hwnd),
+            FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -1845,6 +1853,7 @@ impl WindowState {
             FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
+            FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
@@ -2113,6 +2122,30 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+
+    fn edit_body_input_field(&self, hwnd: HWND) {
+        let target = self.preview.borrow().input_field_at_caret();
+        let Ok(Some((version, field))) = target else {
+            return self.set_notice(hwnd, "편집할 하나의 본문 누름틀에 캐럿을 놓으세요.");
+        };
+        let label = field.name.as_deref().unwrap_or("현재 본문 누름틀");
+        let value = crate::story_dialog::edit_single_line(hwnd, "누름틀 값 편집", label, &field.value);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "누름틀 값 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().replace_input_field_value(version, field, &value);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
         }
     }
 
@@ -2582,14 +2615,19 @@ impl WindowState {
         }
     }
 
-    fn change_section_solid_background(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().current_solid_background();
+    fn change_section_solid_background(&self, hwnd: HWND, parity: Option<jueony_editor_native::BackgroundParity>) {
+        let captured = self.preview.borrow().current_solid_background(parity);
         let Ok((target, color)) = captured else {
             return self.set_notice(hwnd, "현재 구역의 단색 배경을 읽을 수 없습니다.");
         };
+        let title = match parity {
+            Some(jueony_editor_native::BackgroundParity::Odd) => "홀수 쪽 단색 배경",
+            Some(jueony_editor_native::BackgroundParity::Even) => "짝수 쪽 단색 배경",
+            None => "구역 단색 배경",
+        };
         let initial = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
         let input = match crate::story_dialog::edit_single_line(
-            hwnd, "구역 단색 배경", "색상 #RRGGBB (비우면 지우기)", &initial,
+            hwnd, title, "색상 #RRGGBB (비우면 지우기)", &initial,
         ) {
             Ok(Some(input)) => input,
             Ok(None) => return,
@@ -2604,7 +2642,7 @@ impl WindowState {
             let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
             Some([r, g, b])
         };
-        let result = self.preview.borrow_mut().apply_solid_background(target, color);
+        let result = self.preview.borrow_mut().apply_solid_background(target, parity, color);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 단색 배경을 바꿀 수 없습니다.");
         } else {

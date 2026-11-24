@@ -958,6 +958,13 @@ impl Host {
         self.editing.set_section_page_gradient(document, version, section, parity, gradient)
     }
 
+    pub(crate) fn replace_section_page_gradient(
+        &mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_section_page_gradient(document, version, section, parity, color)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

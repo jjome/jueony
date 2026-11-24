@@ -932,6 +932,10 @@ impl DocumentEngine for RhwpWrap {
         doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
     }
 
+    fn replace_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.replace_section_page_gradient(section, parity, color).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }

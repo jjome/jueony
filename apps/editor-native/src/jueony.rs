@@ -881,6 +881,10 @@ impl Jueony {
         self.host.set_section_page_gradient(version, section, parity, gradient)
     }
 
+    pub fn replace_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_section_page_gradient(version, section, parity, color)
+    }
+
     /// Reads a section's basic one-line master shared by odd and even pages.
     pub fn section_master_line(
         &self, version: DocumentVersion, section: usize,

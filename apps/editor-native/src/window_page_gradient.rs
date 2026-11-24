@@ -1,4 +1,5 @@
 use super::*;
+use crate::preview::GradientChange;
 use jueony_editor_native::{BackgroundParity, PageGradient};
 
 impl WindowState {
@@ -16,17 +17,17 @@ impl WindowState {
         let initial = old.map(|g| format!("{}, {}, {}", color(g.start), color(g.end), g.angle))
             .unwrap_or_else(|| "#FFFFFF, #BDD7EE, 90".into());
         let input = match crate::story_dialog::edit_single_line(
-            hwnd, title, "시작 색 #RRGGBB, 끝 색 #RRGGBB, 각도(0–360)",
+            hwnd, title, "두 색과 각도 / 두 색만 바꾸기: 단색 #RRGGBB 또는 없음",
             &initial,
         ) {
             Ok(Some(value)) => value,
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "그러데이션 설정 창을 열 수 없습니다."),
         };
-        let Some(gradient) = parse_gradient(&input) else {
-            return self.set_notice(hwnd, "서로 다른 두 #RRGGBB 색과 0–360 정수 각도를 입력하세요.");
+        let Some(change) = parse_change(&input) else {
+            return self.set_notice(hwnd, "두 #RRGGBB 색과 0–360 각도를 입력하거나 단색 #RRGGBB 또는 없음을 선택하세요.");
         };
-        let applied = self.preview.borrow_mut().apply_page_gradient(target, parity, gradient);
+        let applied = self.preview.borrow_mut().apply_page_gradient(target, parity, change);
         match applied {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -36,6 +37,18 @@ impl WindowState {
             Err(_) => self.set_notice(hwnd, "현재 구역에 두 색 그러데이션을 적용할 수 없습니다."),
         }
     }
+}
+
+fn parse_change(input: &str) -> Option<GradientChange> {
+    let input = input.trim();
+    if input == "없음" {
+        return Some(GradientChange::Replace(None));
+    }
+    if let Some(color) = input.strip_prefix("단색 ") {
+        let color = parse_solid_background(color).ok()??;
+        return Some(GradientChange::Replace(Some(color)));
+    }
+    parse_gradient(input).map(GradientChange::Gradient)
 }
 
 fn parse_gradient(input: &str) -> Option<PageGradient> {
@@ -108,6 +121,26 @@ mod tests {
             assert_eq!(editor.section_page_gradient(saved, 1, None), Ok(None));
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             assert_eq!(window.state.preview.borrow().current_page_gradient(odd).unwrap().1, parse_gradient(common));
+            let before = window.state.preview.borrow().current_page_gradient(odd).unwrap();
+            answer(window.hwnd, MenuCommand::SectionOddGradient, Some("#112233"));
+            assert_eq!(window.state.preview.borrow().current_page_gradient(odd), Ok(before));
+            answer(window.hwnd, MenuCommand::SectionOddGradient, Some("단색 #112233"));
+            assert_eq!(window.state.preview.borrow().page().unwrap().solid_background.unwrap().1, [17, 34, 51]);
+            window.state.first_frame.set(false);
+            window.draw_initial_frame().unwrap();
+            let solid_path = scratch.path().join(format!("solid.{suffix}"));
+            window.state.preview.borrow_mut().save_new_file(solid_path.clone()).unwrap();
+            let solid = editor.open_file(solid_path).unwrap();
+            assert_eq!(editor.section_parity_background(solid, 0, BackgroundParity::Odd), Ok(Some([17, 34, 51])));
+            assert_eq!(editor.section_page_gradient(solid, 0, even), Ok(parse_gradient(common)));
+            answer(window.hwnd, MenuCommand::SectionPageGradient, Some("없음"));
+            let clear_path = scratch.path().join(format!("clear.{suffix}"));
+            window.state.preview.borrow_mut().save_new_file(clear_path.clone()).unwrap();
+            let clear = editor.open_file(clear_path).unwrap();
+            assert_eq!(editor.section_parity_background(clear, 0, BackgroundParity::Odd), Ok(Some([17, 34, 51])));
+            assert_eq!(editor.section_parity_background(clear, 0, BackgroundParity::Even), Ok(None));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            assert_eq!(window.state.preview.borrow().current_page_gradient(even).unwrap().1, parse_gradient(common));
             assert_eq!(std::fs::read(source).unwrap(), original);
         }
     }

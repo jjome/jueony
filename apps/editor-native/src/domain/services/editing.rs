@@ -1287,6 +1287,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn replace_section_page_gradient(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.replace_section_page_gradient(document, section, parity, color)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -1515,6 +1527,10 @@ mod tests {
         }
 
         fn set_section_page_gradient(&self, _: &mut String, _: usize, _: Option<crate::BackgroundParity>, _: crate::PageGradient) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn replace_section_page_gradient(&self, _: &mut String, _: usize, _: Option<crate::BackgroundParity>, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

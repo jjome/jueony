@@ -1891,6 +1891,14 @@ impl Document {
         self.inner.set_section_page_gradient(section, parity, gradient)
     }
 
+    /// Explicitly replaces supported gradient fills in the given section and parity.
+    /// Existing solid or empty fills in the scope remain unchanged.
+    pub fn replace_section_page_gradient(
+        &mut self, section: usize, parity: Option<BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.replace_section_page_gradient(section, parity, color)
+    }
+
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
         self.inner.section_solid_background(section)
     }

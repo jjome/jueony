@@ -202,6 +202,11 @@ pub(crate) struct TableFillPreview {
     pub(crate) values: Vec<String>,
 }
 
+pub(crate) enum GradientChange {
+    Gradient(jueony_editor_native::PageGradient),
+    Replace(Option<[u8; 3]>),
+}
+
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
         Self::new_with_defaults(Default::default())
@@ -346,12 +351,18 @@ impl Preview {
 
     pub(crate) fn apply_page_gradient(
         &mut self, target: (DocumentVersion, TextPosition), parity: Option<jueony_editor_native::BackgroundParity>,
-        gradient: jueony_editor_native::PageGradient,
+        change: GradientChange,
     ) -> Result<bool, DocumentError> {
         if self.body_insertion()? != target {
             return Err(DocumentError::StaleVersion);
         }
-        let updated = self.editor.set_section_page_gradient(target.0, target.1.paragraph.section, parity, gradient)?;
+        let section = target.1.paragraph.section;
+        let updated = match change {
+            GradientChange::Gradient(gradient) =>
+                self.editor.set_section_page_gradient(target.0, section, parity, gradient)?,
+            GradientChange::Replace(color) =>
+                self.editor.replace_section_page_gradient(target.0, section, parity, color)?,
+        };
         if updated == self.version {
             return Ok(false);
         }

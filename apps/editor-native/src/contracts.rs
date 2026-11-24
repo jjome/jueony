@@ -633,6 +633,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
     ) -> Result<bool, DocumentError>;
 
+    fn replace_section_page_gradient(
+        &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

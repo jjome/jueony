@@ -154,4 +154,125 @@ mod tests {
         let unrelated = tempfile::tempdir().unwrap();
         assert!(ViewPreferencesStore::open(unrelated.path()).unwrap().load_representative_fonts().unwrap().is_none());
     }
+
+    #[test]
+    fn representative_fonts_g116_conflicts_retry_and_document_history() {
+        use crate::{DocumentError, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange};
+        use std::io::{Cursor, Read};
+        use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let first = ViewPreferencesStore::open(scratch.path()).unwrap();
+        let second = ViewPreferencesStore::open(scratch.path()).unwrap();
+        let path = scratch.path().join(FILE);
+
+        let mut editor = crate::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let text = "한A字あ📝 끝";
+        let selected = "한A字あ📝".len();
+        let at = |byte| TextPosition { paragraph, byte };
+        let range = || TextRange { paragraph, bytes: 0..selected };
+        let blank = editor.create_document().unwrap();
+        let typed = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+        }).unwrap();
+        let hwpx = editor.encode_document(typed, DocumentFormat::Hwpx).unwrap();
+        // Give every existing slot declaration a deterministic synthetic name.
+        // Keep its type, ID, and all character-shape references intact.
+        let mut input = ZipArchive::new(Cursor::new(hwpx)).unwrap();
+        let mut header = String::new();
+        input.by_name("Contents/header.xml").unwrap().read_to_string(&mut header).unwrap();
+        let tree = roxmltree::Document::parse(&header).unwrap();
+        let names = tree.descendants().filter(|node| node.has_tag_name("fontface"))
+            .enumerate().flat_map(|(slot, group)| {
+                group.children().filter(|node| node.has_tag_name("font")).map(move |font| {
+                    let face = font.attribute_node("face").unwrap();
+                    let id = font.attribute("id").unwrap();
+                    (face.range_value(), format!("G116 slot {slot} face {id}"))
+                })
+            }).collect::<Vec<_>>();
+        assert!(!names.is_empty());
+        for (range, name) in names.into_iter().rev() {
+            header.replace_range(range, &name);
+        }
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let entry = input.by_index(index).unwrap();
+            if entry.name() == "Contents/header.xml" {
+                output.start_file(entry.name(), SimpleFileOptions::default()).unwrap();
+                output.write_all(header.as_bytes()).unwrap();
+            } else {
+                output.raw_copy_file(entry).unwrap();
+            }
+        }
+        let synthetic = output.finish().unwrap().into_inner();
+        let source = editor.open_document(&synthetic).unwrap();
+        let original = editor.body_font_ids_at(source, at(0)).unwrap();
+        let declarations = |editor: &crate::Jueony, version| {
+            std::array::from_fn::<_, 7, _>(|slot| editor.font_declarations(version, slot).unwrap())
+        };
+        let existing = declarations(&editor, source);
+        let wanted = std::array::from_fn(|slot| {
+            existing[slot].iter().find(|(id, _)| *id != original[slot]).unwrap().0
+        });
+        let preset = RepresentativeFonts(std::array::from_fn(|slot| {
+            existing[slot].iter().find(|(id, _)| *id == wanted[slot]).unwrap().1.clone()
+        }));
+        let mut collision = existing.clone();
+        collision[6].push((u16::MAX, preset.0[6].clone()));
+        assert_eq!(preset.resolve(|slot| Ok(collision[slot].clone())), Err(DocumentError::Unsupported));
+
+        first.save_representative_fonts(None, fonts("initial")).unwrap();
+        let stale = first.load_representative_fonts().unwrap().unwrap();
+        second.save_representative_fonts(Some(&stale), fonts("other window")).unwrap();
+        let winner = fs::read(&path).unwrap();
+        assert!(matches!(first.save_representative_fonts(Some(&stale), preset.clone()), Err(ViewPreferencesError::Conflict)));
+        let current = first.load_representative_fonts().unwrap().unwrap();
+
+        let sharing = OpenOptions::new().read(true).share_mode(SHARE_READ).open(&path).unwrap();
+        assert!(matches!(first.save_representative_fonts(Some(&current), preset.clone()), Err(ViewPreferencesError::Io(error))
+            if matches!(error.raw_os_error(), Some(5 | 32))));
+        drop(sharing);
+        assert_eq!(fs::read(&path).unwrap(), winner);
+
+        let lock_path = scratch.path().join("representative-fonts.lock");
+        let mut permissions = fs::metadata(&lock_path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&lock_path, permissions.clone()).unwrap();
+        let denied = first.save_representative_fonts(Some(&current), preset.clone());
+        permissions.set_readonly(false);
+        fs::set_permissions(&lock_path, permissions).unwrap();
+        assert!(matches!(denied, Err(ViewPreferencesError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied));
+        assert_eq!(fs::read(&path).unwrap(), winner);
+        first.save_representative_fonts(Some(&current), preset.clone()).unwrap();
+        let saved = second.load_representative_fonts().unwrap().unwrap();
+        assert_eq!(saved.value(), &preset);
+        let committed = fs::read(&path).unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(source, format).unwrap();
+            let mut window = crate::open();
+            let opened = window.open_document(&bytes).unwrap();
+            let ids = saved.value().resolve(|slot| window.font_declarations(opened, slot)).unwrap();
+            assert_eq!(ids, wanted);
+            let applied = window.set_body_font_ids(opened, range(), ids).unwrap();
+            assert!(matches!(window.set_body_font_ids(opened, range(), original), Err(DocumentError::StaleVersion)));
+            let undone = window.undo(applied).unwrap();
+            let assert_reopened = |window: &crate::Jueony, version, selected_ids| {
+                let mut reopened = crate::open();
+                let saved = reopened.open_document(&window.encode_document(version, format).unwrap()).unwrap();
+                assert_eq!(reopened.paragraph(saved, paragraph).unwrap(), text);
+                assert_eq!(declarations(&reopened, saved), existing);
+                for (byte, _) in text.char_indices() {
+                    assert_eq!(reopened.body_font_ids_at(saved, at(byte)).unwrap(),
+                        if byte < selected { selected_ids } else { original });
+                }
+            };
+            assert_reopened(&window, undone, original);
+            let redone = window.redo(undone).unwrap();
+            assert_reopened(&window, redone, wanted);
+            assert_eq!(editor.encode_document(source, format).unwrap(), bytes);
+        }
+        assert_eq!(fs::read(&path).unwrap(), committed);
+    }
 }

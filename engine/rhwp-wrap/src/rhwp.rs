@@ -44,6 +44,7 @@ mod table_rows;
 mod table_spans;
 mod table_columns;
 mod table_creation;
+mod table_to_text;
 pub(crate) mod table_projection;
 
 use ::rhwp::model::{
@@ -230,6 +231,7 @@ impl EngineDocument {
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end),
+            DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table),
         }
     }
 

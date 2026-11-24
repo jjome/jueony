@@ -491,6 +491,11 @@ impl Host {
         self.editing.convert_tabular_text(doc, version, start, end)
     }
 
+    pub(crate) fn convert_table_to_text(&mut self, version: DocumentVersion, table: TableAddress) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.convert_table_to_text(doc, version, table)
+    }
+
     pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.editing.tables(self.current_document(version)?, anchor)
     }

@@ -1311,6 +1311,10 @@ impl DocumentEngine for RhwpWrap {
             .map(|_| ()).map_err(edit_error)
     }
 
+    fn convert_table_to_text(&self, document: &mut Document, table: TableAddress) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::ConvertTableToText { table: engine_table(table) }).map(|_| ()).map_err(edit_error)
+    }
+
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         let addresses = document.tables_in_paragraph(body_paragraph(anchor)).map_err(read_error)?;
         Ok(addresses.into_iter().map(app_table).collect())

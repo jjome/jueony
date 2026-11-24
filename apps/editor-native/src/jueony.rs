@@ -447,6 +447,10 @@ impl Jueony {
         self.host.convert_tabular_text(version, start, end)
     }
 
+    pub fn convert_table_to_text(&mut self, version: DocumentVersion, table: TableAddress) -> Result<EditReceipt, DocumentError> {
+        self.host.convert_table_to_text(version, table)
+    }
+
     /// Creates one body table with the requested combined column width and records one edit.
     pub fn insert_table_with_width(
         &mut self,

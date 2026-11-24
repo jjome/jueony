@@ -312,6 +312,7 @@ enum ModelCommand {
     BookmarkDelete,
     SplitPrimary,
     JoinTables,
+    LineNumbers,
     Subdivision { rows: u16, columns: u16 },
     ReplacePrimary,
 }
@@ -884,6 +885,7 @@ impl WindowState {
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
+            MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
@@ -967,7 +969,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -996,14 +998,16 @@ impl WindowState {
         );
         use crate::model_job::OpenAiEditRequest;
         let split = command == ModelCommand::SplitPrimary;
+        let line_numbers = command == ModelCommand::LineNumbers;
         let join_tables = command == ModelCommand::JoinTables;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_primary = command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. })
+            | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                    else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
                     else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
                     else if subdivision { "비병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
@@ -1013,6 +1017,12 @@ impl WindowState {
             let captured = if replace_primary {
                 match self.capture_replace_primary_request(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if line_numbers {
+                match self.capture_agent_line_number_request(hwnd) {
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::LineNumbers(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1038,6 +1048,7 @@ impl WindowState {
             None
         };
         let unsupported_openai_model = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if subdivision { "비병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1087,7 +1098,12 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
-        if (subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if let Some(OpenAiEditRequest::LineNumbers(target)) = &openai_edit {
+            if self.preview.borrow().check_agent_line_numbers(self.active_document_tab().map(|tab| tab.get()), target).is_err() {
+                return self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if (line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if replace_primary && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
@@ -1206,6 +1222,7 @@ impl WindowState {
                 let staged = self.model_session.prepare_join_tables(&self.preview.borrow(), target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
+            Ok(Ok(ModelOutput::OpenAiLineNumbers(target))) => self.review_agent_line_numbers(hwnd, target),
             Ok(Ok(ModelOutput::OpenAiSubdivision(target))) => {
                 self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }]));
             }

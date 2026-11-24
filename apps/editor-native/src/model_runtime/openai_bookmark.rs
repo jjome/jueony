@@ -168,7 +168,12 @@ impl OpenAiResponses {
     pub fn generate_line_numbers_loopback(
         port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {
-        Self::loopback(port).send_single_slot_tool(
+        Self::loopback(port).generate_line_numbers(request, key, cancellation, timeout)
+    }
+
+    pub fn generate_line_numbers(&self, request: GenerationRequest<'_>, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration) -> Result<(), ModelFailure> {
+        self.send_single_slot_tool(
             request, key, cancellation, timeout, "set_section_line_numbers",
             "Propose applying the locally selected line-number settings to slot 0.",
         )

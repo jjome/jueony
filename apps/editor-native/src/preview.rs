@@ -2172,7 +2172,8 @@ impl Preview {
 
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         let selection = self.agent_selection().ok().flatten();
-        let receipt = review.apply(&mut self.editor, self.version, selection)?;
+        let format = self.preferred_format();
+        let receipt = review.apply(&mut self.editor, self.version, selection, format)?;
         if receipt.version == self.version {
             return Ok(false);
         }

@@ -1,5 +1,6 @@
-use crate::profile_directory::ProfileDirectory;
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
+use jueony_editor_native::workspaces::WorkspaceStore;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ pub(crate) struct AutoRecovery {
     published: Option<(DocumentVersion, DraftId)>,
     sent: Option<PublishJob>,
     retry_after: Option<Instant>,
+    activation: Option<(u64, u64)>,
 }
 
 struct PublishJob {
@@ -31,11 +33,21 @@ impl AutoRecovery {
         &self.location
     }
     pub(crate) fn new(location: ProfileDirectory) -> Self {
-        Self { location, observed: None, published: None, sent: None, retry_after: None }
+        let activation = location.recovery_workspace().and_then(|workspace| {
+            let path = location.with_area(ProfileArea::Workspaces).existing().ok()??;
+            let state = WorkspaceStore::open(&path).ok()?;
+            (state.state().active_workspace()?.get() == workspace)
+                .then_some((workspace, state.state().revision()))
+        });
+        Self::with_activation(location, activation)
+    }
+
+    fn with_activation(location: ProfileDirectory, activation: Option<(u64, u64)>) -> Self {
+        Self { location, observed: None, published: None, sent: None, retry_after: None, activation }
     }
 
     pub(crate) fn for_another_document(&self) -> Self {
-        Self::new(self.location.clone())
+        Self::with_activation(self.location.clone(), self.activation)
     }
 
     pub(crate) fn poll(
@@ -70,13 +82,21 @@ impl AutoRecovery {
             .filter(|(saved, _)| saved.document == version.document)
             .map(|(_, id)| id.clone());
         let location = self.location.clone();
+        let activation = self.activation;
         let worker = thread::Builder::new().name("jueony-auto-recovery".into()).spawn(move || {
             let directory = location.ensure().ok()?;
             let store = DraftRecovery::open(&directory).ok()?;
-            match store.publish(previous.as_ref(), &snapshot) {
+            let id = match store.publish(previous.as_ref(), &snapshot) {
                 Err(error) if error.is_missing_entry() => store.publish(None, &snapshot).ok(),
                 result => result.ok(),
+            }?;
+            if let Some((workspace, generation)) = activation {
+                store.publish_prepared_selection(&id, &snapshot, || {
+                    let path = location.with_area(ProfileArea::Workspaces).existing().ok()??;
+                    WorkspaceStore::open(&path).ok()?.guard_recovery_activation(workspace, generation)
+                });
             }
+            Some(id)
         });
         match worker {
             Ok(worker) => {

@@ -250,8 +250,7 @@ impl RecoveryStore {
     }
 
     /// Explicit candidate only. The caller supplies a guard that pins the captured activation.
-    #[cfg(test)]
-    fn publish_companion_candidate<G>(
+    pub(crate) fn publish_companion_candidate<G>(
         &self, id: &RecoveryId, candidate: &RecoverySnapshot, page: u32, encoded: &[u8],
         activation_guard: impl FnOnce() -> Option<G>,
         commit: impl FnOnce(NamedTempFile, &Path) -> io::Result<()>,
@@ -379,8 +378,7 @@ fn record_header(id: &RecoveryId, snapshot: &RecoverySnapshot, schema: u16, flag
 }
 
 /// Encodes a synthetic v4 record without publishing or replacing a draft.
-#[cfg(test)]
-fn encode_captured_page_candidate(
+pub(crate) fn encode_captured_page_candidate(
     id: &RecoveryId, snapshot: &RecoverySnapshot, page: u32, page_count: u32,
     owner: crate::BodyObjectAddress, text: &str,
 ) -> Option<Vec<u8>> {

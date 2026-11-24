@@ -984,7 +984,9 @@ impl Preview {
         &mut self, owner: BodyObjectAddress, range: (usize, usize),
     ) {
         self.draft_text_box = self.selected_text_box_for_edit().ok()
-            .filter(|current| current.owner == owner && self.supports_draft_text_box(owner))
+            .filter(|current| current.owner == owner && (self.supports_draft_text_box(owner)
+                || self.page().is_some_and(|page| page.index >= 2 && matches!(page.text_boxes.as_slice(), [_]))
+                    && self.text_box_view_matches(current)))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
             .and_then(|selection| Some((self.version, self.page()?.index, selection)));
     }
@@ -3784,8 +3786,18 @@ impl Preview {
             dirty: self.has_unsaved_changes(),
             captured_at_ms,
         };
-        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
-            .with_text_box_selection(selection).with_metadata(metadata))
+        let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
+            .with_text_box_selection(selection).with_metadata(metadata);
+        if let Some((captured, page, selection)) = self.draft_text_box
+            && self.has_unsaved_changes() && self.version == version && captured == version
+            && page >= 2 && self.page().is_some_and(|current| current.index == page)
+            && self.selected_text_box_for_edit().is_ok_and(|current| {
+                self.text_box_view_matches(&current) && selection.restore(current.owner, &current.original).is_some()
+            })
+        {
+            snapshot.prepare_later_text_box_selection(page, selection);
+        }
+        Ok(snapshot)
     }
 
     pub fn file_path(&self) -> Option<&Path> {

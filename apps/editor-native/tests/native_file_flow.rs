@@ -56,6 +56,75 @@ fn a_file_with_the_wrong_extension_cannot_acquire_a_binding() {
 }
 
 #[test]
+fn g094_external_format_change_refuses_regular_save_until_explicit_rebinding() {
+    use jueony_editor_native::DocumentFormat::{Hwp, Hwpx};
+
+    for (original_format, original_ext, external_format, external_ext) in [
+        (Hwp, "hwp", Hwpx, "hwpx"),
+        (Hwpx, "hwpx", Hwp, "hwp"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join(format!("연결 원본.{original_ext}"));
+        let occupied = directory.path().join(format!("기존 대상.{external_ext}"));
+        let external_copy = directory.path().join(format!("형식이 맞는 외부본.{external_ext}"));
+        let saved_copy = directory.path().join(format!("새 바인딩.{external_ext}"));
+        let mut external = open();
+        let blank = external.create_document().unwrap();
+        let different = external.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: "외부 교체",
+        }).unwrap();
+        let replacement = external.encode_document(different, external_format).unwrap();
+        fs::write(&external_copy, &replacement).unwrap();
+        fs::write(&occupied, b"occupied").unwrap();
+
+        let mut editor = open();
+        let original = editor.create_document().unwrap();
+        editor.save_new_file(original, source.clone()).unwrap();
+        let original_bytes = fs::read(&source).unwrap();
+        let original = editor.open_file(source.clone()).unwrap();
+        let edited = editor.replace_text(ReplaceText {
+            version: original,
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: "미저장 한글🙂",
+        }).unwrap();
+
+        // Truncate and write the existing file in place, without replacing its directory entry.
+        fs::write(&source, &replacement).unwrap();
+        assert_eq!(editor.save_document(edited), Err(FileError::ExternalChange));
+        assert_eq!(editor.open_file(source.clone()), Err(FileError::FormatMismatch));
+        assert_eq!(editor.save_new_file(edited, occupied.clone()), Err(FileError::TargetExists));
+        assert_eq!(editor.save_document(edited), Err(FileError::ExternalChange));
+        assert_eq!(editor.paragraph(edited, BODY), Ok("미저장 한글🙂"));
+        assert_eq!(editor.encode_document(original, original_format), Err(DocumentError::StaleVersion));
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.paragraph(undone, BODY), Ok(""));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.paragraph(redone, BODY), Ok("미저장 한글🙂"));
+        assert_eq!(editor.save_document(redone), Err(FileError::ExternalChange));
+
+        editor.save_new_file(redone, saved_copy.clone()).unwrap();
+        let next = editor.replace_text(ReplaceText {
+            version: redone,
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: "재저장 ",
+        }).unwrap();
+        editor.save_document(next).unwrap();
+        let mut reader = open();
+        let saved = reader.open_file(saved_copy).unwrap();
+        assert_eq!(reader.paragraph(saved, BODY), Ok("재저장 미저장 한글🙂"));
+        assert_eq!(fs::read(&source).unwrap(), replacement);
+        assert_eq!(fs::read(&occupied).unwrap(), b"occupied");
+        assert_ne!(original_bytes, replacement);
+        let reopened = editor.open_file(external_copy.clone()).unwrap();
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("외부 교체"));
+        assert!(fs::read(external_copy).unwrap() == replacement);
+        println!("{original_ext} -> {external_ext}: same-file write, save/open refusal, history and explicit rebinding passed");
+    }
+}
+
+#[test]
 fn non_document_extensions_cannot_acquire_a_save_binding() {
     let directory = tempfile::tempdir().unwrap();
     let mut editor = open();

@@ -690,6 +690,13 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        document.preview_body_page_removal(page).map_err(edit_error)
+    }
+    fn remove_body_page(&self, document: &mut Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.remove_body_page(page, plan).map_err(edit_error)?)
+    }
+
     fn can_remove_empty_section(&self, document: &Document, at: TextPosition) -> bool {
         document.can_remove_empty_section(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }

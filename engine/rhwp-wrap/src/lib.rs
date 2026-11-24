@@ -1824,8 +1824,15 @@ impl Document {
         self.inner.insert_page_break(at)
     }
 
-    /// Merges an eligible body section into its preceding section.
-    /// The preceding section's settings are kept and the caret is at the join.
+    /// Verifies one complete interior body page for explicit removal.
+    pub fn preview_body_page_removal(&self, page: u32) -> Result<BodyPageRemoval, EditDocumentError> {
+        self.inner.preview_body_page_removal(page)
+    }
+
+    pub fn remove_body_page(&mut self, page: u32, approved: &BodyPageRemoval) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.remove_body_page(page, approved)
+    }
+
     pub fn can_remove_empty_section(&self, caret: TextPosition) -> bool {
         self.inner.can_remove_empty_section(caret)
     }
@@ -1835,6 +1842,8 @@ impl Document {
         self.inner.remove_empty_section(caret)
     }
 
+    /// Merges an eligible body section into its preceding section.
+    /// The preceding section's settings are kept and the caret is at the join.
     pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.merge_section_boundary(right_section)
     }
@@ -2197,3 +2206,5 @@ pub struct PagePngBackground {
     pub clip: Rect,
     pub png: Vec<u8>,
 }
+
+pub use rhwp::page_remove::BodyPageRemoval;

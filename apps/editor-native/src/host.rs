@@ -416,6 +416,16 @@ impl Host {
         self.editing.insert_section_break(document, version, at)
     }
 
+    pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        self.editing.preview_body_page_removal(self.current_document(version)?, page)
+    }
+
+    pub(crate) fn remove_body_page(&mut self, version: DocumentVersion, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<EditReceipt, DocumentError> {
+        self.current_document(version)?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_body_page(doc, page, plan)
+    }
+
     pub(crate) fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|doc| self.editing.can_remove_empty_section(doc, at))
     }

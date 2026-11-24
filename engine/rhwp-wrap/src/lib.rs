@@ -1188,6 +1188,19 @@ impl Document {
         self.inner.paragraph_numbering_definition_count()
     }
 
+    /// Get the stored definition ID of a basic character bullet in one body paragraph.
+    pub fn body_paragraph_bullet(&self, paragraph: BodyParagraph) -> Result<Option<u16>, EditDocumentError> {
+        self.inner.body_paragraph_bullet(paragraph)
+    }
+
+    /// Apply a stored character bullet to an unlisted or character-bulleted body paragraph.
+    /// Pass `None` to clear the bullet.
+    pub fn set_body_paragraph_bullet(
+        &mut self, paragraph: BodyParagraph, definition: Option<u16>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_bullet(paragraph, definition)
+    }
+
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
     }

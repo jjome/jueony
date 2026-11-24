@@ -124,6 +124,10 @@ impl Jueony {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
+    pub fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
+        self.host.paragraph_numbering_definition_count(version)
+    }
+
     pub fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.host.paragraph_numbering(version, paragraph)
     }

@@ -118,6 +118,8 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
+
     fn paragraph_numbering(&self, _: &Self::Document, _: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

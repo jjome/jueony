@@ -395,6 +395,10 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_numbering_definition_count(&self, document: &Document) -> u16 {
+        document.paragraph_numbering_definition_count()
+    }
+
     fn paragraph_numbering(&self, document: &Document, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         let numbering = document.body_paragraph_numbering(body_paragraph(paragraph)).map_err(edit_error)?;
         Ok(numbering.map(|value| ParagraphNumbering {

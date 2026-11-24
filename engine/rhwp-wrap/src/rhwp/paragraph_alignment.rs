@@ -82,6 +82,10 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn paragraph_numbering_definition_count(&self) -> u16 {
+        u16::try_from(self.core.document().doc_info.numberings.len()).unwrap_or(u16::MAX)
+    }
+
     pub(crate) fn body_paragraph_numbering(
         &self, target: BodyParagraph,
     ) -> Result<Option<ParagraphNumbering>, EditDocumentError> {

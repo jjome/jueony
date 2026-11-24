@@ -121,6 +121,10 @@ impl Host {
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
     }
 
+    pub(crate) fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
+        Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
+    }
+
     pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }

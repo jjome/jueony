@@ -103,6 +103,7 @@ pub(crate) enum MenuCommand {
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
     ParagraphStyleImport = 1521,
+    ParagraphNumbering = 1522,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -165,6 +166,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
+        (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
@@ -370,6 +372,7 @@ mod tests {
             (1517, MenuCommand::SectionColumnsDialog),
             (1518, MenuCommand::SectionMasterLine),
             (1521, MenuCommand::ParagraphStyleImport),
+            (1522, MenuCommand::ParagraphNumbering),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

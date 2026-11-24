@@ -1,10 +1,54 @@
-use jueony_editor_native::{ParagraphTabStop, ParagraphTabs};
+use jueony_editor_native::{ParagraphNumbering, ParagraphTabStop, ParagraphTabs};
 
 use super::{HWND, WindowState};
 
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
 
 impl WindowState {
+    pub(super) fn change_paragraph_numbering(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let captured = self.preview.borrow().current_paragraph_numbering();
+        let Ok((version, paragraph, original, definitions)) = captured else {
+            return self.set_notice(hwnd, "번호를 편집할 일반 본문 문단을 확인하세요.");
+        };
+        if definitions == 0 {
+            return self.set_notice(hwnd, "문서에 저장된 문단 번호 정의가 없습니다.");
+        }
+        let initial = original.map_or_else(|| "0".to_owned(), |numbering| {
+            format!("{}:{}", numbering.definition_id, numbering.level + 1)
+        });
+        let label = format!("정의 번호 1–{definitions}:수준 1–7 (해제는 0)");
+        self.file_prompt.set(true);
+        let edited = crate::story_dialog::edit_single_line(hwnd, "문단 번호 설정", &label, &initial);
+        self.file_prompt.set(false);
+        let input = match edited {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "문단 번호 설정 창을 열 수 없습니다."),
+        };
+        let numbering = if input.trim() == "0" {
+            None
+        } else {
+            let value = input.split_once(':').and_then(|(definition, level)| {
+                let definition_id = definition.trim().parse::<u16>().ok()?;
+                let level = level.trim().parse::<u8>().ok()?;
+                (definition_id != 0 && definition_id <= definitions && (1..=7).contains(&level))
+                    .then(|| ParagraphNumbering { definition_id, level: level - 1 })
+            });
+            let Some(numbering) = value else {
+                return self.set_notice(hwnd, "저장된 정의 번호와 1–7 수준을 확인하세요.");
+            };
+            Some(numbering)
+        };
+        self.run_edit_key(hwnd, |preview| {
+            if preview.apply_paragraph_numbering(version, paragraph, numbering).is_err() {
+                preview.show_notice("현재 문단에 번호를 적용할 수 없습니다.");
+            }
+        });
+    }
+
     pub(super) fn change_paragraph_tabs(&self, hwnd: HWND) {
         let Ok((version, paragraph, original)) = self.preview.borrow().current_paragraph_tabs() else {
             return self.set_notice(hwnd, "일반 본문 문단의 탭 설정을 읽을 수 없습니다.");

@@ -146,6 +146,10 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn paragraph_numbering_definition_count(&self, document: &EngineDocument<E>) -> u16 {
+        self.engine.paragraph_numbering_definition_count(&document.document)
+    }
+
     pub(crate) fn paragraph_numbering(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<ParagraphNumbering>, DocumentError> {

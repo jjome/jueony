@@ -995,6 +995,10 @@ impl Document {
         self.inner.body_paragraph_geometry(paragraph)
     }
 
+    pub fn paragraph_numbering_definition_count(&self) -> u16 {
+        self.inner.paragraph_numbering_definition_count()
+    }
+
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
     }

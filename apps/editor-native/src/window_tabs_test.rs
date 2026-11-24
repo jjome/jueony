@@ -20,6 +20,81 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_story_range_and_body_return_restore_in_both_formats() {
+    use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
+    thread_local! { static STORY_RANGE: Cell<Option<usize>> = const { Cell::new(None) }; }
+    thread_local! { static STORY_TICKS: Cell<u32> = const { Cell::new(0) }; }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }).ok().filter(|popup| *popup != owner)
+            else { return };
+        let Ok(edit) = (unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(popup), 610) }) else { return };
+        let mut start = 0u32;
+        let mut end = 0u32;
+        unsafe { SendMessageW(edit, EM_GETSEL, Some(WPARAM((&mut start as *mut u32) as usize)),
+            Some(LPARAM((&mut end as *mut u32) as isize))) };
+        let range = start as usize | ((end as usize) << 16);
+        if STORY_RANGE.get().is_some() && range == 0 && STORY_TICKS.get() < 25 {
+            STORY_TICKS.set(STORY_TICKS.get() + 1);
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        if STORY_RANGE.get().is_none() {
+            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1))) };
+        }
+        STORY_RANGE.set(Some(range));
+        unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None) };
+    }
+    on_test_desktop("StorySelection", |_| {
+        use jueony_editor_native::{Paragraph, TextPosition};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 서식" }).unwrap();
+        for (ext, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/story.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/story.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("story.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            let open = || {
+                use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_QUIT};
+                let mut quit = MSG::default();
+                // Destroying a test window posts WM_QUIT to this shared test thread.
+                while unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+                let window = Window::create().unwrap();
+                window.state.enable_document_tabs(window.hwnd).unwrap();
+                window.state.load_view_profile(profile.clone());
+                window.state.open_document_path(window.hwnd, path.clone());
+                let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+                window
+            };
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let body = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
+                let first = open();
+                first.state.preview.borrow_mut().return_from_story(body);
+                STORY_RANGE.set(None);
+                assert_ne!(unsafe { SetTimer(Some(first.hwnd), 191, 20, Some(drive)) }, 0);
+                first.state.edit_header_footer(first.hwnd, kind);
+                assert!(STORY_RANGE.get().is_some());
+                drop(first);
+                let second = open();
+                let owner = second.state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().1;
+                let saved = second.state.restored_story_selection(owner).expect("saved story selection");
+                assert_eq!((saved.anchor, saved.focus), (0, 3));
+                STORY_TICKS.set(0);
+                assert_ne!(unsafe { SetTimer(Some(second.hwnd), 192, 20, Some(drive)) }, 0);
+                second.state.edit_header_footer(second.hwnd, kind);
+                assert_eq!(STORY_RANGE.get(), Some(1 << 16));
+                assert_eq!(second.state.preview.borrow().text_snapshot().unwrap().caret, body.byte);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+    });
+}
+
+#[test]
 fn native_inline_picture_highlight_restores_only_exact_saved_files() {
     on_test_desktop("PictureRestore", |_| {
         use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};

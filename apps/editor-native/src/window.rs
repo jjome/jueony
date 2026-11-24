@@ -2035,12 +2035,26 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
-        let edited = match edit_story_text(hwnd, kind, address.pages, &original) {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
+        let restored = self.restored_story_selection(address);
+        let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
+            restored.map(|selection| (selection.anchor, selection.focus))) {
+            Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let result = self.preview.borrow_mut().apply_header_footer_text(version, address, &original, &edited);
+        if edited.as_ref() == Some(&original) {
+            if let Some(range) = range {
+                self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
+            }
+        }
+        let result = edited.as_ref().map(|edited| {
+            self.preview.borrow_mut().apply_header_footer_text(version, address, &original, edited)
+        }).unwrap_or(Ok(false));
+        if let Some(selection) = restored {
+            if result.is_ok() {
+                self.preview.borrow_mut().return_from_story(selection.body_return);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+            }
+        }
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

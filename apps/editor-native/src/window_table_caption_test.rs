@@ -1456,6 +1456,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
 
 const TEXTBOX_RESTART_ROOT: &str = "JUEONY_N014_SYNTHETIC_ROOT";
 const TEXTBOX_RESTART_TEST: &str = "window::window_tabs_test::window_table_caption_test::textbox_view_restart_probe";
+const TWIN_TEXTBOX_ROOT: &str = "JUEONY_N014_SYNTHETIC_TWIN_BOX_ROOT";
+const TWIN_TEXTBOX_PREFIX: &str = "jueony-n014-twin-box-";
+const TWIN_TEXTBOX_PROBE: &str = "window::window_tabs_test::window_table_caption_test::twin_textbox_view_restart_probe";
 
 fn text_box_fixtures() -> [(DocumentFormat, &'static str, &'static [u8]); 2] {
     [
@@ -1583,6 +1586,127 @@ fn textbox_view_restart_probe() {
             assert_eq!(std::fs::read(path).unwrap(), changed);
         }
     });
+}
+
+#[test]
+fn twin_textbox_selection_restores_only_for_the_selected_owner() {
+    on_caption_desktop("twin_textbox_selection_restores_only_for_the_selected_owner", || {
+        let root = tempfile::Builder::new().prefix(TWIN_TEXTBOX_PREFIX).tempdir().unwrap();
+        exercise_twin_textbox_view(root.path(), false);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TWIN_TEXTBOX_PROBE, "--nocapture"])
+            .env(TWIN_TEXTBOX_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+        eprint!("{stderr}");
+    });
+}
+
+#[test]
+fn twin_textbox_view_restart_probe() {
+    if std::env::var_os(TWIN_TEXTBOX_ROOT).is_none() { return; }
+    on_caption_desktop(TWIN_TEXTBOX_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(TWIN_TEXTBOX_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(TWIN_TEXTBOX_PREFIX));
+        exercise_twin_textbox_view(&root, true);
+    });
+}
+
+fn exercise_twin_textbox_view(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{ReplaceBodyObjectText, workspaces::WorkspaceCommand};
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let mut editor = jueony_editor_native::open();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "같은 글상자 보기 검사" }).unwrap();
+        let hwpx = rewrite_object_stories_section(|mut xml| {
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            let rectangle = document.descendants().find(|node| node.tag_name().name() == "rect").unwrap();
+            let paragraph = rectangle.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+            let rectangle = xml[rectangle.range()].replace("2112105172", "2112105173")
+                .replace("1038363349", "1038363350");
+            let duplicate = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{rectangle}<hp:t></hp:t></hp:run></hp:p>"#);
+            xml.insert_str(paragraph.range().end, &duplicate);
+            xml
+        });
+        let version = editor.open_document(&hwpx).unwrap();
+        std::fs::write(root.join("twin.hwp"), editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
+        std::fs::write(root.join("twin.hwpx"), hwpx).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+        let path = root.join(format!("twin.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+        let [first, second] = {
+            let preview = state.preview.borrow();
+            let page = preview.page().unwrap();
+            assert_eq!(page.index, 0);
+            let [first, second] = page.text_boxes.as_slice() else { panic!("{ext}: expected two direct text boxes: {:?}", page.text_boxes) };
+            [*first, *second]
+        };
+        assert_ne!(first.owner, second.owner);
+        assert!(first.restorable_selection && second.restorable_selection);
+        assert_ne!(first.bounds, second.bounds);
+        let select = |item: jueony_editor_native::PageTextBox, text: &str| {
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            click(hwnd, point_for_bounds(&window, item.bounds).0);
+            let preview = state.preview.borrow();
+            assert_eq!(preview.page().unwrap().index, 0);
+            let captured = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!((captured.owner(), captured.original.as_str()), (item.owner, text));
+            assert!(preview.text_box_view_matches(&captured));
+        };
+        let before = state.preview.borrow().page_with_version().unwrap().0;
+        select(second, "가😀다");
+        assert_eq!(textbox_p_range(&window, (!restarted).then_some((3, 0)), !restarted), (3, 0));
+        select(first, "가😀다");
+        assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+        select(second, "가😀다");
+        assert_eq!(textbox_p_range(&window, None, false), (3, 0));
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        if restarted {
+            let copy = root.join(format!("copy.{ext}"));
+            std::fs::write(&copy, &bytes).unwrap();
+            state.open_document_path(hwnd, copy.clone());
+            select(second, "가😀다");
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            assert_eq!(std::fs::read(copy).unwrap(), bytes);
+
+            let version = editor.open_document(&bytes).unwrap();
+            let changed_version = editor.replace_body_object_text(ReplaceBodyObjectText {
+                version, owner: first.owner, story: BodyObjectStory::TextBox, paragraph: 0,
+                bytes: 0.."가".len(), replacement: "나",
+            }).unwrap();
+            assert_eq!(editor.body_object_text(changed_version, second.owner, BodyObjectStory::TextBox, 0), Ok("가😀다"));
+            let changed = editor.encode_document(changed_version, format).unwrap();
+            assert_ne!(changed, bytes);
+            std::fs::write(&path, &changed).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            select(second, "가😀다");
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+            eprintln!("{ext}: second direct text box restored; equal-text owner, file copy, and changed disk fingerprint rejected the range");
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 
 const DRAFT_BOX_ROOT: &str = "JUEONY_G091_SYNTHETIC_ROOT";
@@ -1798,22 +1922,30 @@ fn draft_text_box_restart_probe() {
 }
 
 fn rotated_text_box_fixture() -> Vec<u8> {
+    rewrite_object_stories_section(|xml| {
+        assert_eq!(xml.matches("<hp:rotationInfo angle=\"0\"").count(), 1);
+        xml.replace("<hp:rotationInfo angle=\"0\"", "<hp:rotationInfo angle=\"15\"")
+    })
+}
+
+fn rewrite_object_stories_section(rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
     let fixture = include_bytes!("../tests/fixtures/object-stories.hwpx");
     let mut input = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut rewrite = Some(rewrite);
     for index in 0..input.len() {
         let mut entry = input.by_index(index).unwrap();
         if entry.name() == "Contents/section0.xml" {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).unwrap();
-            assert_eq!(xml.matches("<hp:rotationInfo angle=\"0\"").count(), 1);
-            let xml = xml.replace("<hp:rotationInfo angle=\"0\"", "<hp:rotationInfo angle=\"15\"");
+            let xml = rewrite.take().unwrap()(xml);
             output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
             output.write_all(xml.as_bytes()).unwrap();
         } else {
             output.raw_copy_file(entry).unwrap();
         }
     }
+    assert!(rewrite.is_none());
     output.finish().unwrap().into_inner()
 }

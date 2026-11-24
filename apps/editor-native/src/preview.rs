@@ -850,8 +850,10 @@ impl Preview {
 
     pub(crate) fn text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
         captured.paragraph == 0
-            && self.page().is_some_and(|page| matches!(page.text_boxes.as_slice(), [text_box]
-                if text_box.owner == captured.owner && text_box.restorable_selection))
+            && self.page().is_some_and(|page| {
+                let mut matching = page.text_boxes.iter().filter(|text_box| text_box.owner == captured.owner);
+                matches!((matching.next(), matching.next()), (Some(text_box), None) if text_box.restorable_selection)
+            })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 

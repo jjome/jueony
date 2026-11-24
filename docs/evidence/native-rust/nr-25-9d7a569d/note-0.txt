@@ -1,0 +1,3 @@
+hwp 각주 edit dialog opened at the keyboard-selected marker.
+PASS hwp 각주 edited, saved and reopened.
+PASS source and installed package hashes preserved.

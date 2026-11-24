@@ -8,14 +8,14 @@ pub(crate) struct MasterLineAgentReview {
     owner: Arc<()>,
     target: (DocumentVersion, TextPosition),
     before: Option<String>,
-    after: String,
+    after: Option<String>,
 }
 
 pub(crate) struct ApprovedMasterLine(MasterLineAgentReview);
 
 impl MasterLineAgentReview {
-    pub(crate) fn comparison(&self) -> (Option<&str>, &str) {
-        (self.before.as_deref(), &self.after)
+    pub(crate) fn comparison(&self) -> (Option<&str>, Option<&str>) {
+        (self.before.as_deref(), self.after.as_deref())
     }
 
     pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedMasterLine> {
@@ -32,7 +32,15 @@ impl Preview {
         if before.as_deref() == Some(after.as_str()) {
             return Err(DocumentError::InvalidRange);
         }
-        Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after })
+        Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after: Some(after) })
+    }
+
+    pub(crate) fn review_agent_master_line_deletion(&self) -> Result<MasterLineAgentReview, DocumentError> {
+        let (target, before) = self.current_master_line()?;
+        if before.as_deref().is_none_or(str::is_empty) {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after: None })
     }
 
     pub(crate) fn apply_agent_master_line(&mut self, approval: ApprovedMasterLine) -> Result<(), DocumentError> {
@@ -43,6 +51,6 @@ impl Preview {
         if self.current_master_line()? != (review.target, review.before) {
             return Err(DocumentError::StaleVersion);
         }
-        self.apply_master_line(review.target, Some(&review.after))
+        self.apply_master_line(review.target, review.after.as_deref())
     }
 }

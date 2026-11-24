@@ -160,7 +160,7 @@ use crate::{
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
     reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
-    reference_selection_dialog::{SelectedReference, select_workspace_citation},
+    reference_selection_dialog::SelectedReference,
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
@@ -3765,27 +3765,16 @@ fn file_error_message(error: FileError) -> &'static str {
 }
 
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
-    Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
+    Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>,
 > {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
-        return select_reference_from_directory(hwnd, &directory, pdf_tool);
+        return crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref());
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 참고 자료를 사용할 업무를 만드세요.")?;
-    select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
-}
-
-fn select_reference_from_directory(
-    hwnd: HWND, directory: &Path, pdf_tool: Option<PathBuf>,
-) -> std::result::Result<Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>> {
-    let mut store = WorkspaceStore::open(directory)?;
-    let pdf = pdf_tool.as_deref().map(|path| {
-        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
-    }).transpose()?;
-    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document,
-        |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()))?;
-    Ok(selected.map(|source| (store, source)))
+    let pdf_tool = std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from);
+    crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref())
 }
 
 fn workspace_session_fixture() -> Option<PathBuf> {

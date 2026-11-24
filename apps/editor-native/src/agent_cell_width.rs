@@ -21,7 +21,7 @@ pub(crate) struct CellWidthReview {
 
 pub(crate) struct ApprovedCellWidth(CellWidthReview);
 
-fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, AgentEditError> {
+pub(super) fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, AgentEditError> {
     let Selection { version, page, cell, .. } = selection;
     let layout = editor.page_layout(version, page..page.saturating_add(1)).map_err(document_error)?;
     let [layout_page] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };

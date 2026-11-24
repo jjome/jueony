@@ -44,3 +44,16 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 `build/rhwp-wrap/n045-app`에서 Windows GNU의 `relink.ps1`과 `verify.ps1 -Loopback`을 실행했다. 정책 단위 검사 2개와 WinHTTP 루프백 검사 2개가 통과했다. 읽을 수 없는 정책, 잘못된 구성, 빈 허용 목록 및 허용되지 않은 본문·참고 분류는 루프백 리스너에 연결하지 않았다. 미설정과 명시 허용에서는 같은 합성 모델 ID·프롬프트와 응답을 확인했다. 기존 네 공급자의 리디렉션 차단 회귀도 통과했다. `unit.log` SHA-256은 `f5b00f6631febd881ab563d9289a3680e3c996e591464d7609ec31c73174412e`, `loopback.log`는 `5affcf8f41a11ab5a9fd0976eb5d054a90d07be6eaa050b1523bd08cdbb265e9`다.
 
 `check-app.ps1`로 기본 Windows 앱의 `rustc --emit metadata` 컴파일을 확인했다. 앱 모달의 대화형 재검증과 실제 기관 환경은 이 실행에서 다루지 않았다. 로컬 기관 정책과 합성 키만 사용했으며 외부 API 요청은 없었다.
+
+## 13:49 공유 Window 및 구형 매크로 결합
+
+main `57ebe781`을 병합한 결합 커밋은 `3ba74c98583051d3a9e23f8eb7da05810535f6ec`다. Win32 표적은 실제 공용 Window의 메뉴·전송 확인·워커·WinHTTP 경로를 사용한다. 정책 설정은 테스트 스레드에만 주입하며 실제 구성 경로와 사용자 설정을 변경하지 않는다. 앱의 정책 로더에는 임시 디렉터리의 절대 경로를 넘긴다.
+
+유효한 프롬프트 전용 정책과 미설정은 같은 합성 Gemini 모델·프롬프트·응답을 확인한다. 없는 파일, 잘못된 형식, 불허 모델, 불허 선택 본문 및 전송 확인 거절에서는 워커가 시작되지 않고 루프백 리스너에도 연결되지 않아야 한다. 원본 파일과 본문 선택도 검사한다. 구형 매크로 검사는 같은 바이너리에서 별도 비활성 데스크톱을 사용한다. 실제 API 및 기관 환경은 미실행이다.
+
+`pwsh -File build/rhwp-wrap/n045-app/build-window-policy.ps1`로 준비 엔진을 재사용해 테스트 바이너리를 다시 빌드했다. `pwsh -File build/rhwp-wrap/n045-app/run-window-policy.ps1`로 정책 메뉴 1개와 구형 매크로 1개가 통과했다. 정책은 허용·미설정 2건과 거절 5건, 매크로는 HWP·HWPX 미리보기·취소·적용·저장·재열기를 다뤘다. 정책의 참고 인용 분류 거절은 앞선 실제 WinHTTP 표적에서 검사했으며 이 Win32 메뉴 표적의 불허 자료는 선택 본문이다.
+
+| 로그 | SHA-256 |
+| --- | --- |
+| `build/rhwp-wrap/n045-app/policy-win32.log` | `b6d66c807e4cd2eaa85cdd2626dde0830a38dfa366b3d6dd2dbf3216535ca174` |
+| `build/rhwp-wrap/n045-app/macro-win32.log` | `ff55ac5dad365934151e9e26a4c30c4c664fd86dc3330591cea746b4a85890cb` |

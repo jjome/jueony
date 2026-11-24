@@ -101,9 +101,30 @@ fn terms(text: &str) -> impl Iterator<Item = (&str, usize)> {
     })
 }
 
+fn quantity_unit(word: &str) -> Option<&str> {
+    let digits = word.strip_suffix(['명', '원', '일', '회'])?;
+    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then_some(word)
+}
+
+fn source_quantity(word: &str) -> Option<&str> {
+    quantity_unit(word).or_else(|| ["입니다", "이다", "이며", "부터", "까지", "은", "는", "을", "를"]
+        .iter().find_map(|ending| quantity_unit(word.strip_suffix(ending)?)))
+}
+
+fn has_quantity_value(text: &str, query: &[String], rates: u32) -> bool {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter_map(source_quantity)
+        .any(|unit| !query.iter().enumerate()
+            .any(|(i, term)| rates & (1 << i) != 0 && term == unit))
+}
+
+fn rate_unit(word: &str) -> Option<&str> {
+    quantity_unit(word.strip_suffix("당")?)
+}
+
 fn query_terms(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    terms(query).map(|(word, _)| word.to_lowercase())
+    terms(query).map(|(word, _)| rate_unit(word).unwrap_or(word).to_lowercase())
         .filter(|word| {
             !matches!(word.as_str(), "현재" | "최신" | "최신본" | "현행" | "이전" | "구본" | "초안" | "어떤" |
                 "어느" | "알려" | "주세" | "주세요" | "얼마" | "얼마인가요" | "언제" |
@@ -121,13 +142,19 @@ fn matches_term(word: &str, term: &str) -> bool {
     korean(word) && korean(term) && (word.starts_with(term) || word.ends_with(term))
 }
 
-fn mask(text: &str, query: &[String]) -> u32 {
-    terms(text).fold(0, |bits, (word, _)| {
+fn mask(text: &str, query: &[String], rates: u32) -> u32 {
+    let lexical = terms(text).fold(0, |bits, (word, _)| {
         let matched = query.iter().position(|term| word.eq_ignore_ascii_case(term))
             .or_else(|| query.iter().enumerate().filter(|(_, term)| matches_term(word, term))
                 .max_by_key(|(_, term)| term.len()).map(|(i, _)| i));
         matched.map_or(bits, |i| bits | 1 << i)
-    })
+    });
+    if rates == 0 { return lexical }
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter_map(|word| rate_unit(word).or_else(|| source_quantity(word)))
+        .fold(lexical, |bits, unit| {
+            query.iter().position(|term| term == unit).map_or(bits, |i| bits | ((1 << i) & rates))
+        })
 }
 
 type Row = (usize, usize, usize, u16);
@@ -159,6 +186,9 @@ impl ReferenceIndex {
         }
         let calendar = calendar_question(question);
         let query = query_terms(question);
+        let rates = terms(question).filter_map(|(word, _)| rate_unit(word)).fold(0, |bits, unit| {
+            query.iter().position(|term| term == unit).map_or(bits, |i| bits | 1 << i)
+        });
         let historical = terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"));
         let latest = !historical && terms(question).any(|(word, _)|
             matches!(word, "현재" | "최신" | "최신본" | "현행"));
@@ -172,7 +202,7 @@ impl ReferenceIndex {
             let mut coverage = 0;
             let blocks: Vec<_> = item.blocks.iter().enumerate().map(|(i, block)| {
                 let metadata = i < 16 && table_row(block.location).is_none() && edition.read(&block.text);
-                let bits = if metadata { 0 } else { mask(&block.text, &query) };
+                let bits = if metadata { 0 } else { mask(&block.text, &query, rates) };
                 if let Some(row) = table_row(block.location) {
                     *rows.entry(row).or_insert(0) |= bits;
                 }
@@ -192,12 +222,12 @@ impl ReferenceIndex {
         let distinctive = frequency.iter().enumerate()
             .filter(|(_, count)| **count <= (docs.len() as u32).div_ceil(2).max(2))
             .fold(0, |bits, (i, _)| bits | 1 << i);
+        let requested_detail = 1 << query.len().saturating_sub(1);
+        let minimum_coverage = if rates == 0 { (query.len() * 3).div_ceil(4).max(2) }
+            else { query.len().div_ceil(2).max(3) };
         let mut ranked = Vec::new();
         for (id, item, edition, coverage, blocks, rows) in docs {
-            // Require two distinct terms and at least three quarters of the meaningful query terms.
-            if coverage.count_ones() < 2
-                || coverage.count_ones() as usize * 4 < query.len() * 3
-            {
+            if (coverage.count_ones() as usize) < minimum_coverage {
                 continue;
             }
             let mut passages = Vec::new();
@@ -207,13 +237,20 @@ impl ReferenceIndex {
                 if metadata { continue }
                 let row = table_row(block.location);
                 let context = row.and_then(|row| rows.get(&row).copied()).unwrap_or(0);
+                // An explicit denominator must occur in the source passage or in the same table row.
+                let local = direct | context;
+                if rates != 0 && (local & rates != rates
+                    || local.count_ones() < 3 || local & requested_detail == 0
+                    || !has_quantity_value(&block.text, &query, rates))
+                {
+                    continue;
+                }
                 if direct == 0 && (context == 0 || !block.text.chars().any(|c| c.is_numeric())) {
                     continue;
                 }
                 let score = weight(direct) * 2 + weight(context)
                     + u32::from(row.is_some() && block.text.chars().any(|c| c.is_numeric())) * 64;
                 if score >= MIN_PASSAGE_SCORE {
-                    let local = direct | context;
                     if local & distinctive != 0 && local.count_ones() >= 2 {
                         strongest_context = strongest_context.max(weight(local));
                     }

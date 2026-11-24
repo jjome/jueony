@@ -594,6 +594,142 @@ fn footnote_view_restart_probe() {
 }
 
 const ENDNOTE_RESTART_ROOT: &str = "JUEONY_N016_SYNTHETIC_ROOT";
+
+const G099_ROOT: &str = "JUEONY_G099_STORY_BOUNDARY_ROOT";
+const G099_PREFIX: &str = "jueony-g099-story-";
+const G099_PROBE: &str = "window::window_footnote_test::g099_story_boundary_restart_probe";
+const G099_TEXT: &str = "가😀다";
+
+#[test]
+fn g099_story_boundary_rejects_same_text_foreign_workspace_and_formatting_change() {
+    window_tabs_test::on_worker_desktop(
+        "g099_story_boundary_rejects_same_text_foreign_workspace_and_formatting_change",
+        || {
+            let scratch = tempfile::Builder::new().prefix(G099_PREFIX).tempdir().unwrap();
+            exercise_g099_story_boundary(scratch.path(), false);
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", G099_PROBE, "--nocapture"])
+                .env(G099_ROOT, scratch.path()).output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+            eprint!("{stderr}");
+        },
+    );
+}
+
+#[test]
+fn g099_story_boundary_restart_probe() {
+    if std::env::var_os(G099_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(G099_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(G099_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(G099_PREFIX));
+        exercise_g099_story_boundary(&root, true);
+    });
+}
+
+fn g099_story_fixture(format: jueony_editor_native::DocumentFormat) -> Vec<u8> {
+    use jueony_editor_native::{HeaderFooterPages, ReplaceHeaderFooterText, ReplaceText, TextRange};
+    use jueony_editor_native::note_editing::ReplaceBodyNoteText;
+    let mut editor = jueony_editor_native::open();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let blank = editor.create_document().unwrap();
+    let version = editor.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "가😀나다",
+    }).unwrap();
+    let split = editor.split_paragraph(version, TextPosition { paragraph, byte: 0 }).unwrap();
+    let mut version = split.version;
+    for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+        let story = editor.create_header_footer(version, 0, kind, HeaderFooterPages::All).unwrap();
+        version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+            version: story.version, address: story.address, bytes: 0..0, replacement: G099_TEXT,
+        }).unwrap();
+    }
+    let at = TextPosition { paragraph: Paragraph { index: 1, ..paragraph }, byte: "가😀".len() };
+    let note = editor.add_body_note(version, at, BodyNoteKind::Footnote).unwrap();
+    let len = editor.body_note_text(note.version, note.address).unwrap().len();
+    let note = editor.replace_body_note_text(ReplaceBodyNoteText {
+        version: note.version, address: note.address, bytes: len..len, replacement: G099_TEXT,
+    }).unwrap();
+    editor.encode_document(note.version, format).unwrap()
+}
+
+fn exercise_g099_story_boundary(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{DocumentFormat, open};
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+    if !restarted {
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 스토리 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "선택 소유 업무" }).unwrap();
+    }
+    let owner = workspaces.state().active_workspace().unwrap();
+    let foreign = workspaces.state().workspaces().iter().find(|workspace| workspace.id() != owner).unwrap().id();
+    let mut editor = open();
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = root.join(format!("story.{ext}"));
+        if !restarted { std::fs::write(&path, g099_story_fixture(format)).unwrap(); }
+        let bytes = std::fs::read(&path).unwrap();
+        let open = || {
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            state.preview.borrow_mut().return_from_story(FOOTNOTE_SECOND);
+            assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_some());
+        };
+        let check = |header, footnote| {
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                assert_eq!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().2, G099_TEXT);
+            }
+            assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap().2.ends_with(G099_TEXT));
+            assert_eq!(exercise_story_modal_selection(&window, MenuCommand::EditHeader, None, false), header);
+            assert_eq!(exercise_story_modal_selection(&window, MenuCommand::EditFooter, None, false), (0, 0));
+            assert_eq!(exercise_note_selection(&window, None), footnote);
+        };
+        open();
+        eprintln!("{format:?}: fixture opened, restarted={restarted}");
+        if restarted {
+            check((3, 0), (2, 5));
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+            open();
+            check((0, 0), (0, 0));
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+            open();
+            check((3, 0), (2, 5));
+            let version = editor.open_document(&bytes).unwrap();
+            let header = editor.page_header_footer(version, 0, HeaderFooterKind::Header).unwrap().unwrap();
+            let formatted = editor.bold_header_footer(version, header).unwrap();
+            assert_ne!(formatted, version);
+            assert_eq!(editor.header_footer_text(formatted, header).unwrap(), G099_TEXT);
+            let changed = editor.encode_document(formatted, format).unwrap();
+            assert_ne!(changed, bytes);
+            std::fs::write(&path, &changed).unwrap();
+            open();
+            check((0, 0), (0, 0));
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+            eprintln!("{format:?}: header and footnote ranges restored separately; identical footer text, foreign workspace, and external bold-only replacement did not reuse them");
+        } else {
+            assert_eq!(exercise_story_modal_selection(&window, MenuCommand::EditHeader, Some((3, 0)), true), (3, 0));
+            assert_eq!(exercise_note_selection(&window, Some((2, 5))), (2, 5));
+            check((3, 0), (2, 5));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        assert!(!state.preview.borrow().has_unsaved_changes());
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
 const ENDNOTE_RESTART_TEST: &str = "window::window_footnote_test::endnote_view_restart_probe";
 const ENDNOTE_FIRST: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 7 };
 const FOOTNOTE_SECOND: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };

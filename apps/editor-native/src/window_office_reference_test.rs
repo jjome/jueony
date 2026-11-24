@@ -59,6 +59,25 @@ fn exercise_dispatch() {
     else { panic!("foreign workspace") };
     store.attach_folder(foreign, &foreign_root).unwrap();
 
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    std::fs::write(&path, &word).unwrap();
+    std::fs::write(&pdf_path, &pdf).unwrap();
+    std::fs::write(&workbook_path, &workbook).unwrap();
+    let refresh = pdf_driver::Scenario {
+        files: 3, hits: corpus::ROWS.len() as isize, selection: 5,
+        expected_rows: corpus::ROWS, verify_stale_query: false, insufficient_status: None,
+        needle: corpus::QUERY, label: "c.docx", location: "1번째 문단", excluded: &[],
+    };
+    let changed_path = path.clone();
+    let changed_bytes = replaced.clone();
+    let (_, visited) = pdf_driver::drive_refresh_and_cancel(owner, refresh,
+        move || std::fs::write(changed_path, changed_bytes).is_ok(), "REPLACED",
+        || menu(owner, MenuCommand::ModelWithReference));
+    assert_eq!(visited, 2, "same-window refresh and cancellation");
+    assert!(state.model_job.borrow().is_none());
+    assert!(observed.try_recv().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), replaced);
+
     for case in [Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedPdf, ReplacedWord, ReplacedExcel] {
         store.refresh().unwrap();
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();

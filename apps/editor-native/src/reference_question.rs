@@ -65,6 +65,21 @@ fn date(value: &str) -> Option<(u16, u8, u8)> {
     (year > 0 && day > 0 && day <= max_day && fields.next().is_none()).then_some((year, month, day))
 }
 
+fn calendar_question(question: &str) -> bool {
+    question.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+        ["예정일", "완료일", "착수일", "제출일", "마감일", "시작일", "종료일", "시행일", "기한"]
+            .iter().any(|cue| word.starts_with(cue))
+    })
+}
+
+fn contains_calendar_value(text: &str) -> bool {
+    text.split(|ch: char| !ch.is_ascii_digit() && !matches!(ch, '-' | '.' | '/'))
+        .any(|word| date(word).is_some())
+        || text.split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]
+                .iter().any(|day| word.starts_with(day)))
+}
+
 fn terms(text: &str) -> impl Iterator<Item = (&str, usize)> {
     let tokens = text.split(|c: char| !c.is_alphanumeric());
     tokens.filter_map(move |word| {
@@ -142,6 +157,7 @@ impl ReferenceIndex {
         if question.trim().is_empty() || question.len() > 4096 {
             return Err(ReferenceError::InvalidQuery);
         }
+        let calendar = calendar_question(question);
         let query = query_terms(question);
         let historical = terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"));
         let latest = !historical && terms(question).any(|(word, _)|
@@ -201,12 +217,14 @@ impl ReferenceIndex {
                     if local & distinctive != 0 && local.count_ones() >= 2 {
                         strongest_context = strongest_context.max(weight(local));
                     }
-                    passages.push((Reverse(score), i));
+                    let missing_date = calendar && !contains_calendar_value(&block.text);
+                    passages.push((missing_date, Reverse(score), i));
                 }
             }
 
+            // Date-bearing original text precedes nearby supporting passages.
             passages.sort_unstable();
-            let Some(&(Reverse(best), _)) = passages.first() else { continue };
+            let Some(&(false, Reverse(best), _)) = passages.first() else { continue };
             // Apply explicit edition requests only to documents that passed both evidence floors.
             // With no edition request, use metadata within the relevance band.
             let edition_penalty = (latest && edition.superseded) || (historical && !edition.superseded);
@@ -230,7 +248,7 @@ impl ReferenceIndex {
         let mut has_more = false;
         for (_, id, item, passages) in ranked {
             has_more |= passages.len() > PER_DOCUMENT_LIMIT;
-            for (_, block) in passages.into_iter().take(PER_DOCUMENT_LIMIT) {
+            for (_, _, block) in passages.into_iter().take(PER_DOCUMENT_LIMIT) {
                 if citations.len() == MAX_MATCHES {
                     return Ok(ReferenceMatches { citations, has_more: true });
                 }

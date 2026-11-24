@@ -203,14 +203,17 @@ impl WindowState {
         }
     }
 
+    pub(super) fn formatting_target_matches(&self, preview: &Preview, target: &FormattingTarget) -> bool {
+        self.active_document_tab() == target.tab
+            && preview.matches_body_formatting_target(&target.body)
+            && self.formatting_workspace().is_ok_and(|workspace| workspace == target.workspace)
+    }
+
     pub(super) fn run_formatting_edit(
         &self, hwnd: HWND, target: FormattingTarget, edit: impl FnOnce(&mut Preview),
     ) {
         self.run_edit_key(hwnd, |preview| {
-            if self.active_document_tab() == target.tab
-                && preview.matches_body_formatting_target(&target.body)
-                && self.formatting_workspace().is_ok_and(|workspace| workspace == target.workspace)
-            {
+            if self.formatting_target_matches(preview, &target) {
                 edit(preview);
             } else {
                 preview.show_notice("서식을 열었을 때의 대상이 변경되었습니다.");

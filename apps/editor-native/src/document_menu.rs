@@ -259,7 +259,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
-        (MenuCommand::ParagraphStyleRename, w!("문단 스타일 이름 변경…")),
+        (MenuCommand::ParagraphStyleRename, w!("문단 스타일 관리…")),
         (MenuCommand::CharacterStyle, w!("글자 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),

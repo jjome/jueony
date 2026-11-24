@@ -99,6 +99,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style_declarations(&document.document)
     }
 
+    pub(crate) fn move_paragraph_style(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, from: u8, to: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            engine.move_paragraph_style(doc, from, to).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -173,7 +173,7 @@ fn note_marker_scalar(owner: &Paragraph, control: usize) -> Option<usize> {
 
 pub(super) fn supports_body_caret(paragraph: &Paragraph) -> bool {
     paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Footnote(_) | Control::Endnote(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Bookmark(_) | Control::Footnote(_) | Control::Endnote(_))
     })
 }
 

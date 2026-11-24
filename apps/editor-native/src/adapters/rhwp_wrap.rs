@@ -1,3 +1,4 @@
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabStop, ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
@@ -124,6 +125,26 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
             BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
             BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
         },
+    }
+}
+
+fn bookmark_error(error: rhwp_wrap::BodyBookmarkError) -> DocumentError {
+    use rhwp_wrap::BodyBookmarkError::*;
+    match error {
+        NotFound | InvalidName | InvalidPosition => DocumentError::InvalidRange,
+        DuplicateName | UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn engine_bookmark(address: BodyBookmarkAddress) -> rhwp_wrap::BodyBookmarkAddress {
+    rhwp_wrap::BodyBookmarkAddress { anchor: body_paragraph(address.anchor), control: address.control }
+}
+
+fn app_bookmark(address: rhwp_wrap::BodyBookmarkAddress) -> BodyBookmarkAddress {
+    BodyBookmarkAddress {
+        anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
+        control: address.control,
     }
 }
 
@@ -939,6 +960,29 @@ impl DocumentEngine for RhwpWrap {
         let applied = document.replace_body_note_text(engine_note(address), bytes, replacement).map_err(note_error)?;
         let return_to = TextPosition { paragraph: address.anchor, byte: applied.return_to.byte };
         Ok((applied.caret_byte, return_to, applied.changed))
+    }
+
+    fn body_bookmarks(&self, document: &Document) -> Result<Vec<BodyBookmark>, DocumentError> {
+        Ok(document.body_bookmarks().map_err(bookmark_error)?.into_iter().map(|bookmark| {
+            let address = app_bookmark(bookmark.address);
+            BodyBookmark {
+                address,
+                position: TextPosition { paragraph: address.anchor, byte: bookmark.position.byte },
+                name: bookmark.name,
+            }
+        }).collect())
+    }
+
+    fn add_body_bookmark(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<BodyBookmarkAddress, DocumentError> {
+        document.add_body_bookmark(engine_position(at), name).map(app_bookmark).map_err(bookmark_error)
+    }
+
+    fn rename_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress, name: &str) -> Result<bool, DocumentError> {
+        document.rename_body_bookmark(engine_bookmark(address), name).map_err(bookmark_error)
+    }
+
+    fn delete_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress) -> Result<(), DocumentError> {
+        document.delete_body_bookmark(engine_bookmark(address)).map_err(bookmark_error)
     }
 
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

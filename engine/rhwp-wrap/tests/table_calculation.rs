@@ -35,8 +35,11 @@ fn calculation_uses_logical_cells_and_formats_the_written_result() {
     let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
     let before = formats.map(|format| document.encode(format).unwrap());
     let format = TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false };
-    assert_eq!(document.calculate_table_cell(target, "=1/0", format), Err(TableCalculationError::InvalidFormula));
-    assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+    for formula in ["=1/0", "=SUM(A1,A2", "=A1)+A2"] {
+        assert_eq!(document.preview_table_calculation(target, formula, format), Err(TableCalculationError::InvalidFormula));
+        assert_eq!(document.calculate_table_cell(target, formula, format), Err(TableCalculationError::InvalidFormula));
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+    }
     for bytes in before {
         let reopened = open_document(&bytes).unwrap();
         let table = reopened.tables_in_paragraph(anchor).unwrap()[0];

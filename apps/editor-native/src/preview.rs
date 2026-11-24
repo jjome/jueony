@@ -2655,6 +2655,22 @@ mod tests {
 
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        const TEST: &str = "preview::tests::nr23_win32_cell_modal_cancel_approve_and_single_undo";
+        const CHILD: &str = "JUEONY_NR23_WIN32_MACRO_TEST_CHILD";
+        // On an inactive desktop, running this modal and WinRT print raster tests in
+        // one process can fail after the test harness has reported both as passing.
+        if std::env::var_os(CHILD).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("launch the Win32 macro test process");
+            assert!(
+                child.status.success(), "Win32 macro test process failed ({}):\n{}\n{}",
+                child.status, String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr),
+            );
+            return;
+        }
         #[cfg(feature = "native-isolated-desktop-tests")]
         crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
         #[cfg(not(feature = "native-isolated-desktop-tests"))]

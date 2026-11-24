@@ -1,43 +1,20 @@
 use super::*;
-use crate::agent_review::{AgentEditError, SplitPrimaryCall, split_primary_fixture};
-use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
+use crate::agent_review::{AgentEditError, split_primary_fixture};
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use crate::window::window_tabs_test::click_table_cell;
+use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
 use jueony_editor_native::{
     CellParagraph,
-    model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::{PolicyError, check_configured_request}},
+    model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::PolicyError},
 };
 use serde_json::{Value, json};
-use std::path::Path;
 
 const TOOL: &str = "split_primary_merged_cell";
 const PROMPT: &str = "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.";
 
-fn request_dialog(owner: HWND) -> Option<ApprovedModelRequest> {
-    confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT)).unwrap()
-}
-
-fn generation(approved: &ApprovedModelRequest) -> GenerationRequest<'_> {
-    GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) }
-}
-
-#[derive(Debug, PartialEq)]
-enum SplitRequestError {
-    Policy(PolicyError),
-    Model(ModelFailure),
-}
-
-fn send(port: u16, approved: &ApprovedModelRequest, policy: Option<&Path>) -> std::result::Result<(), SplitRequestError> {
-    assert!(approved.replacement_key.is_none());
-    let request = generation(approved);
-    check_configured_request(policy, &request, false, false).map_err(SplitRequestError::Policy)?;
-    let key = ApiKey::new("synthetic-only".into()).unwrap();
-    OpenAiResponses::generate_split_primary_loopback(port, request, &key,
-        &Cancellation::default(), Duration::from_secs(5)).map_err(SplitRequestError::Model)
-}
-
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
-fn native_openai_split_primary_loopback_approval() {
+fn native_openai_split_primary_release_menu() {
     on_test_desktop("OpenAiSplitPrimaryWire", |_| {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -48,6 +25,11 @@ fn native_openai_split_primary_loopback_approval() {
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
         let (source, merged, primary) = split_primary_fixture();
         let policy = scratch.path().join("allow-prompt.json");
         let selection = ModelSelection::openai(MODEL.into()).unwrap();
@@ -56,7 +38,7 @@ fn native_openai_split_primary_loopback_approval() {
         }]}).to_string()).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = source.encode_document(merged, format).unwrap();
-            for scenario in ["deny-send", "deny-policy", "model", "address", "coordinate", "slot", "format",
+            for scenario in ["invalid-cell", "other-provider", "deny-send", "deny-policy", "model", "address", "coordinate", "slot", "format",
                 "duplicate", "decline", "delayed-edit", "apply"]
             {
                 let file = scratch.path().join(format!("{scenario}.{ext}"));
@@ -64,29 +46,43 @@ fn native_openai_split_primary_loopback_approval() {
                 assert!(state.create_document_tab(owner, Some(file.clone())));
                 click_table_cell(&window, 1, 0, false);
                 assert!(state.preview.borrow().capture_agent_split_primary().is_err());
+                if scenario == "invalid-cell" {
+                    menu(owner, MenuCommand::ModelSplitPrimary);
+                    assert_eq!(state.preview.borrow().notice(), Some("분할을 제안할 가로 병합 셀을 선택하세요."));
+                    assert!(!state.model_session.has_request());
+                    continue;
+                }
                 click_table_cell(&window, 0, 0, true);
                 let stamp = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = stamp();
-                let target = state.preview.borrow().capture_agent_split_primary().unwrap();
-                if matches!(scenario, "deny-send" | "deny-policy" | "model") {
+                if matches!(scenario, "deny-send" | "deny-policy" | "model" | "other-provider") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
                     if scenario == "deny-send" {
-                        assert!(decline_network_review(owner, ProviderId::OpenAiResponses, MODEL,
-                            || request_dialog(owner)).is_none());
+                        decline_network_review(owner, ProviderId::OpenAiResponses, MODEL,
+                            || menu(owner, MenuCommand::ModelSplitPrimary));
+                    } else if scenario == "other-provider" {
+                        state.last_provider.set(ProviderId::GeminiGenerateContent);
+                        menu(owner, MenuCommand::ModelSplitPrimary);
+                        assert_eq!(state.preview.borrow().notice(), Some("가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요."));
+                        state.last_provider.set(ProviderId::OpenAiResponses);
                     } else {
                         let chosen = (scenario == "model").then_some("unsupported-model");
-                        let approved = with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), chosen, None,
-                            || request_dialog(owner)).unwrap();
+                        set_institutional_policy_fixture((scenario == "deny-policy")
+                            .then(|| scratch.path().join("missing-policy.json").into_os_string()));
+                        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), chosen, None,
+                            || menu(owner, MenuCommand::ModelSplitPrimary));
+                        set_institutional_policy_fixture(None);
                         if scenario == "model" {
-                            assert_eq!(send(listener.local_addr().unwrap().port(), &approved, None),
-                                Err(SplitRequestError::Model(ModelFailure::InvalidModel)));
+                            assert_eq!(state.preview.borrow().notice(), Some("가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다."));
                         } else {
-                            let missing = scratch.path().join("missing-policy.json");
-                            assert_eq!(send(listener.local_addr().unwrap().port(), &approved, Some(&missing)),
-                                Err(SplitRequestError::Policy(PolicyError::Read)));
+                            assert_eq!(state.preview.borrow().notice(), Some(PolicyError::Read.to_string().as_str()));
                         }
                     }
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(!state.model_session.has_request());
                     assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
                     assert_eq!(stamp(), before);
                     assert_eq!(std::fs::read(&file).unwrap(), original);
@@ -105,10 +101,12 @@ fn native_openai_split_primary_loopback_approval() {
                 let reply = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
                 let (release, gate) = mpsc::channel();
                 let (port, wire, server) = openai_server_with_response_gate(reply, false, Some(gate));
-                let approved = with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
-                    || request_dialog(owner)).unwrap();
-                let configured = policy.clone();
-                let worker = std::thread::spawn(move || send(port, &approved, Some(&configured)));
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                    || menu(owner, MenuCommand::ModelSplitPrimary));
+                set_institutional_policy_fixture(None);
+                assert!(state.model_session.has_request());
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
                 assert_eq!(payload["input"], PROMPT);
                 assert_eq!(payload["tool_choice"], json!({"type":"function","name":TOOL}));
@@ -119,21 +117,22 @@ fn native_openai_split_primary_loopback_approval() {
                 }));
                 for flag in ["parallel_tool_calls", "store", "stream"] { assert_eq!(payload[flag], false); }
                 if scenario == "delayed-edit" {
-                    assert!(!worker.is_finished());
-                    state.preview.borrow_mut().edit_table_span(true);
+                    assert!(!state.model_session.test_worker().unwrap().finished);
+                    menu(owner, MenuCommand::SplitTableCell);
                     assert_ne!(stamp(), before);
+                    assert!(state.preview.borrow().page().unwrap().merged_cells.is_empty());
                 }
                 let before_review = stamp();
                 release.send(()).unwrap();
-                let result = worker.join().unwrap();
                 server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
                 if matches!(scenario, "decline" | "delayed-edit" | "apply") {
-                    result.unwrap();
                     let visible = scenario != "delayed-edit";
                     REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
                     let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                     assert_ne!(timer, 0);
-                    state.review_agent_split_primary(owner, target, &[SplitPrimaryCall { slot: 0 }]);
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert_eq!(REVIEW_ACTION.take().is_none(), visible);
                     if visible {
@@ -144,7 +143,8 @@ fn native_openai_split_primary_loopback_approval() {
                         assert_eq!(state.preview.borrow().notice(), Some(AgentEditError::ChangedContext.to_string().as_str()));
                     }
                 } else {
-                    assert_eq!(result, Err(SplitRequestError::Model(ModelFailure::InvalidResponse)));
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 }
                 assert_eq!(stamp(), before_review);
                 let mut msg = MSG::default();
@@ -170,6 +170,7 @@ fn native_openai_split_primary_loopback_approval() {
                     assert_eq!(stamp(), undone);
                 }
                 assert!(!state.model_session.has_review());
+                assert!(!state.model_session.has_request());
                 assert_eq!(std::fs::read(&file).unwrap(), original);
                 println!("{ext}/{scenario}: verified");
             }

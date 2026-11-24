@@ -1474,6 +1474,10 @@ fn select_text_box_for_view(window: &Window) -> BodyObjectAddress {
         assert!(text_box.restorable_selection, "{text_box:?}");
         *text_box
     };
+    select_text_box_item(window, item)
+}
+
+fn select_text_box_item(window: &Window, item: jueony_editor_native::PageTextBox) -> BodyObjectAddress {
     unsafe {
         let _ = SetActiveWindow(window.hwnd);
         let _ = SetFocus(Some(window.hwnd));
@@ -1622,16 +1626,7 @@ fn exercise_twin_textbox_view(root: &std::path::Path, restarted: bool) {
     if !restarted {
         WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
             .apply(WorkspaceCommand::CreateWorkspace { name: "같은 글상자 보기 검사" }).unwrap();
-        let hwpx = rewrite_object_stories_section(|mut xml| {
-            let document = roxmltree::Document::parse(&xml).unwrap();
-            let rectangle = document.descendants().find(|node| node.tag_name().name() == "rect").unwrap();
-            let paragraph = rectangle.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
-            let rectangle = xml[rectangle.range()].replace("2112105172", "2112105173")
-                .replace("1038363349", "1038363350");
-            let duplicate = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{rectangle}<hp:t></hp:t></hp:run></hp:p>"#);
-            xml.insert_str(paragraph.range().end, &duplicate);
-            xml
-        });
+        let hwpx = twin_text_box_fixture();
         let version = editor.open_document(&hwpx).unwrap();
         std::fs::write(root.join("twin.hwp"), editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
         std::fs::write(root.join("twin.hwpx"), hwpx).unwrap();
@@ -1709,18 +1704,43 @@ fn exercise_twin_textbox_view(root: &std::path::Path, restarted: bool) {
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 
+fn twin_text_box_fixture() -> Vec<u8> {
+    rewrite_object_stories_section(|mut xml| {
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let rectangle = document.descendants().find(|node| node.tag_name().name() == "rect").unwrap();
+        let paragraph = rectangle.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+        let rectangle = xml[rectangle.range()].replace("2112105172", "2112105173")
+            .replace("1038363349", "1038363350");
+        let duplicate = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{rectangle}<hp:t></hp:t></hp:run></hp:p>"#);
+        xml.insert_str(paragraph.range().end, &duplicate);
+        xml
+    })
+}
+
 const DRAFT_BOX_ROOT: &str = "JUEONY_G091_SYNTHETIC_ROOT";
 const DRAFT_BOX_PROBE: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_restart_probe";
 const DRAFT_BOX_TEXT: &str = "새😀글";
 const DRAFT_BOX_BODY: &str = "미저장 본문 ";
+const DRAFT_BOX_TWIN: &str = "JUEONY_G091_TWIN";
 
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
+    exercise_draft_text_box_process(false);
+}
+
+#[test]
+fn draft_twin_text_boxes_restore_only_the_verifiable_selected_owner() {
+    exercise_draft_text_box_process(true);
+}
+
+fn exercise_draft_text_box_process(twin: bool) {
     let root = tempfile::tempdir().unwrap();
+    let mode = if twin { "1" } else { "0" };
     for (_, ext, _) in text_box_fixtures() {
         let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", DRAFT_BOX_WRITER, "--nocapture"])
             .env(DRAFT_BOX_ROOT, root.path()).env("JUEONY_G091_FORMAT", ext)
+            .env(DRAFT_BOX_TWIN, mode)
             .env(DESKTOP_TEST_CHILD, "1")
             .spawn().unwrap();
         let ready = root.path().join(ext).join("ready");
@@ -1743,10 +1763,11 @@ fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
     }
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", DRAFT_BOX_PROBE, "--nocapture"])
-        .env(DRAFT_BOX_ROOT, root.path()).output().unwrap();
+        .env(DRAFT_BOX_ROOT, root.path()).env(DRAFT_BOX_TWIN, mode).output().unwrap();
     let stdout = String::from_utf8_lossy(&result.stdout);
-    assert!(result.status.success() && stdout.contains("1 passed"),
-        "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+    eprint!("{stderr}");
 }
 
 const DRAFT_BOX_WRITER: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_crash_writer";
@@ -1757,10 +1778,19 @@ fn draft_text_box_crash_writer() {
     on_caption_desktop(DRAFT_BOX_WRITER, || {
         use jueony_editor_native::DraftRecovery;
         use jueony_editor_native::workspaces::WorkspaceCommand;
+        use sha2::{Digest, Sha256};
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let requested = std::env::var("JUEONY_G091_FORMAT").unwrap();
-        let (_, ext, bytes) = text_box_fixtures().into_iter()
+        let (format, ext, original) = text_box_fixtures().into_iter()
             .find(|(_, ext, _)| *ext == requested).unwrap();
+        let twin = std::env::var(DRAFT_BOX_TWIN).as_deref() == Ok("1");
+        let bytes = if twin {
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_document(&twin_text_box_fixture()).unwrap();
+            editor.encode_document(version, format).unwrap()
+        } else {
+            original.to_vec()
+        };
         let profile_root = root.join(ext);
         std::fs::create_dir(&profile_root).unwrap();
         let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
@@ -1773,19 +1803,51 @@ fn draft_text_box_crash_writer() {
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
         let source = profile_root.join(format!("source.{ext}"));
-        std::fs::write(&source, bytes).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
         window.state.open_document_path(hwnd, source.clone());
         {
             let mut preview = window.state.preview.borrow_mut();
             preview.replace_all_search_matches("지", "미저장 본문");
             assert!(preview.has_unsaved_changes());
         }
-        let owner = select_text_box_for_view(&window);
-        let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
-        let observed = crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
+        let edit = |range| crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
             assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
         });
-        assert_eq!(observed, range);
+        let owner = if twin {
+            let [first, second] = {
+                let preview = window.state.preview.borrow();
+                let [first, second] = preview.page().unwrap().text_boxes.as_slice() else { panic!("two draft text boxes") };
+                [*first, *second]
+            };
+            assert_ne!(first.owner, second.owner);
+            assert!(first.restorable_selection && second.restorable_selection);
+            select_text_box_item(&window, first);
+            assert_eq!(edit((0, 3)), (0, 3));
+            let second_owner = select_text_box_item(&window, second);
+            let preview = window.state.preview.borrow();
+            assert!(preview.recovery_snapshot(preview.dirty_version().unwrap()).unwrap().text_box_selection().is_none());
+            second_owner
+        } else {
+            select_text_box_for_view(&window)
+        };
+        let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
+        assert_eq!(edit(range), range);
+        if twin {
+            let [first, second] = {
+                let preview = window.state.preview.borrow();
+                let [first, second] = preview.page().unwrap().text_boxes.as_slice() else { panic!("two edited draft text boxes") };
+                [*first, *second]
+            };
+            select_text_box_item(&window, first);
+            {
+                let preview = window.state.preview.borrow();
+                let sibling = preview.selected_text_box_for_edit().unwrap();
+                assert_eq!(sibling.original, DRAFT_BOX_TEXT);
+                assert!(preview.draft_text_box_range(&sibling).is_none());
+                assert!(preview.recovery_snapshot(preview.dirty_version().unwrap()).unwrap().text_box_selection().is_none());
+            }
+            assert_eq!(select_text_box_item(&window, second), owner);
+        }
         let preview = window.state.preview.borrow();
         let selection = preview.selected_text_box_for_edit().unwrap();
         assert_eq!(selection.owner(), owner);
@@ -1811,6 +1873,9 @@ fn draft_text_box_crash_writer() {
         assert_eq!(metadata.display_name, format!("source.{ext}"));
         assert!(metadata.dirty && metadata.captured_at_ms > 0);
         assert_eq!(std::fs::read(source).unwrap(), bytes);
+        if twin {
+            std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();
+        }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
             .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
         assert_eq!(&std::fs::read(entry).unwrap()[8..10], &3_u16.to_le_bytes());
@@ -1825,6 +1890,7 @@ fn draft_text_box_restart_probe() {
     on_caption_desktop(DRAFT_BOX_PROBE, || {
         use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection};
         use jueony_editor_native::workspaces::WorkspaceCommand;
+        use sha2::{Digest, Sha256};
         unsafe extern "system" fn accept(owner: HWND, _: u32, timer: usize, _: u32) {
             if let Some((dialog, button)) = crate::window::recovery_process_test::find_recovery_yes(owner, std::process::id()) {
                 unsafe {
@@ -1834,6 +1900,7 @@ fn draft_text_box_restart_probe() {
             }
         }
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
+        let twin = std::env::var(DRAFT_BOX_TWIN).as_deref() == Ok("1");
         for (format, ext, bytes) in text_box_fixtures() {
             let profile_root = root.join(ext);
             let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
@@ -1844,6 +1911,7 @@ fn draft_text_box_restart_probe() {
             let store = DraftRecovery::open(&location.ensure().unwrap()).unwrap();
             let [id] = store.drafts().unwrap().try_into().unwrap();
             let snapshot = store.read(&id).unwrap().unwrap();
+            assert!(snapshot.has_verified_integrity_envelope());
             let owner = snapshot.text_box_selection().unwrap().owner();
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -1869,9 +1937,22 @@ fn draft_text_box_restart_probe() {
 
             let source = profile_root.join(format!("source.{ext}"));
             state.open_document_path(hwnd, source.clone());
-            assert_eq!(select_text_box_for_view(&window), owner);
+            if twin {
+                let [first, second] = {
+                    let preview = state.preview.borrow();
+                    let [first, second] = preview.page().unwrap().text_boxes.as_slice() else { panic!("two source text boxes") };
+                    [*first, *second]
+                };
+                assert_eq!(select_text_box_item(&window, second), owner);
+                let location_path = profile.clone().scope_recovery().unwrap().ensure().unwrap();
+                assert_recovery_rejects_swapped_owner(&store, &id, &location_path, first.owner);
+                assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()).as_slice(),
+                    std::fs::read(profile_root.join("source.sha256")).unwrap());
+            } else {
+                assert_eq!(select_text_box_for_view(&window), owner);
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+            }
             assert_eq!(textbox_p_range(&window, None, false), (0, 0));
-            assert_eq!(std::fs::read(source).unwrap(), bytes);
 
             let mut editor = jueony_editor_native::open();
             let version = snapshot.restore(&mut editor).unwrap();
@@ -1879,11 +1960,28 @@ fn draft_text_box_restart_probe() {
             let wrong = BodyObjectAddress { control: owner.control + 1, ..owner };
             let wrong_range = DraftTextBoxSelection::capture(wrong, DRAFT_BOX_TEXT, (0, 0)).unwrap();
             let other = DraftSnapshot::capture(&editor, version, format).unwrap().with_text_box_selection(Some(wrong_range));
-            let foreign = workspaces.state().workspaces().iter().find(|workspace| workspace.id() != selection_workspace).unwrap().id();
-            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+            let foreign_id = workspaces.state().workspaces().iter().find(|workspace| workspace.id() != selection_workspace).unwrap().id();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign_id }).unwrap();
             let foreign = profile.scope_recovery().unwrap();
             let foreign_store = DraftRecovery::open(&foreign.ensure().unwrap()).unwrap();
             assert!(foreign_store.read(&id).unwrap().is_none());
+            if twin {
+                let mut metadata = snapshot.metadata().unwrap().clone();
+                metadata.workspace_id = Some(foreign_id.get());
+                assert_eq!(metadata.display_name, format!("source.{ext}"));
+                let same_name = DraftSnapshot::capture(&editor, version, format).unwrap().with_metadata(metadata);
+                let foreign_entry = foreign_store.publish(None, &same_name).unwrap();
+                let foreign_snapshot = foreign_store.read(&foreign_entry).unwrap().unwrap();
+                assert_eq!(foreign_snapshot.metadata().unwrap().display_name, snapshot.metadata().unwrap().display_name);
+                state.preview.borrow_mut().restore_untitled(&foreign_snapshot).unwrap();
+                assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+                assert!(state.preview.borrow().has_unsaved_changes());
+                let range = snapshot.text_box_selection();
+                let rewritten = snapshot.with_text_box_selection(range);
+                assert!(!rewritten.has_verified_integrity_envelope());
+                state.preview.borrow_mut().restore_untitled(&rewritten).unwrap();
+                assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            }
             let other_id = foreign_store.publish(None, &other).unwrap();
             state.preview.borrow_mut().restore_untitled(&foreign_store.read(&other_id).unwrap().unwrap()).unwrap();
             assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
@@ -1905,7 +2003,8 @@ fn draft_text_box_restart_probe() {
             assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
             assert!(state.preview.borrow().selected_rectangle().is_none());
             assert_eq!(store.drafts().unwrap(), [id]);
-            let rotated = editor.open_document(&rotated_text_box_fixture()).unwrap();
+            let rotated_bytes = if twin { rotate_second_draft_text_box() } else { rotated_text_box_fixture() };
+            let rotated = editor.open_document(&rotated_bytes).unwrap();
             let draft = DraftSnapshot::capture(&editor, rotated, format).unwrap()
                 .with_text_box_selection(DraftTextBoxSelection::capture(owner, "가😀다", (0, 3)));
             let rotated_id = foreign_store.publish(None, &draft).unwrap();
@@ -1915,10 +2014,48 @@ fn draft_text_box_restart_probe() {
             assert!(state.preview.borrow().has_unsaved_changes());
             assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
             assert!(state.preview.borrow().selected_rectangle().is_none());
+            if twin {
+                eprintln!("{ext}: second matching Rectangle recovered from verified v3; swapped owner bytes, foreign same name, unverified capture, and rotation rejected");
+            }
             drop(window);
             clear_quit();
         }
     });
+}
+
+fn assert_recovery_rejects_swapped_owner(
+    store: &jueony_editor_native::DraftRecovery, id: &jueony_editor_native::DraftId,
+    directory: &std::path::Path, owner: BodyObjectAddress,
+) {
+    let entry = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
+    let original = std::fs::read(&entry).unwrap();
+    assert_eq!(&original[8..10], &3_u16.to_le_bytes());
+    let payload_length = u64::from_le_bytes(original[52..60].try_into().unwrap()) as usize;
+    let selection_offset = 60 + 32 + payload_length;
+    let mut swapped = original.clone();
+    for (index, value) in [owner.anchor.section, owner.anchor.index, owner.control].into_iter().enumerate() {
+        let start = selection_offset + 4 * index;
+        swapped[start..start + 4].copy_from_slice(&u32::try_from(value).unwrap().to_le_bytes());
+    }
+    assert_ne!(swapped, original);
+    std::fs::write(&entry, &swapped).unwrap();
+    let rejected = store.read(id).is_err();
+    std::fs::write(&entry, original).unwrap();
+    assert!(rejected);
+    assert!(store.read(id).unwrap().unwrap().has_verified_integrity_envelope());
+}
+
+fn rotate_second_draft_text_box() -> Vec<u8> {
+    rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let second = tree.descendants().find(|node| node.tag_name().name() == "rect"
+            && node.attribute("id") == Some("2112105173")).unwrap();
+        let span = second.range();
+        let rotated = xml[span.clone()].replace("<hp:rotationInfo angle=\"0\"", "<hp:rotationInfo angle=\"15\"");
+        xml.replace_range(span, &rotated);
+        xml
+    })
 }
 
 fn rotated_text_box_fixture() -> Vec<u8> {
@@ -1929,8 +2066,11 @@ fn rotated_text_box_fixture() -> Vec<u8> {
 }
 
 fn rewrite_object_stories_section(rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
+    rewrite_object_stories_section_from(include_bytes!("../tests/fixtures/object-stories.hwpx"), rewrite)
+}
+
+fn rewrite_object_stories_section_from(fixture: &[u8], rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
-    let fixture = include_bytes!("../tests/fixtures/object-stories.hwpx");
     let mut input = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut rewrite = Some(rewrite);

@@ -65,6 +65,7 @@ use crate::{
 pub(super) struct EngineDocument {
     core: DocumentCore,
     checkpoints: Vec<CheckpointEntry>,
+    opened_format: Option<DocumentFormat>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -82,22 +83,23 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new() })
+        Ok(Self { core, checkpoints: Vec::new(), opened_format: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
-        match detect_format(bytes) {
-            FileFormat::Hwp | FileFormat::Hwpx => {}
+        let format = match detect_format(bytes) {
+            FileFormat::Hwp => DocumentFormat::Hwp,
+            FileFormat::Hwpx => DocumentFormat::Hwpx,
             FileFormat::Empty => return Err(OpenDocumentError::InvalidDocument),
             FileFormat::DrmProtected => return Err(OpenDocumentError::ProtectedDocument),
             _ => return Err(OpenDocumentError::UnsupportedFormat),
-        }
+        };
         let core = DocumentCore::from_bytes(bytes).map_err(|_| classify_open_failure(bytes))?;
         let header = &core.document().header;
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
-        Ok(Self { core, checkpoints: Vec::new() })
+        Ok(Self { core, checkpoints: Vec::new(), opened_format: Some(format) })
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {

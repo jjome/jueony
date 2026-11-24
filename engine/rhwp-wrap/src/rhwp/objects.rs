@@ -379,8 +379,11 @@ mod tests {
             let owner = objects.iter().find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
             let before = document.encode(format).unwrap();
             assert_eq!(document.replace_body_text_box_text(owner, 0, 1..2, "x"), Err(EditDocumentError::InvalidRange));
-            let wrong = objects.iter().find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
-            assert_eq!(document.replace_body_text_box_text(wrong, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+            for kind in [BodyObjectKind::Group, BodyObjectKind::Shape] {
+                let wrong = objects.iter().find(|item| item.kind == kind).unwrap().address;
+                assert_eq!(document.body_text_box_text(wrong, 0), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.replace_body_text_box_text(wrong, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+            }
             assert_eq!(document.encode(format).unwrap(), before);
             assert_eq!(document.body_text_box_text(owner, 0), Ok("앞🙂뒤"));
             FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.set(Some("앞한글𐐷뒤".into())));

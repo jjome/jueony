@@ -16,6 +16,13 @@ pub struct ParagraphTabs {
 
 use std::ops::Range;
 
+/// A character style applies to text in one body paragraph or one nested-cell paragraph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CharacterStyleSelection {
+    Body { anchor: TextPosition, caret: TextPosition },
+    NestedCell { address: crate::NestedCellAddress, anchor: usize, caret: usize },
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub(crate) u64);
 
@@ -428,6 +435,7 @@ pub struct TableCellRegion {
 pub struct DocumentPage {
     pub index: u32,
     pub solid_background: Option<(PageRect, [u8; 3])>,
+    pub gradient_background: Option<crate::PageGradientPaint>,
     /// Coordinates in device-independent pixels, measured from the upper left of the page.
     pub size: PageRect,
     pub text: Vec<PageTextRun>,

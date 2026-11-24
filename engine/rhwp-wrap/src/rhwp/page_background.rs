@@ -2,7 +2,7 @@ use ::rhwp::model::{
     control::Control,
     document::{DocInfo, SectionDef},
     raw_provenance::record_digest,
-    style::{BorderFill, Fill, FillType, SolidFill},
+    style::{BorderFill, Fill, FillType, GradientFill, SolidFill},
 };
 
 use super::page_setup::matches_updated_section;
@@ -11,7 +11,7 @@ use super::preservation::{
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
 use super::EngineDocument;
-use crate::{BackgroundParity, EditDocumentError, PageSetupError};
+use crate::{BackgroundParity, EditDocumentError, PageGradient, PageSetupError};
 
 impl BackgroundParity {
     fn slot(self) -> usize {
@@ -56,17 +56,62 @@ impl EngineDocument {
     pub(crate) fn update_solid_background(
         &mut self, index: usize, parity: Option<BackgroundParity>, color: Option<[u8; 3]>,
     ) -> Result<bool, PageSetupError> {
+        let scope = parity.map_or("both", BackgroundParity::engine_kind);
+        let token = self.solid_background_token(index, scope)?;
+        let kind = if color.is_some() { "solid" } else { "none" };
+        let json = serde_json::json!({ "fillType": kind, "color": css_color(color.unwrap_or_default()), "token": token });
+        self.update_background(index, parity, json, |border| solid_fill(border, color))
+    }
+
+    pub(crate) fn section_page_gradient(
+        &self, index: usize, parity: Option<BackgroundParity>,
+    ) -> Result<Option<PageGradient>, PageSetupError> {
+        let document = self.core.document();
+        let definition = &document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?.section_def;
+        self.background_token(index, parity.map_or("both", BackgroundParity::engine_kind), "gradientToken")?;
+        let slot = parity.and_then(|side| definition.extra_page_border_fills.get(side.slot()))
+            .unwrap_or(&definition.page_border_fill);
+        let fill = border_fill(&document.doc_info, slot.border_fill_id)?;
+        let Some(gradient) = fill.fill.gradient else { return Ok(None) };
+        let [start, end] = gradient.colors.as_slice() else { return Err(PageSetupError::UnsupportedContent) };
+        Ok(Some(PageGradient { start: rgb(*start), end: rgb(*end), angle: gradient.angle as u16 }))
+    }
+
+    pub(crate) fn set_section_page_gradient(
+        &mut self, index: usize, parity: Option<BackgroundParity>, gradient: PageGradient,
+    ) -> Result<bool, PageSetupError> {
+        if gradient.angle > 360 || gradient.start == gradient.end {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        let token = self.background_token(index, parity.map_or("both", BackgroundParity::engine_kind), "gradientToken")?;
+        let json = serde_json::json!({
+            "fillType": "gradient", "color": css_color(gradient.start), "endColor": css_color(gradient.end),
+            "angle": gradient.angle, "token": token,
+        });
+        self.update_background(index, parity, json, |border| {
+            let mut shape = border.fill.gradient.clone().unwrap_or_else(|| GradientFill {
+                gradient_type: 1, center_x: 50, center_y: 50, blur: 100, step_center: 50, ..GradientFill::default()
+            });
+            shape.colors = [gradient.start, gradient.end].map(|[r, g, b]| u32::from_le_bytes([r, g, b, 0])).into();
+            shape.angle = gradient.angle as i16;
+            Ok(Fill { fill_type: FillType::Gradient, gradient: Some(shape), ..Fill::default() })
+        })
+    }
+
+    fn update_background(
+        &mut self, index: usize, parity: Option<BackgroundParity>, command: serde_json::Value,
+        replacement: impl Fn(&BorderFill) -> Result<Fill, PageSetupError>,
+    ) -> Result<bool, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;
         let document = self.core.document();
         let original = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let scope = parity.map_or("both", BackgroundParity::engine_kind);
-        let token = self.solid_background_token(index, scope)?;
         let mut expected = copy_section_model(original);
         if !raw_section_can_rebuild(original, &expected) || !doc_info_can_rebuild(document) {
             return Err(unsupported);
         }
         let mut info = document.doc_info.clone();
-        if !update_background_slots(&mut expected.section_def, &mut info, parity, color)? {
+        if !update_background_slots(&mut expected.section_def, &mut info, parity, replacement)? {
             return Ok(false);
         }
         let mut owners = expected.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls).filter_map(|control| {
@@ -87,9 +132,7 @@ impl EngineDocument {
         **owner = expected.section_def.clone();
         let neighbors = other_section_state(document, index);
         let resources = document_resource_state_with_doc_info(document, &info);
-        let [red, green, blue] = color.unwrap_or_default();
-        let kind = if color.is_some() { "solid" } else { "none" };
-        let json = format!(r##"{{"fillType":"{kind}","color":"#{red:02x}{green:02x}{blue:02x}","token":"{token}"}}"##);
+        let json = command.to_string();
         self.atomic_edit(|core| {
             let failed = EditDocumentError::EditFailed;
             core.set_agent_page_background_native(index, scope, &json).map_err(|_| failed)?;
@@ -110,14 +153,19 @@ impl EngineDocument {
     }
 
     fn solid_background_token(&self, index: usize, scope: &str) -> Result<String, PageSetupError> {
+        self.background_token(index, scope, "token")
+    }
+
+    fn background_token(&self, index: usize, scope: &str, key: &str) -> Result<String, PageSetupError> {
+        if self.core.document().sections.get(index).is_none() {
+            return Err(PageSetupError::SectionNotFound);
+        }
         let unsupported = PageSetupError::UnsupportedContent;
         let reply = self.core.get_agent_page_background_native(index, scope).map_err(|_| unsupported)?;
-        // The engine emits a fixed-width hex token or null for unsupported fills.
-        let token = reply.split_once(r#""token":""#).and_then(|(_, tail)| tail.split_once('"'))
-            .map(|(token, _)| token)
+        let value: serde_json::Value = serde_json::from_str(&reply).map_err(|_| unsupported)?;
+        value[key].as_str()
             .filter(|token| token.len() == 64 && token.as_bytes().iter().all(u8::is_ascii_hexdigit))
-            .ok_or(unsupported)?;
-        Ok(token.to_owned())
+            .map(str::to_owned).ok_or(unsupported)
     }
 }
 
@@ -140,12 +188,12 @@ fn read_color(border: &BorderFill) -> Result<Option<[u8; 3]>, PageSetupError> {
 }
 
 fn update_background_slots(
-    definition: &mut SectionDef, info: &mut DocInfo, parity: Option<BackgroundParity>, color: Option<[u8; 3]>,
+    definition: &mut SectionDef, info: &mut DocInfo, parity: Option<BackgroundParity>, replacement: impl Fn(&BorderFill) -> Result<Fill, PageSetupError>,
 ) -> Result<bool, PageSetupError> {
     if let Some(parity) = parity {
         let index = parity.slot();
         let mut slot = definition.extra_page_border_fills.get(index).unwrap_or(&definition.page_border_fill).clone();
-        if !update_slot(&mut slot, info, color)? {
+        if !update_slot(&mut slot, info, &replacement)? {
             return Ok(false);
         }
         if definition.extra_page_border_fills.len() <= index {
@@ -156,22 +204,33 @@ fn update_background_slots(
     }
     let mut changed = false;
     for slot in std::iter::once(&mut definition.page_border_fill).chain(&mut definition.extra_page_border_fills) {
-        changed |= update_slot(slot, info, color)?;
+        changed |= update_slot(slot, info, &replacement)?;
     }
     Ok(changed)
 }
 
-fn update_slot(slot: &mut ::rhwp::model::page::PageBorderFill, info: &mut DocInfo, color: Option<[u8; 3]>) -> Result<bool, PageSetupError> {
-    let mut border = border_fill(info, slot.border_fill_id)?;
-    if read_color(&border)? == color {
-        return Ok(false);
+fn solid_fill(border: &BorderFill, color: Option<[u8; 3]>) -> Result<Fill, PageSetupError> {
+    if read_color(border)? == color {
+        return Ok(border.fill.clone());
     }
     let solid = color.map(|[red, green, blue]| SolidFill {
         background_color: u32::from_le_bytes([red, green, blue, 0]),
         pattern_color: border.fill.solid.map_or(0, |fill| fill.pattern_color),
         pattern_type: border.fill.solid.map_or(-1, |fill| fill.pattern_type),
     });
-    border.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
+    Ok(Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() })
+}
+
+fn update_slot(
+    slot: &mut ::rhwp::model::page::PageBorderFill, info: &mut DocInfo,
+    replacement: &impl Fn(&BorderFill) -> Result<Fill, PageSetupError>,
+) -> Result<bool, PageSetupError> {
+    let mut border = border_fill(info, slot.border_fill_id)?;
+    let next = replacement(&border)?;
+    if border.fill == next {
+        return Ok(false);
+    }
+    border.fill = next;
     border.raw_data = None;
     let id = u16::try_from(info.border_fills.len() + 1).ok().filter(|&id| id < u16::MAX)
         .ok_or(PageSetupError::UnsupportedContent)?;
@@ -180,10 +239,80 @@ fn update_slot(slot: &mut ::rhwp::model::page::PageBorderFill, info: &mut DocInf
     Ok(true)
 }
 
+pub(super) fn rgb(color: u32) -> [u8; 3] {
+    let [r, g, b, _] = color.to_le_bytes();
+    [r, g, b]
+}
+
+fn css_color([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument, PageRange};
+
+    #[test]
+    fn gradient_rejects_radial_and_image_background_without_mutation() {
+        const PNG: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
+            0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84,
+            120, 156, 99, 48, 41, 155, 2, 0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
+            0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let gradient = PageGradient { start: [10, 20, 30], end: [140, 180, 220], angle: 30 };
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let core = &mut fixture.inner.core;
+        let asset: serde_json::Value = serde_json::from_str(&core.register_page_background_image_native(PNG, "png").unwrap()).unwrap();
+        let settings = [
+            serde_json::json!({"fillType": "gradient", "gradient": {
+                "type": 2, "angle": 0, "centerX": 50, "centerY": 50, "blur": 100, "stepCenter": 50,
+                "colors": ["#112233", "#667788"],
+            }}),
+            serde_json::json!({"fillType": "image", "image": {
+                "binDataId": asset["binDataId"], "brightness": 0, "contrast": 0, "effect": 0, "mode": "center",
+            }}),
+        ];
+        for settings in settings {
+            fixture.inner.core.set_page_border_fill_entry_native(0, "odd", &settings.to_string()).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut doc = open_document(&fixture.encode(format).unwrap()).unwrap();
+                let original = doc.encode(format).unwrap();
+                for parity in [None, Some(BackgroundParity::Odd)] {
+                    assert_eq!(doc.set_section_page_gradient(0, parity, gradient), Err(PageSetupError::UnsupportedContent));
+                }
+                assert_eq!(doc.encode(format).unwrap(), original);
+                doc.set_section_page_gradient(0, Some(BackgroundParity::Even), gradient).unwrap();
+                assert_eq!(doc.section_page_gradient(0, Some(BackgroundParity::Odd)), Err(PageSetupError::UnsupportedContent));
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_preserves_first_page_and_border_region() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let core = &mut fixture.inner.core;
+        core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
+        core.insert_page_break_native(0, 0, 1).unwrap();
+        core.set_page_border_fill_entry_native(0, "both", r##"{
+            "basis":"page","fillArea":"border","firstPageFill":true,"firstPageBorder":false,
+            "spacingLeft":650,"spacingRight":500,"fillType":"solid","fillColor":"#90B0C0"
+        }"##).unwrap();
+        let gradient = PageGradient { start: [10, 20, 30], end: [140, 180, 220], angle: 30 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = open_document(&fixture.encode(format).unwrap()).unwrap();
+            let region = doc.layout(PageRange(0..2)).unwrap().pages[0].solid_background.unwrap().0;
+            assert_eq!(doc.set_section_page_gradient(0, None, gradient), Ok(true));
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let pages = reopened.layout(PageRange(0..2)).unwrap().pages;
+            assert_eq!(pages[0].gradient_background.as_ref().unwrap().bounds, region);
+            assert!(pages[1].gradient_background.is_none());
+            let svg = reopened.inner.core.render_page_svg_native(0).unwrap();
+            assert!(svg.contains("linearGradient"));
+            assert!(svg.to_ascii_lowercase().contains("#0a141e"));
+        }
+    }
 
     #[test]
     fn parity_background_round_trip_keeps_other_slots_and_restores_checkpoint() {
@@ -258,6 +387,36 @@ mod tests {
             assert_eq!(reopened.set_section_solid_background(0, None), Ok(true));
             let reopened = open_document(&reopened.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_solid_background(0), Ok(None));
+        }
+    }
+
+    #[test]
+    fn solid_recording_port_refuses_gradient_and_image_without_changing_bytes() {
+        use ::rhwp::model::style::{FillType, GradientFill, ImageFill};
+        for fill_type in [FillType::Gradient, FillType::Image] {
+            let mut source = new_document(NewDocument::default()).unwrap();
+            source.set_section_solid_background(0, Some([1, 2, 3])).unwrap();
+            let model = source.inner.core.document_mut();
+            let id = model.sections[0].section_def.page_border_fill.border_fill_id;
+            let fill = &mut model.doc_info.border_fills[usize::from(id) - 1].fill;
+            fill.fill_type = fill_type;
+            fill.solid = None;
+            if fill_type == FillType::Gradient {
+                fill.gradient = Some(GradientFill {
+                    gradient_type: 1, colors: vec![0x000000, 0xffffff], ..Default::default()
+                });
+            } else {
+                fill.image = Some(ImageFill { bin_data_id: 1, ..Default::default() });
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let fixture = source.encode(format).unwrap();
+                let mut reopened = open_document(&fixture).unwrap();
+                let before = reopened.encode(format).unwrap();
+                assert_eq!(reopened.section_solid_background(0), Err(PageSetupError::UnsupportedContent), "{fill_type:?} {format:?}");
+                assert_eq!(reopened.set_section_solid_background(0, Some([3, 2, 1])),
+                    Err(PageSetupError::UnsupportedContent), "{fill_type:?} {format:?}");
+                assert_eq!(reopened.encode(format).unwrap(), before);
+            }
         }
     }
 }

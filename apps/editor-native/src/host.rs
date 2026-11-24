@@ -103,6 +103,17 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.editing.character_style_declarations(self.current_document(version)?)
+    }
+
+    pub(crate) fn apply_character_style(
+        &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_character_style(document, version, selection, style)
+    }
+
     pub(crate) fn create_paragraph_style(
         &mut self, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -287,6 +298,17 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.split_paragraph(doc, version, at)
+    }
+
+    pub(crate) fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.editing.check_body_format_source(self.current_document(version)?, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.copy_body_format(doc, version, source, start, end)
     }
 
     pub(crate) fn join_paragraphs(
@@ -491,6 +513,19 @@ impl Host {
         self.editing.header_footer_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn direct_page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.editing.direct_page_header_footer(self.current_document(version)?, page, kind)
+    }
+
+    pub(crate) fn delete_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_header_footer(document, version, address)
+    }
+
     pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_header_footer_text(doc, request)
@@ -550,6 +585,30 @@ impl Host {
     ) -> Result<crate::model::TableValueReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.edit_table_values(doc, version, edit)
+    }
+
+    pub(crate) fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        self.editing.table_cell_padding(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_table_cell_padding(
+        &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_cell_padding(doc, version, cell, padding)
+    }
+
+    pub(crate) fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.editing.table_cell_size(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_cell_size(doc, version, cell, size)
     }
 
     pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
@@ -822,11 +881,24 @@ impl Host {
         self.editing.section_master_line(self.current_document(version)?, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.editing.section_master_position(self.current_document(version)?, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_master_line(document, version, section, text)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_master_position(document, version, section, position)
     }
 
     pub(crate) fn section_solid_background(
@@ -848,11 +920,24 @@ impl Host {
         self.editing.section_parity_background(self.current_document(version)?, section, parity)
     }
 
+    pub(crate) fn section_page_gradient(
+        &self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.editing.section_page_gradient(self.current_document(version)?, section, parity)
+    }
+
     pub(crate) fn set_section_parity_background(
         &mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_parity_background(document, version, section, parity, color)
+    }
+
+    pub(crate) fn set_section_page_gradient(
+        &mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_gradient(document, version, section, parity, gradient)
     }
 
     pub(crate) fn section_page_setup(

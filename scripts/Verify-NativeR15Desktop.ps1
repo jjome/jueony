@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$MingwBinDirectory
+    [Parameter(Mandatory)][string]$MingwBinDirectory,
+    [switch]$ApprovedCopiesAndInputs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,19 @@ $cases = [ordered]@{
     policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
     latest_recovery = @('recovery_prompt::tests::startup_prefers_latest_valid_draft_after_a_failed_update_and_restart')
     forced_recovery = @('window::recovery_process_test::forced_editor_exit_restores_both_native_formats', '--ignored')
+}
+if ($ApprovedCopiesAndInputs) {
+    $cases = [ordered]@{
+        form_copy = @('window::window_form_copy_test::native_business_form_menu_saves_only_approved_new_paths', '--ignored')
+        approved_edit = @('window::window_model_agent_test::window_agent_delete_test::native_openai_body_range_deletion', '--ignored')
+        bookmark_tab = @('window::window_bookmark_test::native_point_bookmark_edits_reject_stale_tab_selection_and_document_end')
+        credentials = @('window::window_model_agent_test::provider_credential_test::native_provider_credential_round_trip', '--ignored')
+        reference_picker = @('window::window_model_agent_test::temporary_reference_test::native_folderless_reference_dispatch', '--ignored')
+        reference_drop = @('window::window_model_agent_test::temporary_reference_test::native_dropped_reference_dispatch', '--ignored')
+        reference_synthetic_clipboard = @('window::window_model_agent_test::temporary_reference_test::native_synthetic_pasted_reference_dispatch', '--ignored')
+        reference_clipboard = @('window::window_model_agent_test::temporary_reference_test::native_pasted_reference_dispatch', '--ignored')
+        institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
+    }
 }
 $results = foreach ($entry in $cases.GetEnumerator()) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $out $entry.Key)).FullName

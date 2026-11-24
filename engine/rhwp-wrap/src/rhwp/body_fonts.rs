@@ -142,7 +142,7 @@ impl EngineDocument {
     }
 }
 
-fn effective_shape_ids(paragraph: &Paragraph) -> impl Iterator<Item = u32> + '_ {
+pub(super) fn effective_shape_ids(paragraph: &Paragraph) -> impl Iterator<Item = u32> + '_ {
     let mut shapes = paragraph.char_shapes.iter().peekable();
     let mut current = shapes.next().map_or(0, |shape| shape.char_shape_id);
     paragraph.char_offsets.iter().map(move |&offset| {

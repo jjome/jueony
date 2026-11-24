@@ -56,6 +56,7 @@ pub use model::{
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
+    CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, HeaderFooterReceipt, PageCaretRect, PageLayout, PageLength,
@@ -67,5 +68,5 @@ pub use model::{
 pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
-pub use rhwp_wrap::BackgroundParity;
-pub use rhwp_wrap::{TablePageBreak, TablePagination};
+pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint};
+pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};

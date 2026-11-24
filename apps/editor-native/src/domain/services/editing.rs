@@ -99,6 +99,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style_declarations(&document.document)
     }
 
+    pub(crate) fn character_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.character_style_declarations(&document.document)
+    }
+
+    pub(crate) fn apply_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.apply_character_style(document, selection, style)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn create_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -420,6 +437,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn check_body_format_source(&self, doc: &EngineDocument<E>, source: TextPosition) -> Result<(), DocumentError> {
+        self.engine.check_body_format_source(&doc.document, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format(doc, source, start, end)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,
@@ -691,6 +725,22 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(HeaderFooterReceipt { version, address })
     }
 
+    pub(crate) fn direct_page_header_footer(
+        &self, document: &EngineDocument<E>, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.engine.direct_page_header_footer(&document.document, page, kind)
+    }
+
+    pub(crate) fn delete_header_footer(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_header_footer(document, address))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn body_object_owners(
         &self, document: &EngineDocument<E>, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
@@ -807,6 +857,44 @@ impl<E: DocumentEngine> Editing<E> {
             engine.edit_table_values(document, edit)
         })?;
         Ok(crate::model::TableValueReceipt { version, outcome })
+    }
+
+    pub(crate) fn table_cell_padding(&self, document: &EngineDocument<E>, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        self.engine.table_cell_padding(&document.document, cell)
+    }
+
+    pub(crate) fn set_table_cell_padding(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let current = self.table_cell_padding(document, cell)?;
+        if current.custom.then_some(current.stored) == padding {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_cell_padding(document, cell, padding))?;
+        Ok(version)
+    }
+
+    pub(crate) fn table_cell_size(
+        &self, document: &EngineDocument<E>, cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.table_cell_size(&document.document, cell)
+    }
+
+    pub(crate) fn set_table_cell_size(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        cell: CellParagraph, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_cell_size(document, cell)? == size {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_cell_size(document, cell, size))?;
+        Ok(version)
     }
 
     pub(crate) fn table_pagination(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
@@ -1087,6 +1175,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_master_line(&document.document, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_master_position(&document.document, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1095,6 +1189,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_master_line(document, section, text)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_master_position(document, section, position)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1123,6 +1229,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_parity_background(&document.document, section, parity)
     }
 
+    pub(crate) fn section_page_gradient(
+        &self, document: &EngineDocument<E>, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.engine.section_page_gradient(&document.document, section, parity)
+    }
+
     pub(crate) fn set_section_parity_background(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1131,6 +1243,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_parity_background(document, section, parity, color)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_page_gradient(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_gradient(document, section, parity, gradient)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1330,7 +1454,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_master_position(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_master_position(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 
@@ -1346,7 +1478,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_page_gradient(&self, _: &String, _: usize, _: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_parity_background(&self, _: &mut String, _: usize, _: crate::BackgroundParity, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_page_gradient(&self, _: &mut String, _: usize, _: Option<crate::BackgroundParity>, _: crate::PageGradient) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

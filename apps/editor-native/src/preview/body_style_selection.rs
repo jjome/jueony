@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
-use jueony_editor_native::{DocumentError, DocumentVersion, TextRange};
+use jueony_editor_native::{
+    CellPathStep, CellSearchLocation, CharacterStyleSelection, DocumentError, DocumentSourceLocation,
+    DocumentVersion, NestedCellAddress, TextRange,
+};
+use jueony_editor_native::view_preferences::{CellTablePath, CellViewLocation};
 use windows::{Win32::Foundation::HWND, core::Result as WinResult};
 
-use super::Preview;
+use super::{CellViewFocus, Preview};
 use super::body_font_menu::choose_declaration;
 
 pub(crate) struct BodyStyleSelection {
@@ -21,6 +25,67 @@ impl BodyStyleSelection {
 }
 
 impl Preview {
+    pub(crate) fn capture_character_style_selection(
+        &self,
+    ) -> Result<(CharacterStyleSelection, Vec<(u8, String)>), DocumentError> {
+        let selection = if let Some(focus) = self.active_cell_view() {
+            let anchor = focus.text_anchor.ok_or(DocumentError::InvalidRange)? as usize;
+            let (address, caret) = nested_text_position(&focus.path, focus.location)
+                .ok_or(DocumentError::InvalidRange)?;
+            self.editor.nested_cell_text(self.version, &address)?;
+            CharacterStyleSelection::NestedCell { address, anchor, caret }
+        } else {
+            let anchor = self.selection.anchor().ok_or(DocumentError::InvalidRange)?;
+            let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
+            let text = self.editor.source_text(self.version, DocumentSourceLocation::Body(self.caret.paragraph))?;
+            if text.get(bytes).is_none_or(str::is_empty) {
+                return Err(DocumentError::InvalidRange);
+            }
+            CharacterStyleSelection::Body { anchor, caret: self.caret }
+        };
+        let declarations = self.editor.character_style_declarations(self.version)?;
+        if declarations.is_empty() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((selection, declarations))
+    }
+
+    pub(crate) fn apply_character_style_selection(
+        &mut self, selection: CharacterStyleSelection, style: u8,
+    ) -> Result<(), DocumentError> {
+        let version = self.editor.apply_character_style(self.version, selection, style)?;
+        if version != self.version {
+            let nested = self.formatting_cell_view();
+            self.refresh_formatted_body(version);
+            if let Some((path, location, Some(anchor))) = nested {
+                self.set_nested_text_selection(path.clone(), location, anchor)
+                    .or_else(|| self.set_cell_view(path, location));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_nested_text_selection(
+        &mut self, path: CellTablePath, location: CellViewLocation, anchor: u32,
+    ) -> Option<()> {
+        let (address, byte) = nested_text_position(&path, location)?;
+        let anchor_byte = anchor as usize;
+        let bytes = anchor_byte.min(byte)..anchor_byte.max(byte);
+        let text = self.editor.nested_cell_text(self.version, &address).ok()?;
+        text.get(bytes.clone())?;
+        if bytes.is_empty() {
+            return self.set_cell_view(path, location);
+        }
+        let caret = self.editor.cell_view_resolver(self.version).ok()?.caret(&path, location)?;
+        let block = self.editor.cell_search_fragments(self.version, CellSearchLocation::Nested(&address), bytes)
+            .ok()?.into_iter().filter(|fragment| fragment.page_index == caret.page_index)
+            .map(|fragment| fragment.bounds).collect();
+        self.publish_cell_view(CellViewFocus {
+            version: self.version, path, location, text_anchor: Some(anchor), page: caret.page_index,
+            caret: Some(caret), block,
+        })
+    }
+
     pub(crate) fn stored_body_styles(
         &self,
     ) -> Result<(DocumentVersion, Vec<(u8, String)>), DocumentError> {
@@ -97,6 +162,24 @@ impl Preview {
         }
         Ok(())
     }
+}
+
+fn nested_text_position(path: &CellTablePath, location: CellViewLocation) -> Option<(NestedCellAddress, usize)> {
+    let CellViewLocation::Caret { cell, paragraph, byte } = location else { return None };
+    if path.owners().is_empty() {
+        return None;
+    }
+    let root = path.root();
+    let mut control = root.control;
+    let mut steps = Vec::with_capacity(path.owners().len() + 1);
+    for owner in path.owners() {
+        steps.push(CellPathStep {
+            control, row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+        });
+        control = owner.control as usize;
+    }
+    steps.push(CellPathStep { control, row: cell.row, column: cell.column, paragraph: paragraph as usize });
+    Some((NestedCellAddress { anchor: root.anchor, path: steps }, byte as usize))
 }
 
 #[cfg(test)]

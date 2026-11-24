@@ -1,0 +1,206 @@
+use super::*;
+use std::cmp::Reverse;
+
+const MAX_TERMS: usize = 32;
+const PER_DOCUMENT_LIMIT: usize = 6;
+const MAX_EXCERPT_BYTES: usize = 600;
+const MIN_PASSAGE_SCORE: u32 = 64;
+const EDITION_SCORE_BAND: u32 = 128;
+
+#[derive(Clone, Copy, Default)]
+struct Edition {
+    date: Option<(u16, u8, u8)>,
+    superseded: bool,
+}
+
+impl Edition {
+    fn read(&mut self, line: &str) -> bool {
+        let mut found = false;
+        for field in line.split('|') {
+            let Some((key, value)) = field.split_once(':') else { continue };
+            let value = value.trim();
+            match key.trim().to_ascii_lowercase().as_str() {
+                "작성일" | "발행일" | "개정일" | "published" | "revised" => {
+                    found = true;
+                    self.date = self.date.max(date(value));
+                }
+                "상태" | "status" => {
+                    found = true;
+                    self.superseded |= matches!(value.to_ascii_lowercase().as_str(),
+                        "superseded" | "obsolete" | "폐기" | "구본" | "대체됨");
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
+fn date(value: &str) -> Option<(u16, u8, u8)> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-'
+        || !bytes.iter().enumerate().all(|(i, byte)| i == 4 || i == 7 || byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = value[..4].parse().ok()?;
+    let month = value[5..7].parse().ok()?;
+    let day = value[8..].parse().ok()?;
+    (year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day)).then_some((year, month, day))
+}
+
+fn terms(text: &str) -> impl Iterator<Item = (&str, usize)> {
+    let tokens = text.split(|c: char| !c.is_alphanumeric());
+    tokens.filter_map(move |word| {
+        let offset = word.as_ptr() as usize - text.as_ptr() as usize;
+        let stem = ["으로부터", "에서의", "까지의", "에게", "에서", "으로", "까지", "부터",
+            "에는", "하였던", "되는", "하는", "했던", "하고", "이며", "이다", "는", "은", "을", "를", "과", "와", "의", "에", "이", "가",
+            "도", "로"]
+            .iter().find_map(|ending| {
+                let base = word.strip_suffix(ending)?;
+                (base.chars().take(2).count() == 2).then_some(base)
+            }).unwrap_or(word);
+        let stem = stem.strip_suffix(['년', '월', '일'])
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+            .unwrap_or(stem);
+        (stem.chars().take(2).count() == 2).then_some((stem, offset))
+    })
+}
+
+fn query_terms(query: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    terms(query).map(|(word, _)| word.to_lowercase())
+        .filter(|word| {
+            !matches!(word.as_str(), "현재" | "최신" | "최신본" | "현행" | "이전" | "구본" | "초안" | "어떤" |
+                "어느" | "알려" | "주세" | "주세요" | "얼마" | "얼마인가요" | "언제" |
+                "언제인가요" | "언제였나요" | "무엇" | "가요" | "몇회" | "해당" | "올해" | "확정된" | "시행" | "항목" | "금액" | "총액" | "사용하" | "알려주")
+                && seen.insert(word.clone())
+        }).take(MAX_TERMS).collect()
+}
+
+fn matches_term(word: &str, term: &str) -> bool {
+    if word == term || word.eq_ignore_ascii_case(term) {
+        return true;
+    }
+    // Recognize inflected and compound Korean words without substring matching Latin identifiers.
+    let korean = |value: &str| value.chars().all(|c| ('가'..='힣').contains(&c));
+    korean(word) && korean(term) && (word.starts_with(term) || word.ends_with(term))
+}
+
+fn mask(text: &str, query: &[String]) -> u32 {
+    terms(text).fold(0, |bits, (word, _)| {
+        let matched = query.iter().position(|term| word.eq_ignore_ascii_case(term))
+            .or_else(|| query.iter().enumerate().filter(|(_, term)| matches_term(word, term))
+                .max_by_key(|(_, term)| term.len()).map(|(i, _)| i));
+        matched.map_or(bits, |i| bits | 1 << i)
+    })
+}
+
+type Row = (usize, usize, usize, u16);
+
+fn table_row(location: DocumentSourceLocation) -> Option<Row> {
+    let DocumentSourceLocation::Cell(cell) = location else { return None };
+    Some((cell.table.anchor.section, cell.table.anchor.index, cell.table.control, cell.row))
+}
+
+fn excerpt(text: &str, query: &[String]) -> Range<usize> {
+    if text.len() <= MAX_EXCERPT_BYTES {
+        return 0..text.len();
+    }
+    let anchor = terms(text).find(|(word, _)| query.iter().any(|term| matches_term(word, term)))
+        .map_or(0, |(_, offset)| offset);
+    let start = text.floor_char_boundary(anchor.saturating_sub(MAX_EXCERPT_BYTES / 3));
+    start..text.floor_char_boundary(start + MAX_EXCERPT_BYTES)
+}
+
+impl ReferenceIndex {
+    /// Searches only explicitly selected sources and returns original text ranges.
+    /// Publication and revision dates are read from labelled document fields.
+    pub fn find_question(
+        &self, workspace: WorkspaceId, selected: &[ReferenceId], question: &str,
+    ) -> Result<ReferenceMatches, ReferenceError> {
+        self.require_workspace(workspace)?;
+        if question.trim().is_empty() || question.len() > 4096 {
+            return Err(ReferenceError::InvalidQuery);
+        }
+        let query = query_terms(question);
+        let historical = terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"));
+        let latest = !historical && terms(question).any(|(word, _)|
+            matches!(word, "현재" | "최신" | "최신본" | "현행"));
+        let mut selected_ids = HashSet::new();
+        let mut docs = Vec::new();
+        let mut frequency = vec![0u32; query.len()];
+        for &id in selected.iter().filter(|&&id| selected_ids.insert(id)) {
+            let item = self.references.get(&id).ok_or(ReferenceError::UnknownReference)?;
+            let mut edition = Edition::default();
+            let mut rows = BTreeMap::new();
+            let mut coverage = 0;
+            let blocks: Vec<_> = item.blocks.iter().enumerate().map(|(i, block)| {
+                let metadata = i < 16 && table_row(block.location).is_none() && edition.read(&block.text);
+                let bits = if metadata { 0 } else { mask(&block.text, &query) };
+                if let Some(row) = table_row(block.location) {
+                    *rows.entry(row).or_insert(0) |= bits;
+                }
+                coverage |= bits;
+                (metadata, bits)
+            }).collect();
+            for (i, frequency) in frequency.iter_mut().enumerate() {
+                *frequency += u32::from(coverage & (1 << i) != 0);
+            }
+            docs.push((id, item, edition, coverage, blocks, rows));
+        }
+        let weight = |bits: u32| frequency.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0)
+            .map(|(_, n)| (1024 / (*n + 1).pow(2)).max(1)).sum::<u32>();
+
+        let mut ranked = Vec::new();
+        for (id, item, edition, coverage, blocks, rows) in docs {
+            // Require two distinct terms and at least three quarters of the meaningful query terms.
+            if coverage.count_ones() < 2
+                || coverage.count_ones() as usize * 4 < query.len() * 3
+            {
+                continue;
+            }
+            let mut passages = Vec::new();
+            for (i, block) in item.blocks.iter().enumerate() {
+                let (metadata, direct) = blocks[i];
+                if metadata { continue }
+                let row = table_row(block.location);
+                let context = row.and_then(|row| rows.get(&row).copied()).unwrap_or(0);
+                if direct == 0 && (context == 0 || !block.text.chars().any(|c| c.is_numeric())) {
+                    continue;
+                }
+                let score = weight(direct) * 2 + weight(context)
+                    + u32::from(row.is_some() && block.text.chars().any(|c| c.is_numeric())) * 64;
+                if score >= MIN_PASSAGE_SCORE {
+                    passages.push((Reverse(score), i));
+                }
+            }
+            passages.sort_unstable();
+            let Some(&(Reverse(best), _)) = passages.first() else { continue };
+            // Apply explicit edition requests only to documents that passed both evidence floors.
+            // With no edition request, use metadata within the relevance band.
+            let edition_penalty = (latest && edition.superseded) || (historical && !edition.superseded);
+            let date = edition.date;
+            let date_key = if historical { date.map(|(y, m, d)| (u16::MAX - y, 12 - m, 31 - d)) } else { date };
+            ranked.push((edition_penalty, Reverse((weight(coverage) + best) / EDITION_SCORE_BAND), Reverse(edition.superseded == historical),
+                Reverse(date_key), id, item, passages));
+        }
+        ranked.sort_by_key(|entry| (entry.0, entry.1, entry.2, entry.3));
+        let mut citations = Vec::new();
+        let mut has_more = false;
+        for (_, _, _, _, id, item, passages) in ranked {
+            has_more |= passages.len() > PER_DOCUMENT_LIMIT;
+            for (_, block) in passages.into_iter().take(PER_DOCUMENT_LIMIT) {
+                if citations.len() == MAX_MATCHES {
+                    return Ok(ReferenceMatches { citations, has_more: true });
+                }
+                let source = &item.blocks[block];
+                citations.push(Citation {
+                    index: self.id, workspace, reference: id, generation: item.generation,
+                    block, location: source.location, bytes: excerpt(&source.text, &query),
+                });
+            }
+        }
+        Ok(ReferenceMatches { citations, has_more })
+    }
+}

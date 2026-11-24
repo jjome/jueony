@@ -71,6 +71,13 @@ pub fn drive_refresh_and_cancel<T>(
     result
 }
 
+pub fn with_question<T>(question: &'static str, invoke: impl FnOnce() -> T) -> T {
+    QUESTION.set(Some(question));
+    let result = invoke();
+    QUESTION.set(None);
+    result
+}
+
 pub fn with_file_input<T>(input: impl FnOnce(HWND) + 'static, invoke: impl FnOnce() -> T) -> T {
     FILE_INPUT.set(Some(Box::new(input)));
     let result = invoke();
@@ -89,6 +96,7 @@ const CHECK: u32 = WM_APP + 91;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
+    static QUESTION: Cell<Option<&'static str>> = const { Cell::new(None) };
     static FILE_INPUT: Cell<Option<Box<dyn FnOnce(HWND)>>> = const { Cell::new(None) };
     static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
@@ -149,10 +157,10 @@ fn exercise(dialog: HWND) -> bool {
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };
         command(dialog, 103, LBN_SELCHANGE);
     } else if title == "참고 자료 인용문 선택" {
-        if !put_query(dialog, scenario.needle) {
+        if !put_query(dialog, QUESTION.get().unwrap_or(scenario.needle)) {
             return false;
         }
-        command(dialog, 108, 0);
+        command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
         let matches = control(dialog, 109);
         if scenario.verify_stale_query {
             use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -167,10 +175,10 @@ fn exercise(dialog: HWND) -> bool {
                 return false;
             }
             command(dialog, IDOK.0, 0);
-            if !put_query(dialog, scenario.needle) {
+            if !put_query(dialog, QUESTION.get().unwrap_or(scenario.needle)) {
                 return false;
             }
-            command(dialog, 108, 0);
+            command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
         }
         let expected = scenario.hits;
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
@@ -220,7 +228,7 @@ fn exercise(dialog: HWND) -> bool {
                 || !put_query(dialog, refreshed_query) {
                 return false;
             }
-            command(dialog, 108, 0);
+            command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
             if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != 1
                 || row_text(matches, 0).as_deref() != Some(target_row.as_str()) {
                 return false;

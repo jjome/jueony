@@ -2,6 +2,8 @@ use std::ops::Range;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;
+#[path = "preview_format_copy.rs"]
+mod format_copy;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::BlockSelection;
@@ -48,6 +50,8 @@ use crate::text_store::ParagraphSnapshot;
 mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
+#[path = "preview_table_cell_size.rs"]
+mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;
 
 
@@ -67,7 +71,7 @@ pub(crate) struct BodyFormattingTarget {
     file: Option<PathBuf>,
     caret: TextPosition,
     anchor: Option<TextPosition>,
-    cell_view_active: bool,
+    cell_view: Option<(CellTablePath, CellViewLocation, Option<u32>)>,
     picture: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -75,6 +79,7 @@ pub(crate) struct BodyFormattingTarget {
 
 pub struct Preview {
     formatting_owner: Arc<()>,
+    format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
@@ -106,6 +111,15 @@ pub(crate) struct SelectedCaptionEdit {
     owner: BodyObjectAddress,
     paragraph: usize,
     pub(crate) original: String,
+}
+
+pub(crate) struct HeaderFooterDeletion {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    caret: TextPosition,
+    pub(crate) address: HeaderFooterAddress,
+    original: String,
 }
 
 pub(crate) struct PictureResize {
@@ -146,6 +160,7 @@ struct CellViewFocus {
     version: DocumentVersion,
     path: CellTablePath,
     location: CellViewLocation,
+    text_anchor: Option<u32>,
     page: u32,
     caret: Option<BodyCaretRect>,
     block: Vec<jueony_editor_native::PageRect>,
@@ -200,6 +215,7 @@ impl Preview {
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
+            format_copy_source: None,
             editor,
             version,
             saved_version: Some(version),
@@ -262,6 +278,85 @@ impl Preview {
             self.refresh_formatted_body(updated);
         }
         Ok(())
+    }
+
+    pub(crate) fn current_master_position(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), PageLength), DocumentError> {
+        let target = self.body_insertion()?;
+        let position = self.editor.section_master_position(target.0, target.1.paragraph.section)?;
+        Ok((target, position))
+    }
+
+    pub(crate) fn apply_master_position(
+        &mut self, target: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_position(target.0, target.1.paragraph.section, position)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_background_recording(
+        &self, captured: (DocumentVersion, TextPosition), color: Option<[u8; 3]>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        jueony_editor_native::macro_replay::SectionBackgroundProposal::preview(
+            &self.editor, captured.0, captured.1.paragraph.section, color,
+        )
+    }
+
+    pub(crate) fn preview_recorded_background(
+        &self, recording: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        recording.preview_recorded_background(&self.editor, version, at.paragraph.section)
+    }
+
+    pub(crate) fn apply_background_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedSectionBackground,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        if at.paragraph.section != approved.section() {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_background(&mut self.editor, version, approved)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(recording)
+    }
+
+    pub(crate) fn current_page_gradient(
+        &self, parity: Option<jueony_editor_native::BackgroundParity>,
+    ) -> Result<((DocumentVersion, TextPosition), Option<jueony_editor_native::PageGradient>), DocumentError> {
+        let target = self.body_insertion()?;
+        let gradient = self.editor.section_page_gradient(target.0, target.1.paragraph.section, parity)?;
+        Ok((target, gradient))
+    }
+
+    pub(crate) fn apply_page_gradient(
+        &mut self, target: (DocumentVersion, TextPosition), parity: Option<jueony_editor_native::BackgroundParity>,
+        gradient: jueony_editor_native::PageGradient,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_page_gradient(target.0, target.1.paragraph.section, parity, gradient)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
     }
 
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
@@ -485,6 +580,31 @@ impl Preview {
         let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
+    }
+
+    pub(crate) fn header_footer_for_deletion(
+        &self, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterDeletion>, DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let (version, caret) = self.body_insertion()?;
+        let Some(address) = self.editor.direct_page_header_footer(version, page, kind)? else { return Ok(None) };
+        let original = self.editor.header_footer_text(version, address)?.to_owned();
+        Ok(Some(HeaderFooterDeletion { owner: self.formatting_owner.clone(), version, page, caret, address, original }))
+    }
+
+    pub(crate) fn delete_header_footer(&mut self, target: HeaderFooterDeletion) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.formatting_owner, &target.owner) || self.version != target.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let current = self.header_footer_for_deletion(target.address.kind)?.ok_or(DocumentError::StaleVersion)?;
+        if (current.page, current.caret, current.address, current.original) !=
+            (target.page, target.caret, target.address, target.original)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_header_footer(target.version, target.address)?;
+        self.refresh_story_page(updated);
+        Ok(())
     }
 
     pub(crate) fn restore_story_view(
@@ -1235,7 +1355,7 @@ impl Preview {
                 self.set_cell_view(path, location)?;
             } else {
                 self.publish_cell_view(CellViewFocus {
-                    version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+                    version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
                 })?;
             }
             PointerPosition::CellView
@@ -1417,7 +1537,7 @@ impl Preview {
             jueony_editor_native::layout_audit::projected_cells::caret_target(&self.editor, checked, issue)
         else { return false };
         self.publish_cell_view(CellViewFocus {
-            version: self.version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+            version: self.version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
         }).is_some()
     }
 
@@ -1448,7 +1568,7 @@ impl Preview {
                 (page, None, bounds)
             }
         };
-        self.publish_cell_view(CellViewFocus { version, path, location, page, caret, block })
+        self.publish_cell_view(CellViewFocus { version, path, location, text_anchor: None, page, caret, block })
     }
 
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
@@ -1462,8 +1582,13 @@ impl Preview {
     }
 
     pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
+        self.move_cell_view_with_selection(dx, dy, false);
+    }
+
+    fn move_cell_view_with_selection(&mut self, dx: i32, dy: i32, extend: bool) {
         let Some(focus) = self.active_cell_view() else { return };
         let path = focus.path.clone();
+        let mut text_anchor = None;
         let next = match focus.location {
             CellViewLocation::Block { anchor, focus } => {
                 let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
@@ -1472,6 +1597,9 @@ impl Preview {
             }
             CellViewLocation::Caret { cell, paragraph, byte } => {
                 if dx == 0 { return; }
+                if extend {
+                    text_anchor = Some(focus.text_anchor.unwrap_or(byte));
+                }
                 let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
                 let Some(text) = resolver.cell_paragraph(&path, cell, paragraph) else { return };
                 let byte = byte as usize;
@@ -1484,7 +1612,15 @@ impl Preview {
                 CellViewLocation::Caret { cell, paragraph, byte }
             }
         };
-        self.set_cell_view(path, next);
+        if let Some(anchor) = text_anchor {
+            self.set_nested_text_selection(path, next, anchor);
+        } else {
+            self.set_cell_view(path, next);
+        }
+    }
+
+    pub(crate) fn extend_cell_view(&mut self, dx: i32, dy: i32) {
+        self.move_cell_view_with_selection(dx, dy, true);
     }
 
     fn cell_view_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
@@ -2318,7 +2454,7 @@ impl Preview {
             file: self.file.clone(),
             caret: self.caret,
             anchor: self.selection.anchor(),
-            cell_view_active: self.cell_view_active(),
+            cell_view: self.formatting_cell_view(),
             picture: self.picture_focus,
             equation: self.equation_focus,
             text_box: self.text_box_focus,
@@ -2332,10 +2468,14 @@ impl Preview {
             && self.caret == target.caret
             && self.selection.anchor() == target.anchor
             && self.cell_focus.is_none()
-            && self.cell_view_active() == target.cell_view_active
+            && self.formatting_cell_view() == target.cell_view
             && self.picture_focus == target.picture
             && self.equation_focus == target.equation
             && self.text_box_focus == target.text_box
+    }
+
+    fn formatting_cell_view(&self) -> Option<(CellTablePath, CellViewLocation, Option<u32>)> {
+        self.active_cell_view().map(|focus| (focus.path.clone(), focus.location, focus.text_anchor))
     }
 
     pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {
@@ -3002,7 +3142,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if matches!(command, 619..=622) {
+                    if matches!(command, 619..=622 | 630 | 631) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -3166,6 +3306,53 @@ mod tests {
             consumer.restore_history(false);
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            let mut background = Preview::new().unwrap();
+            background.open_file(section_file.clone()).unwrap();
+            let (captured, before) = background.current_solid_background(None).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 630, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordBackground(0)));
+            let color = Some([207, 229, 250]);
+            let proposal = background.preview_background_recording(captured, color).unwrap();
+            let stale = background.preview_background_recording(captured, color).unwrap().approve();
+            assert!(!modal(owner.0, "구역 단색 배경 기록 확인", IDCANCEL.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            assert_eq!(background.editor.undo(captured.0), Err(DocumentError::HistoryUnavailable));
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            let recording = background.apply_background_recording(proposal.approve()).unwrap();
+            let applied = background.version;
+            assert_eq!(applied.revision, captured.0.revision + 1);
+            assert!(matches!(background.apply_background_recording(stale),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(background.version, applied);
+            assert_eq!(background.current_solid_background(None).unwrap().1, color);
+            let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("별도 배경 업무 {ext}") },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = format!("구역 배경 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            assert!(store.load_recording(other_workspace, &name).unwrap().is_none());
+            let record = store.load_recording(workspace, &name).unwrap().unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 631, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunBackground(0)));
+            let incompatible = background.editor.encode_document(applied, format).unwrap();
+            assert_eq!(record.replay(&incompatible, format, &BTreeMap::new()), Err(ReplayError::ChangedSectionBackground));
+            assert!(matches!(record.preview_recorded_background(&background.editor, applied, 1),
+                Err(ReplayError::ChangedSectionBackground)));
+            assert!(matches!(background.preview_recorded_background(&record), Err(ReplayError::ChangedSectionBackground)));
+            assert_eq!(background.version, applied);
+            background.restore_history(false);
+            assert_eq!(background.current_solid_background(None).unwrap().1, before);
+            assert_eq!(background.editor.undo(background.version), Err(DocumentError::HistoryUnavailable));
+            let replay = background.preview_recorded_background(&record).unwrap();
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, replay.review())).unwrap());
+            background.apply_background_recording(replay.approve()).unwrap();
+            let output = scratch.path().join(format!("background-output.{ext}"));
+            background.save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(reader.section_solid_background(reopened, 0), Ok(color));
             assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
 
             use jueony_editor_native::{business_form::BusinessForm, macro_replay::VariableType};

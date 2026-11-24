@@ -432,6 +432,12 @@ fn nested_span_request(
     Some((address, row, column, last_column))
 }
 
+fn read_positionable_master(document: &Document, section: usize) -> Result<rhwp_wrap::MasterPageText, DocumentError> {
+    document.section_master_text(section).map_err(page_setup_error)?
+        .filter(|master| !master.text.is_empty() && !master.text.chars().any(char::is_control))
+        .ok_or(DocumentError::Unsupported)
+}
+
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
@@ -477,6 +483,36 @@ impl DocumentEngine for RhwpWrap {
 
     fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
         Ok(document.paragraph_style_declarations())
+    }
+
+    fn character_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Ok(document.character_style_declarations())
+    }
+
+    fn apply_character_style(
+        &self, document: &mut Document, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<bool, DocumentError> {
+        use crate::CharacterStyleSelection;
+        use rhwp_wrap::CharacterStyleRange;
+
+        let bytes = |anchor: usize, caret: usize| anchor.min(caret)..anchor.max(caret);
+        let target = match selection {
+            CharacterStyleSelection::Body { anchor, caret } => {
+                if anchor.paragraph != caret.paragraph {
+                    return Err(DocumentError::InvalidRange);
+                }
+                CharacterStyleRange::Body(rhwp_wrap::TextRange {
+                    paragraph: body_paragraph(anchor.paragraph),
+                    bytes: bytes(anchor.byte, caret.byte),
+                })
+            }
+            CharacterStyleSelection::NestedCell { address, anchor, caret } => {
+                CharacterStyleRange::NestedCell(rhwp_wrap::NestedCellRange {
+                    address: engine_nested_cell(&address), bytes: bytes(anchor, caret),
+                })
+            }
+        };
+        document.apply_character_style(target, style).map_err(edit_error)
     }
 
     fn create_paragraph_style(&self, document: &mut Document, source: u8, name: &str) -> Result<u8, DocumentError> {
@@ -680,6 +716,30 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
+    }
+
+    fn set_table_cell_padding(&self, document: &mut Document, cell: CellParagraph, padding: Option<[i16; 4]>) -> Result<(), DocumentError> {
+        document.set_table_cell_padding(engine_table(cell.table), (cell.row, cell.column), padding).map_err(edit_error)
+    }
+
+    fn table_cell_size(
+        &self, document: &Document, cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        document.table_cell_size(engine_table(cell.table), (cell.row, cell.column))
+            .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn set_table_cell_size(
+        &self, document: &mut Document, cell: CellParagraph, size: (PageLength, PageLength),
+    ) -> Result<(), DocumentError> {
+        let (width, height) = size;
+        document.set_table_cell_size(
+            engine_table(cell.table), (cell.row, cell.column), (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0)),
+        ).map_err(edit_error)
+    }
+
     fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         document.table_pagination(engine_table(table)).map_err(table_structure_error)
     }
@@ -821,6 +881,21 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
     }
 
+    fn section_master_position(
+        &self, document: &Document, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        let master = read_positionable_master(document, section)?;
+        Ok(crate::PageLength(master.x.0))
+    }
+
+    fn set_section_master_position(
+        &self, document: &mut Document, section: usize, position: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        let mut master = read_positionable_master(document, section)?;
+        master.x = rhwp_wrap::PageLength(position.0);
+        document.set_section_master_text(section, Some(&master)).map_err(page_setup_error)
+    }
+
     fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
         doc.section_solid_background(section).map_err(page_setup_error)
     }
@@ -833,8 +908,16 @@ impl DocumentEngine for RhwpWrap {
         doc.section_parity_background(section, parity).map_err(page_setup_error)
     }
 
+    fn section_page_gradient(&self, doc: &Document, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        doc.section_page_gradient(section, parity).map_err(page_setup_error)
+    }
+
     fn set_section_parity_background(&self, doc: &mut Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         doc.set_section_parity_background(section, parity, color).map_err(page_setup_error)
+    }
+
+    fn set_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<bool, DocumentError> {
+        doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -997,6 +1080,14 @@ impl DocumentEngine for RhwpWrap {
             byte: at.byte,
         };
         returned_caret(document.apply(DocumentEdit::SplitParagraph { at }).map_err(edit_error)?)
+    }
+
+    fn check_body_format_source(&self, doc: &Document, source: TextPosition) -> Result<(), DocumentError> {
+        doc.check_body_format_source(engine_position(source)).map_err(edit_error)
+    }
+
+    fn copy_body_format(&self, doc: &mut Document, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, DocumentError> {
+        doc.copy_body_format(engine_position(source), engine_position(start), engine_position(end)).map_err(edit_error)
     }
 
     fn join_paragraphs(
@@ -1221,6 +1312,17 @@ impl DocumentEngine for RhwpWrap {
             .map(footer_address).map_err(footer_error)
     }
 
+    fn direct_page_header_footer(
+        &self, document: &Document, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        document.direct_page_header_footer(page, engine_story_kind(kind))
+            .map(|address| address.map(footer_address)).map_err(footer_error)
+    }
+
+    fn delete_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        document.delete_header_footer(engine_footer(address)).map_err(footer_error)
+    }
+
     fn body_object_owners(
         &self, document: &Self::Document, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
@@ -1420,6 +1522,7 @@ impl DocumentEngine for RhwpWrap {
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            gradient_background: page.gradient_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {

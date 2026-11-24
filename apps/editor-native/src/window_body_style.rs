@@ -20,6 +20,33 @@ fn style_menu_position() -> Result<POINT, &'static str> {
 }
 
 impl WindowState {
+    pub(super) fn choose_character_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let captured = self.preview.borrow().capture_character_style_selection();
+        let Ok((selection, declarations)) = captured else {
+            return self.set_notice(hwnd, "글자 스타일을 적용할 한 문단의 글자 범위와 저장된 스타일을 확인하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let point = match style_menu_position() {
+            Ok(point) => point,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &declarations, None);
+        self.file_prompt.set(false);
+        match chosen {
+            Ok(Some(style)) => self.run_formatting_edit(hwnd, scope, |preview| {
+                if preview.apply_character_style_selection(selection, style).is_err() {
+                    preview.show_notice("현재 선택 범위에 글자 스타일을 적용할 수 없습니다.");
+                }
+            }),
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "글자 스타일 메뉴를 열 수 없습니다."),
+        }
+    }
+
     pub(super) fn export_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -227,6 +254,162 @@ mod tests {
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
+
+    #[test]
+    fn native_character_style_menu_round_trips_body_and_nested_reverse_ranges() {
+        use jueony_editor_native::{CharacterStyleSelection, Jueony};
+        use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, WM_INITMENUPOPUP,
+        };
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_F5;
+
+        const NESTED: &str = "중첩 셀🙂";
+        fn narrow_nested(hwnd: HWND) {
+            let owner = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            owner.preview.borrow_mut().extend_cell_view(1, 0);
+        }
+
+        fn nested_fonts(editor: &Jueony, version: jueony_editor_native::DocumentVersion) -> Vec<String> {
+            let count = editor.page_layout(version, 0..0).unwrap().total_pages;
+            let layout = editor.page_layout(version, 0..count).unwrap();
+            let characters: Vec<_> = layout.pages.iter().flat_map(|page| &page.text)
+                .flat_map(|run| run.text.chars().map(|ch| (ch, run.font_family.as_str()))).collect();
+            characters.windows(NESTED.chars().count())
+                .find(|run| run.iter().map(|(ch, _)| *ch).eq(NESTED.chars())).unwrap()
+                .iter().map(|(_, font)| (*font).to_owned()).collect()
+        }
+
+        on_test_desktop("CharacterStyleMenu", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+            let available = || {
+                unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(edit_menu.0.addr())), Some(LPARAM(0))) };
+                let flags = unsafe { GetMenuState(edit_menu, MenuCommand::CharacterStyle as u32, MF_BYCOMMAND) };
+                assert_ne!(flags, u32::MAX);
+                flags & 3 == 0
+            };
+            let selection = |step: &str| state.preview.borrow().capture_character_style_selection().expect(step).0;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let body = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph: body, byte };
+            let blank = editor.create_document().unwrap();
+            let text = editor.paste_body(blank, at(0), at(0), "앞한🙂끝\n이웃").unwrap().version;
+            let marked = editor.set_body_underline(text, TextRange { paragraph: body, bytes: 0..13 }, true).unwrap();
+            let nested = editor.open_document(include_bytes!("../tests/fixtures/nested-cell-state.hwpx")).unwrap();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let body_path = scratch.path().join(format!("body.{ext}"));
+                let body_bytes = editor.encode_document(marked, format).unwrap();
+                std::fs::write(&body_path, &body_bytes).unwrap();
+                state.open_document_path(hwnd, body_path.clone());
+                assert!(!available());
+                for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+                assert!(available());
+                let reverse = CharacterStyleSelection::Body { anchor: at(10), caret: at(3) };
+                assert_eq!(selection("body reverse selection"), reverse);
+                let start = version();
+                operate_popup(hwnd, MenuCommand::CharacterStyle, None);
+                assert_eq!(version(), start);
+                assert_eq!(selection("body selection after cancellation"), reverse);
+                operate_popup_with(hwnd, MenuCommand::CharacterStyle, Some(b'1'), Some(move_selection));
+                assert_eq!(version(), start);
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
+                assert_eq!(version().revision, start.revision + 1);
+                assert_eq!(selection("body selection after applying"), reverse);
+                let original_body = editor.open_document(&body_bytes).unwrap();
+                let recheck_body = |editor: &mut Jueony, label, expected| {
+                    let path = scratch.path().join(format!("body-{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let saved = editor.open_file(path).unwrap();
+                    assert_eq!(editor.body_underline_at(saved, at(0)), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.body_underline_at(saved, at(3)), Ok(expected));
+                    assert_eq!(editor.body_underline_at(saved, at(6)), Ok(expected));
+                    assert_eq!(editor.body_underline_at(saved, at(10)), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.paragraph(saved, Paragraph { index: 1, ..body }), Ok("이웃"));
+                    assert_eq!(editor.paragraph_style(saved, body), editor.paragraph_style(original_body, body));
+                };
+                recheck_body(&mut editor, "applied", BodyUnderline::Off);
+                send_command(hwnd, MenuCommand::Undo);
+                recheck_body(&mut editor, "undo", BodyUnderline::Single);
+                assert!(std::fs::read(body_path).unwrap() == body_bytes);
+
+                let nested_path = scratch.path().join(format!("nested.{ext}"));
+                let nested_bytes = editor.encode_document(nested, format).unwrap();
+                std::fs::write(&nested_path, &nested_bytes).unwrap();
+                state.open_document_path(hwnd, nested_path.clone());
+                let original = editor.open_document(&nested_bytes).unwrap();
+                let fonts = nested_fonts(&editor, original);
+                let root = (0..8).find_map(|index| editor.tables(original, Paragraph { section: 0, index })
+                    .ok()?.into_iter().next()).unwrap();
+                let table = CellTablePath::new(root, &[
+                    NestedTableOwner { cell: CellCoordinate { row: 0, column: 1 }, paragraph: 0, control: 0 },
+                    NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 },
+                ]).unwrap();
+                let resolver = editor.cell_view_resolver(original).unwrap();
+                let cell = CellCoordinate { row: 0, column: 0 };
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let caret = resolver.caret(&table, CellViewLocation::Caret { cell, paragraph: 0, byte: 0 }).unwrap();
+                let x = ((f64::from(view.left) + (caret.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
+                let y = ((f64::from(view.top) + (caret.y + caret.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
+                    + state.tab_height.get() as u16;
+                let first = LPARAM(((y as isize) << 16) | x as isize);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(first));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(first));
+                }
+                assert!(state.preview.borrow().cell_view_active());
+                assert!(!available());
+                shortcut(state, hwnd, VK_F5.0, false, false);
+                assert!(!available());
+                shortcut(state, hwnd, VK_F5.0, false, false);
+                for _ in NESTED.chars() { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+                assert!(available());
+                assert!(!state.preview.borrow().cell_view_overlay().1.is_empty());
+                let reverse = selection("nested reverse keyboard selection");
+                assert!(matches!(&reverse, CharacterStyleSelection::NestedCell { anchor, caret, .. }
+                    if *anchor == NESTED.len() && *caret == "중첩 ".len()));
+                let start = version();
+                operate_popup(hwnd, MenuCommand::CharacterStyle, None);
+                assert_eq!(version(), start);
+                assert_eq!(selection("nested selection after cancellation"), reverse);
+                operate_popup_with(hwnd, MenuCommand::CharacterStyle, Some(b'1'), Some(narrow_nested));
+                assert_eq!(version(), start);
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                assert_ne!(selection("nested stale selection"), reverse);
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
+                assert_eq!(version().revision, start.revision + 1);
+                assert_eq!(selection("nested selection after applying"), reverse);
+                let save_nested = |editor: &mut Jueony, label| {
+                    let path = scratch.path().join(format!("nested-{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let saved = editor.open_file(path).unwrap();
+                    let CharacterStyleSelection::NestedCell { address, .. } = &reverse else { unreachable!() };
+                    assert_eq!(editor.nested_cell_text(saved, address), Ok(NESTED));
+                    nested_fonts(editor, saved)
+                };
+                let styled = save_nested(&mut editor, "applied");
+                assert_eq!(styled[..3], fonts[..3]);
+                assert_ne!(styled[3], fonts[3]);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(save_nested(&mut editor, "undo"), fonts);
+                assert!(std::fs::read(nested_path).unwrap() == nested_bytes);
+            }
+        });
+    }
 
     #[test]
     fn native_next_paragraph_style_enter_and_history_roundtrip() {

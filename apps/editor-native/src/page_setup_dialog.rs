@@ -273,7 +273,7 @@ fn read_number(window: HWND, id: u16) -> WinResult<Option<PageLength>> {
 }
 
 // One HWP unit is 127/36 thousandths of a millimetre. Three decimals retain every unit.
-fn format_mm(PageLength(units): PageLength) -> String {
+pub(crate) fn format_mm(PageLength(units): PageLength) -> String {
     let thousandths = (u64::from(units) * 127 + 18) / 36;
     format!("{}.{:03}", thousandths / 1000, thousandths % 1000)
 }

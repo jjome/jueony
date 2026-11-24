@@ -80,8 +80,12 @@ pub(super) fn simple_table_anchor(core: &DocumentCore, address: TableAddress) ->
 }
 
 pub(super) fn supports_simple_table(table: &Table) -> bool {
+    table.page_break == TablePageBreak::None && supports_simple_table_grid(table)
+}
+
+pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
     if table.row_count == 0 || !(1..=256).contains(&table.col_count)
-        || table.repeat_header || table.page_break != TablePageBreak::None
+        || table.repeat_header
         || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
         || table.common.treat_as_char || table.common.locked || table.common.size_protect
         || table.cells.len() != usize::from(table.row_count) * usize::from(table.col_count)

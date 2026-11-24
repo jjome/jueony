@@ -170,6 +170,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn character_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn apply_character_style(
+        &self, _: &mut Self::Document, _: crate::CharacterStyleSelection, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<u8, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -313,6 +323,14 @@ pub(crate) trait DocumentEngine {
         at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn check_body_format_source(&self, _: &Self::Document, _: TextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn copy_body_format(&self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: TextPosition) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,
@@ -376,9 +394,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn direct_page_header_footer(
+        &self, _document: &Self::Document, _page: u32, _kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn delete_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn body_object_owners(
         &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
@@ -448,6 +476,26 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_cell_padding(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_cell_padding(&self, _document: &mut Self::Document, _cell: CellParagraph, _padding: Option<[i16; 4]>) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn table_cell_size(
+        &self, _document: &Self::Document, _cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_cell_size(
+        &self, _document: &mut Self::Document, _cell: CellParagraph, _size: (PageLength, PageLength),
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_pagination(&self, document: &Self::Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError>;
     fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
 
@@ -543,8 +591,14 @@ pub(crate) trait DocumentEngine {
 
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
 
+    fn section_master_position(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
     fn set_section_master_line(
         &self, document: &mut Self::Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_section_master_position(
+        &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
@@ -557,6 +611,14 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_parity_background(
         &self, document: &mut Self::Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
+    fn section_page_gradient(
+        &self, document: &Self::Document, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError>;
+
+    fn set_section_page_gradient(
+        &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

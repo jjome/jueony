@@ -18,7 +18,7 @@ use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFoo
 
 impl EngineDocument {
     pub(crate) fn page_header_footer(
-        &self, page: u32, kind: HeaderFooterKind,
+        &self, page: u32, kind: HeaderFooterKind, direct_only: bool,
     ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
         if page >= self.core.page_count() {
             return Err(HeaderFooterError::PageNotFound);
@@ -34,6 +34,18 @@ impl EngineDocument {
         let Some((section, source)) = sources.next() else { return Ok(None) };
         if sources.next().is_some() {
             return Err(HeaderFooterError::AmbiguousDeclaration);
+        }
+        if direct_only {
+            // The render-tree root can carry a default section. Pagination owns
+            // the physical page's section independently of an inherited story.
+            let page_info = self.core.get_page_info_native(page).map_err(|_| HeaderFooterError::UnsupportedContent)?;
+            let page_info: serde_json::Value = serde_json::from_str(&page_info)
+                .map_err(|_| HeaderFooterError::UnsupportedContent)?;
+            let page_section = page_info.get("sectionIndex").and_then(serde_json::Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok()).ok_or(HeaderFooterError::UnsupportedContent)?;
+            if page_section != *section {
+                return Ok(None);
+            }
         }
         let address = self.section_header_footers(*section)?.into_iter().find(|address| {
             address.kind == kind && address.anchor.paragraph == source.outer_para_index
@@ -117,6 +129,59 @@ impl EngineDocument {
             _ => HeaderFooterError::UpdateFailed,
         })?;
         Ok(address)
+    }
+
+    pub(crate) fn delete_header_footer(&mut self, address: HeaderFooterAddress) -> Result<(), HeaderFooterError> {
+        plain_paragraph(&self.core, address)?;
+        let section_index = address.anchor.section;
+        let document = self.core.document();
+        let section = &document.sections[section_index];
+        if address.anchor.paragraph != 0 || !supports_story_creation(section) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let owner = &mut expected.paragraphs[0];
+        let (attr, extra, text_ref, num_ref, list_attr) = match &owner.controls[address.control] {
+            Control::Header(story) => (story.raw_attr, &story.raw_ctrl_extra, story.text_ref, story.num_ref, story.list_attr),
+            Control::Footer(story) => (story.raw_attr, &story.raw_ctrl_extra, story.text_ref, story.num_ref, story.list_attr),
+            _ => return Err(HeaderFooterError::StoryNotFound),
+        };
+        if attr & !3 != 0 || extra.iter().any(|&byte| byte != 0) || text_ref != 0 || num_ref != 0 || list_attr != 0
+            || owner.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
+        {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        owner.char_count = owner.char_count.checked_sub(8).ok_or(HeaderFooterError::UnsupportedContent)?;
+        owner.align_ctrl_data_records();
+        owner.ctrl_data_records.remove(address.control);
+        owner.controls.remove(address.control);
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            // The native command removes the control and repaginates. It leaves the
+            // addressed CTRL_DATA slot behind, so remove that slot before invoking it.
+            let owner = &mut core.document_mut().sections[section_index].paragraphs[0];
+            owner.align_ctrl_data_records();
+            owner.ctrl_data_records.remove(address.control);
+            core.delete_header_footer_native(section_index, address.kind == HeaderFooterKind::Header, page_marker(address.pages))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let section = &document.sections[section_index];
+            if section.raw_stream.is_some() || section_model_digest(section) != expected_section
+                || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => HeaderFooterError::RecoveryFailed,
+            _ => HeaderFooterError::UpdateFailed,
+        })
     }
 
     pub(crate) fn replace_header_footer_text(
@@ -358,6 +423,8 @@ mod tests {
             assert!(reopened.section_header_footers(1).unwrap().is_empty());
             let rendered_odd = reopened.page_header_footer(0, HeaderFooterKind::Header).unwrap().unwrap();
             let rendered_even = reopened.page_header_footer(1, HeaderFooterKind::Header).unwrap().unwrap();
+            assert_eq!(reopened.direct_page_header_footer(0, HeaderFooterKind::Header), Ok(Some(rendered_odd)));
+            assert_eq!(reopened.direct_page_header_footer(1, HeaderFooterKind::Header), Ok(None));
             assert_eq!(rendered_odd.anchor, FIRST);
             assert_eq!(rendered_even.anchor, FIRST);
             assert_eq!(rendered_odd.pages, HeaderFooterPages::Odd);
@@ -406,6 +473,36 @@ mod tests {
         assert_eq!(document.paragraph_text(FIRST).unwrap(), "본문");
         assert_eq!(document.paragraph_text(BodyParagraph { section: 1, paragraph: 0 }).unwrap(), "둘째 구역");
         (header, footer, other)
+    }
+
+    #[test]
+    fn deletion_of_one_direct_story_preserves_other_declarations_and_checkpoint() {
+        let fixture = fixture();
+        for format in FORMATS {
+            let source = fixture.encode(format).unwrap();
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let mut document = open_document(&source).unwrap();
+                let before = document.encode(format).unwrap();
+                let (header, footer, neighbor) = assert_current_declarations(&document);
+                let (target, sibling) = if kind == HeaderFooterKind::Header { (header, footer) } else { (footer, header) };
+                let stale = HeaderFooterAddress { control: sibling.control, ..target };
+                assert_eq!(document.delete_header_footer(stale), Err(HeaderFooterError::StoryNotFound));
+                assert_eq!(document.encode(format).unwrap(), before);
+                let sibling_text = document.header_footer_text(sibling).unwrap().to_owned();
+                let checkpoint = document.checkpoint().unwrap();
+                document.delete_header_footer(target).unwrap();
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                let shifted = HeaderFooterAddress { control: sibling.control - usize::from(target.control < sibling.control), ..sibling };
+                assert_eq!(reopened.section_header_footers(0).unwrap(), [shifted]);
+                assert_eq!(reopened.header_footer_text(shifted).unwrap(), sibling_text);
+                assert_eq!(reopened.section_header_footers(1).unwrap(), [neighbor]);
+                assert_eq!(reopened.header_footer_text(neighbor), Ok("다른 구역 머리말"));
+                assert_eq!(reopened.paragraph_text(FIRST), Ok("본문"));
+                assert_eq!(reopened.paragraph_text(SECOND), Ok("둘째 구역"));
+                document.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(document.encode(format).unwrap(), before);
+            }
+        }
     }
 
     #[test]
@@ -505,6 +602,8 @@ mod tests {
         for format in FORMATS {
             let mut document = open_document(&original.encode(format).unwrap()).unwrap();
             let before = document.encode(format).unwrap();
+            let complex = document.section_header_footers(0).unwrap()[0];
+            assert_eq!(document.delete_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All), Err(HeaderFooterError::AlreadyDeclared));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(1, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::SectionNotFound));

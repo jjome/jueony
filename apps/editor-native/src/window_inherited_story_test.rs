@@ -1,13 +1,130 @@
 use super::*;
 use jueony_editor_native::{DocumentFormat, DocumentSourceLocation, Paragraph};
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, SendMessageW, GW_ENABLEDPOPUP, GW_OWNER};
+
+thread_local! {
+    static DELETE_ANSWER: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+#[test]
+fn direct_story_delete_preserves_inherited_scope_and_neighbors_in_both_formats() {
+    window_tabs_test::on_worker_desktop("direct_story_delete_preserves_inherited_scope_and_neighbors_in_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let fixture = include_bytes!("../tests/fixtures/inherited-story.hwpx");
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(fixture).unwrap();
+        let hwp = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
+        let command = |command: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+        };
+        for (extension, bytes) in [("hwp", hwp.as_slice()), ("hwpx", fixture.as_slice())] {
+            for (kind, neighbor, menu, label) in [
+                (HeaderFooterKind::Header, HeaderFooterKind::Footer, MenuCommand::DeleteHeader, "header"),
+                (HeaderFooterKind::Footer, HeaderFooterKind::Header, MenuCommand::DeleteFooter, "footer"),
+            ] {
+                let path = scratch.path().join(format!("{label}.{extension}"));
+                std::fs::write(&path, bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                unsafe {
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                let loaded = editor.open_document(bytes).unwrap();
+                let before = state.preview.borrow().text_snapshot().unwrap().version;
+                let target = editor.page_header_footer(loaded, 0, kind).unwrap().unwrap();
+                let other = editor.page_header_footer(loaded, 0, neighbor).unwrap().unwrap();
+                let other_text = editor.header_footer_text(loaded, other).unwrap().to_owned();
+                assert_eq!(editor.page_header_footer(loaded, 1, kind).unwrap(), Some(target));
+                state.navigate_document_page(hwnd, PageDirection::Next);
+                click_story_body(&window, &editor, loaded, 1, "둘".len());
+                DELETE_ANSWER.set(Some(false));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_delete)) }, 0);
+                command(menu);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                assert_eq!(DELETE_ANSWER.take(), Some(false), "inherited story opened a confirmation");
+                assert_eq!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().1, target);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
+
+                state.navigate_document_page(hwnd, PageDirection::Previous);
+                let caret = state.preview.borrow().body_insertion().unwrap().1;
+                for confirmed in [false, true] {
+                    DELETE_ANSWER.set(Some(confirmed));
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_delete)) }, 0);
+                    command(menu);
+                    unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                    assert_eq!(DELETE_ANSWER.take(), None);
+                    let preview = state.preview.borrow();
+                    let (version, actual_caret) = preview.body_insertion().unwrap();
+                    assert_eq!((version.revision, actual_caret), (before.revision + u64::from(confirmed), caret));
+                    assert_eq!(preview.page().unwrap().index, 0);
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                    assert_eq!(preview.header_footer_for_edit(kind).unwrap().is_none(), confirmed);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                for undo in [false, true] {
+                    if undo { command(MenuCommand::Undo); }
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                    state.preview.borrow_mut().save_file().unwrap();
+                    let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    let declarations = editor.header_footers(reopened, 0).unwrap();
+                    assert_eq!(declarations.len(), 1 + usize::from(undo));
+                    assert!(editor.header_footers(reopened, 1).unwrap().is_empty());
+                    for page in [0, 1] {
+                        assert_eq!(editor.page_header_footer(reopened, page, kind).unwrap(), undo.then_some(target));
+                        let sibling = editor.page_header_footer(reopened, page, neighbor).unwrap().unwrap();
+                        assert_eq!((sibling.anchor, sibling.kind, sibling.pages), (other.anchor, other.kind, other.pages));
+                        assert_eq!(editor.header_footer_text(reopened, sibling).unwrap(), other_text);
+                    }
+                    for section in [0, 1] {
+                        let paragraph = Paragraph { section, index: 0 };
+                        assert_eq!(editor.paragraph(reopened, paragraph).unwrap(), editor.paragraph(loaded, paragraph).unwrap());
+                    }
+                }
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn confirm_story_delete(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(confirmed) = DELETE_ANSWER.get() else { return };
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+        return;
+    }
+    let answer = if confirmed { IDYES } else { IDNO };
+    if unsafe { GetDlgItem(Some(dialog), answer.0) }.is_err() { return; }
+    DELETE_ANSWER.set(None);
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(answer.0 as usize)), None);
+    }
+}
+
+fn click_story_body(window: &Window, editor: &jueony_editor_native::Jueony, version: DocumentVersion, section: usize, byte: usize) {
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    let target = editor.caret_rect(version, TextPosition { paragraph: Paragraph { section, index: 0 }, byte }).unwrap();
+    assert_eq!(target.page_index, state.preview.borrow().page().unwrap().index);
+    let (width, height) = state.document_viewport(hwnd).unwrap();
+    let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+    let scale = f64::from(dpi(hwnd)) / 96.0;
+    let x = ((f64::from(view.left) + (target.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
+    let y = ((f64::from(view.top) + (target.y + target.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
+        + state.tab_height.get() as u16;
+    let point = LPARAM(((y as isize) << 16) | x as isize);
+    unsafe {
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
 
 #[test]
 fn inherited_story_edits_restore_win32_body_focus_in_both_formats() {
-    on_test_desktop("InheritedStory", |desktop| {
-        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+    window_tabs_test::on_worker_desktop("inherited_story_edits_restore_win32_body_focus_in_both_formats", || {
         let window = Window::create().unwrap();
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
         for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
@@ -43,19 +160,7 @@ fn verify_inherited_story(window: &Window, kind: HeaderFooterKind) {
         state.navigate_document_page(hwnd, PageDirection::Next);
         let second = Paragraph { section: 1, index: 0 };
         let loaded = editor.open_document(bytes).unwrap();
-        let target = editor.caret_rect(loaded, TextPosition { paragraph: second, byte: "둘".len() }).unwrap();
-        assert_eq!(target.page_index, 1);
-        let (width, height) = state.document_viewport(hwnd).unwrap();
-        let view = state.view.get().page(width, height, state.preview.borrow().sheet());
-        let scale = f64::from(dpi(hwnd)) / 96.0;
-        let x = ((f64::from(view.left) + (target.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
-        let y = ((f64::from(view.top) + (target.y + target.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
-            + state.tab_height.get() as u16;
-        let point = LPARAM(((y as isize) << 16) | x as isize);
-        unsafe {
-            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
-            SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
-        }
+        click_story_body(window, &editor, loaded, 1, "둘".len());
         let (before, location, caret, anchor) = {
             let preview = state.preview.borrow();
             assert_eq!(preview.page().unwrap().index, 1);

@@ -29,6 +29,7 @@ use crate::text_store::LocatedPreedit;
 mod picture;
 use self::picture::PictureCache;
 mod equation;
+mod page_gradient;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -315,6 +316,8 @@ impl Surface {
                 .flat_map(|document| &document.equations)
                 .filter_map(|equation| equation::prepare(formats, &page, equation))
                 .collect();
+            let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
+                .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(227, 233, 240)));
             if draw_body {
@@ -327,6 +330,10 @@ impl Surface {
                     self.paper.SetColor(&rgb(r, g, b));
                     self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
                     self.paper.SetColor(&rgb(255, 255, 255));
+                }
+
+                if let Some((bounds, brush)) = gradient {
+                    self.target.FillRectangle(&bounds, &brush);
                 }
                 self.target.DrawRectangle(
                     &paper,

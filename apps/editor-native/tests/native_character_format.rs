@@ -89,6 +89,125 @@ fn body_underline_marks_only_the_selected_unicode_range_and_round_trips() {
     let undone = editor.undo(cleared).unwrap();
     assert_eq!(editor.body_underline_at(undone, emoji).unwrap(), BodyUnderline::Single);
 }
+
+#[test]
+fn declared_character_style_applies_to_reverse_body_selection_and_round_trips() {
+    use jueony_editor_native::CharacterStyleSelection;
+
+    let mut editor = open();
+    let scratch = tempfile::tempdir().unwrap();
+    let blank = editor.create_document().unwrap();
+    let at = |byte| TextPosition { paragraph: BODY, byte };
+    let neighbor = Paragraph { index: 1, ..BODY };
+    let text = editor.paste_body(blank, at(0), at(0), "한😀글\n이웃").unwrap().version;
+    let range = TextRange { paragraph: BODY, bytes: 0.."한😀글".len() };
+    let marked = editor.set_body_underline(text, range, true).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let original = editor.encode_document(marked, format).unwrap();
+        let input = scratch.path().join(format!("body-source.{extension}"));
+        std::fs::write(&input, &original).unwrap();
+        let source = editor.open_file(input.clone()).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let style = editor.paragraph_style(source, BODY).unwrap();
+        let declared = editor.character_style_declarations(source).unwrap();
+        let paragraph_styles = editor.paragraph_style_declarations(source).unwrap();
+        let id = declared.first().unwrap().0;
+        let select = |anchor, caret| CharacterStyleSelection::Body { anchor: at(anchor), caret: at(caret) };
+        assert_eq!(editor.apply_character_style(source, select(7, 4), id), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.apply_character_style(source, select(7, 3), style), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.apply_character_style(source, CharacterStyleSelection::Body {
+            anchor: at(3), caret: TextPosition { paragraph: neighbor, byte: 0 },
+        }, id), Err(DocumentError::InvalidRange));
+        assert!(editor.encode_document(source, format).unwrap() == before, "{format:?} rejected edit");
+        let changed = editor.apply_character_style(source, select(7, 3), id).unwrap();
+        assert_eq!(changed.revision, source.revision + 1);
+        assert_eq!(editor.apply_character_style(source, select(7, 3), id), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.apply_character_style(changed, select(3, 7), id), Ok(changed));
+        let check = |editor: &mut jueony_editor_native::Jueony, version, label, underline| {
+            let path = scratch.path().join(format!("body-{label}.{extension}"));
+            editor.save_new_file(version, path.clone()).unwrap();
+            let reopened = editor.open_file(path).unwrap();
+            assert_eq!(editor.paragraph(reopened, BODY), Ok("한😀글"));
+            assert_eq!(editor.paragraph(reopened, neighbor), Ok("이웃"));
+            assert_eq!(editor.paragraph_style(reopened, BODY), Ok(style));
+            assert_eq!(editor.character_style_declarations(reopened), Ok(declared.clone()));
+            assert_eq!(editor.paragraph_style_declarations(reopened), Ok(paragraph_styles.clone()));
+            assert_eq!(editor.body_underline_at(reopened, at(0)), Ok(BodyUnderline::Single));
+            assert_eq!(editor.body_underline_at(reopened, at(3)), Ok(underline));
+            assert_eq!(editor.body_underline_at(reopened, at(7)), Ok(BodyUnderline::Single));
+        };
+        check(&mut editor, changed, "applied", BodyUnderline::Off);
+        let undone = editor.undo(changed).unwrap();
+        check(&mut editor, undone, "undone", BodyUnderline::Single);
+        let redone = editor.redo(undone).unwrap();
+        check(&mut editor, redone, "redone", BodyUnderline::Off);
+        assert!(std::fs::read(input).unwrap() == original, "{format:?} source changed");
+    }
+}
+
+#[test]
+fn declared_character_style_applies_to_one_verified_nested_cell_and_round_trips() {
+    use jueony_editor_native::{CharacterStyleSelection, Jueony};
+
+    const TEXT: &str = "중첩 셀 🧩";
+    let mut editor = open();
+    let scratch = tempfile::tempdir().unwrap();
+    let fixture = editor.open_document(include_bytes!("fixtures/nr17-multipage-nested.hwpx")).unwrap();
+    let rendered_fonts = |editor: &Jueony, version| {
+        let pages = editor.page_layout(version, 0..0).unwrap().total_pages;
+        let layout = editor.page_layout(version, 0..pages).unwrap();
+        let characters: Vec<_> = layout.pages.iter().flat_map(|page| &page.text)
+            .flat_map(|run| run.text.chars().map(|ch| (ch, run.font_family.as_str())))
+            .collect();
+        characters.windows(TEXT.chars().count())
+            .find(|window| window.iter().map(|(ch, _)| *ch).eq(TEXT.chars()))
+            .unwrap().iter().map(|(_, font)| (*font).to_owned()).collect::<Vec<_>>()
+    };
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let original = editor.encode_document(fixture, format).unwrap();
+        let input = scratch.path().join(format!("cell-source.{extension}"));
+        std::fs::write(&input, &original).unwrap();
+        let source = editor.open_file(input.clone()).unwrap();
+        let found = editor.find_nested_cell_text(source, TEXT).unwrap();
+        assert_eq!(found.matches.len(), 1);
+        let found = &found.matches[0];
+        let address = found.address().clone();
+        let declared = editor.character_style_declarations(source).unwrap();
+        let id = declared.iter().find(|(_, name)| name == "쪽 번호").unwrap().0;
+        let before = rendered_fonts(&editor, source);
+        let start = found.bytes().start + "중첩 ".len();
+        let end = found.bytes().end;
+        let select = |address, anchor, caret| CharacterStyleSelection::NestedCell { address, anchor, caret };
+        assert_eq!(editor.apply_character_style(source, select(address.clone(), end - 1, start), id),
+            Err(DocumentError::InvalidRange));
+        let mut container = address.clone();
+        container.path.truncate(1);
+        assert_eq!(editor.apply_character_style(source, select(container, end, start), id),
+            Err(DocumentError::InvalidRange));
+        let selection = select(address.clone(), end, start);
+        let styled = editor.apply_character_style(source, selection.clone(), id).unwrap();
+        assert_eq!(styled.revision, source.revision + 1);
+        assert_eq!(editor.apply_character_style(styled, selection, id), Ok(styled));
+        let reopen = |editor: &mut Jueony, version, label| {
+            let path = scratch.path().join(format!("cell-{label}.{extension}"));
+            editor.save_new_file(version, path.clone()).unwrap();
+            let version = editor.open_file(path).unwrap();
+            assert_eq!(editor.nested_cell_text(version, &address), Ok(TEXT));
+            assert_eq!(editor.character_style_declarations(version), Ok(declared.clone()));
+            rendered_fonts(editor, version)
+        };
+        let styled_fonts = reopen(&mut editor, styled, "applied");
+        assert_eq!(styled_fonts[..3], before[..3]);
+        assert_ne!(styled_fonts[3], before[3]);
+        let undone = editor.undo(styled).unwrap();
+        assert_eq!(reopen(&mut editor, undone, "undone"), before);
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(reopen(&mut editor, redone, "redone"), styled_fonts);
+        assert!(std::fs::read(input).unwrap() == original, "{format:?} source changed");
+    }
+}
 #[test]
 fn paragraph_alignment_is_one_edit_and_round_trips_for_both_native_formats() {
     use jueony_editor_native::{DocumentError, Paragraph, ParagraphAlignment, TextPosition, open};

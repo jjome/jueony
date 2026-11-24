@@ -99,6 +99,18 @@ impl Jueony {
         self.host.paragraph_style_declarations(version)
     }
 
+    /// Lists available document-local character styles by declaration ID.
+    pub fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.host.character_style_declarations(version)
+    }
+
+    /// Copies the declared character shape to the selection without changing any style definitions.
+    pub fn apply_character_style(
+        &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.apply_character_style(version, selection, style)
+    }
+
     /// Adds one paragraph style reusing the source definition's stored shapes.
     /// Returns the revision and new document-local style ID.
     pub fn create_paragraph_style(
@@ -249,6 +261,16 @@ impl Jueony {
 
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
+    }
+
+    pub fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.host.check_body_format_source(version, source)
+    }
+
+    pub fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.copy_body_format(version, source, start, end)
     }
 
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
@@ -442,6 +464,18 @@ impl Jueony {
     }
 
     /// Replaces one existing direct header or footer and records one history entry if it changes.
+    pub fn direct_page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.direct_page_header_footer(version, page, kind)
+    }
+
+    pub fn delete_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_header_footer(version, address)
+    }
+
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_header_footer_text(request)
     }
@@ -506,7 +540,31 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
-    /// Check whether the selected span can be edited.
+    pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        self.host.table_cell_padding(version, cell)
+    }
+
+    /// Set four custom margins or use the table defaults while keeping the stored cell values.
+    pub fn set_table_cell_padding(
+        &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_padding(version, cell, padding)
+    }
+
+    /// Read the selected cell's declared width and height in HWP units.
+    pub fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.host.table_cell_size(version, cell)
+    }
+
+    /// Resize the selected cell's column and row together on a simple grid.
+    pub fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_size(version, cell, size)
+    }
+
     pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.host.table_pagination(version, table)
     }
@@ -515,6 +573,7 @@ impl Jueony {
         self.host.set_table_pagination(version, table, options)
     }
 
+    /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -792,8 +851,16 @@ impl Jueony {
         self.host.section_parity_background(version, section, parity)
     }
 
+    pub fn section_page_gradient(&self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.host.section_page_gradient(version, section, parity)
+    }
+
     pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_parity_background(version, section, parity, color)
+    }
+
+    pub fn set_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_gradient(version, section, parity, gradient)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.
@@ -803,11 +870,25 @@ impl Jueony {
         self.host.section_master_line(version, section)
     }
 
+    /// Reads the horizontal offset of a supported shared master-page line.
+    pub fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_master_position(version, section)
+    }
+
     /// Changes or clears a basic one-line master as one undoable edit.
     pub fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_master_line(version, section, text)
+    }
+
+    /// Moves a supported shared master-page line horizontally in one edit.
+    pub fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_master_position(version, section, position)
     }
 
     pub fn section_page_setup(

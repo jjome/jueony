@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::macro_store::MacroStore;
@@ -62,8 +62,14 @@ mod window_body_font;
 mod window_table_calculation;
 #[path = "window_table_pagination.rs"]
 mod window_table_pagination;
+#[path = "window_table_cell_size.rs"]
+mod window_table_cell_size;
+#[path = "window_table_cell_padding.rs"]
+mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_format_copy.rs"]
+mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_indent_test.rs"]
 mod window_body_indent_test;
@@ -189,6 +195,8 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
+    SectionMasterPosition,
+    SectionPageGradient(Option<jueony_editor_native::BackgroundParity>),
     SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     InsertPng,
     InsertSymbol,
@@ -220,6 +228,7 @@ enum FileCommand {
     ResizePicture,
     InspectEquation,
     CreateStory(HeaderFooterKind),
+    DeleteStory(HeaderFooterKind),
     Close,
 }
 
@@ -627,9 +636,13 @@ impl WindowState {
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionMasterPosition => self.run_file_command(hwnd, FileCommand::SectionMasterPosition),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
             MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionPageGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(None)),
+            MenuCommand::SectionOddGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Even))),
             MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
@@ -646,6 +659,8 @@ impl WindowState {
             MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
+            MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::TableCellPadding => self.run_table_cell_padding(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -684,6 +699,8 @@ impl WindowState {
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
+            MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
+            MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -697,12 +714,15 @@ impl WindowState {
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
+            MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
@@ -1099,9 +1119,14 @@ impl WindowState {
             if preview.has_body_span() {
                 return None;
             }
-            match (preview.picture_selection_bounds().is_some(), preview.selected_equation().is_some()) {
-                (true, false) => Some(FileCommand::ResizePicture),
-                (false, true) => Some(FileCommand::InspectEquation),
+            match (
+                preview.picture_selection_bounds().is_some(),
+                preview.selected_equation().is_some(),
+                preview.selected_text_box_for_edit().is_ok(),
+            ) {
+                (true, false, false) => Some(FileCommand::ResizePicture),
+                (false, true, false) => Some(FileCommand::InspectEquation),
+                (false, false, true) => Some(FileCommand::EditTextBox),
                 _ => None,
             }
         });
@@ -1572,7 +1597,9 @@ impl WindowState {
         }
         if !control && self.cell_view_active() {
             if let Some((dx, dy)) = cell_view_arrow(key) {
-                self.run_edit_key(hwnd, |preview| preview.move_cell_view(dx, dy));
+                self.run_edit_key(hwnd, |preview| {
+                    if shift { preview.extend_cell_view(dx, dy); } else { preview.move_cell_view(dx, dy); }
+                });
                 return true;
             }
         }
@@ -1765,6 +1792,9 @@ impl WindowState {
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         let preview = preview.as_deref();
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+        MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
+            preview.capture_character_style_selection().is_ok()
+        }));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
         MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
@@ -1776,6 +1806,8 @@ impl WindowState {
         }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
+        MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::TableCellPadding.set_available(menu, preview.is_some_and(|preview| preview.table_cell_padding_target().is_some()));
         true
     }
 
@@ -1931,7 +1963,9 @@ impl WindowState {
 
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
+            FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
+            FileCommand::SectionPageGradient(parity) => self.change_section_page_gradient(hwnd, parity),
             FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -1963,6 +1997,7 @@ impl WindowState {
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
+            FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2521,6 +2556,38 @@ impl WindowState {
         }
     }
 
+    fn delete_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_for_deletion(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "삭제하려면 정의가 있는 구역의 쪽을 표시하세요. 상속된 머리말·꼬리말은 이 위치에서 삭제할 수 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 정의를 삭제할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_header_footer(target);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 정의를 삭제할 수 없습니다."),
+        }
+    }
+
     fn run_body_macro(&self, hwnd: HWND) {
         let input = match read_macro_recipe(hwnd) {
             Ok(Some(input)) => input,
@@ -2663,6 +2730,37 @@ impl WindowState {
                         return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
+                }
+                MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordBackground(_));
+                    let proposal = if record {
+                        let (target, before) = self.preview.borrow().current_solid_background(None)
+                            .map_err(|_| "현재 구역의 단색 배경을 읽을 수 없습니다.")?;
+                        let initial = before.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+                        let Some(input) = crate::story_dialog::edit_single_line(
+                            hwnd, "구역 단색 배경 기록", "색상 #RRGGBB (비우면 지우기)", &initial,
+                        )? else { return Ok(None) };
+                        let color = parse_solid_background(&input)?;
+                        self.preview.borrow().preview_background_recording(target, color)
+                    } else {
+                        let recording = store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 구역 배경 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_background(&recording)
+                    }.map_err(|_| "현재 구역과 변경 전 단색 배경을 확인하세요.")?;
+                    if !crate::model_dialog::confirm_background_macro(hwnd, proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let recording = self.preview.borrow_mut().apply_background_recording(proposal.approve())
+                        .map_err(|_| "승인한 구역 배경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("배경을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "배경을 바꾸고 업무에 기록했습니다." } else { "구역 배경 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordSection(index) | MacroLibraryAction::RunSection(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
@@ -3025,14 +3123,9 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "배경 설정 창을 열 수 없습니다."),
         };
-        let color = if input.trim().is_empty() {
-            None
-        } else {
-            let Some(hex) = input.trim().strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) else {
-                return self.set_notice(hwnd, "색상을 #RRGGBB 형식으로 입력하세요.");
-            };
-            let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
-            Some([r, g, b])
+        let color = match parse_solid_background(&input) {
+            Ok(color) => color,
+            Err(message) => return self.set_notice(hwnd, message),
         };
         let result = self.preview.borrow_mut().apply_solid_background(target, parity, color);
         if result.is_err() {
@@ -3510,6 +3603,17 @@ fn spawn_window_model(
         Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
         None => ModelJob::spawn(selection, prompt, consent, key),
     }
+}
+
+fn parse_solid_background(input: &str) -> std::result::Result<Option<[u8; 3]>, &'static str> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(None);
+    }
+    let hex = input.strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("색상을 #RRGGBB 형식으로 입력하세요.")?;
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).map_err(|_| "색상을 #RRGGBB 형식으로 입력하세요.")?.to_be_bytes();
+    Ok(Some([r, g, b]))
 }
 
 fn current_macro_workspace(
@@ -4396,3 +4500,9 @@ mod window_page_setup_scope;
 
 #[path = "window_page_border_policy.rs"]
 mod window_page_border_policy;
+
+#[path = "window_master_position.rs"]
+mod window_master_position;
+
+#[path = "window_page_gradient.rs"]
+mod window_page_gradient;

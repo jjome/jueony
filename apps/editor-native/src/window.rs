@@ -30,7 +30,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -104,6 +104,9 @@ pub(crate) use window_tabs_test::on_test_desktop;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_span_paste_test.rs"]
 mod body_span_paste_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_word_delete_test.rs"]
+mod word_delete_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_g019_test.rs"]
 mod g019_test;
@@ -371,11 +374,21 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                     {
                         continue;
                     }
-                    let _ = TranslateMessage(&message);
+                    if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
+                        let _ = TranslateMessage(&message);
+                    }
                     DispatchMessageW(&message);
                 }
             }
         }
+    }
+}
+
+fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
+    match (control, shift, key) {
+        (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
+        (true, false, key) if key == VK_DELETE.0 => Some(Direction::Right),
+        _ => None,
     }
 }
 
@@ -1110,6 +1123,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (key == VK_F5.0 && !control && !shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
@@ -1603,6 +1617,12 @@ impl WindowState {
                     self.sync_active_tsf(&mut preview);
                     invalidate(hwnd);
                 }
+            }
+            return true;
+        }
+        if let Some(direction) = word_delete_direction(key, control, shift) {
+            if !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, |preview| preview.delete_word(direction));
             }
             return true;
         }
@@ -3722,7 +3742,9 @@ mod tests {
             assert!(Instant::now() < deadline, "UI Automation query timed out");
             unsafe {
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    let _ = TranslateMessage(&message);
+                    if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
+                        let _ = TranslateMessage(&message);
+                    }
                     DispatchMessageW(&message);
                 }
             }

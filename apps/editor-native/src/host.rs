@@ -616,6 +616,17 @@ impl Host {
         self.editing.find_nested_cell_text(self.current_document(version)?, needle)
     }
 
+    pub(crate) fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editing.delete_cell_word(document, address, bytes, join_next)
+    }
+
     pub(crate) fn replace_nested_cell_match(
         &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
     ) -> Result<crate::CellReplacementReceipt, DocumentError> {

@@ -576,6 +576,13 @@ impl Jueony {
         self.host.find_nested_cell_text(version, needle)
     }
 
+    pub fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        self.host.delete_cell_word(version, address, bytes, join_next)
+    }
+
     /// Verify the revision, path, and literal before replacing this result.
     pub fn replace_nested_cell_match(
         &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,

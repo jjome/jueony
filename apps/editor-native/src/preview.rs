@@ -1,4 +1,7 @@
 use std::ops::Range;
+
+#[path = "preview_word_delete.rs"]
+mod word_delete;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1194,7 +1197,15 @@ impl Preview {
             return None;
         }
         self.editor.cell_view_resolver(self.version).ok()?.hit(page.index, x, y)
-            .filter(|(path, _, _)| !path.owners().is_empty())
+            .filter(|(path, location, _)| {
+                if !path.owners().is_empty() {
+                    return true;
+                }
+                let CellViewLocation::Caret { cell, .. } = *location else { return false };
+                self.editor.cell_paragraph(self.version, CellParagraph {
+                    table: path.root(), row: cell.row, column: cell.column, paragraph: 1,
+                }).is_ok()
+            })
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
@@ -1329,11 +1340,12 @@ impl Preview {
                     paragraph: CellParagraph { table: path.root(), row: cell.row, column: cell.column, paragraph: paragraph as usize },
                     byte: byte as usize,
                 };
-                let rect = self.editor.cell_caret_rect(version, caret).ok()?;
-                let page = document_page(&self.editor, version, rect.page_index).ok()?;
-                self.set_cell_selection(caret, caret.byte)?;
-                self.page = Some(page);
-                return Some(());
+                if let Ok(rect) = self.editor.cell_caret_rect(version, caret) {
+                    let page = document_page(&self.editor, version, rect.page_index).ok()?;
+                    self.set_cell_selection(caret, caret.byte)?;
+                    self.page = Some(page);
+                    return Some(());
+                }
             }
         }
         let (page, caret, block) = match location {

@@ -1,0 +1,117 @@
+use super::*;
+use jueony_editor_native::{CellPathStep, NestedCellAddress};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Class { Space, Hangul, Latin, Digit, Punctuation }
+
+fn class(ch: char) -> Class {
+    match ch {
+        ' ' | '\t' | '\r' | '\n' | '\u{a0}' => Class::Space,
+        '\u{ac00}'..='\u{d7af}' | '\u{3131}'..='\u{318e}' | '\u{1100}'..='\u{11ff}' => Class::Hangul,
+        'A'..='Z' | 'a'..='z' => Class::Latin,
+        '0'..='9' => Class::Digit,
+        _ => Class::Punctuation,
+    }
+}
+
+fn word_range(text: &str, byte: usize, direction: Direction) -> Option<Range<usize>> {
+    let range = match direction {
+        Direction::Left => {
+            let prefix = text.get(..byte)?;
+            let word_end = prefix.trim_end_matches(|ch| class(ch) == Class::Space).len();
+            let word = &prefix[..word_end];
+            let start = word.chars().next_back().map_or(0, |last| {
+                word.trim_end_matches(|ch| class(ch) == class(last)).len()
+            });
+            start..byte
+        }
+        Direction::Right => {
+            let tail = text.get(byte..)?;
+            let first = class(tail.chars().next()?);
+            let rest = tail.trim_start_matches(|ch| class(ch) == first);
+            let rest = if first == Class::Space { rest } else { rest.trim_start_matches(|ch| class(ch) == Class::Space) };
+            byte..text.len() - rest.len()
+        }
+    };
+    (!range.is_empty()).then_some(range)
+}
+
+fn cell_address(path: &CellTablePath, cell: CellCoordinate, paragraph: usize) -> NestedCellAddress {
+    let root = path.root();
+    let mut control = root.control;
+    let mut steps = Vec::with_capacity(path.owners().len() + 1);
+    for owner in path.owners() {
+        steps.push(CellPathStep { control, row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize });
+        control = owner.control as usize;
+    }
+    steps.push(CellPathStep { control, row: cell.row, column: cell.column, paragraph });
+    NestedCellAddress { anchor: root.anchor, path: steps }
+}
+
+impl Preview {
+    pub(crate) fn delete_word(&mut self, direction: Direction) {
+        self.cancel_pending_input();
+        if let Some(focus) = self.active_cell_view() {
+            if let CellViewLocation::Caret { cell, paragraph, byte } = focus.location {
+                let path = focus.path.clone();
+                let address = cell_address(&path, cell, paragraph as usize);
+                let text = if path.owners().is_empty() {
+                    self.editor.cell_paragraph(self.version, CellParagraph {
+                        table: path.root(), row: cell.row, column: cell.column, paragraph: paragraph as usize,
+                    })
+                } else {
+                    self.editor.nested_cell_text(self.version, &address)
+                };
+                let Ok(text) = text else { return };
+                let bytes = word_range(text, byte as usize, direction);
+                let edit = self.editor.delete_cell_word(self.version, &address, bytes, direction == Direction::Right);
+                if let Ok(Some((version, byte))) = edit {
+                    self.version = version;
+                    if self.set_cell_view(path, CellViewLocation::Caret { cell, paragraph, byte: byte as u32 }).is_none() {
+                        self.apply_edit(Ok(EditReceipt { version, caret: self.caret }));
+                    }
+                }
+            }
+            return;
+        }
+        if self.delete_body_selection() {
+            return;
+        }
+        let Ok(snapshot) = self.text_snapshot() else { return };
+        let Ok(selected) = text_span(snapshot.caret, snapshot.anchor, snapshot.text) else { return };
+        if let Some(bytes) = selected.or_else(|| word_range(snapshot.text, snapshot.caret, direction)) {
+            self.replace(bytes, "");
+            return;
+        }
+        if direction == Direction::Right && snapshot.caret == snapshot.text.len() {
+            if let Some(cell) = self.cell_focus {
+                let p = cell.caret.paragraph;
+                let address = NestedCellAddress { anchor: p.table.anchor, path: vec![CellPathStep {
+                    control: p.table.control, row: p.row, column: p.column, paragraph: p.paragraph,
+                }] };
+                if let Ok(Some((version, byte))) = self.editor.delete_cell_word(self.version, &address, None, true) {
+                    self.publish_cell_caret(version, CellTextPosition { byte, ..cell.caret });
+                }
+            } else {
+                let result = self.editor.join_paragraphs(self.version, self.caret.paragraph);
+                if result.is_ok() { self.apply_edit(result); }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_word_classes_use_complete_unicode_scalars_and_unbounded_runs() {
+        let text = format!("한🙂{} 12", "x".repeat(80));
+        let latin = "한🙂".len();
+        let digits = latin + 81;
+        assert_eq!(word_range(&text, latin, Direction::Right), Some(latin..digits));
+        assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
+        assert_eq!(word_range(&text, latin, Direction::Left), Some("한".len()..latin));
+        assert_eq!(word_range(&text, "한".len() + 1, Direction::Right), None);
+    }
+}

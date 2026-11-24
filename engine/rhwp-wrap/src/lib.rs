@@ -1616,6 +1616,12 @@ impl Document {
         self.inner.nested_cell_text(address)
     }
 
+    pub fn delete_cell_word(
+        &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, EditDocumentError> {
+        self.inner.delete_cell_word(address, bytes, join_next)
+    }
+
     pub fn replace_nested_cell_ranges(
         &mut self, ranges: &[NestedCellRange], replacement: &str,
     ) -> Result<usize, EditDocumentError> {

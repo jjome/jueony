@@ -263,6 +263,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn delete_cell_word(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
+        _bytes: Option<Range<usize>>, _join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_nested_cell_matches(
         &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
     ) -> Result<usize, DocumentError> {

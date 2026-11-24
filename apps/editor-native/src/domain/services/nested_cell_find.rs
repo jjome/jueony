@@ -60,6 +60,17 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(NestedCellTextMatches { version, matches, has_more })
     }
 
+    pub(crate) fn delete_cell_word(
+        &self, doc: &mut EngineDocument<E>, address: &NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        let (version, byte) = self.record_optional_change(doc, |engine, doc| {
+            let result = engine.delete_cell_word(doc, address, bytes, join_next)?;
+            Ok((result, result.is_some()))
+        })?;
+        Ok(byte.map(|byte| (version, byte)))
+    }
+
     pub(crate) fn replace_nested_cell_match(
         &self, doc: &mut EngineDocument<E>, found: NestedCellTextMatch, needle: &str, replacement: &str,
     ) -> Result<CellReplacementReceipt, DocumentError> {

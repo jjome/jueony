@@ -875,6 +875,13 @@ impl DocumentEngine for RhwpWrap {
         document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
     }
 
+    fn delete_cell_word(
+        &self, document: &mut Document, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, DocumentError> {
+        document.delete_cell_word(&engine_nested_cell(address), bytes, join_next).map_err(edit_error)
+    }
+
     fn replace_nested_cell_matches(
         &self, document: &mut Document, matches: &[crate::NestedCellTextMatch], replacement: &str,
     ) -> Result<usize, DocumentError> {

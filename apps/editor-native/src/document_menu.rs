@@ -111,6 +111,9 @@ pub(crate) enum MenuCommand {
     ParagraphStyleImport = 1521,
     EditTextBox = 1522,
     AuditCells = 1523,
+    RenameBodyBookmark = 1554,
+    DeleteBodyBookmark = 1555,
+    AddBodyBookmark = 1556,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -207,6 +210,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
+        (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
+        (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
+        (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string[]]$Documents,
-    [Parameter(Mandatory)][string]$ScratchDirectory
+    [Parameter(Mandatory)][string]$ScratchDirectory,
+    [switch]$DocumentApprovalMenus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,17 +27,30 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
+$expected = [ordered]@{'OpenAI 점 책갈피 제안…'=1599; '선택한 행 삭제'=1751; '선택한 열 삭제'=1752}
+if ($DocumentApprovalMenus) {
+    $expected.Add('OpenAI 점 책갈피 이름 변경 제안…', 1610)
+    $expected.Add('현재 본문 쪽 삭제...', 1620)
+    $expected.Add('문단 실선 테두리…', 1613)
+}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
     $copy = Join-Path $scratch ([IO.Path]::GetFileName($source.Path))
     [IO.File]::Copy($source.Path, $copy)
     Assert-InstalledGui @{EditorExecutable=$exe} $copy $scratch {
         param([IntPtr]$Window)
-        $expected = [ordered]@{'OpenAI 점 책갈피 제안…'=1599; '선택한 행 삭제'=1751; '선택한 열 삭제'=1752}
         foreach ($item in $expected.GetEnumerator()) {
             $actual = [JueonyPortableQa.Menu]::CommandId($Window, $item.Key)
             if ($actual -ne $item.Value) { throw "Installed menu ID differs for $($item.Key): $actual" }
             "PASS installed menu $actual $($item.Key)"
+        }
+        if ($DocumentApprovalMenus) {
+            foreach ($suffix in '…', '...', '') {
+                if ([JueonyPortableQa.Menu]::CommandId($Window, "OpenAI 점 책갈피 삭제 제안$suffix") -ne [uint32]::MaxValue) {
+                    throw 'The internal A020 proposal unexpectedly appeared in the installed menu.'
+                }
+            }
+            'PASS no OpenAI point bookmark deletion proposal menu.'
         }
     }
     if ((Get-FileHash -LiteralPath $source.Path).Hash -ne $source.Hash -or

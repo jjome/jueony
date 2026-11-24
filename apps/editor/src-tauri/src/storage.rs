@@ -90,11 +90,32 @@ impl FileContents {
 }
 
 fn read_optional(path: &Path) -> io::Result<Option<FileContents>> {
+    read_optional_with(path, |path| fs::File::open(path))
+}
+
+fn read_committed(path: &Path) -> io::Result<Option<FileContents>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Keep the published entry stable throughout readback. The default
+        // sharing flags allow a writer or rename while this handle is reading.
+        const FILE_SHARE_READ: u32 = 1;
+        read_optional_with(path, |path| {
+            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path)
+        })
+    }
+    #[cfg(not(windows))]
+    read_optional(path)
+}
+
+fn read_optional_with(
+    path: &Path, open: impl FnOnce(&Path) -> io::Result<fs::File>,
+) -> io::Result<Option<FileContents>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.file_type().is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
             if meta.len() > MAX_BYTES { return Err(invalid("현재 검증판은 128 MiB 이하 파일을 지원합니다.")); }
-            let file = fs::File::open(path)?;
+            let file = open(path)?;
             if !file.metadata()?.is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
             let identity = entry_identity(&file)?;
             let mut bytes = Vec::new();
@@ -157,7 +178,7 @@ pub fn write_new_output(path: &Path, bytes: &[u8]) -> io::Result<()> {
     validate_write_size(bytes.len() as u64)?;
     let (staged, identity) = stage_write(path, bytes, Write::write_all)?;
     staged.persist_noclobber(path).map_err(|error| error.error)?;
-    verify_written_bytes(identity, bytes, read_optional(path))
+    verify_written_bytes(identity, bytes, read_committed(path))
 }
 
 impl DocumentFile {
@@ -266,7 +287,7 @@ impl DocumentFile {
         // Replacement has already committed. If verification fails, report a
         // failure without advancing the baseline or claiming the old disk bytes
         // survived. The frontend retains its dirty document in this case too.
-        let committed = read_optional(&self.path);
+        let committed = read_committed(&self.path);
         self.verify_committed_write(written_identity, bytes, committed)
     }
 
@@ -389,6 +410,50 @@ mod tests {
         }
         assert!(file.write(b"unexpected retry").is_err());
         assert_eq!(fs::read(&path).unwrap(), b"committed");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn committed_readback_refuses_a_live_writer_and_a_same_byte_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        for (extension, names) in [
+            ("hwp", ["bound", "parked"]),
+            ("hwpx", ["bound", "parked"]),
+            ("hwp", ["원본📄", "이전📄"]),
+            ("hwpx", ["원본📄", "이전📄"]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let [path, parked] = names.map(|name| dir.path().join(format!("{name}.{extension}")));
+            fs::write(&path, b"before").unwrap();
+            let mut binding = DocumentFile::open(path.clone()).unwrap();
+            let baseline = binding.fingerprint;
+            let bytes = b"committed";
+            let (staged, identity) = stage_write(&path, bytes, Write::write_all).unwrap();
+            staged.persist(&path).unwrap();
+
+            let writer = fs::OpenOptions::new().write(true).share_mode(7).open(&path).unwrap();
+            assert_eq!(read_optional(&path).unwrap().unwrap().bytes, bytes);
+            let observed = read_committed(&path);
+            assert_eq!(observed.as_ref().err().and_then(io::Error::raw_os_error), Some(32));
+            let error = binding.verify_committed_write(identity, bytes, observed).unwrap_err();
+            assert!(error.get_ref().is_some_and(|cause| cause.is::<UnverifiedDocumentCommit>()));
+            assert!(binding.fingerprint == baseline);
+            drop(writer);
+
+            fs::rename(&path, &parked).unwrap();
+            fs::copy(&parked, &path).unwrap();
+            let observed = read_committed(&path);
+            assert_eq!(observed.as_ref().unwrap().as_ref().unwrap().bytes, bytes);
+            let error = binding.verify_committed_write(identity, bytes, observed).unwrap_err();
+            assert!(error.get_ref().is_some_and(|cause| cause.is::<UnverifiedDocumentCommit>()));
+            assert!(binding.fingerprint == baseline);
+
+            let mut reopened = DocumentFile::open(path.clone()).unwrap();
+            reopened.write(b"explicitly rebound").unwrap();
+            assert_eq!(reopened.read_bound().unwrap(), b"explicitly rebound");
+            assert_eq!(fs::read(parked).unwrap(), bytes);
+        }
     }
 
     #[test]

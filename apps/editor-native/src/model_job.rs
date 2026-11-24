@@ -12,7 +12,9 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) enum ModelOutput {
-    OpenAiBookmark(BookmarkRequest, String),
+    OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
+    OpenAiBookmarkRename(crate::agent_review::RenameBookmarkTarget, String),
+    OpenAiBookmarkDelete(crate::agent_review::DeleteBookmarkTarget),
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     AnthropicRewrite(Vec<u8>),
@@ -23,6 +25,7 @@ pub(crate) enum ModelOutput {
 pub(crate) enum BookmarkRequest {
     Add(crate::agent_review::BookmarkTarget),
     Rename(crate::agent_review::RenameBookmarkTarget),
+    Delete(crate::agent_review::DeleteBookmarkTarget),
 }
 
 impl BookmarkRequest {
@@ -30,6 +33,7 @@ impl BookmarkRequest {
         match self {
             Self::Add(_) => "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.",
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
+            Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
         }
     }
 }
@@ -85,11 +89,14 @@ impl ModelJob {
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            let name = match &target {
-                BookmarkRequest::Add(_) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT),
-                BookmarkRequest::Rename(_) => provider.generate_bookmark_rename(request, &key, cancellation, REQUEST_TIMEOUT),
-            }?;
-            Ok(ModelOutput::OpenAiBookmark(target, name))
+            match target {
+                BookmarkRequest::Add(target) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|name| ModelOutput::OpenAiBookmark(target, name)),
+                BookmarkRequest::Rename(target) => provider.generate_bookmark_rename(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|name| ModelOutput::OpenAiBookmarkRename(target, name)),
+                BookmarkRequest::Delete(target) => provider.generate_bookmark_delete(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiBookmarkDelete(target)),
+            }
         })
     }
 

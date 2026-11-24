@@ -2,7 +2,7 @@ use super::{WindowState, invalidate};
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
-    RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
+    RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
 use crate::model_dialog::confirm_agent_edit;
 use jueony_editor_native::model_runtime::Cancellation;
@@ -66,6 +66,11 @@ impl WindowState {
 
     pub(super) fn review_agent_bookmark_delete(&self, hwnd: HWND, target: DeleteBookmarkTarget, calls: Vec<DeleteBookmarkCall>) {
         let staged = self.model_session.prepare_bookmark_delete(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
+    pub(super) fn review_agent_split_primary(&self, hwnd: HWND, target: SplitPrimaryTarget, calls: &[SplitPrimaryCall]) {
+        let staged = self.model_session.prepare_split_primary(&self.preview.borrow(), target, calls);
         self.confirm_staged_agent_review(hwnd, staged);
     }
 

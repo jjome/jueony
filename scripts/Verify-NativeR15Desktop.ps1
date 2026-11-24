@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$MingwBinDirectory,
     [switch]$ApprovedCopiesAndInputs,
     [switch]$QuestionFormattingAndRecovery,
-    [switch]$BookmarkAndProtectedEditing
+    [switch]$BookmarkAndProtectedEditing,
+    [switch]$DocumentApprovalsAndReferences
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +26,7 @@ $cases = [ordered]@{
     latest_recovery = @('recovery_prompt::tests::startup_prefers_latest_valid_draft_after_a_failed_update_and_restart')
     forced_recovery = @('window::recovery_process_test::forced_editor_exit_restores_both_native_formats', '--ignored')
 }
-if (@($ApprovedCopiesAndInputs, $QuestionFormattingAndRecovery, $BookmarkAndProtectedEditing).Where({ $_ }).Count -gt 1) {
+if (@($ApprovedCopiesAndInputs, $QuestionFormattingAndRecovery, $BookmarkAndProtectedEditing, $DocumentApprovalsAndReferences).Where({ $_ }).Count -gt 1) {
     throw 'Choose one targeted regression suite.'
 }
 if ($ApprovedCopiesAndInputs) {
@@ -74,6 +75,21 @@ if ($BookmarkAndProtectedEditing) {
         institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
     }
     $pngArtifacts = (New-Item -ItemType Directory -Path (Join-Path $out 'png-artifacts')).FullName
+}
+if ($DocumentApprovalsAndReferences) {
+    $cases = [ordered]@{
+        bookmark_add_menu = @('window::window_model_agent_test::window_agent_bookmark_test::menu_test::native_openai_bookmark_release_menu', '--ignored')
+        bookmark_rename_menu = @('window::window_model_agent_test::window_agent_bookmark_test::rename_test::wire_test::native_openai_bookmark_rename_release_menu', '--ignored')
+        bookmark_delete_internal = @('window::window_model_agent_test::window_agent_bookmark_test::delete_test::native_agent_point_bookmark_delete_approval')
+        bookmark_delete_wire = @('window::window_model_agent_test::window_agent_bookmark_test::delete_test::wire_test::native_openai_bookmark_delete_loopback', '--ignored')
+        body_page_delete = @('window::window_remove_body_page::tests::native_body_page_menu_checks_display_caret_and_stale_confirmation')
+        paragraph_border = @('window::window_tabs_test::native_paragraph_solid_border_preserves_fill_and_direct2d_pixels')
+        reference_refresh = @('window::window_model_agent_test::reference_evidence_test::native_linked_reference_refresh_dispatch', '--ignored')
+        reference_profile = @('reference_selection_dialog::native::tests::linked_restart_rechecks_selected_local_copies_and_profile_before_approval')
+        reference_order = @('reference_selection_dialog::native::tests::linked_native_refresh_withdraws_and_restores_in_selection_order')
+        reference_source = @('reference_approval::tests::approved_workspace_source_is_rechecked_for_external_changes')
+        institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
+    }
 }
 $results = foreach ($entry in $cases.GetEnumerator()) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $out $entry.Key)).FullName

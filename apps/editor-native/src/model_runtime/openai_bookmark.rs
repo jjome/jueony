@@ -38,7 +38,6 @@ struct BookmarkArguments {
     name: String,
 }
 
-#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteBookmarkArguments {
@@ -83,11 +82,10 @@ impl OpenAiResponses {
         Ok(name)
     }
 
-    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    pub fn generate_bookmark_delete_loopback(
-        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    pub fn generate_bookmark_delete(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {
-        let arguments = Self::loopback(port).send_bookmark_tool(
+        let arguments = self.send_bookmark_tool(
             request, key, cancellation, timeout, "delete_body_bookmark",
             "Propose removing the one point bookmark selected locally.",
             json!({

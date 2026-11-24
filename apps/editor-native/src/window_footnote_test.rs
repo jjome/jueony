@@ -407,6 +407,7 @@ const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view
 
 thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
+    static TRACKED_REPLACEMENT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_RANGE_OBSERVED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
@@ -418,6 +419,11 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
     let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
     unsafe { let _ = KillTimer(Some(owner), timer); }
+    if let Some(text) = TRACKED_REPLACEMENT.take() {
+        use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+        let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
+        let _ = unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(wide.as_ptr())) };
+    }
     if let Some((anchor, focus)) = NOTE_RANGE_INPUT.take() {
         unsafe {
             let _ = SetFocus(Some(field));
@@ -480,6 +486,15 @@ pub(super) fn exercise_story_modal_selection(
     drive_story_modal_selection(window, input, accept, || {
         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
     })
+}
+
+pub(super) fn drive_edited_story_selection(
+    window: &Window, replacement: &'static str, range: (usize, usize), open: impl FnOnce(),
+) -> (usize, usize) {
+    TRACKED_REPLACEMENT.set(Some(replacement));
+    let observed = drive_story_modal_selection(window, Some(range), true, open);
+    assert!(TRACKED_REPLACEMENT.take().is_none());
+    observed
 }
 
 pub(super) fn drive_story_modal_selection(

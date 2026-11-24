@@ -1211,6 +1211,33 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn split_table_span_for_preview(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, page: u32,
+        validate: impl FnOnce(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, crate::DocumentPage), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        let end = page.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        let edit = crate::model::TableSpanEdit::Split { cell: (cell.row, cell.column) };
+        let result = self.engine.edit_table_span(&mut document.document, cell.table, edit)
+            .and_then(|()| self.engine.layout(&document.document, page..end))
+            .and_then(|layout| validate(layout, page));
+        match result {
+            Ok(page) => {
+                document.history.record_edit(previous);
+                document.version = next;
+                Ok((next, page))
+            }
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                Err(error)
+            }
+        }
+    }
+
     pub(crate) fn insert_table_column(
         &self,
         document: &mut EngineDocument<E>,

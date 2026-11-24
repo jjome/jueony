@@ -1,5 +1,5 @@
 use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoverySnapshot, RecoveryStore};
-use crate::{DocumentError, DocumentFormat, DocumentVersion, Jueony};
+use crate::{BodyObjectAddress, Paragraph, DocumentError, DocumentFormat, DocumentVersion, Jueony};
 use std::fmt;
 use std::path::Path;
 
@@ -40,6 +40,55 @@ impl std::error::Error for DraftRecoveryError {}
 
 pub struct DraftSnapshot(RecoverySnapshot);
 
+/// The range in a verified first-page body Rectangle text box.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DraftTextBoxSelection {
+    owner: BodyObjectAddress,
+    range: (usize, usize),
+    text: [u8; 32],
+}
+
+impl DraftTextBoxSelection {
+    pub fn capture(owner: BodyObjectAddress, text: &str, range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1) {
+            return None;
+        }
+        let selection = Self { owner, range, text: Sha256::digest(text.as_bytes()).into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn owner(self) -> BodyObjectAddress {
+        self.owner
+    }
+
+    pub fn restore(self, owner: BodyObjectAddress, text: &str) -> Option<(usize, usize)> {
+        (Self::capture(owner, text, self.range)? == self).then_some(self.range)
+    }
+
+    pub(crate) const LENGTH: usize = 52;
+
+    pub(crate) fn encode(self) -> Option<[u8; Self::LENGTH]> {
+        let mut bytes = [0; Self::LENGTH];
+        for (chunk, value) in bytes[..20].chunks_exact_mut(4).zip([
+            self.owner.anchor.section, self.owner.anchor.index, self.owner.control, self.range.0, self.range.1,
+        ]) {
+            chunk.copy_from_slice(&u32::try_from(value).ok()?.to_le_bytes());
+        }
+        bytes[20..].copy_from_slice(&self.text);
+        Some(bytes)
+    }
+
+    pub(crate) fn decode(bytes: [u8; Self::LENGTH]) -> Self {
+        let read = |index| u32::from_le_bytes(bytes[index..index + 4].try_into().unwrap()) as usize;
+        Self {
+            owner: BodyObjectAddress { anchor: Paragraph { section: read(0), index: read(4) }, control: read(8) },
+            range: (read(12), read(16)), text: bytes[20..].try_into().unwrap(),
+        }
+    }
+}
+
 impl DraftRecovery {
     /// Opens an existing, dedicated recovery directory.
     pub fn open(directory: &Path) -> Result<Self, DraftRecoveryError> {
@@ -76,7 +125,16 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes }))
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None }))
+    }
+
+    pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
+        self.0.text_box = selection;
+        self
+    }
+
+    pub fn text_box_selection(&self) -> Option<DraftTextBoxSelection> {
+        self.0.text_box
     }
 
     pub fn format(&self) -> DocumentFormat {

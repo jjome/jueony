@@ -1584,3 +1584,153 @@ fn textbox_view_restart_probe() {
         }
     });
 }
+
+const DRAFT_BOX_ROOT: &str = "JUEONY_G091_SYNTHETIC_ROOT";
+const DRAFT_BOX_PROBE: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_restart_probe";
+const DRAFT_BOX_TEXT: &str = "새😀글";
+
+#[test]
+fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
+    on_caption_desktop("draft_text_box_roundtrips_only_the_verified_dirty_selection", || {
+        use jueony_editor_native::DraftRecovery;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = tempfile::tempdir().unwrap();
+        for (_, ext, bytes) in text_box_fixtures() {
+            let profile_root = root.path().join(ext);
+            std::fs::create_dir(&profile_root).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글상자 복구 업무" }).unwrap();
+            let location = profile.scope_recovery().unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let source = profile_root.join(format!("source.{ext}"));
+            std::fs::write(&source, bytes).unwrap();
+            window.state.open_document_path(hwnd, source.clone());
+            let owner = select_text_box_for_view(&window);
+            let range = if ext == "hwp" { (3, 0) } else { (1, 1) };
+            let observed = crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
+                assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+            });
+            assert_eq!(observed, range);
+            let preview = window.state.preview.borrow();
+            let selection = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!(selection.owner(), owner);
+            assert_eq!(selection.original, DRAFT_BOX_TEXT);
+            let dirty = preview.dirty_version().unwrap();
+            let snapshot = preview.recovery_snapshot(dirty).unwrap();
+            assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
+            drop(preview);
+            let store = DraftRecovery::open(&location.ensure().unwrap()).unwrap();
+            window.state.start_recovery_timer(hwnd, location);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let id = loop {
+                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
+                if let Some(id) = store.drafts().unwrap().into_iter().next() { break id; }
+                assert!(std::time::Instant::now() < deadline, "dirty textbox was not published");
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            };
+            assert_eq!(store.read(&id).unwrap().unwrap().text_box_selection(), snapshot.text_box_selection());
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+            drop(window);
+            clear_quit();
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", DRAFT_BOX_PROBE, "--nocapture"])
+            .env(DRAFT_BOX_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn draft_text_box_restart_probe() {
+    if std::env::var_os(DRAFT_BOX_ROOT).is_none() { return; }
+    on_caption_desktop(DRAFT_BOX_PROBE, || {
+        use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        unsafe extern "system" fn accept(owner: HWND, _: u32, timer: usize, _: u32) {
+            if let Some((dialog, button)) = crate::window::recovery_process_test::find_recovery_yes(owner, std::process::id()) {
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), Some(LPARAM(button.0 as isize)));
+                }
+            }
+        }
+        let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
+        for (format, ext, bytes) in text_box_fixtures() {
+            let profile_root = root.join(ext);
+            let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
+            let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+            let selection_workspace = workspaces.state().active_workspace().unwrap();
+            let location = profile.clone().scope_recovery().unwrap();
+            let store = DraftRecovery::open(&location.ensure().unwrap()).unwrap();
+            let [id] = store.drafts().unwrap().try_into().unwrap();
+            let snapshot = store.read(&id).unwrap().unwrap();
+            let owner = snapshot.text_box_selection().unwrap().owner();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x391, 25, Some(accept)) }, 0);
+            state.restore_on_startup_with(hwnd, Ok(location));
+            let _ = unsafe { KillTimer(Some(hwnd), 0x391) };
+            assert!(state.preview.borrow().has_unsaved_changes());
+            assert!(state.preview.borrow().file_path().is_none());
+            assert_eq!(state.preview.borrow().preferred_format(), format);
+            let selection = state.preview.borrow().selected_text_box_for_edit().unwrap();
+            assert_eq!(selection.owner(), owner);
+            assert_eq!(selection.original, DRAFT_BOX_TEXT);
+            let range = if ext == "hwp" { (3, 0) } else { (1, 1) };
+            unsafe { let _ = SetFocus(Some(hwnd)); }
+            assert_eq!(textbox_p_range(&window, None, false), range);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+
+            let source = profile_root.join(format!("source.{ext}"));
+            state.open_document_path(hwnd, source.clone());
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+
+            let mut editor = jueony_editor_native::open();
+            let version = snapshot.restore(&mut editor).unwrap();
+            let wrong = BodyObjectAddress { control: owner.control + 1, ..owner };
+            let wrong_range = DraftTextBoxSelection::capture(wrong, DRAFT_BOX_TEXT, (0, 0)).unwrap();
+            let other = DraftSnapshot::capture(&editor, version, format).unwrap().with_text_box_selection(Some(wrong_range));
+            let foreign = workspaces.state().workspaces().iter().find(|workspace| workspace.id() != selection_workspace).unwrap().id();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+            let foreign = profile.scope_recovery().unwrap();
+            let foreign_store = DraftRecovery::open(&foreign.ensure().unwrap()).unwrap();
+            assert!(foreign_store.read(&id).unwrap().is_none());
+            let other_id = foreign_store.publish(None, &other).unwrap();
+            state.preview.borrow_mut().restore_untitled(&foreign_store.read(&other_id).unwrap().unwrap()).unwrap();
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            assert!(state.preview.borrow().selected_rectangle().is_none());
+            let rectangle = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap();
+            let encoded = editor.encode_document(rectangle, format).unwrap();
+            let parsed = rhwp_wrap::open_document(&encoded).unwrap();
+            let shape = parsed.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                .into_iter().find(|item| item.kind == rhwp_wrap::BodyObjectKind::Shape).unwrap();
+            let shape_owner = BodyObjectAddress {
+                anchor: Paragraph { section: shape.address.anchor.section, index: shape.address.anchor.paragraph },
+                control: shape.address.control,
+            };
+            let invalid_kind = DraftTextBoxSelection::capture(shape_owner, DRAFT_BOX_TEXT, (0, 0)).unwrap();
+            let rectangle = editor.open_document(&encoded).unwrap();
+            let draft = DraftSnapshot::capture(&editor, rectangle, format).unwrap().with_text_box_selection(Some(invalid_kind));
+            state.preview.borrow_mut().restore_untitled(&draft).unwrap();
+            assert!(state.preview.borrow().page().unwrap().basic_rectangle.is_some());
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            assert!(state.preview.borrow().selected_rectangle().is_none());
+            assert_eq!(store.drafts().unwrap(), [id]);
+            drop(window);
+            clear_quit();
+        }
+    });
+}

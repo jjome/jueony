@@ -1021,6 +1021,15 @@ impl Host {
         self.editing.set_all_section_page_setup(doc, version, setup)
     }
 
+    pub(crate) fn set_section_range_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_range_page_setup(doc, version, sections, setup)
+    }
+
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         self.editing.pdf(self.current_document(version)?, pages)
     }

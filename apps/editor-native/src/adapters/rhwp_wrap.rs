@@ -968,6 +968,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_all_section_page_setup(engine_page_setup(setup)).map_err(page_setup_error)
     }
 
+    fn set_section_range_page_setup(
+        &self,
+        document: &mut Document,
+        sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_range_page_setup(sections, engine_page_setup(setup)).map_err(page_setup_error)
+    }
+
     fn create(&self) -> Result<Document, DocumentError> {
         rhwp_wrap::new_document(NewDocument::A4Portrait).map_err(|_| DocumentError::EngineFailure)
     }

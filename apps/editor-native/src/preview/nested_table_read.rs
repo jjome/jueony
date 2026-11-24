@@ -26,6 +26,13 @@ impl NestedTableReadTarget {
 }
 
 impl Preview {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn advance_nested_read_test_revision(&mut self) -> Result<(), DocumentError> {
+        let receipt = self.editor.replace_all_nested_cell_text(self.version, "오른쪽", "새내용")?;
+        self.version = receipt.version;
+        Ok(())
+    }
+
     pub(crate) fn has_nested_read_selection(&self) -> bool {
         self.active_cell_view().is_some_and(|focus| !focus.path.owners().is_empty())
     }

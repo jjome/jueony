@@ -1327,6 +1327,29 @@ impl Preview {
         }
     }
 
+    pub(crate) fn capture_page_hide(&self) -> Result<(DocumentVersion, jueony_editor_native::PageHidePreview), DocumentError> {
+        let (version, at) = self.unselected_body_page_insertion()?;
+        let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        let plan = self.editor.preview_page_hide(version, page)?;
+        if at.paragraph != plan.paragraph() {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok((version, plan))
+    }
+
+    pub(crate) fn apply_page_hide(&mut self, version: DocumentVersion, plan: jueony_editor_native::PageHidePreview,
+        flags: jueony_editor_native::PageHideFlags) -> Result<bool, DocumentError> {
+        let (current, at) = self.unselected_body_page_insertion()?;
+        if version != current || at.paragraph != plan.paragraph() || self.page().map(|page| page.index) != Some(plan.page()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_page_hide_flags(version, plan.page(), plan, flags)?;
+        if updated == version { return Ok(false); }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+
     pub(crate) fn capture_body_page_removal(
         &self,
     ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageRemovalPreview), DocumentError> {
@@ -1341,13 +1364,17 @@ impl Preview {
         Ok((target, plan))
     }
 
-    fn body_page_text_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+    fn unselected_body_page_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         if self.block_selection_active() || self.picture_focus.is_some() || self.rectangle_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
         {
             return Err(DocumentError::InvalidRange);
         }
-        let (version, at) = self.body_insertion()?;
+        self.body_insertion()
+    }
+
+    fn body_page_text_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        let (version, at) = self.unselected_body_page_insertion()?;
         if self.page().map(|current| current.index) != Some(self.editor.caret_rect(version, at)?.page_index) {
             return Err(DocumentError::InvalidRange);
         }

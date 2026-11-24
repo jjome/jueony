@@ -1,0 +1,163 @@
+use super::*;
+use jueony_editor_native::PageHideFlags;
+
+impl WindowState {
+    pub(super) fn change_page_hide(&self, hwnd: HWND) {
+        let Ok((version, plan)) = self.preview.borrow().capture_page_hide() else {
+            return self.set_notice(hwnd, "지원되는 HWPX의 중간 쪽 본문에 선택 없이 캐럿을 놓으세요.");
+        };
+        let tab = self.active_document_tab();
+        let flags = plan.flags();
+        let value = [flags.header, flags.footer, flags.master_page, flags.border, flags.fill, flags.page_number]
+            .map(|hidden| u8::from(hidden).to_string()).join(", ");
+        let label = format!("{}쪽 · 머리말, 꼬리말, 바탕쪽, 테두리, 채우기, 쪽 번호 순서 (0 감추지 않음, 1 감추기)", plan.page() + 1);
+        let input = match crate::story_dialog::edit_single_line(hwnd, "현재 쪽 감추기 설정 (HWPX)", &label, &value) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "쪽 감추기 설정 창을 열 수 없습니다."),
+        };
+        let Some(flags) = parse_flags(&input) else {
+            return self.set_notice(hwnd, "0 또는 1로 된 설정 여섯 개를 쉼표로 구분해 입력하세요.");
+        };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, "확인한 문서 탭이 바뀌어 적용하지 않았습니다.");
+        }
+        let applied = self.preview.borrow_mut().apply_page_hide(version, plan, flags);
+        match applied {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "확인한 쪽이나 문서가 바뀌었거나 기존 내용을 보존할 수 없어 적용하지 않았습니다."),
+        }
+    }
+}
+
+fn parse_flags(input: &str) -> Option<PageHideFlags> {
+    let values = input.split(',').map(str::trim).collect::<Vec<_>>();
+    let [header, footer, master_page, border, fill, page_number] = values.as_slice() else { return None };
+    let hide = |value: &str| match value { "0" => Some(false), "1" => Some(true), _ => None };
+    Some(PageHideFlags {
+        header: hide(header)?, footer: hide(footer)?, master_page: hide(master_page)?,
+        border: hide(border)?, fill: hide(fill)?, page_number: hide(page_number)?,
+    })
+}
+
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use crate::find_dialog::FindDirection;
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_ENABLEDPOPUP, GetWindow, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Reply { Cancel, BadInput, Approve, ChangePage, Edit }
+
+    #[test]
+    fn native_page_hide_menu_uses_current_hwpx_page() {
+        on_test_desktop("PageHide", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(exercise);
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    fn exercise() {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("source.hwpx");
+        let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        fixture.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞쪽가운데뒤쪽",
+        }).unwrap();
+        for (paragraph, text) in ["앞쪽", "가운데"].into_iter().enumerate() {
+            fixture.insert_page_break(rhwp_wrap::TextPosition {
+                paragraph: BodyParagraph { paragraph, ..first }, byte: text.len(),
+            }).unwrap();
+        }
+        let bytes = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let select = || {
+            let mut preview = state.preview.borrow_mut();
+            preview.open_file(path.clone()).unwrap();
+            preview.find_body("가운데", FindDirection::Forward).unwrap();
+            preview.move_horizontal(Direction::Left, false);
+            state.sync_active_tsf(&mut preview);
+            preview.capture_page_hide().unwrap().0
+        };
+        let version = select();
+        for reply in [Reply::Cancel, Reply::BadInput, Reply::ChangePage] {
+            answer(hwnd, reply);
+            assert!(state.preview.borrow().is_current_version(version));
+        }
+        let version = select();
+        answer(hwnd, Reply::Edit);
+        assert!(!state.preview.borrow().is_current_version(version));
+        assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
+
+        let version = select();
+        answer(hwnd, Reply::Approve);
+        let edited = state.preview.borrow().text_snapshot().unwrap().version;
+        assert_eq!(edited.revision, version.revision + 1);
+        let expected = PageHideFlags { header: true, master_page: true, fill: true, ..Default::default() };
+        let live = state.preview.borrow().capture_page_hide().unwrap().1;
+        assert_eq!(live.flags(), expected);
+        let copy = scratch.path().join("copy.hwpx");
+        state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let original = editor.open_file(path.clone()).unwrap();
+        let reopened = editor.open_file(copy).unwrap();
+        assert_eq!(editor.preview_page_hide(reopened, 1).unwrap().flags(), expected);
+        assert_eq!(editor.page_layout(original, 0..3), editor.page_layout(reopened, 0..3));
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        dispatch(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
+    }
+
+    fn dispatch(owner: HWND, command: MenuCommand) {
+        unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+    }
+
+    fn answer(owner: HWND, reply: Reply) {
+        thread_local! { static REPLY: Cell<Option<Reply>> = const { Cell::new(None) }; }
+        unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if dialog == owner { return; }
+            let Some(reply) = REPLY.take() else { return };
+            let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+            match reply {
+                Reply::ChangePage => { let _ = state.preview.borrow_mut().browse_page(PageDirection::Next); }
+                Reply::Edit => { state.preview.borrow_mut().committed_unit('x' as u16); }
+                _ => {}
+            }
+            let button = if matches!(reply, Reply::Cancel) {
+                IDCANCEL
+            } else {
+                let text = if matches!(reply, Reply::BadInput) { w!("1, 0, 2") } else { w!("1, 0, 1, 0, 1, 0") };
+                unsafe { SetDlgItemTextW(dialog, 610, text) }.map_or(IDCANCEL, |_| IDOK)
+            };
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+            }
+        }
+        REPLY.set(Some(reply));
+        assert_ne!(unsafe { SetTimer(Some(owner), 0x381, 30, Some(respond)) }, 0);
+        dispatch(owner, MenuCommand::HideBodyPage);
+        let _ = unsafe { KillTimer(Some(owner), 0x381) };
+        assert!(REPLY.take().is_none(), "the page hide dialog did not open");
+    }
+}

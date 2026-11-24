@@ -205,6 +205,7 @@ enum FileCommand {
     SectionRangePageSetup,
     RemoveEmptySection,
     RemoveBodyPage,
+    HideBodyPage,
     CaptureBodyPageText,
     PasteBodyPageText,
     SectionPngBackground,
@@ -704,6 +705,7 @@ impl WindowState {
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
+            MenuCommand::HideBodyPage => self.run_file_command(hwnd, FileCommand::HideBodyPage),
             MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
             MenuCommand::PasteBodyPageText => self.run_file_command(hwnd, FileCommand::PasteBodyPageText),
             MenuCommand::RemoveEmptySection => self.run_file_command(hwnd, FileCommand::RemoveEmptySection),
@@ -2144,6 +2146,7 @@ impl WindowState {
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
             FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),
+            FileCommand::HideBodyPage => self.change_page_hide(hwnd),
             FileCommand::CaptureBodyPageText => self.capture_body_page_text(hwnd),
             FileCommand::PasteBodyPageText => self.paste_body_page_text(hwnd),
             FileCommand::RemoveEmptySection => self.remove_empty_section(hwnd),
@@ -4973,6 +4976,8 @@ mod window_remove_empty_section;
 
 #[path = "window_remove_body_page.rs"]
 mod window_remove_body_page;
+#[path = "window_page_hide.rs"]
+mod window_page_hide;
 
 #[path = "window_body_page_text.rs"]
 mod window_body_page_text;

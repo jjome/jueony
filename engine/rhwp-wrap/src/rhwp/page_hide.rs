@@ -28,6 +28,7 @@ pub struct PageHideTarget {
 
 impl PageHideTarget {
     pub fn flags(&self) -> PageHideFlags { self.flags }
+    pub fn paragraph(&self) -> crate::BodyParagraph { self.owner.paragraph() }
 }
 
 impl EngineDocument {

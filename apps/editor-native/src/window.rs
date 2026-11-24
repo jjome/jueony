@@ -2342,9 +2342,10 @@ impl WindowState {
         let owner = self.preview.borrow().story_view_owner();
         let can_restore = self.preview.borrow().text_box_view_matches(&capture);
         let opened = can_restore.then(|| self.open_text_box_view(capture.owner(), &capture.original)).flatten();
-        let (edited, range) = match crate::story_dialog::edit_tracked_single_line(
-            hwnd, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용", &capture.original,
-            opened.as_ref().map(|view| view.range),
+        let initial_range = opened.as_ref().and_then(|view| view.range)
+            .or_else(|| self.preview.borrow().draft_text_box_range(&capture));
+        let (edited, range) = match crate::story_dialog::edit_text_box(
+            hwnd, &capture.original, initial_range, can_restore,
         ) {
             Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -2360,10 +2361,16 @@ impl WindowState {
         {
             self.persist_text_box_view(opened, capture.owner(), &capture.original, range);
         }
+        let box_owner = capture.owner();
         let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
         match result {
             Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                let mut preview = self.preview.borrow_mut();
+                if can_restore && let Some(range) = range {
+                    preview.remember_draft_text_box(box_owner, range);
+                }
+                self.sync_active_tsf(&mut preview);
+                drop(preview);
                 self.refresh_file_view(hwnd);
             }
             Ok(false) => {}

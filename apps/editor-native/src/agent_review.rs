@@ -14,6 +14,11 @@ use sha2::{Digest, Sha256};
 mod agent_bookmark;
 pub(crate) use agent_bookmark::{AddBookmarkCall, ApprovedBookmarkReview, BookmarkReview, BookmarkTarget, RenameBookmarkCall, RenameBookmarkTarget};
 pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall, DeleteBookmarkReview, DeleteBookmarkTarget};
+#[path = "agent_split_primary.rs"]
+mod agent_split_primary;
+pub(crate) use agent_split_primary::{ApprovedSplitPrimaryReview, SplitPrimaryCall, SplitPrimaryReview, SplitPrimaryTarget};
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use agent_split_primary::split_primary_fixture;
 
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
 #[path = "agent_review/desktop_tests.rs"]

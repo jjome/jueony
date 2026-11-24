@@ -60,7 +60,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, true)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -76,13 +76,14 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, title, label, original, false, None, false).map(|(text, _)| text)
+    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off).map(|(text, _)| text)
 }
 
 pub(crate) fn edit_tracked_single_line(
     owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
-    let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(), view.is_some())?;
+    let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(),
+        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off })?;
     let range = units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -91,13 +92,34 @@ pub(crate) fn edit_tracked_single_line(
     Ok((edited, range))
 }
 
+pub(crate) fn edit_text_box(
+    owner: HWND, original: &str, initial: Option<(usize, usize)>, tracked: bool,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let capture = if tracked { SelectionCapture::Edited } else { SelectionCapture::Off };
+    let (edited, units) = show_native_text(owner, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용",
+        original, false, initial, capture)?;
+    let range = edited.as_deref().zip(units).and_then(|(text, (anchor, focus))| {
+        let byte = |offset| text.char_indices().map(|(index, _)| index).chain([text.len()])
+            .find(|&index| text[..index].encode_utf16().count() == offset);
+        Some((byte(anchor)?, byte(focus)?))
+    });
+    Ok((edited, range))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionCapture {
+    Off,
+    Original,
+    Edited,
+}
+
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, title, label, text, true, None, false).map(|_| ())
+    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off).map(|_| ())
 }
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>, track_selection: bool,
+    selection: Option<(usize, usize)>, capture: SelectionCapture,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -110,7 +132,7 @@ fn show_native_text(
     }
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
-        track_selection,
+        capture,
         directed_selection: Cell::new(None),
         initial_selection: selection.and_then(|(a, b)| Some((
             original.get(..a)?.encode_utf16().count(), original.get(..b)?.encode_utf16().count(),
@@ -138,7 +160,7 @@ struct DialogState {
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
-    track_selection: bool,
+    capture: SelectionCapture,
     directed_selection: Cell<Option<(usize, usize)>>,
     initial_selection: Option<(usize, usize)>,
 }
@@ -151,7 +173,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let edit = unsafe { GetDlgItem(Some(window), EDIT.into())? };
             unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS + 1)), None) };
             unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr()))? };
-            if state.track_selection && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
+            if state.capture != SelectionCapture::Off && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
                 return Err(Error::from_thread());
             }
             if state.initial_selection.is_some() {
@@ -168,7 +190,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
                 let _ = unsafe { SetFocus(Some(edit)) };
-                if state.is_some_and(|state| state.track_selection) && anchor > focus {
+                if state.is_some_and(|state| state.capture != SelectionCapture::Off) && anchor > focus {
                     restore_reverse_directed_selection(edit, anchor, focus);
                 } else {
                     set_edit_selection(edit, anchor, focus);
@@ -254,14 +276,16 @@ unsafe extern "system" fn selection_edit_proc(
 }
 
 fn remember_directed_selection(edit: HWND, state: &DialogState) {
-    // The endpoints refer to the original story text. An edited, cancelled input has different offsets.
-    let mut text = vec![0; state.initial.len()];
-    if unsafe { GetWindowTextLengthW(edit) } as usize + 1 != text.len()
-        || unsafe { GetWindowTextW(edit, &mut text) } as usize + 1 != text.len()
-        || text != state.initial
-    {
-        state.directed_selection.set(None);
-        return;
+    let units = unsafe { GetWindowTextLengthW(edit) } as usize;
+    if state.capture == SelectionCapture::Original {
+        // Other story selections are only reusable against the original text.
+        let mut text = vec![0; state.initial.len()];
+        if units + 1 != text.len() || unsafe { GetWindowTextW(edit, &mut text) } as usize != units
+            || text != state.initial
+        {
+            state.directed_selection.set(None);
+            return;
+        }
     }
     let (start, end) = edit_selection(edit);
     if start == end {
@@ -283,7 +307,7 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
         (Some(a), Some(b)) if a == caret.x && b != caret.x => Some((end, start)),
         (Some(a), Some(b)) if a != caret.x && b == caret.x => Some((start, end)),
         // The native single-line edit can omit the position just after the last UTF-16 unit.
-        (Some(a), None) if end + 1 == state.initial.len() => {
+        (Some(a), None) if end == units => {
             Some(if a == caret.x { (end, start) } else { (start, end) })
         }
         _ => None,
@@ -300,7 +324,7 @@ fn edit_selection(edit: HWND) -> (usize, usize) {
 
 fn remember_selection(window: HWND, state: &DialogState) {
     let Ok(edit) = (unsafe { GetDlgItem(Some(window), EDIT.into()) }) else { return };
-    if state.track_selection && unsafe { GetFocus() } == edit {
+    if state.capture != SelectionCapture::Off && unsafe { GetFocus() } == edit {
         remember_directed_selection(edit, state);
     }
 }

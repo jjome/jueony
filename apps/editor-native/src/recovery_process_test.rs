@@ -770,7 +770,7 @@ fn write_signal(root: &Path, filename: &str, bytes: &[u8]) {
     fs::rename(temporary, root.join(filename)).unwrap();
 }
 
-fn find_recovery_yes(owner: HWND, process: u32) -> Option<(HWND, HWND)> {
+pub(super) fn find_recovery_yes(owner: HWND, process: u32) -> Option<(HWND, HWND)> {
     let mut actual_process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut actual_process)) };
     if thread == 0 || actual_process != process || !class_is(owner, "JueonyNativeWindow") {

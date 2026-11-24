@@ -19,7 +19,7 @@ pub(crate) mod body_style_selection;
 use jueony_editor_native::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
-    DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
+    DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot, DraftTextBoxSelection,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
@@ -101,6 +101,7 @@ pub struct Preview {
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    draft_text_box: Option<(DocumentVersion, DraftTextBoxSelection)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -250,6 +251,7 @@ impl Preview {
             equation_focus: None,
             rectangle_focus: None,
             text_box_focus: None,
+            draft_text_box: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -818,6 +820,26 @@ impl Preview {
             && self.page().is_some_and(|page| matches!(page.text_boxes.as_slice(), [text_box]
                 if text_box.owner == captured.owner && text_box.restorable_selection))
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
+    }
+
+    fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
+        self.page().is_some_and(|page| page.index == 0 && matches!(page.text_boxes.as_slice(), [item]
+            if item.owner == owner && item.restorable_selection))
+    }
+
+    pub(crate) fn remember_draft_text_box(
+        &mut self, owner: BodyObjectAddress, range: (usize, usize),
+    ) {
+        self.draft_text_box = self.selected_text_box_for_edit().ok()
+            .filter(|current| current.owner == owner && self.supports_draft_text_box(owner))
+            .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
+            .map(|selection| (self.version, selection));
+    }
+
+    pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
+        let (version, selection) = self.draft_text_box?;
+        (self.has_unsaved_changes() && captured.version == version && self.supports_draft_text_box(captured.owner))
+            .then(|| selection.restore(captured.owner, &captured.original)).flatten()
     }
 
     pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
@@ -2990,6 +3012,31 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn capture_agent_split_primary(&self) -> Result<crate::agent_review::SplitPrimaryTarget, AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::InvalidRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        crate::agent_review::SplitPrimaryTarget::capture(&self.editor, self.version, page, cell, self.preferred_format())
+    }
+
+    pub(crate) fn propose_agent_split_primary(
+        &self, target: crate::agent_review::SplitPrimaryTarget, calls: &[crate::agent_review::SplitPrimaryCall],
+    ) -> Result<(crate::agent_review::SplitPrimaryReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        target.propose(&self.editor, self.version, page, self.selected_merged_cell(), self.preferred_format(), calls)
+    }
+
+    pub(crate) fn apply_agent_split_primary(
+        &mut self, review: crate::agent_review::ApprovedSplitPrimaryReview,
+    ) -> Result<(), AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        let format = self.preferred_format();
+        let (version, page) = review.apply(&mut self.editor, self.version, page, Some(cell), format)?;
+        self.merged_cell = None;
+        self.publish_body_edit(EditReceipt { version, caret: TextPosition { paragraph: cell.table.anchor, byte: 0 } }, Ok(page));
+        Ok(())
+    }
+
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         self.apply_agent_tool_review_with(review, validate_page)
     }
@@ -3040,7 +3087,12 @@ impl Preview {
     }
 
     pub fn recovery_snapshot(&self, version: DocumentVersion) -> Result<DraftSnapshot, DocumentError> {
-        DraftSnapshot::capture(&self.editor, version, self.preferred_format())
+        let selection = self.draft_text_box.filter(|(captured, selection)| {
+            *captured == version
+                && self.text_box_focus == Some((version, 0, selection.owner()))
+                && self.supports_draft_text_box(selection.owner())
+        }).map(|(_, selection)| selection);
+        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?.with_text_box_selection(selection))
     }
 
     pub fn file_path(&self) -> Option<&Path> {
@@ -3146,6 +3198,16 @@ impl Preview {
         self.saved_version = None;
         self.file = None;
         self.recovered_format = Some(snapshot.format());
+        if let Some(selection) = snapshot.text_box_selection() {
+            let owner = selection.owner();
+            if self.supports_draft_text_box(owner)
+                && self.editor.body_object_text(self.version, owner, BodyObjectStory::TextBox, 0)
+                    .is_ok_and(|text| selection.restore(owner, text).is_some())
+            {
+                self.text_box_focus = Some((self.version, 0, owner));
+                self.draft_text_box = Some((self.version, selection));
+            }
+        }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");
         Ok(())
     }
@@ -3162,6 +3224,7 @@ impl Preview {
             }
         };
         self.version = version;
+        self.draft_text_box = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();

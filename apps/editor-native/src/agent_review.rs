@@ -31,6 +31,9 @@ mod desktop_tests;
 #[cfg(all(test, windows))]
 #[path = "agent_review/next_paragraph_style_tests.rs"]
 mod next_paragraph_style_tests;
+#[cfg(all(test, windows))]
+#[path = "agent_review/style_rename_tests.rs"]
+mod style_rename_tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentEditError {

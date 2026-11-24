@@ -180,6 +180,13 @@ impl Jueony {
         self.host.rename_paragraph_style(version, id, name)
     }
 
+    #[cfg(windows)]
+    pub fn paragraph_style_owners(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<rhwp_wrap::ParagraphStyleOwners, DocumentError> {
+        self.host.paragraph_style_owners(version, id)
+    }
+
     /// Lists available document-local character styles by declaration ID.
     pub fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.host.character_style_declarations(version)

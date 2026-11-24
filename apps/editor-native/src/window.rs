@@ -1547,7 +1547,8 @@ impl WindowState {
                 let previous = preview.page().map(|page| page.index);
                 preview.move_horizontal(direction, shift);
                 if previous != preview.page().map(|page| page.index) {
-                    reveal = preview.paragraph_snapshot().ok()
+                    reveal = preview.text_snapshot().ok()
+                        .filter(|snapshot| matches!(snapshot.paragraph, jueony_editor_native::DocumentSourceLocation::Body(_)))
                         .and_then(|snapshot| preview.active_caret_at(snapshot.caret).ok());
                 }
             });

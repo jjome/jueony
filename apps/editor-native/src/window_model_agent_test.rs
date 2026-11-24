@@ -17,6 +17,9 @@ mod window_hyperclova_agent_test;
 #[path = "window_agent_error_test.rs"]
 mod window_agent_error_test;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_prompt_keys_test.rs"]
+mod window_prompt_keys_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_delete_test.rs"]
 mod window_agent_delete_test;
 #[path = "window_agent_receipt_test.rs"]

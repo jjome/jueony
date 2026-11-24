@@ -315,6 +315,7 @@ enum ModelCommand {
     JoinTables,
     LineNumbers,
     SolidBackground,
+    MasterLine,
     Subdivision { rows: u16, columns: u16 },
     ReplacePrimary,
 }
@@ -893,6 +894,7 @@ impl WindowState {
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
+            MenuCommand::ModelMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSolidBackground => self.run_model_command(hwnd, ModelCommand::SolidBackground, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
@@ -980,7 +982,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1010,15 +1012,17 @@ impl WindowState {
         use crate::model_job::OpenAiEditRequest;
         let split = command == ModelCommand::SplitPrimary;
         let line_numbers = command == ModelCommand::LineNumbers;
+        let master_line = command == ModelCommand::MasterLine;
         let solid_background = command == ModelCommand::SolidBackground;
         let join_tables = command == ModelCommand::JoinTables;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_primary = command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. })
+            | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                    else if master_line { "바탕쪽 제안에는 OpenAI 모델을 선택하세요." }
                     else if solid_background { "단색 배경 제안에는 OpenAI 모델을 선택하세요." }
                     else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
                     else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
@@ -1030,6 +1034,12 @@ impl WindowState {
             let captured = if replace_primary {
                 match self.capture_replace_primary_request(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if master_line {
+                match self.capture_agent_master_line_request(hwnd) {
+                    Ok(Some(target)) => Ok(target),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1067,6 +1077,7 @@ impl WindowState {
             None
         };
         let unsupported_openai_model = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if master_line { "바탕쪽 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if solid_background { "단색 배경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1144,7 +1155,12 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (solid_background || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if let Some(OpenAiEditRequest::MasterLine(tab, target)) = &openai_edit {
+            if *tab != self.active_document_tab().map(|id| id.get()) || !self.preview.borrow().check_agent_master_line(target) {
+                return self.set_notice(hwnd, "확인한 바탕쪽 구역이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if (master_line || solid_background || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if replace_primary && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
@@ -1270,6 +1286,11 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiJoinTables(target))) => {
                 let staged = self.model_session.prepare_join_tables(&self.preview.borrow(), target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiMasterLine(original_tab, target))) => {
+                let tab = self.active_document_tab().map(|id| id.get());
+                let staged = self.model_session.prepare_master_line(&self.preview.borrow(), tab, original_tab, target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiSolidBackground(original_tab, target))) => {
@@ -3912,6 +3933,23 @@ impl WindowState {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
         }
+    }
+
+    fn capture_agent_master_line_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+        let original = self.preview.borrow().current_master_line()
+            .map_err(|_| "현재 본문 구역의 바탕쪽 문구를 읽을 수 없습니다.")?;
+        let tab = self.active_document_tab();
+        let input = crate::story_dialog::edit_single_line(hwnd, "AI 한 줄 바탕쪽",
+            "모든 쪽에 적용할 한 줄 · 바탕쪽 문구와 원문은 로컬에 유지됩니다.", original.1.as_deref().unwrap_or(""))
+            .map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if self.active_document_tab() != tab || preview.current_master_line().ok() != Some(original) {
+            return Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into());
+        }
+        let target = preview.review_agent_master_line(input)
+            .map_err(|_| "현재 값과 다른 한 줄 바탕쪽 문구를 입력하세요.")?;
+        Ok(Some(crate::model_job::OpenAiEditRequest::MasterLine(tab.map(|id| id.get()), target)))
     }
 
     fn capture_agent_solid_background_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {

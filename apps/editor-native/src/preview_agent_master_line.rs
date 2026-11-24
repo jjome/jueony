@@ -18,6 +18,10 @@ impl MasterLineAgentReview {
         (self.before.as_deref(), self.after.as_deref())
     }
 
+    pub(crate) fn section(&self) -> usize {
+        self.target.1.paragraph.section
+    }
+
     pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedMasterLine> {
         accepted.then_some(ApprovedMasterLine(self))
     }
@@ -25,7 +29,7 @@ impl MasterLineAgentReview {
 
 impl Preview {
     pub(crate) fn review_agent_master_line(&self, after: String) -> Result<MasterLineAgentReview, DocumentError> {
-        if after.is_empty() || after.chars().count() > 4000 || after.chars().any(char::is_control) {
+        if after.is_empty() || after.chars().count() > 4000 || after.chars().any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')) {
             return Err(DocumentError::InvalidRange);
         }
         let (target, before) = self.current_master_line()?;
@@ -41,6 +45,11 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after: None })
+    }
+
+    pub(crate) fn check_agent_master_line(&self, review: &MasterLineAgentReview) -> bool {
+        Arc::ptr_eq(&review.owner, &self.editor.review_identity())
+            && self.current_master_line().is_ok_and(|(target, before)| target == review.target && before == review.before)
     }
 
     pub(crate) fn apply_agent_master_line(&mut self, approval: ApprovedMasterLine) -> Result<(), DocumentError> {

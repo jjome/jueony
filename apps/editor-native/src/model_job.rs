@@ -19,6 +19,7 @@ pub(crate) enum ModelOutput {
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
+    OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -38,6 +39,7 @@ pub(crate) enum OpenAiEditRequest {
     Subdivision(crate::agent_review::SubdivisionTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
+    MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
 }
 
@@ -50,6 +52,7 @@ impl OpenAiEditRequest {
             Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
+            Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
@@ -121,6 +124,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::SolidBackground(tab, target) => provider.generate_solid_background(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSolidBackground(tab, target)),
+                OpenAiEditRequest::MasterLine(tab, target) => provider.generate_master_line(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiMasterLine(tab, target)),
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiLineNumbers(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)

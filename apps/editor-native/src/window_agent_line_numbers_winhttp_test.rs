@@ -365,3 +365,150 @@ fn native_openai_a044_solid_background_menu() {
         FIXTURE.take();
     });
 }
+
+unsafe extern "system" fn drive_master_line(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+    let Some(dialog) = owned_popup(owner) else { return };
+    let value = if timer == 150 { windows::core::w!("첫째\u{2028}둘째") } else { windows::core::w!("LOCAL_NEW_바탕쪽") };
+    if unsafe { SetDlgItemTextW(dialog, 610, value) }.is_err() { return; }
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+    }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a045_master_line_menu() {
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::DocumentFormat;
+    const TOOL: &str = "set_section_master_line";
+    const PROMPT: &str = OpenAiResponses::MASTER_LINE_PROMPT;
+    on_test_desktop("OpenAiMasterLine", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let mut fixture = jueony_editor_native::open();
+        let blank = fixture.create_document().unwrap();
+        let original = fixture.set_section_master_line(blank, 0, Some("LOCAL_OLD_바탕쪽")).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = fixture.encode_document(original, format).unwrap();
+            let mut complex = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+            complex.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+                text: "첫 줄\n둘째 줄".into(),
+                x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+                font_size: 1000, color: [0; 3], bold: false,
+            })).unwrap();
+            let complex_format = if ext == "hwp" { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+            let complex_bytes = complex.encode(complex_format).unwrap();
+            let protected = scratch.path().join(format!("protected-master.{ext}"));
+            std::fs::write(&protected, &complex_bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(protected.clone())));
+            assert_eq!(state.preview.borrow().current_master_line(), Err(jueony_editor_native::DocumentError::Unsupported));
+            let version = state.preview.borrow().body_insertion().unwrap().0;
+            menu(owner, MenuCommand::ModelMasterLine);
+            assert!(!state.model_session.has_request());
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0, version);
+            assert_eq!(std::fs::read(protected).unwrap(), complex_bytes);
+            println!("A045 {ext} protected-master: verified");
+            for scenario in ["multiline", "deny-send", "wrong-args", "decline", "stale-edit", "stale-tab", "apply"] {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                let before = state.preview.borrow().current_master_line().unwrap();
+                let timer = unsafe { SetTimer(Some(owner), if scenario == "multiline" { 150 } else { 149 }, 25, Some(drive_master_line)) };
+                assert_ne!(timer, 0);
+                let invoke = || menu(owner, MenuCommand::ModelMasterLine);
+                if matches!(scenario, "multiline" | "deny-send") {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    if scenario == "multiline" { invoke(); } else { decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke); }
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(state.preview.borrow().current_master_line(), Ok(before));
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("A045 {ext} {scenario}: verified");
+                    continue;
+                }
+                let args = if scenario == "wrong-args" { json!({"slot":0,"text":"provider injection","section":1}) } else { json!({"slot":0}) };
+                let response = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"solid","name":TOOL,"arguments":args.to_string(),
+                }]}).to_string();
+                let (port, wire, server) = openai_server(response.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                assert_eq!(payload["input"], PROMPT);
+                assert_eq!(payload["tools"][0]["name"], TOOL);
+                assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+                assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+                assert!(!payload.to_string().contains("LOCAL_NEW_"));
+                assert!(!payload.to_string().contains("LOCAL_OLD_"));
+                server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                if scenario == "stale-edit" {
+                    assert!(state.preview.borrow_mut().committed_unit('x' as u16));
+                } else if scenario == "stale-tab" {
+                    let twin = scratch.path().join(format!("twin.{ext}"));
+                    std::fs::write(&twin, &bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(twin.clone())));
+                    assert_eq!(std::fs::read(twin).unwrap(), bytes);
+                }
+                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+                let should_review = matches!(scenario, "decline" | "apply");
+                assert_eq!(REVIEW_ACTION.take().is_none(), should_review);
+                if should_review {
+                    let [_, old, new] = OBSERVED.take().unwrap();
+                    assert!(old.contains("LOCAL_OLD_바탕쪽") && new.contains("LOCAL_NEW_바탕쪽"));
+                }
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, scenario == "apply");
+                if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    let after = state.preview.borrow().current_master_line().unwrap();
+                    assert_eq!(after.0.0.revision, before.0.0.revision + 1);
+                    assert_eq!(after.1, Some("LOCAL_NEW_바탕쪽".into()));
+                    let output = scratch.path().join(format!("saved.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let version = fixture.open_file(output).unwrap();
+                    assert_eq!(fixture.section_master_line(version, 0).unwrap(), after.1);
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().current_master_line().unwrap().1, before.1);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                        Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                } else if scenario != "stale-tab" {
+                    assert_eq!(state.preview.borrow().current_master_line().unwrap().1, before.1);
+                }
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("A045 {ext} {scenario}: verified");
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}

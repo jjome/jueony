@@ -1056,18 +1056,18 @@ fn exercise_document_view(desktop: usize) {
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무" }).unwrap() else { panic!("workspace") };
     workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first_workspace }).unwrap();
     state.load_view_profile(profile.clone());
-    let first = scratch.path().join("첫 문서.hwpx");
+    let first = scratch.path().join("첫 문서.hwp");
     let second = scratch.path().join("둘째 문서.hwpx");
-    let encode = |text: &str| {
+    let encode = |text: &str, format| {
         let mut editor = jueony_editor_native::open();
         let version = editor.create_document().unwrap();
         let version = editor.replace_text(ReplaceText {
             version, replacement: text, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
         }).unwrap();
-        editor.encode_document(version, DocumentFormat::Hwpx).unwrap()
+        editor.encode_document(version, format).unwrap()
     };
-    std::fs::write(&first, encode("한📝글")).unwrap();
-    std::fs::write(&second, encode("다른 문서")).unwrap();
+    std::fs::write(&first, encode("한📝글", DocumentFormat::Hwp)).unwrap();
+    std::fs::write(&second, encode("다른 문서", DocumentFormat::Hwpx)).unwrap();
     state.open_document_path(hwnd, first.clone());
     let zoom = ViewPreferences::Percent(ZoomPercent::new(200).unwrap());
     state.change_view(hwnd, |view, width, height, sheet| {
@@ -1103,7 +1103,7 @@ fn exercise_document_view(desktop: usize) {
     assert!(carets.iter().any(|caret| caret.position == selection.start));
     command(hwnd, MenuCommand::CloseTab);
 
-    std::fs::write(&first, encode("새😀문")).unwrap();
+    std::fs::write(&first, encode("새😀문", DocumentFormat::Hwp)).unwrap();
     assert!(state.create_document_tab(hwnd, Some(first.clone())));
     assert_scope(&window, desktop, &first, "새😀문", 1);
     assert_eq!(state.view.get().preference(), zoom);
@@ -1128,7 +1128,7 @@ fn exercise_tabs(desktop: usize) {
     let scratch = tempfile::tempdir().unwrap();
     let recovery = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
     state.recovery.replace(Some(AutoRecovery::new(recovery.clone())));
-    let first = scratch.path().join("첫 탭.hwpx");
+    let first = scratch.path().join("첫 탭.hwp");
     let second = scratch.path().join("둘째 탭.hwpx");
     let mut editor = jueony_editor_native::open();
     for path in [&first, &second] {
@@ -1198,7 +1198,7 @@ fn exercise_tabs(desktop: usize) {
 }
 
 fn verify_recovery(window: &Window, profile: &ProfileDirectory) {
-    use jueony_editor_native::{DraftRecovery, Paragraph};
+    use jueony_editor_native::{DocumentFormat, DraftRecovery, Paragraph};
 
     let state = &window.state;
     let now = Instant::now();
@@ -1223,8 +1223,11 @@ fn verify_recovery(window: &Window, profile: &ProfileDirectory) {
     };
     let restored: std::collections::BTreeSet<_> = drafts.iter().map(|id| {
         let mut editor = jueony_editor_native::open();
-        let version = store.read(id).unwrap().unwrap().restore(&mut editor).unwrap();
-        editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap().to_owned()
+        let snapshot = store.read(id).unwrap().unwrap();
+        let version = snapshot.restore(&mut editor).unwrap();
+        let text = editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap();
+        assert_eq!(snapshot.format(), if text == "첫📝" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx });
+        text.to_owned()
     }).collect();
     assert_eq!(restored, ["둘".to_owned(), "첫📝".to_owned()].into());
 }

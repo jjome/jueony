@@ -107,6 +107,8 @@ pub(crate) enum MenuCommand {
     PreviousEndnote = 1552,
     NextEndnote = 1553,
     InspectEquation = 1519,
+    SectionSolidBackground = 1520,
+    ParagraphStyleImport = 1521,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -143,6 +145,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
+        (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
@@ -168,6 +171,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
+        (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),

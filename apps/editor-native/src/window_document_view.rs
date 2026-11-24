@@ -11,6 +11,31 @@ pub(super) struct DocumentViewBinding {
 }
 
 impl WindowState {
+    pub(super) fn restored_story_selection(
+        &self, owner: jueony_editor_native::HeaderFooterAddress,
+    ) -> Option<jueony_editor_native::view_preferences::RestoredHeaderFooterSelection> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let preview = self.preview.borrow();
+        let fingerprint = binding.story_fingerprint(&preview)?;
+        preview.restore_story_view(fingerprint, binding.snapshot.story_selection()?, owner)
+    }
+
+    pub(super) fn persist_story_selection(
+        &self, owner: jueony_editor_native::HeaderFooterAddress, range: (usize, usize),
+        body_return: Option<TextPosition>,
+    ) {
+        let mut binding = self.document_view.borrow_mut();
+        let Some(binding) = binding.as_mut() else { return };
+        let preview = self.preview.borrow();
+        let Some(fingerprint) = binding.story_fingerprint(&preview) else { return };
+        let Some(selection) = preview.capture_story_view(fingerprint, owner, range, body_return) else { return };
+        let view = self.view.get();
+        let state = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection: None };
+        if let Ok(snapshot) = binding.store.save_document_story_selection(&binding.snapshot, state, selection) {
+            binding.snapshot = snapshot;
+        }
+    }
     pub(super) fn open_document_view(
         &self, hwnd: HWND, preview: &mut Preview, restore: bool, workspace: Option<WorkspaceId>,
     ) -> Option<(DocumentViewBinding, View)> {
@@ -126,5 +151,18 @@ impl WindowState {
         let scale = 96.0 / dpi(hwnd) as f32;
         let height = size.height.checked_sub(self.tab_height.get())?;
         Some((size.width as f32 * scale, height as f32 * scale))
+    }
+}
+
+impl DocumentViewBinding {
+    fn story_fingerprint(&self, preview: &Preview) -> Option<jueony_editor_native::view_preferences::CellDocumentFingerprint> {
+        if preview.has_unsaved_changes() || preview.file_path() != Some(self.source.as_path()) {
+            return None;
+        }
+        let (path, fingerprint) = preview.view_source().ok()?;
+        if path != self.canonical {
+            return None;
+        }
+        self.store.cell_fingerprint_for_content(fingerprint).ok()
     }
 }

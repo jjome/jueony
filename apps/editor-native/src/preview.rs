@@ -227,6 +227,25 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_solid_background(&self) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
+        let target = self.body_insertion()?;
+        let text = self.editor.section_solid_background(target.0, target.1.paragraph.section)?;
+        Ok((target, text))
+    }
+
+    pub(crate) fn apply_solid_background(
+        &mut self, target: (DocumentVersion, TextPosition), text: Option<[u8; 3]>,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_solid_background(target.0, target.1.paragraph.section, text)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(DocumentError::Unsupported);
@@ -359,6 +378,29 @@ impl Preview {
         let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
+    }
+
+    pub(crate) fn restore_story_view(
+        &self, fingerprint: CellDocumentFingerprint,
+        saved: jueony_editor_native::view_preferences::StoredHeaderFooterSelection,
+        owner: HeaderFooterAddress,
+    ) -> Option<jueony_editor_native::view_preferences::RestoredHeaderFooterSelection> {
+        let restored = saved.restore(fingerprint, &self.editor, self.version).ok()?;
+        (restored.owner == owner && self.page()?.index == restored.page).then_some(restored)
+    }
+
+    pub(crate) fn capture_story_view(
+        &self, fingerprint: CellDocumentFingerprint, owner: HeaderFooterAddress,
+        (anchor, focus): (usize, usize), body_return: Option<TextPosition>,
+    ) -> Option<jueony_editor_native::view_preferences::StoredHeaderFooterSelection> {
+        use jueony_editor_native::view_preferences::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
+        StoredHeaderFooterSelection::capture(fingerprint, &self.editor, self.version, RestoredHeaderFooterSelection {
+            page: self.page()?.index, owner, anchor, focus, body_return: body_return.unwrap_or(self.caret),
+        }).ok()
+    }
+
+    pub(crate) fn return_from_story(&mut self, body: TextPosition) {
+        self.set_pointer_selection(body, body);
     }
 
     pub(crate) fn apply_header_footer_text(

@@ -87,6 +87,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, doc| engine.create_paragraph_style(doc, source, name))
     }
 
+    pub(crate) fn import_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, source_bytes: &[u8],
+        style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let source = self.engine.open(source_bytes)?;
+        self.record_change(document, |engine, doc| engine.import_paragraph_style(doc, &source, style, name))
+    }
+
     pub(crate) fn set_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         style_id: u8,
@@ -848,6 +859,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_solid_background(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.engine.section_solid_background(&document.document, section)
+    }
+
+    pub(crate) fn set_section_solid_background(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_solid_background(document, section, color)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -1013,6 +1042,14 @@ mod tests {
         }
 
         fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_solid_background(&self, _: &String, _: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_solid_background(&self, _: &mut String, _: usize, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

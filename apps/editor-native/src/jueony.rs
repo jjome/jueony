@@ -89,6 +89,13 @@ impl Jueony {
 
     /// Applies an existing paragraph style to one body paragraph.
     /// Reapplying its current style leaves the version unchanged.
+    /// Import a paragraph style using matching resources already in the target document.
+    pub fn import_paragraph_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_paragraph_style(version, source_bytes, style, name)
+    }
+
     pub fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -602,6 +609,15 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_columns(version, section, count, gap)
+    }
+
+    /// Reads a section's uniform solid background as RGB.
+    pub fn section_solid_background(&self, version: DocumentVersion, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_solid_background(version, section)
+    }
+
+    pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_solid_background(version, section, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

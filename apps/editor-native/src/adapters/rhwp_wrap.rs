@@ -394,6 +394,12 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    fn import_paragraph_style(
+        &self, document: &mut Document, source: &Document, style: u8, name: &str,
+    ) -> Result<u8, DocumentError> {
+        document.import_paragraph_style(source, style, name).map_err(edit_error)
+    }
+
     fn set_paragraph_style(
         &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
     ) -> Result<bool, DocumentError> {
@@ -644,6 +650,14 @@ impl DocumentEngine for RhwpWrap {
             })
         });
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
+    }
+
+    fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.section_solid_background(section).map_err(page_setup_error)
+    }
+
+    fn set_section_solid_background(&self, doc: &mut Document, section: usize, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.set_section_solid_background(section, color).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -1029,7 +1043,7 @@ impl DocumentEngine for RhwpWrap {
             LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
         })?;
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
-            index: page.index,
+            index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
                 text: run.text,

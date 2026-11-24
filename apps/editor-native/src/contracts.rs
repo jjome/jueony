@@ -113,6 +113,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn import_paragraph_style(
+        &self, _: &mut Self::Document, _: &Self::Document, _: u8, _: &str,
+    ) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_style(
         &self, _: &mut Self::Document, _: Paragraph, _: u8,
     ) -> Result<bool, DocumentError> {
@@ -430,6 +436,12 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_master_line(
         &self, document: &mut Self::Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
+    fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
+
+    fn set_section_solid_background(
+        &self, document: &mut Self::Document, section: usize, color: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

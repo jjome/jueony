@@ -1,8 +1,36 @@
+use std::{fs::File, io::Read, path::Path};
+
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, POINT, WindowState};
 
 impl WindowState {
+    pub(super) fn import_body_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let version = self.preview.borrow().page_with_version().map(|(version, _)| version);
+        let Some(version) = version else {
+            return self.set_notice(hwnd, "스타일을 가져올 대상 문서를 확인하세요.");
+        };
+        self.file_prompt.set(true);
+        let result = choose_style_import(hwnd);
+        self.file_prompt.set(false);
+        match result {
+            Ok(Some((bytes, id, name))) => self.run_edit_key(hwnd, |preview| {
+                use jueony_editor_native::DocumentError;
+                match preview.import_body_style(version, &bytes, id, &name) {
+                    Ok(()) => preview.show_notice("문단 스타일을 가져왔습니다."),
+                    Err(DocumentError::InvalidRange) => preview.show_notice("스타일 이름과 중복 여부를 확인하세요."),
+                    Err(DocumentError::StaleVersion) => preview.show_notice("대상 문서가 변경되었습니다."),
+                    Err(_) => preview.show_notice("대상 문서에서 원본 스타일에 맞는 리소스를 확인할 수 없습니다."),
+                }
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     pub(super) fn create_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -58,23 +86,300 @@ impl WindowState {
     }
 }
 
+const IMPORT_PATH_TITLE: &str = "스타일 원본 문서";
+const IMPORT_NAME_TITLE: &str = "가져올 문단 스타일 이름";
+const MAX_STYLE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn choose_style_import(hwnd: HWND) -> Result<Option<(Vec<u8>, u8, String)>, &'static str> {
+    let Some(path) = crate::story_dialog::edit_single_line(
+        hwnd, IMPORT_PATH_TITLE, "HWP 또는 HWPX 원본 파일의 전체 경로", "",
+    ).map_err(|_| "원본 경로 입력 창을 열 수 없습니다.")? else { return Ok(None) };
+    let path = Path::new(&path);
+    let bytes = read_style_source(path)?;
+    let mut source = jueony_editor_native::open();
+    let version = source.open_document(&bytes).map_err(|_| "원본 한글 문서를 읽을 수 없습니다.")?;
+    let declarations = source.paragraph_style_declarations(version)
+        .map_err(|_| "원본 문단 스타일을 읽을 수 없습니다.")?;
+    if declarations.is_empty() {
+        return Err("원본에 가져올 문단 스타일이 없습니다.");
+    }
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;
+    let selected = crate::preview::body_font_menu::choose_declaration(
+        hwnd, point.x, point.y, &declarations, None,
+    ).map_err(|_| "원본 스타일 메뉴를 열 수 없습니다.")?;
+    let Some(id) = selected else { return Ok(None) };
+    let (_, original_name) = declarations.iter().find(|(candidate, _)| *candidate == id)
+        .ok_or("선택한 원본 문단 스타일을 찾을 수 없습니다.")?;
+    let name = crate::story_dialog::edit_single_line(
+        hwnd, IMPORT_NAME_TITLE, "대상 문서에서 사용할 고유한 이름", original_name,
+    ).map_err(|_| "스타일 이름 입력 창을 열 수 없습니다.")?;
+    Ok(name.map(|name| (bytes, id, name)))
+}
+
+fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
+    if !path.is_absolute() || crate::file_dialog::document_format(path).is_none() {
+        return Err("HWP 또는 HWPX 파일의 전체 경로를 입력하세요.");
+    }
+    let file = File::open(path).map_err(|_| "원본 파일을 열 수 없습니다.")?;
+    let metadata = file.metadata().map_err(|_| "원본 파일 정보를 읽을 수 없습니다.")?;
+    if !metadata.is_file() || metadata.len() > MAX_STYLE_SOURCE_BYTES {
+        return Err("64 MiB 이하의 원본 파일을 선택하세요.");
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_STYLE_SOURCE_BYTES + 1).read_to_end(&mut bytes)
+        .map_err(|_| "원본 파일을 읽을 수 없습니다.")?;
+    if bytes.len() as u64 > MAX_STYLE_SOURCE_BYTES {
+        return Err("64 MiB 이하의 원본 파일을 선택하세요.");
+    }
+    Ok(bytes)
+}
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
+    use std::{cell::RefCell, path::Path};
+
     use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, ParagraphAlignment, ReplaceText, TextPosition, TextRange};
-    use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
-        WindowsAndMessaging::{GetWindowLongPtrW, GWLP_USERDATA, SW_SHOWNOACTIVATE, ShowWindow},
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
+            WindowsAndMessaging::{
+                FindWindowExW, GetWindowLongPtrW, GWLP_USERDATA, IDOK, KillTimer, PostMessageW,
+                SW_SHOWNOACTIVATE, SendMessageW, SetDlgItemTextW, SetTimer, ShowWindow,
+                WM_CHAR, WM_CLOSE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            },
+        },
     };
+    use windows::core::{PCWSTR, w};
+    use super::{IMPORT_NAME_TITLE, IMPORT_PATH_TITLE};
 
     use crate::window::{
-        HWND, MenuCommand, Window, WindowState, on_test_desktop,
-        window_body_font::tests::{operate_popup, operate_popup_with, send_command},
+        HWND, MenuCommand, Window, WindowState, dpi, on_test_desktop,
+        window_body_font::tests::{choose_last_popup_entry, operate_popup, operate_popup_with, send_command},
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
 
+    struct ImportAnswers {
+        path: Option<String>,
+        name: Option<&'static str>,
+        step: u8,
+    }
+
+    thread_local! {
+        static IMPORT_ANSWERS: RefCell<Option<ImportAnswers>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "system" fn answer_import(owner: HWND, _: u32, _: usize, _: u32) {
+        let action = IMPORT_ANSWERS.with(|answers| {
+            let mut answers = answers.borrow_mut();
+            let answer = answers.as_mut()?;
+            if answer.step == 1 {
+                answer.step = 2;
+                return Some((owner, Some("1".into())));
+            }
+            let (title, value) = match answer.step {
+                0 => (IMPORT_PATH_TITLE, answer.path.clone()),
+                2 => (IMPORT_NAME_TITLE, answer.name.map(str::to_owned)),
+                _ => return None,
+            };
+            let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+            let dialog = unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }.ok()?;
+            answer.step += 1;
+            Some((dialog, value))
+        });
+        let Some((window, value)) = action else { return };
+        unsafe {
+            if window == owner {
+                let _ = PostMessageW(Some(owner), WM_CHAR, WPARAM(b'1'.into()), LPARAM(1));
+            } else if let Some(value) = value {
+                let value: Vec<_> = value.encode_utf16().chain([0]).collect();
+                if SetDlgItemTextW(window, 610, PCWSTR(value.as_ptr())).is_ok() {
+                    SendMessageW(window, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+                } else {
+                    SendMessageW(window, WM_CLOSE, None, None);
+                }
+            } else {
+                SendMessageW(window, WM_CLOSE, None, None);
+            }
+        }
+    }
+
+    fn import_via_menu(hwnd: HWND, path: Option<&Path>, name: Option<&'static str>, steps: u8) {
+        IMPORT_ANSWERS.with(|answers| answers.replace(Some(ImportAnswers {
+            path: path.map(|path| path.to_str().unwrap().to_owned()), name, step: 0,
+        })));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 872, 100, Some(answer_import)) }, 0);
+        send_command(hwnd, MenuCommand::ParagraphStyleImport);
+        let _ = unsafe { KillTimer(Some(hwnd), 872) };
+        let finished = IMPORT_ANSWERS.with(|answers| answers.take()).unwrap().step;
+        let owner = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        assert_eq!(finished, steps, "{path:?}: {:?}", owner.preview.borrow().notice());
+    }
+
+    fn rewrite_font_declarations(bytes: &[u8], unavailable: bool) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+        let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            let options = SimpleFileOptions::default().compression_method(entry.compression());
+            output.start_file(entry.name(), options).unwrap();
+            if entry.name() == "Contents/header.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let tree = roxmltree::Document::parse(&xml).unwrap();
+                let mut edits = Vec::new();
+                if unavailable {
+                    for font in tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/head", "font"))) {
+                        let face = font.attribute_node("face").unwrap();
+                        edits.push((face.range_value(), format!("{}.import-missing", face.value())));
+                    }
+                } else {
+                    for group in tree.descendants().filter(|node| node.tag_name().name() == "fontface") {
+                        let mut fonts = group.children().filter(|node| node.tag_name().name() == "font");
+                        let first = fonts.next().unwrap();
+                        let second = fonts.next().unwrap();
+                        assert_eq!((first.attribute("id"), second.attribute("id")), (Some("0"), Some("1")));
+                        let reordered = format!("{}{}", xml[second.range()].replacen("id=\"1\"", "id=\"0\"", 1),
+                            xml[first.range()].replacen("id=\"0\"", "id=\"1\"", 1));
+                        edits.push((first.range().start..second.range().end, reordered));
+                    }
+                    for font in tree.descendants().filter(|node| node.tag_name().name() == "fontRef") {
+                        for attr in font.attributes() {
+                            if let Some(replacement) = match attr.value() {
+                                "0" => Some("1"),
+                                "1" => Some("0"),
+                                _ => None,
+                            } {
+                                edits.push((attr.range_value(), replacement.to_owned()));
+                            }
+                        }
+                    }
+                }
+                assert!(!edits.is_empty());
+                edits.sort_unstable_by_key(|(range, _)| range.start);
+                for (range, value) in edits.into_iter().rev() {
+                    xml.replace_range(range, &value);
+                }
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut output).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
+    }
+
     #[test]
-    fn body_style_creation_dialog_preserves_formatting_and_history() {
+    fn import_body_style_menu_preserves_source_and_target_history() {
+        on_test_desktop("ImportBodyStyle", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let blank = editor.create_document().unwrap();
+            let text = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞한📝끝",
+            }).unwrap();
+            let target = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
+            let target = editor.set_body_underline(target, TextRange { paragraph, bytes: 6..10 }, true).unwrap();
+            let original = editor.paragraph_style(target, paragraph).unwrap();
+            let catalog = editor.paragraph_style_declarations(target).unwrap();
+            let source_version = editor.create_document().unwrap();
+            let source_version = editor.replace_text(ReplaceText {
+                version: source_version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "원본",
+            }).unwrap();
+            let source_hwpx = editor.encode_document(source_version, DocumentFormat::Hwpx).unwrap();
+            let swapped = editor.open_document(&rewrite_font_declarations(&source_hwpx, false)).unwrap();
+            let unavailable = editor.open_document(&rewrite_font_declarations(&source_hwpx, true)).unwrap();
+            let target = editor.open_document(&editor.encode_document(target, DocumentFormat::Hwpx).unwrap()).unwrap();
+            assert_ne!(
+                editor.body_font_ids_at(swapped, TextPosition { paragraph, byte: 0 }).unwrap(),
+                editor.body_font_ids_at(source_version, TextPosition { paragraph, byte: 0 }).unwrap(),
+            );
+            for (source_ext, source_format, extension, format) in [
+                ("hwp", DocumentFormat::Hwp, "hwp", DocumentFormat::Hwp),
+                ("hwpx", DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwpx),
+                ("hwp", DocumentFormat::Hwp, "hwpx", DocumentFormat::Hwpx),
+                ("hwpx", DocumentFormat::Hwpx, "hwp", DocumentFormat::Hwp),
+            ] {
+                let bytes = editor.encode_document(swapped, source_format).unwrap();
+                let absent_bytes = editor.encode_document(unavailable, source_format).unwrap();
+                let source = scratch.path().join(format!("원본-{extension}.{source_ext}"));
+                let absent = scratch.path().join(format!("누락-{extension}.{source_ext}"));
+                let target_path = scratch.path().join(format!("대상-{source_ext}.{extension}"));
+                std::fs::write(&source, &bytes).unwrap();
+                std::fs::write(&absent, &absent_bytes).unwrap();
+                std::fs::write(&target_path, editor.encode_document(target, format).unwrap()).unwrap();
+                state.open_document_path(hwnd, target_path);
+                for _ in 0..3 {
+                    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                }
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                let selected = selection();
+                assert_eq!((selected.start, selected.end), (2, 4));
+                let revision = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = revision();
+                import_via_menu(hwnd, None, None, 1);
+                assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
+                import_via_menu(hwnd, Some(&source), None, 3);
+                assert_eq!(revision(), before);
+                let missing = scratch.path().join(format!("missing.{extension}"));
+                import_via_menu(hwnd, Some(&missing), None, 1);
+                assert_eq!(revision(), before);
+                assert!(state.preview.borrow().notice().unwrap().contains("원본 파일"));
+                const NAME: &str = "외부 스타일";
+                import_via_menu(hwnd, Some(&absent), Some(NAME), 3);
+                assert_eq!(revision(), before);
+                assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                let after = revision();
+                let matching_format = source_format == format;
+                assert_eq!(after.revision, before.revision + u64::from(matching_format),
+                    "{source_ext} → {extension}: {:?}", state.preview.borrow().notice());
+                assert_eq!(selection(), selected);
+                if matching_format {
+                    import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                    assert_eq!(revision(), after);
+                    assert!(state.preview.borrow().notice().unwrap().contains("중복"));
+                } else {
+                    assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                }
+                let verify = |editor: &mut jueony_editor_native::Jueony, label: &str, imported| {
+                    let saved = scratch.path().join(format!("{label}-{source_ext}.{extension}"));
+                    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                    let reopened = editor.open_file(saved).unwrap();
+                    let declarations = editor.paragraph_style_declarations(reopened).unwrap();
+                    assert_eq!(&declarations[..catalog.len()], catalog.as_slice());
+                    assert_eq!(declarations.len(), catalog.len() + usize::from(imported));
+                    assert_eq!(declarations.iter().any(|(_, name)| name == NAME), imported);
+                    assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(original));
+                    assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞한📝끝"));
+                    assert_eq!(editor.paragraph_alignment(reopened, paragraph), Ok(ParagraphAlignment::Center));
+                    assert_eq!(editor.body_underline_at(reopened, TextPosition { paragraph, byte: 6 }), Ok(BodyUnderline::Single));
+                };
+                verify(&mut editor, "after-import", matching_format);
+                if matching_format {
+                    send_command(hwnd, MenuCommand::Undo);
+                    verify(&mut editor, "undone", false);
+                }
+                assert!(std::fs::read(&source).unwrap() == bytes);
+                assert!(std::fs::read(&absent).unwrap() == absent_bytes);
+            }
+        });
+    }
+
+    #[test]
+    fn body_style_creation_and_popup_application_have_separate_history() {
         on_test_desktop("BodyStyleCreate", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -94,11 +399,15 @@ mod tests {
             let version = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph: second, bytes: 0..0 }, replacement: "다른 문단",
             }).unwrap();
-            let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
-            let version = editor.set_body_underline(version, TextRange { paragraph: first, bytes: 6..10 }, true).unwrap();
             let catalog = editor.paragraph_style_declarations(version).unwrap();
             let source = editor.paragraph_style(version, first).unwrap();
-            let neighbor = editor.paragraph_style(version, second).unwrap();
+            let neighbor = catalog.iter().find(|(id, name)| *id != source && name == "본문").unwrap().0;
+            let version = editor.set_paragraph_style(version, second, neighbor).unwrap();
+            let version = editor.set_paragraph_alignment(version, second, ParagraphAlignment::Right).unwrap();
+            let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
+            let version = editor.set_body_underline(version, TextRange { paragraph: first, bytes: 6..10 }, true).unwrap();
+            let second_start = TextPosition { paragraph: second, byte: 0 };
+            let second_fonts = editor.body_font_ids_at(version, second_start).unwrap();
             let input = scratch.path().join("source.hwp");
             std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
             state.open_document_path(hwnd, input);
@@ -134,42 +443,74 @@ mod tests {
             assert_eq!(revision(), after);
             assert_eq!(selection(), selected);
 
-            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-                let output = scratch.path().join(format!("created.{extension}"));
-                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let reopened = editor.open_file(output).unwrap();
-                let mut expected = catalog.clone();
-                expected.push((created, NAME.into()));
-                assert_eq!(editor.paragraph_style_declarations(reopened).unwrap(), expected);
-                assert_eq!(editor.paragraph_style(reopened, first), Ok(source));
-                assert_eq!(editor.paragraph_style(reopened, second), Ok(neighbor));
-                let linked = editor.set_paragraph_style(reopened, second, created).unwrap();
-                let output = scratch.path().join(format!("linked.{extension}"));
-                std::fs::write(&output, editor.encode_document(linked, format).unwrap()).unwrap();
-                let linked = editor.open_file(output).unwrap();
-                assert_eq!(editor.paragraph_style(linked, first), Ok(source));
-                assert_eq!(editor.paragraph_style(linked, second), Ok(created));
-                assert_eq!(editor.paragraph(linked, first), Ok("앞한📝끝"));
-                assert_eq!(editor.paragraph(linked, second), Ok("다른 문단"));
-                assert_eq!(editor.paragraph_alignment(linked, first), Ok(ParagraphAlignment::Center));
-                assert_eq!(editor.body_underline_at(linked, at(3)), Ok(BodyUnderline::Off));
-                assert_eq!(editor.body_underline_at(linked, at(6)), Ok(BodyUnderline::Single));
-                assert_eq!(editor.body_underline_at(linked, at(10)), Ok(BodyUnderline::Off));
-            }
+            let expected = capture.declarations;
+            assert_eq!(expected.last(), Some(&(created, NAME.into())));
+            assert_eq!(&expected[..expected.len() - 1], catalog.as_slice());
+            let verify_files = |editor: &mut jueony_editor_native::Jueony, label: &str, styles: &[_], second_style| {
+                for extension in ["hwp", "hwpx"] {
+                    let output = scratch.path().join(format!("{label}.{extension}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let reopened = editor.open_file(output).unwrap();
+                    assert_eq!(editor.paragraph_style_declarations(reopened).unwrap(), styles);
+                    assert_eq!(editor.paragraph_style(reopened, first), Ok(source));
+                    assert_eq!(editor.paragraph_style(reopened, second), Ok(second_style));
+                    assert_eq!(editor.paragraph(reopened, first), Ok("앞한📝끝"));
+                    assert_eq!(editor.paragraph(reopened, second), Ok("다른 문단"));
+                    assert_eq!(editor.paragraph_alignment(reopened, first), Ok(ParagraphAlignment::Center));
+                    assert_eq!(editor.paragraph_alignment(reopened, second), Ok(ParagraphAlignment::Right));
+                    assert_eq!(editor.body_font_ids_at(reopened, second_start), Ok(second_fonts));
+                    assert_eq!(editor.body_underline_at(reopened, at(3)), Ok(BodyUnderline::Off));
+                    assert_eq!(editor.body_underline_at(reopened, at(6)), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.body_underline_at(reopened, at(10)), Ok(BodyUnderline::Off));
+                }
+            };
+            verify_files(&mut editor, "created", &expected, neighbor);
+
+            let saved = editor.open_file(scratch.path().join("created.hwp")).unwrap();
+            let rect = editor.caret_rect(saved, second_start).unwrap();
+            let select_second = || {
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
+                    .round() as u16 + state.tab_height.get() as u16;
+                let point = LPARAM(((y as isize) << 16) | x as isize);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!((snapshot.paragraph, snapshot.caret), (second, "다".len()));
+            };
+            select_second();
+            let target_selection = selection();
+            assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, neighbor);
+            operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(selection(), target_selection);
+            assert_eq!(revision(), after);
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, Some(move_selection));
+            assert_eq!(revision(), after);
+            assert_ne!(selection(), target_selection);
+            assert!(state.preview.borrow().notice().unwrap().contains("스타일을 적용할 수 없습니다"));
+            select_second();
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(revision().revision, after.revision + 1);
+            assert_eq!(selection(), target_selection);
+            verify_files(&mut editor, "applied", &expected, created);
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(revision().revision, after.revision + 1);
+
             send_command(hwnd, MenuCommand::Undo);
-            let undone = scratch.path().join("undone.hwp");
-            state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
-            let undone = editor.open_file(undone).unwrap();
-            assert_eq!(editor.paragraph_style_declarations(undone).unwrap(), catalog);
-            assert_eq!(editor.paragraph_style(undone, first), Ok(source));
-            assert_eq!(editor.paragraph_style(undone, second), Ok(neighbor));
-            assert_eq!(editor.body_underline_at(undone, at(6)), Ok(BodyUnderline::Single));
+            verify_files(&mut editor, "undid-application", &expected, neighbor);
+            send_command(hwnd, MenuCommand::Undo);
+            verify_files(&mut editor, "undid-creation", &catalog, neighbor);
             send_command(hwnd, MenuCommand::Redo);
-            let redone = scratch.path().join("redone.hwpx");
-            state.preview.borrow_mut().save_new_file(redone.clone()).unwrap();
-            let redone = editor.open_file(redone).unwrap();
-            assert!(editor.paragraph_style_declarations(redone).unwrap().iter()
-                .any(|(id, name)| *id == created && name == NAME));
+            verify_files(&mut editor, "redid-creation", &expected, neighbor);
+            send_command(hwnd, MenuCommand::Redo);
+            verify_files(&mut editor, "redid-application", &expected, created);
         });
     }
 
@@ -222,12 +563,14 @@ mod tests {
             let selected = selection();
             assert_eq!((selected.start, selected.end), (1, 4));
             let capture = state.preview.borrow().capture_body_style_selection().unwrap();
+            assert_eq!(capture.current, original_id);
             let (index, (chosen, _)) = capture.declarations.iter().enumerate()
                 .find(|(_, (id, name))| *id != original_id && name == "본문").unwrap();
             assert!(index < 9);
             let chosen = *chosen;
 
             let verify_files = |editor: &mut jueony_editor_native::Jueony, label: &str, expected| {
+                let mut glyph_widths = Vec::new();
                 for extension in ["hwp", "hwpx"] {
                     let output = scratch.path().join(format!("{label}.{extension}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -238,12 +581,17 @@ mod tests {
                     assert_eq!(editor.body_underline_at(reopened, at(3)), Ok(BodyUnderline::Off));
                     assert_eq!(editor.body_underline_at(reopened, at(6)), Ok(BodyUnderline::Single));
                     assert_eq!(editor.body_underline_at(reopened, at(10)), Ok(BodyUnderline::Off));
+                    let layout = editor.page_layout(reopened, 0..1).unwrap();
+                    let glyph = layout.pages[0].text.iter()
+                        .find(|run| run.text == "📝" && run.underline == BodyUnderline::Single).unwrap();
+                    glyph_widths.push(glyph.bounds.width);
                 }
+                glyph_widths
             };
             operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
             assert_eq!(revision(), before);
             assert_eq!(selection(), selected);
-            verify_files(&mut editor, "before", original_id);
+            let original_widths = verify_files(&mut editor, "before", original_id);
             let key = Some(b'1' + index as u8);
             operate_popup_with(hwnd, MenuCommand::ParagraphStyle, key, Some(move_selection));
             assert_eq!(revision(), before);
@@ -254,11 +602,29 @@ mod tests {
             operate_popup(hwnd, MenuCommand::ParagraphStyle, key);
             assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
             assert_eq!(selection(), selected);
-            verify_files(&mut editor, "styled", chosen);
+            assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, chosen);
+            let styled_widths = verify_files(&mut editor, "styled", chosen);
+            for (&before, &styled) in original_widths.iter().zip(&styled_widths) {
+                assert!(before > 0.0 && (before - styled).abs() < 0.1);
+            }
             send_command(hwnd, MenuCommand::Undo);
             verify_files(&mut editor, "undone", original_id);
             send_command(hwnd, MenuCommand::Redo);
             verify_files(&mut editor, "redone", chosen);
+            let fresh = scratch.path().join("reopened.hwpx");
+            std::fs::copy(scratch.path().join("redone.hwpx"), &fresh).unwrap();
+            state.open_document_path(hwnd, fresh);
+            for _ in 0..3 {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            for _ in 0..2 {
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+            }
+            let reopened = state.preview.borrow();
+            assert_eq!(reopened.capture_body_style_selection().unwrap().current, chosen);
+            let glyph = reopened.page().unwrap().text.iter()
+                .find(|run| run.text == "📝" && run.underline == BodyUnderline::Single).unwrap();
+            assert!((glyph.bounds.width - styled_widths[1]).abs() < 0.1);
             assert!(std::fs::read(input).unwrap() == bytes);
         });
     }

@@ -23,6 +23,7 @@ mod page_setup;
 mod section_tabs;
 mod section_merge;
 mod section_remove;
+pub(super) mod page_remove;
 mod paragraph_alignment;
 mod pictures;
 mod section_break;

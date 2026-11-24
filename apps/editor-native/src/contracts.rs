@@ -417,6 +417,9 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn preview_body_page_removal(&self, document: &Self::Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError>;
+    fn remove_body_page(&self, document: &mut Self::Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError>;
+
     fn can_remove_empty_section(&self, document: &Self::Document, at: TextPosition) -> bool;
 
     fn remove_empty_section(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;

@@ -595,6 +595,15 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn preview_body_page_removal(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        self.engine.preview_body_page_removal(&doc.document, page)
+    }
+
+    pub(crate) fn remove_body_page(&self, doc: &mut EngineDocument<E>, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<EditReceipt, DocumentError> {
+        let (version, caret) = self.record_change(doc, |engine, doc| engine.remove_body_page(doc, page, plan))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn can_remove_empty_section(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
         self.engine.can_remove_empty_section(&document.document, at)
     }
@@ -1862,6 +1871,13 @@ mod tests {
         }
 
         fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_body_page_removal(&self, _: &String, _: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+        fn remove_body_page(&self, _: &mut String, _: u32, _: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

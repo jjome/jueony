@@ -27,3 +27,12 @@ cargo test --release --locked --offline -j 2 --manifest-path engine/rhwp-wrap/Ca
 정상 Win32 표적은 15건이다. 원시 로그는 관리 worktree의 무시 경로 `build/rhwp-wrap/integration-0049-evidence`에 보존했다. 개별 결과는 `integration-0049-win32-status.log`와 `integration-0049-print-retry-win32-status.log`에서 확인할 수 있다.
 
 G059의 앱 방어는 승인 발급 편집기·버전·화면 쪽을 다시 확인한다. 래퍼 방어는 쪽 구조·본문·구역의 사전 지문을 비교하고 적용 시 이웃 문단·리소스·조판의 사후 대조 실패를 체크포인트로 되돌린다. G059 Win32 메뉴와 사용자 승인은 별도 범위다. 실제 계정, 키, 기관망, 사용자 문서/프로필 및 인쇄 장치를 사용하지 않았다.
+
+## 오프라인 Cargo와 저장·변환
+
+- 일반 릴리스 `--all-targets`는 58개 타깃, 통과 435건, 실패 0건, 기본 제외 29건으로 종료 코드 0이다. 타깃마다 최상위 결과만 집계했다.
+- G059 도메인 표적은 양형식에서 타 편집기·리비전·쪽 승인 재사용, 첫 쪽·끝 쪽과 구조가 보호된 문서의 삭제를 거절했다. 허용된 중간 쪽은 삭제 후 양쪽 이웃의 모델과 레이아웃, 저장·재열기, 한 번의 Undo/Redo 바이트를 비교했다. G070 저장 표적은 두 형식의 숨김 끝 문단의 쪽 소유권과 저장·재열기·Undo를 확인했다. 두 표적은 전체 실행 후 같은 바이너리에서 각각 다시 실행해 통과했다.
+- `native_public_conversion`은 기본 제외 표적을 별도로 실행했다. 해시가 고정된 N002 공개 시험 입력 4개에서 앱 포트와 CLI를 함께 실행해 교차 형식 변환 허용 2건과 `ContentLoss` 거절 2건을 확인했다. 양쪽 모두 원본과 이미 존재하는 대상을 보존했다. 손실 거절 입력의 동일 형식 사본은 원본과 바이트가 일치했다.
+- 독립 래퍼 릴리스의 `terminal_page_owner_tests` 2건과 같은 바이너리의 `paragraph_solid` 2건이 통과했다. 숨김/가시 끝 문단의 쪽 소유와 체크포인트 복원, 양형식 실선·채우기의 공유 레코드 보존을 확인했다. G070 합성 대형 표는 기대되는 레이아웃 오버플로 진단을 남겼으며 단언은 통과했다.
+
+전체 결과는 `integration-0049-cargo-all.log`와 `integration-0049-cargo-counts.log`, 토큰 및 저장 표적은 `integration-0049-native_body_page_removal.log`와 `integration-0049-native_multipage_storage.log`, 별도 검사는 `integration-0049-public-conversion.log`, `integration-0049-engine.log`, `integration-0049-engine-border.log`에 있다.

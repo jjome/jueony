@@ -66,6 +66,7 @@ pub use model::{
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
 pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
+pub use rhwp_wrap::ParagraphOutline;
 pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint};

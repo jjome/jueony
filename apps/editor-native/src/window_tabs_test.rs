@@ -369,6 +369,101 @@ fn bullet_fixture(
 }
 
 #[test]
+fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
+    use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
+
+    fn change_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("ParagraphOutline", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph, byte: 0 };
+        let text = editor.paste_body(blank, at, at, "한🙂글\n사용자 번호").unwrap().version;
+        let text = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
+        let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let fixture = editor.set_paragraph_numbering(text, neighbor, numbering).unwrap();
+        let submit = |value| answer_single_line_dialog(&window, MenuCommand::ParagraphOutline, "문단 개요 수준", value);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("outline-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let original = editor.paragraph_outline(source, paragraph).unwrap();
+            let style = editor.paragraph_style(source, paragraph).unwrap();
+            assert!(original.supports_level(1));
+            assert_eq!(editor.paragraph_outline(source, neighbor), Err(DocumentError::Unsupported));
+            assert_eq!(editor.set_paragraph_outline(source, neighbor, Some(1)), Err(DocumentError::Unsupported));
+            let stale = editor.open_document(&bytes).unwrap();
+            let current = editor.set_paragraph_outline(stale, paragraph, Some(1)).unwrap();
+            assert_eq!(editor.set_paragraph_outline(stale, paragraph, None), Err(DocumentError::StaleVersion));
+            assert_eq!(editor.paragraph_outline(current, paragraph).unwrap().level, Some(1));
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None);
+            submit(Some("8"));
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            drive_single_line_dialog(&window, MenuCommand::ParagraphOutline, "문단 개요 수준", Some("2"), Some(change_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            assert_eq!(selection(), selected);
+            submit(Some("2"));
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            submit(Some("2"));
+            assert_eq!(version(), applied);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, level| {
+                let output = scratch.path().join(format!("outline-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                let outline = editor.paragraph_outline(saved, paragraph).unwrap();
+                assert_eq!(outline.definition_id, original.definition_id);
+                assert_eq!(outline.level, level);
+                assert_eq!(editor.paragraph_style(saved, paragraph), Ok(style));
+                assert_eq!(editor.paragraph_alignment(saved, paragraph), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
+                assert_eq!(editor.paragraph(saved, neighbor), Ok("사용자 번호"));
+                assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(numbering));
+                assert_eq!(editor.paragraph_numbering_definition_count(saved), editor.paragraph_numbering_definition_count(source));
+            };
+            verify(&mut editor, "applied", Some(1));
+            submit(Some("0"));
+            assert_eq!(version().revision, applied.revision + 1);
+            assert_eq!(selection(), selected);
+            verify(&mut editor, "cleared", None);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo-clear", Some(1));
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo-apply", None);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo-apply", Some(1));
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, ReplaceText, TextRange};
 

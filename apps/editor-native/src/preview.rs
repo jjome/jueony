@@ -2184,6 +2184,17 @@ impl Preview {
         }
     }
 
+    pub(crate) fn basic_bullet_target(&self) -> Result<(Paragraph, Vec<char>), DocumentError> {
+        let (version, paragraph, _) = self.bullet_target()?;
+        Ok((paragraph, self.editor.new_basic_bullet_characters(version, paragraph)?))
+    }
+
+    pub(crate) fn create_basic_bullet(&mut self, paragraph: Paragraph, character: char) -> Result<(), DocumentError> {
+        let (version, _) = self.editor.create_basic_bullet(self.version, paragraph, character)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn bullet_target(&self) -> Result<(DocumentVersion, Paragraph, Option<u16>), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
             return Err(DocumentError::Unsupported);

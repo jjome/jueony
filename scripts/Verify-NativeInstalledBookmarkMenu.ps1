@@ -10,7 +10,8 @@ param(
     [switch]$PrimarySplitMenu,
     [switch]$TableConversionMenus,
     [switch]$PageCopyAndCellSubdivision,
-    [switch]$SaveAndReopenCopies
+    [switch]$SaveAndReopenCopies,
+    [switch]$TableJoinPngAndSelectionMenus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +34,7 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
-if ($PageCopyAndCellSubdivision) {
+if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -86,6 +87,13 @@ if ($PageCopyAndCellSubdivision) {
     $expected.Add('셀을 지정한 행·열로 나누기…', 1780)
     $expected.Add('OpenAI 가로 병합 셀 문구 교체 제안…', 1615)
 }
+if ($TableJoinPngAndSelectionMenus) {
+    $expected.Add('다음 표 붙이기…', 1782)
+    $expected.Add('선택한 본문 PNG 복사 (앱 전용)', 1625)
+    $expected.Add('본문 PNG 붙여넣기 (앱 전용)...', 1626)
+    $expected.Add('사용자 스타일 번호 배정…', 1637)
+    $expected.Add('선택 범위 읽기 확인', 1700)
+}
 $install = @{EditorExecutable=$exe; CommandLineExecutable=(Join-Path $InstallDirectory 'jueony-doc.exe'); Version='portable'}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
@@ -105,6 +113,19 @@ foreach ($document in $Documents) {
                 if ($group -cne $required) { throw "Installed menu group differs for ${command}: $group" }
                 "PASS installed command $command belongs to $group."
             }
+        }
+        if ($TableJoinPngAndSelectionMenus) {
+            foreach ($command in 1782,1625,1626,1637,1700) {
+                if ([InstalledMenuGroup]::Find($Window,$command) -cne '편집(&E)') {
+                    throw "Installed command $command is outside the Edit menu."
+                }
+                "PASS installed command $command belongs to 편집(&E)."
+            }
+            $png = [JueonyPortableQa.Menu]::CommandId($Window,'PNG 그림 넣기')
+            if ($png -eq [uint32]::MaxValue -or [InstalledMenuGroup]::Find($Window,$png) -cne '편집(&E)') {
+                throw 'Installed PNG insertion is unavailable in the Edit menu.'
+            }
+            "PASS installed PNG insertion command $png belongs to 편집(&E)."
         }
         if ($DocumentApprovalMenus -and !$BookmarkDeleteMenu) {
             foreach ($suffix in '…', '...', '') {

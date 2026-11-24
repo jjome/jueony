@@ -240,6 +240,8 @@ pub(super) fn fixture_port() -> Option<SyntheticPort> {
     FIXTURE.with_borrow(|fixture| fixture.as_ref().map(|fixture| fixture.port.clone()))
 }
 
+static LATE_REPLY_GATE: std::sync::Mutex<Option<Receiver<()>>> = std::sync::Mutex::new(None);
+
 #[derive(Clone)]
 pub(super) struct SyntheticPort(Sender<(ModelSelection, String)>);
 
@@ -249,6 +251,10 @@ impl ProviderPort for SyntheticPort {
     ) -> std::result::Result<GenerationOutcome, ModelFailure> {
         assert!(request.consent.is_some());
         self.0.send((request.selection.clone(), request.prompt.to_owned())).unwrap();
+        if request.selection.name() == "gemini-late-isolation" {
+            let gate = LATE_REPLY_GATE.lock().unwrap().take().expect("armed response gate");
+            gate.recv_timeout(Duration::from_secs(8)).expect("released response gate");
+        }
         Ok(GenerationOutcome { selection: request.selection.clone(), text: "합성 변경".into() })
     }
 
@@ -437,9 +443,8 @@ fn native_openai_rewrite_wire_integration() {
 }
 
 #[test]
-#[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_response_history_requires_separate_save_confirmation() {
-    on_test_desktop("ResponseHistory", |_| {
+    window_tabs_test::on_worker_desktop("native_response_history_requires_separate_save_confirmation", || {
         use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
         thread_local! {
             static SAVE: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
@@ -515,6 +520,52 @@ fn native_response_history_requires_separate_save_confirmation() {
             let messages = history.state().thread(workspace, thread).unwrap().messages();
             let texts: Vec<_> = messages.iter().map(|message| message.text()).collect();
             assert_eq!(texts, if save { vec!["합성 질문", "합성 변경"] } else { vec![] });
+        }
+        let WorkspaceChange::ThreadCreated(second) =
+            history.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap()
+        else { panic!("second thread") };
+        let WorkspaceChange::WorkspaceCreated(neighbor) =
+            history.apply(WorkspaceCommand::CreateWorkspace { name: "이웃 업무" }).unwrap()
+        else { panic!("neighbor workspace") };
+        let neighbor_thread = history.state().workspace(neighbor).unwrap().active_thread();
+        let late_model = ModelSelection::gemini("gemini-late-isolation".into()).unwrap();
+        state.model_preferences.borrow_mut()[0].model = late_model.name().into();
+        for same_workspace in [true, false] {
+            history.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            history.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
+            history.set_chat_model(workspace, thread, history.state().revision(), Some(late_model.clone())).unwrap();
+            let (release, gate) = mpsc::channel();
+            *LATE_REPLY_GATE.lock().unwrap() = Some(gate);
+            with_review_driver(owner, late_model.provider(), Some(late_model.name()), None, None,
+                || menu(owner, MenuCommand::ModelGemini));
+            assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), (late_model.clone(), "합성 질문".into()));
+            assert!(!state.model_session.test_worker().unwrap().finished);
+            if same_workspace {
+                switch_chat(owner, 1);
+            } else {
+                switch_workspace_selection(owner, 300, 306, 1);
+            }
+            let before = std::fs::read(scratch.path().join("workspaces.json")).unwrap();
+            release.send(()).unwrap();
+            wait_for_worker(state);
+            RESPONSE_SEEN.set(false);
+            SAVE.set(Some((true, Instant::now() + Duration::from_secs(5))));
+            let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_response)) };
+            assert_ne!(timer, 0);
+            unsafe {
+                SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+                let _ = KillTimer(Some(owner), timer);
+            }
+            assert!(SAVE.take().is_none() && RESPONSE_SEEN.get());
+            assert_eq!(state.preview.borrow().notice(), Some("업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요."));
+            assert!(!state.model_session.has_request());
+            assert_eq!(std::fs::read(scratch.path().join("workspaces.json")).unwrap(), before);
+            history.refresh().unwrap();
+            assert_eq!(history.state().active_workspace(), Some(if same_workspace { workspace } else { neighbor }));
+            assert!(history.state().thread(workspace, second).unwrap().messages().is_empty());
+            assert!(history.state().thread(neighbor, neighbor_thread).unwrap().messages().is_empty());
+            assert_eq!(history.state().thread(workspace, thread).unwrap().messages().len(), 2);
+            assert!(state.preview.borrow().is_current_version(version));
         }
         FIXTURE.take();
     });

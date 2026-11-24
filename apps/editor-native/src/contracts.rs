@@ -170,6 +170,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn character_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

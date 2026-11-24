@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Scratch, [Parameter(Mandatory)][string]$PreparedEngine)
+param([Parameter(Mandatory)][string]$Scratch, [Parameter(Mandatory)][string]$PreparedEngine, [ValidateSet("e1a59164", "dd2b6e79")][string]$Revision = "e1a59164")
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $root = [IO.Path]::GetFullPath($Scratch)
@@ -17,7 +17,7 @@ for ($i = 0; $i -lt 255; $i++) {
         (Get-FileHash $patches[$i].FullName).Hash -ne $pin.patches[$i].sha256) { throw "Patch mismatch at $i." }
 }
 New-Item -ItemType Directory -Path $root | Out-Null
-git -C $repo archive --format=zip --output="$root/source.zip" e1a591643c843ee4d4ec03115702c30ee8fd9ca2
+git -C $repo archive --format=zip --output="$root/source.zip" "$Revision"
 if ($LASTEXITCODE) { throw 'Could not archive the fixed revision.' }
 $source = Join-Path $root 'source'
 Expand-Archive "$root/source.zip" $source

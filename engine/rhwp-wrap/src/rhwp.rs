@@ -771,6 +771,11 @@ impl EngineDocument {
         }) {
             return Err(EncodeDocumentError::ContentLoss);
         }
+        if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
+            && self.has_unrepresentable_hwp_field_parameters()
+        {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
 
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),

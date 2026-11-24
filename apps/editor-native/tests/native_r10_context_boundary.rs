@@ -23,6 +23,10 @@ mod preview {
 
     // Imported model variants carry this type, but R10 never constructs an A044 review.
     pub(crate) enum SolidBackgroundAgentReview {}
+    pub(crate) enum MasterLineAgentReview {}
+    pub(crate) mod table_cell_size {
+        pub(crate) enum PreparedCellWidth {}
+    }
 
     pub(crate) fn validate_page(layout: PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
         layout.pages.into_iter().find(|page| page.index == index).ok_or(DocumentError::InvalidPageRange)
@@ -252,7 +256,7 @@ fn response() -> Vec<u8> {
 #[test]
 fn n030_initial_request_and_followup_respect_the_approved_span() {
 
-    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TextPosition, document_context::{
+    use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText, CellParagraph, CellTextRange, PageLength, ReplaceCellText, TextPosition, document_context::{
         ApprovedDocumentContext, ContextError, MAX_PARAGRAPHS, MAX_READ_CHARACTERS,
     }};
 
@@ -279,6 +283,11 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
     let seeded = editor.replace_cell_text(ReplaceCellText {
         version: table.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: PROTECTED,
     }).unwrap().version;
+    let short = TextRange { paragraph: PARAGRAPH, bytes: "동일".len().."동일한".len() };
+    let seeded = editor.set_body_character_format(FormatBodyText {
+        version: seeded, range: TextRange { paragraph: PARAGRAPH, bytes: "동".len().."동일한 ".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) },
+    }).unwrap();
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let bytes = editor.encode_document(seeded, format).unwrap();
         let scratch = tempfile::tempdir().unwrap();
@@ -329,6 +338,23 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         assert_eq!(read.characters, 0..4_000);
         assert_eq!(read.next_offset, Some(4_000));
         assert!(read.text.ends_with("한🧩"));
+        assert_eq!(context.read(&editor, PARAGRAPH, 0, MAX_READ_CHARACTERS + 1), Err(ContextError::InvalidRange));
+        let hangul_start = approved.len() - "한🧩".len();
+        let emoji_start = approved.len() - "🧩".len();
+        for bytes in [hangul_start..emoji_start, emoji_start..approved.len()] {
+            let scalar = TextRange { paragraph: PARAGRAPH, bytes };
+            assert_eq!(editor.body_range_has_single_character_shape(version, scalar.clone()), Ok(true));
+            assert!(WindowAgentReview::capture(&editor, version, scalar, None).is_ok());
+        }
+        for bytes in [hangul_start + 1..emoji_start, emoji_start..emoji_start + 1] {
+            let split_scalar = TextRange { paragraph: PARAGRAPH, bytes };
+            assert_eq!(editor.body_range_has_single_character_shape(version, split_scalar.clone()),
+                Err(DocumentError::InvalidRange));
+            assert!(matches!(
+                WindowAgentReview::capture(&editor, version, split_scalar, None),
+                Err(agent_review::AgentToolPortError::Edit(agent_review::AgentEditError::InvalidRange))
+            ));
+        }
         let insertion = TextRange { paragraph: PARAGRAPH, bytes: approved.len()..approved.len() };
         assert_eq!(context.check_edit(&editor, &insertion), Err(ContextError::UnreadRange));
         assert_eq!(context.read(&editor, PARAGRAPH, 3999, 2), Err(ContextError::BudgetExceeded));
@@ -341,26 +367,19 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         assert_eq!(context.check_edit(&editor, &selected), Ok(()));
         assert_eq!(context.check_edit(&editor, &duplicate), Err(ContextError::OutsideEditScope));
 
-        let mut review = WindowAgentReview::capture(&editor, version, selected, None).unwrap();
-        let prompt = format!("Rewrite only this selected span:\n{}", review.selected_text());
-        let reply = request(&prompt, &|payload, wire| {
+        let prompt = format!("Rewrite only this selected span:\n{approved}");
+        request(&prompt, &|payload, wire| {
             assert_eq!(payload["input"], prompt);
             assert_eq!(wire.matches(SHARED).count(), 1);
         });
-        let comparison = review.receive_openai_response(&reply, &cancel).unwrap();
-        assert_eq!(comparison.changed, 1);
-        assert!(comparison.before.contains("구역 1 · 문단 1"));
-        assert!(!comparison.before.contains("구역 2"));
-        assert!(comparison.before.ends_with(&approved));
-        assert!(comparison.after.ends_with("SYNTHETIC_CHANGE"));
+        assert!(matches!(
+            WindowAgentReview::capture(&editor, version, selected, None),
+            Err(agent_review::AgentToolPortError::Edit(agent_review::AgentEditError::ProtectedRange))
+        ));
         let session = ModelSession::default();
-        let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
-        assert!(session.take_review(id).is_none());
-        session.cancel_review();
-        assert!(session.take_review(id).is_none());
         assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
         // A separate approval grants only the middle scalar, with both neighbors read.
-        let short = TextRange { paragraph: PARAGRAPH, bytes: "동".len().."동일".len() };
+
         let outside = TextRange { paragraph: PARAGRAPH, bytes: 0.."동일한".len() };
         let same_in_other_section = TextRange { paragraph: second, bytes: short.bytes.clone() };
         let mut short_context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![short.clone()]).unwrap();
@@ -370,19 +389,27 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         assert_eq!(short_context.check_edit(&editor, &same_in_other_section), Err(ContextError::OutsideEditScope));
         let original_first = editor.paragraph(version, PARAGRAPH).unwrap().to_owned();
         let original_second = editor.paragraph(version, second).unwrap().to_owned();
+        let positions = [0, "동일".len(), "동일한 ".len()].map(|byte| TextPosition { paragraph: PARAGRAPH, byte });
+        let character_formats = positions.map(|at| editor.body_character_format_at(version, at).unwrap());
+        assert_ne!(character_formats[0], character_formats[1]);
+        assert_eq!(character_formats[0], character_formats[2]);
+        let paragraph_geometry = editor.paragraph_geometry(version, PARAGRAPH).unwrap();
+        let paragraph_style = editor.paragraph_style(version, PARAGRAPH).unwrap();
         let mut expected = original_first.clone();
-        expected.replace_range(short.bytes.clone(), "SYNTHETIC_CHANGE");
+        expected.replace_range(short.bytes.clone(), "이");
 
-        let confirm_short_review = |editor: &Jueony| {
-            let mut review = WindowAgentReview::capture(editor, version, short.clone(), None).unwrap();
+        let confirm_short_review = |editor: &Jueony, version: DocumentVersion, target: &TextRange, replacement: &str| {
+            let mut review = WindowAgentReview::capture(editor, version, target.clone(), None).unwrap();
             let prompt = format!("Rewrite only this selected span:\n{}", review.selected_text());
             let reply = request(&prompt, &|payload, _| {
-                assert_eq!(payload["input"], "Rewrite only this selected span:\n일");
+                assert_eq!(payload["input"], format!("Rewrite only this selected span:\n{}", editor.paragraph(version, target.paragraph).unwrap().get(target.bytes.clone()).unwrap()));
             });
-            let comparison = review.receive_openai_response(&reply, &cancel).unwrap();
+            let mut reply: Value = serde_json::from_slice(&reply).unwrap();
+            reply["output"][0]["arguments"] = json!(json!({"slot":0,"replacement":replacement}).to_string());
+            let comparison = review.receive_openai_response(&serde_json::to_vec(&reply).unwrap(), &cancel).unwrap();
             assert_eq!(comparison.changed, 1);
             assert!(comparison.before.contains("구역 1 · 문단 1"));
-            assert!(comparison.before.ends_with("\r\n일"));
+            assert!(comparison.before.ends_with(editor.paragraph(version, target.paragraph).unwrap().get(target.bytes.clone()).unwrap()));
             let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
             assert!(session.take_review(id).is_none());
             session.confirm_review(id).unwrap().unwrap();
@@ -391,14 +418,30 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
             assert!(session.take_review(id).is_none());
             approved
         };
-        for denied in [same_in_other_section, outside] {
-            let wrong_target = confirm_short_review(&editor);
+        for denied in [same_in_other_section, outside.clone()] {
+            let wrong_target = confirm_short_review(&editor, version, &short, "이");
             assert!(wrong_target.apply(&mut editor, version, Some(denied), format, 0, preview::validate_page).is_err());
             assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
         }
 
-        let approved_edit = confirm_short_review(&editor);
-        let (receipt, _) = approved_edit.apply(&mut editor, version, Some(short), format, 0, preview::validate_page).unwrap();
+        let mut crossing = ApprovedDocumentContext::from_user_approval(&editor, version, vec![outside.clone()]).unwrap();
+        assert_eq!(crossing.check_edit(&editor, &outside), Err(ContextError::UnreadRange));
+        crossing.read(&editor, PARAGRAPH, 0, 3).unwrap();
+        assert_eq!(crossing.check_edit(&editor, &outside), Ok(()));
+        let overlap = agent_review::AgentToolScope::capture(&editor, version, &[short.clone(), short.clone()]).unwrap();
+        assert!(matches!(overlap.propose(vec![
+            agent_review::AgentReplaceRequest { slot: 0, replacement: "이".into() },
+            agent_review::AgentReplaceRequest { slot: 1, replacement: "가나다".into() },
+        ]), Err(agent_review::AgentEditError::InvalidRange)));
+
+        assert!(matches!(
+            WindowAgentReview::capture(&editor, version, outside.clone(), None),
+            Err(agent_review::AgentToolPortError::Edit(agent_review::AgentEditError::ProtectedRange))
+        ));
+        assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
+
+        let approved_edit = confirm_short_review(&editor, version, &short, "이");
+        let (receipt, _) = approved_edit.apply(&mut editor, version, Some(short.clone()), format, 0, preview::validate_page).unwrap();
         assert_eq!(receipt.version.revision, version.revision + 1);
         assert_eq!(editor.paragraph(receipt.version, PARAGRAPH), Ok(expected.as_str()));
         assert_eq!(editor.paragraph(receipt.version, second), Ok(original_second.as_str()));
@@ -409,6 +452,9 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         assert_eq!(reopened.paragraph(saved, PARAGRAPH), Ok(expected.as_str()));
         assert_eq!(reopened.paragraph(saved, second), Ok(original_second.as_str()));
         assert_eq!(reopened.cell_paragraph(saved, cell), Ok(PROTECTED));
+        assert_eq!(positions.map(|at| reopened.body_character_format_at(saved, at).unwrap()), character_formats);
+        assert_eq!(reopened.paragraph_geometry(saved, PARAGRAPH).unwrap(), paragraph_geometry);
+        assert_eq!(reopened.paragraph_style(saved, PARAGRAPH).unwrap(), paragraph_style);
         assert_eq!(fs::read(source).unwrap(), bytes);
         let undone = editor.undo(receipt.version).unwrap();
         assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);

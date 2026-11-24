@@ -856,6 +856,10 @@ pub(crate) trait DocumentEngine {
         format: CharacterFormat,
     ) -> Result<bool, DocumentError>;
 
+    fn body_range_has_single_character_shape(&self, _: &Self::Document, _: TextRange) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_character_format_at(
         &self,
         document: &Self::Document,

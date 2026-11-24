@@ -1147,6 +1147,12 @@ impl Host {
         self.editing.set_body_character_format(doc, request)
     }
 
+    pub(crate) fn body_range_has_single_character_shape(&self, version: DocumentVersion, range: TextRange)
+        -> Result<bool, DocumentError>
+    {
+        self.editing.body_range_has_single_character_shape(self.current_document(version)?, range)
+    }
+
     pub(crate) fn body_character_format_at(
         &self,
         version: DocumentVersion,

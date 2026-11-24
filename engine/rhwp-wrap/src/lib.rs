@@ -2104,6 +2104,11 @@ impl Document {
         self.inner.set_body_character_format(range, format)
     }
 
+    /// Checks the stored character shape across a UTF-8 body range.
+    pub fn body_range_has_single_character_shape(&self, range: TextRange) -> Result<bool, EditDocumentError> {
+        self.inner.body_range_has_single_character_shape(range)
+    }
+
     /// Read the effective format of the character at this UTF-8 boundary.
     /// At paragraph end, use the preceding character. In an empty paragraph,
     /// use the paragraph's inherited character format.

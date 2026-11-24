@@ -1799,6 +1799,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.caret_rect(&document.document, at)
     }
 
+    pub(crate) fn body_range_has_single_character_shape(&self, document: &EngineDocument<E>, range: TextRange)
+        -> Result<bool, DocumentError>
+    {
+        self.engine.body_range_has_single_character_shape(&document.document, range)
+    }
+
     pub(crate) fn body_character_format_at(
         &self,
         document: &EngineDocument<E>,

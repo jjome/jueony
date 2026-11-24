@@ -14,6 +14,56 @@ fn new_workspace(directory: &Path, name: &str) -> WorkspaceId {
 }
 
 #[test]
+fn legacy_definition_preview_is_read_only_and_import_is_workspace_scoped() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let first = new_workspace(scratch.path(), "첫 업무");
+    let other = new_workspace(scratch.path(), "둘째 업무");
+    let store = MacroStore::open(&profile).unwrap();
+    store.save(other, "유지", "기존", "기존 값").unwrap();
+    let other_path = store.workspace_path(other, "json").unwrap();
+    let other_bytes = fs::read(other_path.clone()).unwrap();
+    let workspaces = fs::read(scratch.path().join("workspaces.json")).unwrap();
+    let view = crate::view_preferences::ViewPreferencesStore::open(scratch.path()).unwrap();
+    view.save(&view.load().unwrap(), crate::view_preferences::ViewPreferences::ActualSize).unwrap();
+    let view_path = scratch.path().join("view-preferences.json");
+    let view_bytes = fs::read(&view_path).unwrap();
+    let source = scratch.path().join("legacy.json");
+    let data = json!({"schema":1,"workspace":first,"definitions":[
+        {"name":"합성 정의","needle_template":"원문","replacement_template":"수정"}
+    ]});
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&source, &bytes).unwrap();
+    let selected = MacroStore::preview_definition_export(&source, first).unwrap();
+    assert_eq!(selected.names().collect::<Vec<_>>(), ["합성 정의"]);
+    let target = store.workspace_path(first, "json").unwrap();
+    assert!(!target.exists());
+    assert!(!store.workspace_path(first, "lock").unwrap().exists());
+    assert!(matches!(store.import_definition_export(&source, other, &selected), Err(MacroStoreError::WrongWorkspace)));
+    assert!(matches!(MacroStore::preview_definition_export(&source, other), Err(MacroStoreError::CorruptSnapshot)));
+    fs::write(&source, b"{").unwrap();
+    assert!(matches!(MacroStore::preview_definition_export(&source, first), Err(MacroStoreError::CorruptSnapshot)));
+    let mut future = data.clone();
+    future["schema"] = json!(99);
+    fs::write(&source, serde_json::to_vec(&future).unwrap()).unwrap();
+    assert!(matches!(MacroStore::preview_definition_export(&source, first), Err(MacroStoreError::UnsupportedSchema(99))));
+    fs::write(&source, [&bytes[..], b"\n"].concat()).unwrap();
+    assert!(matches!(store.import_definition_export(&source, first, &selected), Err(MacroStoreError::ChangedSnapshot)));
+    assert!(!target.exists());
+    fs::write(&source, &bytes).unwrap();
+    store.import_definition_export(&source, first, &selected).unwrap();
+    assert_eq!(MacroStore::open(&profile).unwrap().list(first).unwrap()[0].replacement_template(), "수정");
+    let committed = fs::read(&target).unwrap();
+    assert!(matches!(store.import_definition_export(&source, first, &selected), Err(MacroStoreError::ChangedSnapshot)));
+    assert_eq!(fs::read(target).unwrap(), committed);
+    assert_eq!(fs::read(other_path).unwrap(), other_bytes);
+    assert_eq!(fs::read(scratch.path().join("workspaces.json")).unwrap(), workspaces);
+    assert_eq!(fs::read(view_path).unwrap(), view_bytes);
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
 fn independent_workspaces_preserve_only_exact_named_definitions() {
     let scratch = tempfile::tempdir().unwrap();
     let profile = scratch.path().join("macros");

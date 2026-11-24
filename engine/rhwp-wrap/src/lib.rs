@@ -1881,6 +1881,16 @@ impl Document {
     }
 
     /// Verifies one complete interior body page for explicit removal.
+    pub fn page_hide_target(&self, page: u32) -> Result<PageHideTarget, EditDocumentError> {
+        self.inner.page_hide_target(page)
+    }
+
+    pub fn set_page_hide_flags(&mut self, page: u32, target: &PageHideTarget, flags: PageHideFlags)
+        -> Result<bool, EditDocumentError>
+    {
+        self.inner.set_page_hide_flags(page, target, flags)
+    }
+
     pub fn preview_body_page_removal(&self, page: u32) -> Result<BodyPageRemoval, EditDocumentError> {
         self.inner.preview_body_page_removal(page)
     }
@@ -2263,4 +2273,5 @@ pub struct PagePngBackground {
     pub png: Vec<u8>,
 }
 
+pub use rhwp::page_hide::{PageHideFlags, PageHideTarget};
 pub use rhwp::page_remove::BodyPageRemoval;

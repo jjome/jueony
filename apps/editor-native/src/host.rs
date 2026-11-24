@@ -7,6 +7,7 @@ use crate::file_storage::pdf_file::write_new_pdf;
 use crate::file_storage::{FileBinding, FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
@@ -290,6 +291,26 @@ impl Host {
         self.editing.tables(self.current_document(version)?, anchor)
     }
 
+    pub(crate) fn make_body_png_inline(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.make_body_png_inline(document, version, owner)
+    }
+
+    pub(crate) fn inline_png_size(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.editing.inline_png_size(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn resize_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_inline_png(doc, version, owner, size)
+    }
+
     pub(crate) fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
         height: crate::model::PageLength, png: &[u8],
@@ -302,11 +323,36 @@ impl Host {
         self.editing.header_footers(self.current_document(version)?, section)
     }
 
+    pub(crate) fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.editing.page_header_footer(self.current_document(version)?, page, kind)
+    }
+
     pub(crate) fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.create_header_footer(doc, version, section, kind, pages)
+    }
+
+    pub(crate) fn body_object_owners(
+        &self, version: DocumentVersion, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.editing.body_object_owners(self.current_document(version)?, anchor, story)
+    }
+
+    pub(crate) fn body_object_text(
+        &self, version: DocumentVersion, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.editing.body_object_text(self.current_document(version)?, owner, story, paragraph)
+    }
+
+    pub(crate) fn replace_body_object_text(
+        &mut self, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_object_text(doc, request)
     }
 
     pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
@@ -558,6 +604,19 @@ impl Host {
         &self, version: DocumentVersion, pages: Range<u32>,
     ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
         self.editing.project_table_cells(self.current_document(version)?, pages)
+    }
+
+    pub(crate) fn section_columns(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.editing.section_columns(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_columns(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_columns(document, version, section, count, gap)
     }
 
     pub(crate) fn section_page_setup(

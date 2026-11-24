@@ -1,0 +1,6 @@
+PASS OpenAI input and transfer review canceled before sending.
+PASS Claude input and transfer review canceled before sending.
+PASS Gemini input and transfer review canceled before sending.
+PASS HyperCLOVA X input and transfer review canceled before sending.
+PASS seven ranked mixed citations; PDF excerpt selected and canceled before provider input.
+PASS originals, copies, workspace and installation hashes preserved; no credentials written.

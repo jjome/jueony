@@ -477,13 +477,38 @@ fn an_inflight_cancel_and_deadline_close_the_mock_socket() {
 #[ignore = "requires Windows loopback access"]
 fn oversized_response_is_stopped_at_the_transport_boundary() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Leave enough time to cross the byte limit even when async read callbacks are delayed.
+    // The separate stalled-response test exercises the request deadline.
+    let transfer_budget = Duration::from_secs(15);
     let (port, server) = mock(move |_, mut stream| {
-        let bytes = vec![b'a'; 2 * 1024 * 1024 + 1];
-        let _ = reply(&mut stream, "200 OK", "", &bytes);
+        stream.set_write_timeout(Some(transfer_budget)).unwrap();
+        let bytes = vec![b'a'; super::winhttp::MAX_RESPONSE_BYTES + 1];
+        let started = Instant::now();
+        let sent = reply(&mut stream, "200 OK", "", &bytes);
+        eprintln!("oversized fixture write: {:?}, result: {sent:?}", started.elapsed());
     });
-    let result = generate(port, &selected("model-f"), "prompt", &Cancellation::default(), TIMEOUT);
+    let started = Instant::now();
+    let result = generate(port, &selected("model-f"), "prompt", &Cancellation::default(), transfer_budget);
+    eprintln!("oversized request: {:?}, result: {result:?}", started.elapsed());
     server.join().unwrap();
     assert_eq!(result.unwrap_err(), ModelFailure::ResponseTooLarge);
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn advertised_large_response_that_stalls_before_the_limit_times_out() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (port, server) = mock(|_, mut stream| {
+        let length = super::winhttp::MAX_RESPONSE_BYTES + 1;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{{").unwrap();
+        assert_disconnected(&mut stream);
+    });
+    let started = Instant::now();
+    let result = generate(port, &selected("model-stalled"), "prompt", &Cancellation::default(), Duration::from_secs(2));
+    eprintln!("stalled oversized request: {:?}, result: {result:?}", started.elapsed());
+    server.join().unwrap();
+    assert_eq!(result.unwrap_err(), ModelFailure::TimedOut);
     assert_released();
 }
 

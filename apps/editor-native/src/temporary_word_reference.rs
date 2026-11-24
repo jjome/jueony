@@ -74,6 +74,10 @@ impl ValidatedWordReference {
 }
 
 impl WordReference {
+    pub fn indexed_text_bytes(&self) -> usize {
+        self.paragraphs.iter().map(String::len).sum()
+    }
+
     pub fn attach(store: &mut WorkspaceStore, path: &Path) -> Result<Self, TemporaryReferenceError> {
         let scope = TemporaryReferences::new(store)?;
         if !path.is_absolute() {
@@ -101,7 +105,7 @@ impl WordReference {
         if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx")) {
             return Err(TemporaryReferenceError::InvalidWordDocument);
         }
-        let paragraphs = extract_paragraphs(bytes)?;
+        let paragraphs = extract_docx_paragraphs(bytes)?;
         let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
         Ok(Self { scope, source, linked, label, paragraphs })
     }
@@ -220,7 +224,8 @@ impl WordReference {
     }
 }
 
-fn extract_paragraphs(bytes: &[u8]) -> Result<Vec<String>, TemporaryReferenceError> {
+/// Extracts main-document paragraph text in XML order from a bounded DOCX package.
+pub fn extract_docx_paragraphs(bytes: &[u8]) -> Result<Vec<String>, TemporaryReferenceError> {
     use roxmltree::{Document, ParsingOptions};
     use TemporaryReferenceError::InvalidWordDocument;
 

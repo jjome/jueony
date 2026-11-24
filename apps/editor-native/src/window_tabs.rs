@@ -29,6 +29,10 @@ struct InactiveTab {
 }
 
 impl WindowState {
+    pub(super) fn active_document_tab(&self) -> Option<DocumentTabId> {
+        self.tabs.borrow().as_ref().map(|tabs| tabs.active)
+    }
+
     pub(super) fn enable_document_tabs(&self, hwnd: HWND) -> Result<(), DocumentTabsError> {
         let mut strip = DocumentTabs::attach(hwnd)?;
         let id = DocumentTabId::new(1).unwrap();

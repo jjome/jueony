@@ -4,25 +4,35 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$OpenAiPdf,
     [switch]$ClaudeWord,
+    [switch]$EditingCheckpoint,
+    [switch]$GeminiExcel,
+    [switch]$LayoutObjects,
+    [switch]$FourProviders,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($OpenAiPdf -and $ClaudeWord) { throw 'Choose one Agent verification suite.' }
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders) | Where-Object { $_ }).Count -gt 1) {
+    throw 'Choose one verification suite.'
+}
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory.' }
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $before = (Get-FileHash -LiteralPath $executable).Hash
 $pdfInputs = @()
+if ($FourProviders) {
+    $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
+    $pdfInputs = @(Get-FileHash -LiteralPath $PdfToText)
+}
 if ($OpenAiPdf) {
     $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
     $PdfFixture = (Resolve-Path -LiteralPath $PdfFixture).ProviderPath
     $pdfInputs = Get-FileHash -LiteralPath $PdfToText, $PdfFixture
 }
 
-function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [string]$Scenario = '', [string]$Marker = '') {
+function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [string]$Scenario = '', [string]$Marker = '', [switch]$Unignored) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $output "$Id-tmp")).FullName
     $start = [Diagnostics.ProcessStartInfo]::new($executable)
     $start.CreateNoWindow = $true
@@ -31,22 +41,30 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
-    foreach ($argument in '--exact', $Test, '--ignored', '--nocapture', '--test-threads=1') {
+    foreach ($argument in '--exact', $Test, '--nocapture', '--test-threads=1') {
         $start.ArgumentList.Add($argument)
     }
+    if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders) {
+        $start.Environment['LOCALAPPDATA'] = $scratch
+        $start.Environment['APPDATA'] = $scratch
+    }
+    if ($LayoutObjects) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
     $start.Environment['JUEONY_VERIFY_FORMAT'] = $Format
     $start.Environment['JUEONY_VERIFY_SCENARIO'] = $Scenario
     if ($OpenAiPdf) {
         $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText
         $start.Environment['JUEONY_PDF_UI_FIXTURE'] = $PdfFixture
     }
+    if ($FourProviders) { $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $finished = $child.WaitForExit(30000)
+        $timeout = if ($FourProviders) { 75000 } else { 30000 }
+        $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
             $child.WaitForExit()
@@ -68,8 +86,20 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     }
 }
 
-$results = @(Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration')
-if ($OpenAiPdf) {
+$results = @()
+if (!$LayoutObjects) {
+    $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
+}
+if ($LayoutObjects) {
+    $results += Invoke-Scenario 'section-columns' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: two columns reopened and original preserved'
+    $results += Invoke-Scenario 'body-spacing' 'window::window_body_spacing_test::body_spacing_moves_next_paragraph_and_roundtrips' -Unignored -Marker 'hwpx: spacing, Undo/Redo, reopen and original preserved'
+    $results += Invoke-Scenario 'inherited-story' 'window::window_inherited_story_test::inherited_story_edits_restore_win32_body_focus_in_both_formats' -Unignored -Marker 'hwpx Footer: inherited edit, focus, reopen, Undo and original preserved'
+    $objects = 'window::window_tabs_test::window_table_caption_test'
+    $results += Invoke-Scenario 'table-caption' "${objects}::native_selected_table_caption_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'picture-caption' "${objects}::native_selected_picture_caption_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'png-resize' "${objects}::native_selected_png_resize_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'png-placement' "${objects}::native_selected_png_placement_modal_recovers_both_formats" -Unignored
+} elseif ($OpenAiPdf) {
     $wire = 'window::window_model_agent_test::native_openai_rewrite_wire_integration'
     foreach ($case in 'decline', 'stale', 'cancel', 'partial', 'unsupported', 'scope', 'apply') {
         $results += Invoke-Scenario "wire-$case" $wire -Scenario $case -Marker "wire ${case}: tool contract and source bytes verified"
@@ -82,6 +112,26 @@ if ($OpenAiPdf) {
     $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
     $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
     $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
+} elseif ($FourProviders) {
+    $prefix = 'window::window_model_agent_test'
+    $results += Invoke-Scenario 'openai-wire' "${prefix}::native_openai_rewrite_wire_integration"
+    foreach ($provider in 'claude', 'gemini', 'hyperclova') {
+        $results += Invoke-Scenario "$provider-wire" "${prefix}::window_${provider}_agent_test::native_${provider}_rewrite_winhttp_integration"
+    }
+    $results += Invoke-Scenario 'mixed-reference' "${prefix}::office_reference_test::native_ranked_office_reference_dispatch"
+} elseif ($GeminiExcel) {
+    $results += Invoke-Scenario 'gemini-wire' 'window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration' -Marker 'Gemini apply: tool contract and source bytes verified'
+    $results += Invoke-Scenario 'excel-reference' 'window::window_model_agent_test::excel_reference_test::native_excel_reference_dispatch' -Marker 'Excel InvalidWorkbook: rejected and workbook bytes verified'
+    $results += Invoke-Scenario 'openai-wire' 'window::window_model_agent_test::native_openai_rewrite_wire_integration'
+    $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
+} elseif ($EditingCheckpoint) {
+    $results += Invoke-Scenario 'section-merge' 'window::window_section_merge_test::hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats' -Unignored
+    foreach ($extension in 'hwp', 'hwpx') {
+        $results += Invoke-Scenario "body-style-$extension" 'window::window_body_style::tests::body_style_menu_applies_and_cancels_through_win32' -Unignored -Scenario $extension -Marker "${extension}: style cancel, stale selection, apply, undo and redo, original preserved"
+    }
+    $results += Invoke-Scenario 'formula-fill' 'window::window_table_calculation::tests::native_formula_fill_menu_opens_and_saves_both_formats' -Unignored
+    $results += Invoke-Scenario 'span-delete' 'window::window_tabs_test::native_directed_body_drag_delete_roundtrips_both_formats' -Unignored
+    $results += Invoke-Scenario 'loss-notice' 'window::recovery_process_test::loss_notice_explains_the_rejection_and_same_format_save_as_works' -Unignored
 } else {
     $review = 'window::window_tabs_test::window_agent_review_test::native_agent_review_queue_integration'
     foreach ($format in 'hwp', 'hwpx') {

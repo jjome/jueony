@@ -239,12 +239,19 @@ fn valid_sheet_name(name: &str) -> bool {
 }
 
 pub(super) fn valid_address(address: &str) -> bool {
+    address_position(address).is_some()
+}
+
+pub(super) fn address_position(address: &str) -> Option<(u32, u32)> {
     let column_len = address.bytes().take_while(u8::is_ascii_uppercase).count();
     if !(1..=3).contains(&column_len) {
-        return false;
+        return None;
     }
     let (column, row) = address.split_at(column_len);
     let column = column.bytes().fold(0u32, |acc, byte| acc * 26 + u32::from(byte - b'A' + 1));
-    column <= 16_384 && !row.starts_with('0') && row.bytes().all(|byte| byte.is_ascii_digit())
-        && row.parse::<u32>().is_ok_and(|row| (1..=1_048_576).contains(&row))
+    if column > 16_384 || row.starts_with('0') || !row.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let row = row.parse::<u32>().ok().filter(|row| (1..=1_048_576).contains(row))?;
+    Some((row, column))
 }

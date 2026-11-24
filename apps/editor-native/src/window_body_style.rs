@@ -304,20 +304,33 @@ mod tests {
                 editor.body_font_ids_at(swapped, TextPosition { paragraph, byte: 0 }).unwrap(),
                 editor.body_font_ids_at(source_version, TextPosition { paragraph, byte: 0 }).unwrap(),
             );
-            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-                let bytes = editor.encode_document(swapped, format).unwrap();
-                let absent_bytes = editor.encode_document(unavailable, format).unwrap();
-                let source = scratch.path().join(format!("원본.{extension}"));
-                let absent = scratch.path().join(format!("누락.{extension}"));
-                let target_path = scratch.path().join(format!("대상.{extension}"));
+            for (source_ext, source_format, extension, format) in [
+                ("hwp", DocumentFormat::Hwp, "hwp", DocumentFormat::Hwp),
+                ("hwpx", DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwpx),
+                ("hwp", DocumentFormat::Hwp, "hwpx", DocumentFormat::Hwpx),
+                ("hwpx", DocumentFormat::Hwpx, "hwp", DocumentFormat::Hwp),
+            ] {
+                let bytes = editor.encode_document(swapped, source_format).unwrap();
+                let absent_bytes = editor.encode_document(unavailable, source_format).unwrap();
+                let source = scratch.path().join(format!("원본-{extension}.{source_ext}"));
+                let absent = scratch.path().join(format!("누락-{extension}.{source_ext}"));
+                let target_path = scratch.path().join(format!("대상-{source_ext}.{extension}"));
                 std::fs::write(&source, &bytes).unwrap();
                 std::fs::write(&absent, &absent_bytes).unwrap();
                 std::fs::write(&target_path, editor.encode_document(target, format).unwrap()).unwrap();
                 state.open_document_path(hwnd, target_path);
+                for _ in 0..3 {
+                    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                }
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                let selected = selection();
+                assert_eq!((selected.start, selected.end), (2, 4));
                 let revision = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = revision();
                 import_via_menu(hwnd, None, None, 1);
                 assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
                 import_via_menu(hwnd, Some(&source), None, 3);
                 assert_eq!(revision(), before);
                 let missing = scratch.path().join(format!("missing.{extension}"));
@@ -330,12 +343,19 @@ mod tests {
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
                 import_via_menu(hwnd, Some(&source), Some(NAME), 3);
                 let after = revision();
-                assert_eq!(after.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
-                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
-                assert_eq!(revision(), after);
-                assert!(state.preview.borrow().notice().unwrap().contains("중복"));
+                let matching_format = source_format == format;
+                assert_eq!(after.revision, before.revision + u64::from(matching_format),
+                    "{source_ext} → {extension}: {:?}", state.preview.borrow().notice());
+                assert_eq!(selection(), selected);
+                if matching_format {
+                    import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                    assert_eq!(revision(), after);
+                    assert!(state.preview.borrow().notice().unwrap().contains("중복"));
+                } else {
+                    assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                }
                 let verify = |editor: &mut jueony_editor_native::Jueony, label: &str, imported| {
-                    let saved = scratch.path().join(format!("{label}.{extension}"));
+                    let saved = scratch.path().join(format!("{label}-{source_ext}.{extension}"));
                     state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                     let reopened = editor.open_file(saved).unwrap();
                     let declarations = editor.paragraph_style_declarations(reopened).unwrap();
@@ -343,12 +363,15 @@ mod tests {
                     assert_eq!(declarations.len(), catalog.len() + usize::from(imported));
                     assert_eq!(declarations.iter().any(|(_, name)| name == NAME), imported);
                     assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(original));
+                    assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞한📝끝"));
                     assert_eq!(editor.paragraph_alignment(reopened, paragraph), Ok(ParagraphAlignment::Center));
                     assert_eq!(editor.body_underline_at(reopened, TextPosition { paragraph, byte: 6 }), Ok(BodyUnderline::Single));
                 };
-                verify(&mut editor, "imported", true);
-                send_command(hwnd, MenuCommand::Undo);
-                verify(&mut editor, "undone", false);
+                verify(&mut editor, "after-import", matching_format);
+                if matching_format {
+                    send_command(hwnd, MenuCommand::Undo);
+                    verify(&mut editor, "undone", false);
+                }
                 assert!(std::fs::read(&source).unwrap() == bytes);
                 assert!(std::fs::read(&absent).unwrap() == absent_bytes);
             }

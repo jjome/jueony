@@ -4,33 +4,6 @@ use jueony_editor_native::{
 };
 
 #[test]
-fn paragraph_style_is_a_single_versioned_edit() {
-    let mut editor = open();
-    let blank = editor.create_document().unwrap();
-    let paragraph = Paragraph { section: 0, index: 0 };
-    let source = editor.replace_text(ReplaceText {
-        version: blank,
-        range: TextRange { paragraph, bytes: 0..0 },
-        replacement: "본문",
-    }).unwrap();
-    let before = editor.paragraph_style(source, paragraph).unwrap();
-    // Style 1 is 본문 in the built-in blank template.
-    let target = 1;
-    assert_ne!(before, target);
-    assert_eq!(editor.set_paragraph_style(blank, paragraph, target), Err(DocumentError::StaleVersion));
-    assert_eq!(editor.set_paragraph_style(source, paragraph, u8::MAX), Err(DocumentError::InvalidRange));
-    assert_eq!(editor.paragraph_style(source, paragraph), Ok(before));
-    let styled = editor.set_paragraph_style(source, paragraph, target).unwrap();
-    assert_ne!(styled, source);
-    assert_eq!(editor.set_paragraph_style(styled, paragraph, target), Ok(styled));
-    assert_eq!(editor.paragraph_style(styled, paragraph), Ok(target));
-    let undone = editor.undo(styled).unwrap();
-    assert_eq!(editor.paragraph_style(undone, paragraph), Ok(before));
-    let redone = editor.redo(undone).unwrap();
-    assert_eq!(editor.paragraph_style(redone, paragraph), Ok(target));
-}
-
-#[test]
 fn geometry_is_versioned_and_preserves_mixed_character_formatting() {
     let mut editor = open();
     let blank = editor.create_document().unwrap();

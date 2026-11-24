@@ -1,0 +1,46 @@
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+warning: field `0` is never read
+  --> src\print_raster.rs:40:13
+   |
+40 |     Windows(Error),
+   |     ------- ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `PrintRasterError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+40 -     Windows(Error),
+40 +     Windows(()),
+   |
+
+warning: fields `operation` and `error` are never read
+  --> src\print_sink.rs:38:14
+   |
+38 |     Driver { operation: &'static str, error: Error },
+   |     ------   ^^^^^^^^^                ^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `PrintSinkError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: fields `cause` and `abort_error` are never read
+  --> src\print_sink.rs:39:24
+   |
+39 |     AbortUnconfirmed { cause: Box<PrintSinkError>, abort_error: Error },
+   |     ----------------   ^^^^^                       ^^^^^^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `PrintSinkError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: `jueony-editor-native` (bin "jueony-editor-native" test) generated 3 warnings
+    Finished `release` profile [optimized] target(s) in 1m 16s
+     Running unittests src\main.rs (build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\deps\jueony_editor_native-a28d876bb05565c3.exe)
+
+running 2 tests
+test agent_review::tests::gemini_wire_only_reviews_one_authorized_call_and_assigns_distinct_local_ids ... ok
+test agent_review::tests::gemini_wire_rejects_invalid_rounds_ranges_duplicates_and_cancellation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.06s

@@ -4,6 +4,7 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
@@ -251,6 +252,27 @@ impl Jueony {
     }
 
     /// Inserts one static PNG in editable body text and records one undo step.
+    /// Make a floating body PNG inline at its existing anchor in one history entry.
+    pub fn make_body_png_inline(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.make_body_png_inline(version, owner)
+    }
+
+    /// Read the stored physical size of an inline PNG at the given revision.
+    pub fn inline_png_size(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<(PageLength, PageLength), DocumentError>
+    {
+        self.host.inline_png_size(version, owner)
+    }
+
+    /// Resize one inline PNG. A size change creates one history entry.
+    pub fn resize_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_inline_png(version, owner, size)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {
@@ -261,11 +283,35 @@ impl Jueony {
         self.host.header_footers(version, section)
     }
 
+    pub fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.page_header_footer(version, page, kind)
+    }
+
     /// Creates one empty header or footer directly declared by the selected section.
     pub fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterReceipt, DocumentError> {
         self.host.create_header_footer(version, section, kind, pages)
+    }
+
+    pub fn body_object_owners(
+        &self, version: DocumentVersion, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.host.body_object_owners(version, anchor, story)
+    }
+
+    pub fn body_object_text(
+        &self, version: DocumentVersion, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.host.body_object_text(version, owner, story, paragraph)
+    }
+
+    pub fn replace_body_object_text(
+        &mut self, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_object_text(request)
     }
 
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
@@ -526,6 +572,20 @@ impl Jueony {
         &self, version: DocumentVersion, pages: Range<u32>,
     ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
         self.host.project_table_cells(version, pages)
+    }
+
+    /// Reads one section's equal-width column count and gap in HWPUNIT.
+    pub fn section_columns(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.host.section_columns(version, section)
+    }
+
+    /// Sets equal-width columns in one undoable edit.
+    pub fn set_section_columns(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_columns(version, section, count, gap)
     }
 
     pub fn section_page_setup(

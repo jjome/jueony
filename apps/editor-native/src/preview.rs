@@ -9,6 +9,7 @@ pub(crate) mod body_font_menu;
 pub(crate) mod body_style_selection;
 
 use jueony_editor_native::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
@@ -23,6 +24,8 @@ use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit}
 use jueony_editor_native::view_preferences::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
 };
+use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
+use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -52,6 +55,7 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
+    picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -66,6 +70,25 @@ pub struct Preview {
 
 #[path = "preview_cell_search.rs"]
 mod cell_search;
+
+pub(crate) struct SelectedCaptionEdit {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+    paragraph: usize,
+    pub(crate) original: String,
+}
+
+pub(crate) struct PictureResize {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+    pub(crate) size: (PageLength, PageLength),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PicturePlacement {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
@@ -85,6 +108,7 @@ enum PointerPosition {
     Body(TextPosition),
     Cell(CellTextPosition),
     MergedCell,
+    Picture,
     CellView,
 }
 
@@ -145,6 +169,7 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             cell_focus: None,
+            picture_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -200,6 +225,18 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문에 캐럿을 놓고 단을 설정하세요.");
+            return;
+        };
+        match self.editor.set_section_columns(version, at.paragraph.section, count, gap) {
+            Ok(updated) if updated != version => self.refresh_formatted_body(updated),
+            Ok(_) => {}
+            Err(_) => self.show_notice("현재 구역의 단 설정을 바꿀 수 없습니다."),
+        }
+    }
+
     pub(crate) fn apply_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {
@@ -210,13 +247,47 @@ impl Preview {
         if updated == version {
             return Ok(false);
         }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_section_macro(
+        &self, version: DocumentVersion, section: usize, updated: SectionPageSetup,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        if section != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        SectionPageSetupProposal::preview(&self.editor, version, section, updated)
+    }
+
+    pub(crate) fn preview_recorded_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        recording.preview_recorded_section(&self.editor, self.version, self.active_section())
+    }
+
+    pub(crate) fn apply_section_macro(
+        &mut self, approved: ApprovedSectionPageSetup,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if approved.section() != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_page_setup(&mut self.editor, self.version, approved)?;
+        if updated != self.version {
+            self.cancel_pending_input();
+            self.publish_page_setup(updated);
+        }
+        Ok(recording)
+    }
+
+    fn publish_page_setup(&mut self, updated: DocumentVersion) {
         let displayed = self.page().map_or(0, |page| page.index);
         self.version = updated;
         let index = self.active_caret_at(self.active_byte()).map_or(displayed, |rect| rect.page_index);
         self.page = document_page(&self.editor, updated, index)
             .or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
-        Ok(true)
     }
 
     fn active_section(&self) -> usize {
@@ -241,12 +312,8 @@ impl Preview {
     pub(crate) fn header_footer_for_edit(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<(DocumentVersion, HeaderFooterAddress, String)>, DocumentError> {
-        let addresses = self.editor.header_footers(self.version, self.active_section())?;
-        let mut matching = addresses.into_iter().filter(|address| address.kind == kind);
-        let Some(address) = matching.next() else { return Ok(None) };
-        if matching.next().is_some() {
-            return Err(DocumentError::Unsupported);
-        }
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
     }
@@ -254,7 +321,8 @@ impl Preview {
     pub(crate) fn apply_header_footer_text(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {
-        if self.version != version || self.active_section() != address.anchor.section
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        if self.version != version || self.editor.page_header_footer(version, page.index, address.kind)? != Some(address)
             || self.editor.header_footer_text(version, address)? != original
         {
             return Err(DocumentError::StaleVersion);
@@ -268,6 +336,118 @@ impl Preview {
         })?;
         self.refresh_story_page(updated);
         Ok(updated != version)
+    }
+
+    fn selected_direct_table(&self) -> Option<BodyObjectAddress> {
+        let (path, _) = self.cell_view_location()?;
+        if !path.owners().is_empty() {
+            return None;
+        }
+        let table = path.root();
+        Some(BodyObjectAddress { anchor: table.anchor, control: table.control })
+    }
+
+    fn selected_caption_owner(&self) -> Option<BodyObjectAddress> {
+        if let Some((version, page, owner)) = self.picture_focus {
+            return (version == self.version && self.page().is_some_and(|current| current.index == page))
+                .then_some(owner);
+        }
+        self.selected_direct_table()
+    }
+
+    pub(crate) fn selected_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let owner = self.selected_caption_owner().ok_or(DocumentError::Unsupported)?;
+        let story = BodyObjectStory::Caption;
+        if !self.editor.body_object_owners(self.version, owner.anchor, story)?.contains(&owner) {
+            return Err(DocumentError::Unsupported);
+        }
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(self.version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(self.version, owner, story, paragraph + 1) {
+                Ok(next) => {
+                    paragraph += 1;
+                    original = next;
+                }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(SelectedCaptionEdit { version: self.version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_selected_caption_text(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let SelectedCaptionEdit { version, owner, paragraph, original } = capture;
+        let story = BodyObjectStory::Caption;
+        if self.version != version || self.selected_caption_owner() != Some(owner)
+            || self.editor.body_object_text(version, owner, story, paragraph)? != original
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&original, edited);
+        let updated = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version, owner, story, paragraph, bytes, replacement,
+        })?;
+        self.refresh_story_page(updated);
+        if let Some((_, page, owner)) = self.picture_focus {
+            self.picture_focus = Some((updated, page, owner));
+        }
+        Ok(updated != version)
+    }
+
+    pub(crate) fn picture_resize_for_edit(&self) -> Result<PictureResize, DocumentError> {
+        let owner = self.picture_focus.and_then(|_| self.selected_caption_owner())
+            .ok_or(DocumentError::Unsupported)?;
+        let size = self.editor.inline_png_size(self.version, owner)?;
+        Ok(PictureResize { version: self.version, owner, size })
+    }
+
+    pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {
+        let (_, _, owner) = self.picture_focus?;
+        if self.selected_caption_owner() != Some(owner)
+            || !self.page()?.pictures.iter().any(|picture| picture.owner == Some(owner) && !picture.inline)
+        {
+            return None;
+        }
+        Some(PicturePlacement { version: self.version, owner })
+    }
+
+    pub(crate) fn apply_inline_placement(&mut self, capture: PicturePlacement) -> Result<bool, DocumentError> {
+        if self.picture_placement_for_edit() != Some(capture) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.make_body_png_inline(capture.version, capture.owner)?;
+        if version == capture.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(version);
+        self.picture_focus = self.page().filter(|page| page.pictures.iter().any(|picture| {
+            picture.owner == Some(capture.owner) && picture.inline
+        })).map(|page| (version, page.index, capture.owner));
+        Ok(true)
+    }
+
+    pub(crate) fn apply_picture_resize(
+        &mut self, capture: PictureResize, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        let current = self.picture_resize_for_edit().map_err(|_| DocumentError::StaleVersion)?;
+        if current.version != capture.version || current.owner != capture.owner || current.size != capture.size {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.resize_inline_png(capture.version, capture.owner, size)?;
+        if updated == capture.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        if let Some((_, page, owner)) = self.picture_focus {
+            self.picture_focus = Some((updated, page, owner));
+        }
+        Ok(true)
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
@@ -429,6 +609,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.picture_focus = None;
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
@@ -452,6 +633,10 @@ impl Preview {
             }
             return;
         }
+        if extend {
+            self.extend_body_horizontal(direction);
+            return;
+        }
         let moved = self.editor.paragraph(self.version, self.caret.paragraph)
             .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
                 .map_err(|_| DocumentError::InvalidRange));
@@ -464,9 +649,50 @@ impl Preview {
         }
     }
 
+    fn extend_body_horizontal(&mut self, direction: Direction) {
+        let caret = self.caret;
+        let anchor = self.selection.anchor().unwrap_or(caret);
+        let Ok(text) = self.editor.paragraph(self.version, caret.paragraph) else { return };
+        let Ok((byte, _)) = horizontal_span(caret.byte, None, text, direction, true) else { return };
+        let mut next = TextPosition { byte, ..caret };
+        if byte == caret.byte {
+            let index = match direction {
+                Direction::Left => caret.paragraph.index.checked_sub(1),
+                Direction::Right => caret.paragraph.index.checked_add(1),
+            };
+            let Some(index) = index else { return };
+            next.paragraph.index = index;
+            let Ok(adjacent) = self.editor.paragraph(self.version, next.paragraph) else { return };
+            next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
+        }
+        self.set_pointer_selection(next, anchor);
+    }
+
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         let version = self.version;
-        let anchor = if let Some(caret) = self.cell_hit(x, y) {
+        self.picture_focus = None;
+        let picture = self.page().and_then(|page| {
+            let contains = |bounds: jueony_editor_native::PageRect| {
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            };
+            page.pictures.iter().rev()
+                .find_map(|picture| {
+                    if !contains(picture.bounds)
+                        || (!picture.inline && page.text.iter().any(|run| contains(run.bounds)))
+                    {
+                        return None;
+                    }
+                    picture.owner
+                })
+                .map(|owner| (page.index, owner))
+        });
+        let anchor = if let Some((page, owner)) = picture {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.picture_focus = Some((version, page, owner));
+            self.show_notice("그림을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
         } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
@@ -499,7 +725,7 @@ impl Preview {
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
-            PointerPosition::MergedCell | PointerPosition::CellView => None,
+            PointerPosition::MergedCell | PointerPosition::CellView | PointerPosition::Picture => None,
         }.unwrap_or(false)
     }
 
@@ -526,6 +752,7 @@ impl Preview {
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        self.picture_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
@@ -562,6 +789,7 @@ impl Preview {
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.picture_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
         self.cell_view = None;
@@ -1150,6 +1378,34 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    pub(crate) fn preview_cell_macro(
+        &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        let (needle, replacement) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        let current = self.editor.cell_paragraph(self.version, target)
+            .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
+        // This command replaces the selected cell paragraph as one unit.
+        if current != needle || current == replacement {
+            return Err(ReplayError::MissingMatch);
+        }
+        CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
+    }
+
+    pub(crate) fn apply_cell_macro(
+        &mut self, approved: ApprovedCellParagraph,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret;
+        if caret.paragraph != approved.target() {
+            return Err(ReplayError::ChangedCellText);
+        }
+        let mut recording = DocumentMacro::default();
+        let version = recording.record_cell_paragraph(&mut self.editor, self.version, approved)?;
+        self.cancel_pending_input();
+        self.publish_cell_caret(version, CellTextPosition { byte: 0, ..caret });
+        Ok(recording)
+    }
+
     pub(crate) fn apply_macro(&mut self, approved: ApprovedMacro) -> Result<(), MacroRecipeError> {
         let receipt = approved.apply(&mut self.editor, self.version)?;
         if receipt.replaced != 0 {
@@ -1729,6 +1985,64 @@ fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Resul
 mod tests {
     use super::*;
 
+    #[test]
+    fn selected_table_caption_rejects_approval_after_owner_switch_in_both_formats() {
+        let select = |preview: &mut Preview, table: TableAddress| {
+            for page in 0..preview.page_count().unwrap() {
+                let layout = document_page(&preview.editor, preview.version, page).unwrap();
+                if let Some(cell) = layout.table_cells.iter().find(|cell| cell.table == table) {
+                    let x = cell.bounds.x + cell.bounds.width / 2.0;
+                    let y = cell.bounds.y + cell.bounds.height / 2.0;
+                    preview.page = Some(layout);
+                    assert!(preview.begin_text_drag(x, y).is_some());
+                    assert_eq!(preview.selected_direct_table(), Some(BodyObjectAddress {
+                        anchor: table.anchor, control: table.control,
+                    }));
+                    return;
+                }
+            }
+            panic!("table has no clickable cell");
+        };
+        for (format, fixture) in [
+            (DocumentFormat::Hwp, include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let mut preview = Preview::new().unwrap();
+            let version = preview.editor.open_document(fixture).unwrap();
+            let anchor = Paragraph { section: 0, index: 1 };
+            let first = preview.editor.tables(version, anchor).unwrap()[0];
+            let receipt = preview.editor.insert_table_with_width(version, TextPosition {
+                paragraph: Paragraph { section: 0, index: 2 }, byte: 0,
+            }, 1, 1, PageLength(6_000)).unwrap();
+            let before = preview.editor.encode_document(receipt.version, format).unwrap();
+            preview.version = preview.editor.open_document(&before).unwrap();
+            let before = preview.editor.encode_document(preview.version, format).unwrap();
+            let version = preview.version;
+
+            select(&mut preview, first);
+            let approved = preview.selected_caption_for_edit().unwrap();
+            assert_eq!(approved.original, "가😀다");
+            select(&mut preview, receipt.table);
+            assert_eq!(preview.apply_selected_caption_text(approved, "가한글𐐷다"), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, version);
+            assert_eq!(preview.editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(preview.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            select(&mut preview, first);
+            let approved = preview.selected_caption_for_edit().unwrap();
+            let owner = approved.owner;
+            let paragraph = approved.paragraph;
+            assert_eq!(preview.apply_selected_caption_text(approved, "가한글𐐷다"), Ok(true));
+            assert_eq!(preview.version.revision, version.revision + 1);
+            let output = preview.editor.encode_document(preview.version, format).unwrap();
+            let reopened = preview.editor.open_document(&output).unwrap();
+            assert_eq!(preview.editor.body_object_text(reopened, owner, BodyObjectStory::Caption, paragraph), Ok("가한글𐐷다"));
+            assert_eq!(preview.editor.tables(reopened, receipt.table.anchor).unwrap(), [receipt.table]);
+            let undone = preview.editor.undo(preview.version).unwrap();
+            assert_eq!(preview.editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
+
     struct TestClipboard {
         text: Option<String>,
         reject_writes: bool,
@@ -1840,6 +2154,225 @@ mod tests {
         }).unwrap();
         assert!(preview.begin_text_drag(other.x, hit_y(other)).is_some());
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘");
+    }
+
+    #[test]
+    fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
+        #[cfg(not(feature = "native-isolated-desktop-tests"))]
+        exercise_nr23_win32_cell_and_section_modals();
+    }
+
+    fn exercise_nr23_win32_cell_and_section_modals() {
+        use sha2::{Digest, Sha256};
+        use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
+            model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};
+        use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
+            workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
+        use std::{cell::RefCell, time::{Duration, Instant}};
+        use windows::{
+            core::{PCWSTR, w},
+            Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::*},
+        };
+
+        struct Step {
+            title: Vec<u16>,
+            command: usize,
+            started: Instant,
+            observed: bool,
+        }
+        thread_local! { static STEP: RefCell<Option<Step>> = const { RefCell::new(None) }; }
+
+        unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+            let action = STEP.with_borrow_mut(|state| {
+                let step = state.as_mut()?;
+                if let Some(popup) = unsafe {
+                    FindWindowExW(None, None, w!("#32770"), PCWSTR(step.title.as_ptr())).ok()
+                        .filter(|popup| GetWindow(*popup, GW_OWNER).ok() == Some(owner))
+                } {
+                    if step.started.elapsed() >= Duration::from_secs(5) {
+                        return Some((popup, IDCANCEL.0 as usize));
+                    }
+                    if !step.observed {
+                        step.observed = true;
+                        return Some((popup, step.command));
+                    }
+                    return None;
+                }
+                if step.started.elapsed() >= Duration::from_secs(5) {
+                    unsafe { PostQuitMessage(1); }
+                }
+                None
+            });
+            if let Some((popup, command)) = action {
+                unsafe {
+                    if matches!(command, 619..=621) {
+                        let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
+                        let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+                    } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
+                        let _ = SetDlgItemTextW(popup, 592, w!("old=원본\r\nnew=승인"));
+                    }
+                    let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
+                }
+            }
+        }
+
+        fn modal<T>(owner: HWND, title: &str, command: usize, invoke: impl FnOnce() -> T) -> T {
+            STEP.set(Some(Step {
+                title: title.encode_utf16().chain([0]).collect(), command,
+                started: Instant::now(), observed: false,
+            }));
+            let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive)) };
+            assert_ne!(timer, 0);
+            let result = invoke();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            assert!(STEP.take().unwrap().observed, "modal did not open: {title}");
+            result
+        }
+
+        struct Owner(HWND);
+        impl Drop for Owner {
+            fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } }
+        }
+        let owner = Owner(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("NR23 test owner"), WS_OVERLAPPED,
+                0, 0, 240, 180, None, None, None, None)
+        }.unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        let store = MacroStore::open(scratch.path()).unwrap();
+        store.save(workspace, "셀 정의", "${old}", "${new}").unwrap();
+
+        let mut source = Preview::new().unwrap();
+        let version = source.editor.insert_table(source.version, START, 2, 2).unwrap();
+        let table = source.editor.tables(version, START.paragraph).unwrap()[0];
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let populated = source.editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: target, bytes: 0..0 }, replacement: "원본",
+        }).unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = scratch.path().join(format!("original.{ext}"));
+            let bytes = source.editor.encode_document(populated, format).unwrap();
+            let original_hash = Sha256::digest(&bytes);
+            std::fs::write(&original, &bytes).unwrap();
+            let mut view = Preview::new().unwrap();
+            view.open_file(original.clone()).unwrap();
+            view.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 619, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunCell(0)));
+            let definition = &definitions[0];
+            let input = modal(owner.0, "본문 반복 치환", IDOK.0 as usize, ||
+                read_template_recipe(owner.0, Some((definition.needle_template(), definition.replacement_template()))))
+                .unwrap().unwrap();
+            let version = view.version;
+            for accept in [false, true] {
+                let proposal = view.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+                let review = proposal.review();
+                assert_eq!((&*review.before, &*review.after), ("원본", "승인"));
+                let command = if accept { IDOK } else { IDCANCEL };
+                let accepted = modal(owner.0, "표 셀 반복 치환 확인", command.0 as usize, ||
+                    confirm_cell_macro_edit(owner.0, &review.before, &review.after)).unwrap();
+                assert_eq!(accepted, accept);
+                if accepted {
+                    let recording = view.apply_cell_macro(proposal.approve()).unwrap();
+                    let name = format!("셀 정의 {ext}");
+                    store.save_recording(workspace, &name, &recording).unwrap();
+                    assert_eq!(MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap(),
+                        Some(recording));
+                } else {
+                    assert_eq!(view.version, version);
+                    assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                }
+            }
+            assert_eq!(view.version.revision, version.revision + 1);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "승인");
+            let output = scratch.path().join(format!("output.{ext}"));
+            view.save_new_file(output.clone()).unwrap();
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(output).unwrap();
+            assert_eq!(consumer.editor.cell_paragraph(consumer.version, target).unwrap(), "승인");
+            view.restore_history(false);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "원본");
+            assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(Sha256::digest(std::fs::read(original).unwrap()), original_hash);
+
+            let mut untitled = Preview::new().unwrap();
+            untitled.version = untitled.editor.open_document(&bytes).unwrap();
+            untitled.page = Some(first_page(&untitled.editor, untitled.version).unwrap());
+            untitled.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            assert!(untitled.file_path().is_none());
+            let start = untitled.version;
+            let proposal = untitled.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+            assert!(!modal(owner.0, "표 셀 반복 치환 확인", IDCANCEL.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            assert_eq!(untitled.version, start);
+            assert!(untitled.file_path().is_none());
+            assert!(modal(owner.0, "표 셀 반복 치환 확인", IDOK.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            untitled.apply_cell_macro(proposal.approve()).unwrap();
+            assert!(untitled.file_path().is_none());
+            let first_save = scratch.path().join(format!("first-save.{ext}"));
+            untitled.save_new_file(first_save.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(first_save).unwrap();
+            assert_eq!(reopened.editor.cell_paragraph(reopened.version, target).unwrap(), "승인");
+            untitled.restore_history(false);
+            assert_eq!(untitled.editor.cell_paragraph(untitled.version, target).unwrap(), "원본");
+            assert_eq!(untitled.editor.undo(untitled.version), Err(DocumentError::HistoryUnavailable));
+
+            let blank = Preview::new().unwrap();
+            let section_bytes = blank.editor.encode_document(blank.version, format).unwrap();
+            let section_hash = Sha256::digest(&section_bytes);
+            let section_file = scratch.path().join(format!("section-source.{ext}"));
+            std::fs::write(&section_file, &section_bytes).unwrap();
+            let mut author = blank;
+            assert!(author.file_path().is_none());
+            let (version, section, before) = author.current_page_setup().unwrap();
+            let mut after = before;
+            after.margins.left = PageLength(before.margins.left.0 + 700);
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 620, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordSection(0)));
+            let proposal = author.preview_section_macro(version, section, after).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, proposal.review())).unwrap());
+            let recording = author.apply_section_macro(proposal.approve()).unwrap();
+            let name = format!("구역 정의 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            let recording = MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap().unwrap();
+
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(section_file.clone()).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 621, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunSection(0)));
+            let original_version = consumer.version;
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(!modal(owner.0, "구역 용지 기록 확인", IDCANCEL.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            drop(preview);
+            assert_eq!(consumer.editor.undo(original_version), Err(DocumentError::HistoryUnavailable));
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            consumer.apply_section_macro(preview.approve()).unwrap();
+            assert_eq!(consumer.version.revision, original_version.revision + 1);
+            assert_eq!(consumer.current_page_setup().unwrap().2, after);
+            assert!(consumer.preview_recorded_section(&recording).is_err());
+            let output = scratch.path().join(format!("section-output.{ext}"));
+            consumer.save_new_file(output.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(output).unwrap();
+            assert_eq!(reopened.current_page_setup().unwrap().2, after);
+            consumer.restore_history(false);
+            assert_eq!(consumer.current_page_setup().unwrap().2, before);
+            assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
+        }
     }
 
     #[test]

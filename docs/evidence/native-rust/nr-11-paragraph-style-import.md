@@ -28,3 +28,11 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --te
 격리 Windows 데스크톱의 `import_body_style_menu_preserves_source_and_target_history`에서 두 형식을 각각 실행했다. 원본의 언어별 글꼴 선언 ID를 교환하고 원본의 참조도 맞춰 의미를 보존했다. 대상의 기존 숫자 ID가 다른 글꼴을 가리키는 경우에도 가져오기가 성공했다. 필요한 글꼴 정의가 없는 원본, 없는 파일, 중복 이름, 경로 창 취소 및 이름 창 취소는 리비전을 증가시키지 않았다. 성공 후 저장·재열기와 한 번의 Undo에서 대상의 본문 스타일·정렬·부분 밑줄, 정상 및 거절 원본의 바이트 불변을 확인했다.
 
 `build/rhwp-wrap/style-import-win32-tests.exe --nocapture --test-threads=1 import_body_style_menu body_style_creation_and_popup_application`은 **2건 통과, 0건 실패**였다. 실행 로그는 작업 트리의 `build/rhwp-wrap/style-import-win32.log`에 있다. 이 후보는 담당 브랜치의 `43e2fe93`에서 검증했으며 main의 `ea639b9e`는 메뉴 ID 확인에 사용했다.
+
+## 395cc334 교차 형식 검수
+
+대상 본문의 보조 평면 문자 📝를 UTF-16 범위 `2..4`로 선택한 상태에서 원본 경로 창을 취소하거나 스타일을 가져온다. 선택, 기존 스타일 연결, 정렬 및 부분 밑줄을 확인하고 두 대상 형식으로 저장·재열기한다.
+
+같은 형식 두 조합은 일치 리소스로 이식된다. 교차 형식 두 조합의 테스트 원본은 대상의 정의와 일치하지 않아 리소스 오류로 거절되어야 한다. 이 검수는 교차 형식에서 정의가 같다는 가정을 하지 않으며, 기존 리비전·대상 서식과 원본 바이트의 보존을 검사한다.
+
+고정 Windows GNU 캐시로 `395cc334` 병합 후보를 빌드했다. `build/rhwp-wrap/style-import-395-final.exe --nocapture --test-threads=1 import_body_style_menu body_style_creation_and_popup_application` 결과는 **2건 통과, 0건 실패**였다. 네 형식 조합은 가져오기 테스트 하나에서 실행된다. 로그는 `build/rhwp-wrap/style-import-cross-win32.log`에 있다.

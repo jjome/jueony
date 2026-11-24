@@ -1,13 +1,47 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
-    ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
+    ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure,
+    ModelReferenceData, ModelSelection, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
+
+#[derive(Deserialize)]
+struct ToolResponse {
+    status: ResponseStatus,
+    result: Option<ToolResult>,
+}
+
+#[derive(Deserialize)]
+struct ResponseStatus { code: String }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolResult {
+    finish_reason: String,
+    ai_filter: Option<Value>,
+    message: Option<ToolMessage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolMessage { role: String, tool_calls: Vec<ToolCall> }
+
+#[derive(Deserialize)]
+struct ToolCall {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    function: ToolFunction,
+}
+
+#[derive(Deserialize)]
+struct ToolFunction { name: String, arguments: BodyToolArguments }
 
 /// Uses the first-party CLOVA Studio Chat Completions v3 API and its single Bearer key.
 pub struct HyperClovaChatCompletions {
@@ -19,8 +53,70 @@ impl HyperClovaChatCompletions {
         Self { endpoint: Endpoint::Official(ProviderId::HyperClovaChatCompletions) }
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
-    pub(super) fn loopback(port: u16) -> Self {
+    pub fn supports_body_tools(selection: &ModelSelection) -> bool {
+        selection.provider() == ProviderId::HyperClovaChatCompletions && selection.name() == "HCX-005"
+    }
+
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::HyperClovaChatCompletions)?;
+        if !Self::supports_body_tools(request.selection) {
+            return Err(ModelFailure::InvalidModel);
+        }
+        let body = serde_json::to_vec(&json!({
+            "messages":[{"role":"user","content":request.prompt}],
+            "maxTokens":MAX_OUTPUT_TOKENS,
+            "tools":[{"type":"function","function":{
+                "name":REPLACE_BODY_TOOL,
+                "description":"Propose replacement text for the user-selected body range. Local approval is required.",
+                "parameters":{
+                    "type":"object","properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string"}},
+                    "required":["slot","replacement"],"additionalProperties":false
+                }
+            }}],
+            "toolChoice":{"type":"function","function":{"name":REPLACE_BODY_TOOL}}
+        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = super::winhttp::post_tool_json(self.endpoint, request.selection, key, body, &budget)?;
+        budget.remaining()?;
+        Ok(response)
+    }
+
+    pub fn decode_body_tool_response(bytes: &[u8], cancellation: &Cancellation) -> Result<BodyToolCall, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        let response: ToolResponse = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        check_status(&response.status.code)?;
+        let result = response.result.ok_or(ModelFailure::InvalidResponse)?;
+        if let Some(filters) = result.ai_filter {
+            check_ai_filters(&filters)?;
+        }
+        match result.finish_reason.as_str() {
+            "tool_calls" => {}
+            "length" => return Err(ModelFailure::Incomplete),
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+        let message = result.message.ok_or(ModelFailure::InvalidResponse)?;
+        let [call] = <[ToolCall; 1]>::try_from(message.tool_calls).map_err(|_| ModelFailure::InvalidResponse)?;
+        if message.role != "assistant" || call.kind != "function" || call.function.name != REPLACE_BODY_TOOL
+            || call.function.arguments.slot != 0
+        {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(BodyToolCall { call_id: call.id, slot: 0, replacement: call.function.arguments.replacement })
+    }
+
+    #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
+    pub fn loopback(port: u16) -> Self {
         Self { endpoint: Endpoint::Loopback(ProviderId::HyperClovaChatCompletions, port) }
     }
 }

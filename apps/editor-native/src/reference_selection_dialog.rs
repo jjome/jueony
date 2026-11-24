@@ -8,6 +8,9 @@ use jueony_editor_native::{
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
+
+#[path = "reference_office_selection.rs"]
+mod office;
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -44,6 +47,7 @@ const SEARCH: u16 = 108;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
+const INSUFFICIENT: u16 = 112;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
@@ -61,14 +65,15 @@ pub(crate) struct SelectedWorkspaceCitation {
 pub(crate) enum SelectedReference {
     Native(SelectedWorkspaceCitation),
     Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
-    Word { reference: WordReference, citation: WordCitation },
     Excel { reference: ExcelReference, citation: ExcelCitation },
+    Word { reference: WordReference, citation: WordCitation },
 }
 
 #[derive(Debug)]
 pub(crate) enum ReferenceSelectionDialogError {
     InvalidOwner,
     NoWorkspace,
+    InsufficientEvidence,
     WrongFormat,
     Read(LinkedFolderError),
     Document(DocumentError),
@@ -82,6 +87,7 @@ impl fmt::Display for ReferenceSelectionDialogError {
         match self {
             Self::InvalidOwner | Self::Windows(_) => output.write_str("참고 자료 선택 창을 열 수 없습니다."),
             Self::NoWorkspace => output.write_str("참고 자료를 검색할 업무를 먼저 선택하세요."),
+            Self::InsufficientEvidence => output.write_str("자료 부족으로 인용을 선택하지 않았습니다. AI 요청을 보내지 않았습니다."),
             Self::WrongFormat => output.write_str("선택한 파일의 확장자와 참고 자료 형식을 확인하세요."),
             Self::Read(error) => write!(output, "{error}"),
             Self::Document(DocumentError::ProtectedDocument) => {
@@ -132,92 +138,8 @@ pub(crate) fn select_workspace_citation(
     }
     let Stage::Browse(browser) = browser.stage else { unreachable!() };
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
-    if let [path] = paths.as_slice() {
-        if is_word(path.as_path()) {
-            let reference = WordReference::attach_linked(store, folder, path).map_err(Temporary)?;
-            if store.state().revision() != revision {
-                return Err(Temporary(TemporaryReferenceError::WrongChat));
-            }
-            let store = RefCell::new(store);
-            let find = |query: &str| {
-                let (hits, more) = reference.find(&mut store.borrow_mut(), query)
-                    .map_err(|error| error.to_string())?;
-                let rows = hits.into_iter().map(|hit| {
-                    let row = format!("{} · {}번째 문단", display_path(path.as_path()), hit.paragraph());
-                    (row, SearchCitation::Word(hit))
-                }).collect();
-                Ok((rows, more))
-            };
-            let preview = |hit: &SearchCitation| match hit {
-                SearchCitation::Word(hit) => reference.read_citation(&mut store.borrow_mut(), hit)
-                    .map(str::to_owned).map_err(|error| error.to_string()),
-                _ => Err(WrongFormat.to_string()),
-            };
-            return Ok(match search_citation(owner, 1, &find, &preview)? {
-                Some(SearchCitation::Word(citation)) => Some(SelectedReference::Word { reference, citation }),
-                Some(_) => return Err(WrongFormat),
-                None => None,
-            });
-        }
-        if is_excel(path.as_path()) {
-            let reference = ExcelReference::attach_linked(store, folder, path).map_err(Temporary)?;
-            if store.state().revision() != revision {
-                return Err(Temporary(TemporaryReferenceError::WrongChat));
-            }
-            let store = RefCell::new(store);
-            let find = |query: &str| {
-                let (hits, more) = reference.find(&mut store.borrow_mut(), query)
-                    .map_err(|error| error.to_string())?;
-                let rows = hits.into_iter().map(|hit| {
-                    let row = format!("{} · {}!{}", display_path(path.as_path()), visible_text(hit.sheet()), hit.cell());
-                    (row, SearchCitation::Excel(hit))
-                }).collect();
-                Ok((rows, more))
-            };
-            let preview = |hit: &SearchCitation| match hit {
-                SearchCitation::Excel(hit) => reference.read_citation(&mut store.borrow_mut(), hit)
-                    .map(str::to_owned).map_err(|error| error.to_string()),
-                _ => Err(WrongFormat.to_string()),
-            };
-            return Ok(match search_citation(owner, 1, &find, &preview)? {
-                Some(SearchCitation::Excel(citation)) => Some(SelectedReference::Excel { reference, citation }),
-                Some(_) => return Err(WrongFormat),
-                None => None,
-            });
-        }
-    }
-    if paths.iter().all(|path| is_pdf(path.as_path())) {
-        let extractor = pdf.ok_or(WrongFormat)?;
-        let mut references = TemporaryReferences::new(store).map_err(Temporary)?;
-        if store.state().revision() != revision {
-            return Err(Temporary(TemporaryReferenceError::WrongChat));
-        }
-        let mut selected = Vec::new();
-        for path in paths {
-            let id = references.attach_linked_pdf(store, folder, &path, extractor).map_err(Temporary)?;
-            selected.push((id, path));
-        }
-        let store = RefCell::new(store);
-        let find = |query: &str| {
-            let ids: Vec<_> = selected.iter().map(|(id, _)| *id).collect();
-            let matches = references.find_mixed(&mut store.borrow_mut(), &ids, query).map_err(|error| error.to_string())?;
-            let rows = matches.citations.into_iter().map(|hit| {
-                let path = &selected.iter().find(|(id, _)| *id == hit.reference()).expect("selected PDF").1;
-                let page = hit.pdf().expect("PDF citation").page();
-                (format!("{} · {}쪽", display_path(path.as_path()), page), SearchCitation::Pdf(hit))
-            }).collect();
-            Ok((rows, matches.has_more))
-        };
-        let preview = |hit: &SearchCitation| match hit {
-            SearchCitation::Pdf(hit) => references.read_mixed(&mut store.borrow_mut(), hit)
-                .map(str::to_owned).map_err(|error| error.to_string()),
-            _ => Err(WrongFormat.to_string()),
-        };
-        return Ok(match search_citation(owner, selected.len(), &find, &preview)? {
-            Some(SearchCitation::Pdf(citation)) => Some(SelectedReference::Pdf { references, citation }),
-            Some(_) => return Err(WrongFormat),
-            None => None,
-        });
+    if paths.iter().all(|path| is_office(path.as_path())) {
+        return office::select(owner, store, folder, paths, pdf, revision);
     }
     let mut index = ReferenceIndex::new(workspace).map_err(Reference)?;
     let mut sources = BTreeMap::new();
@@ -265,11 +187,15 @@ fn search_citation(
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let search = DialogState::new(Stage::Search(Search {
         count, find, preview, results: RefCell::new(None), selected: RefCell::new(None),
+        insufficient: Cell::new(false),
     }));
     if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &SEARCH_CONTROLS)? {
         return Ok(None);
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
+    if search.insufficient.get() {
+        return Err(ReferenceSelectionDialogError::InsufficientEvidence);
+    }
     search.selected.into_inner().map(Some)
         .ok_or_else(|| ReferenceSelectionDialogError::Windows(display_error()))
 }
@@ -278,12 +204,16 @@ fn is_pdf(path: &Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
+fn is_excel(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
+}
+
 fn is_word(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
 }
 
-fn is_excel(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
+fn is_office(path: &Path) -> bool {
+    is_pdf(path) || is_word(path) || is_excel(path)
 }
 
 fn path_format(path: &Path) -> Option<DocumentFormat> {
@@ -341,8 +271,7 @@ impl Browser<'_> {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
                     entry.kind == FolderEntryKind::Directory || path_format(entry.path.as_path()).is_some()
-                        || is_word(entry.path.as_path())
-                        || is_excel(entry.path.as_path())
+                        || is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
                         || (self.pdf && is_pdf(entry.path.as_path()))
                 }).collect();
                 let notice = if entries.is_empty() {
@@ -403,15 +332,9 @@ impl Browser<'_> {
         }
         if id == CHOOSE {
             if files_only {
-                if entries.len() != 1 && entries.iter().any(|entry| {
-                    is_word(entry.path.as_path()) || is_excel(entry.path.as_path())
-                }) {
-                    set_text(window, STATUS, "DOCX와 XLSX 파일은 한 번에 하나씩 선택해 검색하세요.")?;
-                    return Ok(false);
-                }
-                let pdf_count = entries.iter().filter(|entry| is_pdf(entry.path.as_path())).count();
-                if pdf_count != 0 && pdf_count != entries.len() {
-                    set_text(window, STATUS, "PDF와 한글 문서는 각각 선택해 검색하세요.")?;
+                let office_count = entries.iter().filter(|entry| is_office(entry.path.as_path())).count();
+                if office_count != 0 && office_count != entries.len() {
+                    set_text(window, STATUS, "HWP·HWPX와 PDF·DOCX·XLSX는 각각 선택해 검색하세요.")?;
                     return Ok(false);
                 }
                 let paths = entries.iter().map(|entry| entry.path.clone()).collect();
@@ -438,9 +361,17 @@ impl Browser<'_> {
 #[derive(Clone)]
 enum SearchCitation {
     Native(Citation),
-    Pdf(MixedReferenceCitation),
-    Word(WordCitation),
-    Excel(ExcelCitation),
+    Office(office::OfficeHit),
+}
+
+impl SearchCitation {
+    fn same_source(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Native(left), Self::Native(right)) => left.reference() == right.reference(),
+            (Self::Office(left), Self::Office(right)) => left.same_source(right),
+            _ => false,
+        }
+    }
 }
 
 type SearchQuery<'a> = dyn Fn(&str) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;
@@ -452,6 +383,7 @@ struct Search<'a> {
     preview: &'a SearchPreview<'a>,
     results: RefCell<Option<SearchResults>>,
     selected: RefCell<Option<SearchCitation>>,
+    insufficient: Cell<bool>,
 }
 
 struct SearchResults {
@@ -482,7 +414,15 @@ impl Search<'_> {
             Ok((results, has_more)) => {
                 let count = results.len();
                 let status = if count == 0 {
-                    "선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
+                    "자료 부족 · 선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
+                } else if results.first().is_some_and(|(_, first)| {
+                    results.iter().skip(1).any(|(_, hit)| !first.same_source(hit))
+                }) {
+                    if has_more {
+                        format!("처음 {count}개를 표시합니다. 자료의 판본과 근거 위치를 확인하세요.")
+                    } else {
+                        "여러 자료에서 찾았습니다. 판본과 근거 위치를 확인한 뒤 선택하세요.".to_owned()
+                    }
                 } else if has_more {
                     format!("처음 {count}개를 표시합니다. 검색어를 더 구체적으로 입력할 수 있습니다.")
                 } else {
@@ -498,6 +438,11 @@ impl Search<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == INSUFFICIENT && notification == 0 {
+            self.selected.replace(None);
+            self.insufficient.set(true);
+            return Ok(true);
+        }
         if id == QUERY && notification == EN_CHANGE {
             self.reset(window)?;
             set_text(window, STATUS, "검색할 원문을 입력한 뒤 찾기를 누르세요.")?;
@@ -764,7 +709,7 @@ const BROWSER_CONTROLS: [Control; 11] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 12] = [
+const SEARCH_CONTROLS: [Control; 13] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
@@ -776,6 +721,7 @@ const SEARCH_CONTROLS: [Control; 12] = [
     (LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),
     (EXCERPT, EDIT, [12, 198, 374, 51], TEXT_BOX, ""),
     (STATUS, STATIC, [12, 254, 372, 13], 0, ""),
+    (INSUFFICIENT, BUTTON, [12, 269, 86, 16], TABS, "근거 부족"),
     (CHOOSE, BUTTON, [220, 269, 86, 16], TABS, "이 인용문 선택"),
 ];
 

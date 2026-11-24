@@ -5,7 +5,7 @@ use jueony_editor_native::{
     DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
 };
 use jueony_editor_native::model_runtime::{
-    AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, ModelFailure, OpenAiResponses,
+    AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OpenAiResponses,
 };
 pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
 use sha2::{Digest, Sha256};
@@ -405,6 +405,15 @@ impl WindowAgentReview {
         &mut self, bytes: &[u8], cancellation: &Cancellation,
     ) -> Result<(String, String), AgentToolPortError> {
         self.port.receive_gemini_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
+    pub(crate) fn receive_hyperclova_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_wire_response(&self.round, bytes, cancellation, |body, cancel| {
+            HyperClovaChatCompletions::decode_body_tool_response(body, cancel).map(|call| vec![call])
+        })?;
         self.preview_text()
     }
 

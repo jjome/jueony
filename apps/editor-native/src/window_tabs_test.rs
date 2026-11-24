@@ -3721,6 +3721,8 @@ fn g097_hwp_overlap_save_failures_preserve_files_and_live_history() {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_local_read_loop_uses_the_approved_active_document() {
+    #[path = "read_loop_wire_test_adapter.rs"]
+    mod wire;
     use jueony_editor_native::{
         DocumentError, DocumentFormat, Paragraph, TextPosition,
         document_context::ContextError,
@@ -3802,8 +3804,11 @@ fn native_local_read_loop_uses_the_approved_active_document() {
             assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(7, 1))),
                 Err(ReadLoopError::CallLimit));
 
+            let mut wire = wire::verify(&state.preview.borrow(), before, first);
             let mut run = approve();
             command(hwnd, MenuCommand::NewTab);
+            assert!(matches!(wire.step(&state.preview.borrow(), &cancelled, |_| panic!("stale wire request")),
+                Err(ReadLoopError::Context(ContextError::WrongEditor))));
             assert!(matches!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| panic!("wrong tab delivered an observation")),
                 Err(ReadLoopError::Context(ContextError::WrongEditor))));
             command(hwnd, MenuCommand::CloseTab);
@@ -3812,7 +3817,7 @@ fn native_local_read_loop_uses_the_approved_active_document() {
             assert!(!view.has_unsaved_changes());
             assert_eq!(view.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
             assert_eq!(std::fs::read(file).unwrap(), original);
-            println!("{ext}: Win32 approved address list, exact Unicode result, retry/budget/call limits, wrong tab and unchanged source/history");
+            println!("{ext}: scoped local JSON, strict replies, cancel/retry limits, wrong tab and unchanged source/history");
         }
     });
 }

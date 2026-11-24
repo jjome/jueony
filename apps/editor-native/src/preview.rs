@@ -90,6 +90,7 @@ pub struct Preview {
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
@@ -231,6 +232,7 @@ impl Preview {
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
+            rectangle_focus: None,
             text_box_focus: None,
             cell_view: None,
             merge_start: None,
@@ -1392,6 +1394,7 @@ impl Preview {
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
+        self.clear_rectangle_focus();
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
@@ -1459,7 +1462,19 @@ impl Preview {
         page.equations.iter().find(|equation| equation.owner == owner)
     }
 
+    pub(crate) fn selected_rectangle(&self) -> Option<(jueony_editor_native::PageBasicRectangle, (f64, f64))> {
+        let (version, index, rectangle, point) = self.rectangle_focus?;
+        let page = self.page()?;
+        (version == self.version && index == page.index && page.basic_rectangle == Some(rectangle)
+            && rectangle.hits(point.0, point.1)).then_some((rectangle, point))
+    }
+
+    pub(crate) fn clear_rectangle_focus(&mut self) {
+        self.rectangle_focus = None;
+    }
+
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.clear_rectangle_focus();
         self.block_selection = None;
         self.text_box_focus = None;
         let version = self.version;
@@ -1504,6 +1519,14 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, rectangle)) = self.page().and_then(|page| {
+            page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))
+        }) {
+            let caret = TextPosition { paragraph: rectangle.owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.rectangle_focus = Some((version, page, rectangle, (x, y)));
+            self.show_notice("사각형을 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -1581,6 +1604,7 @@ impl Preview {
     }
 
     fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -1633,6 +1657,7 @@ impl Preview {
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -2832,6 +2857,7 @@ impl Preview {
             return Ok(false);
         }
         let page = document_page(&self.editor, self.version, next)?;
+        self.clear_rectangle_focus();
         self.page = Some(page);
         self.show_notice(format!("{} / {count}쪽", next + 1));
         Ok(true)

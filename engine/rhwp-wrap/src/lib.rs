@@ -173,6 +173,39 @@ pub struct TextPosition {
     pub byte: usize,
 }
 
+/// A note paragraph owned by a control in a top-level body paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyNoteAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub paragraph: usize,
+    pub kind: BodyNoteKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyNoteKind {
+    Footnote,
+    Endnote,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedBodyNoteEdit {
+    pub changed: bool,
+    pub caret_byte: usize,
+    /// Body text position at the note marker.
+    pub return_to: TextPosition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyNoteError {
+    BodyNotFound,
+    NoteNotFound,
+    InvalidRange,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRange {
     pub paragraph: BodyParagraph,
@@ -356,6 +389,17 @@ pub struct PageRange(pub Range<u32>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageLength(pub u32);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPageText {
+    pub text: String,
+    pub x: PageLength,
+    pub y: PageLength,
+    /// Font size in hundredths of a point.
+    pub font_size: u16,
+    pub color: [u8; 3],
+    pub bold: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageOrientation {
     Portrait,
@@ -432,6 +476,18 @@ pub struct Page {
     pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
+    /// Visible direct body equation regions from the engine render tree.
+    pub equations: Vec<PageEquation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageEquation {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    /// Original HWP equation script.
+    pub script: String,
+    /// Engine-generated SVG fragment when the complete equation fits its clip.
+    pub svg_content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -786,6 +842,15 @@ document_error!(TableColumnInsertionError,
     TableColumnInsertionError::UpdateFailed => "Could not apply and verify the table column insertion",
     TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
+document_error!(BodyNoteError,
+    BodyNoteError::BodyNotFound => "Body paragraph not found",
+    BodyNoteError::NoteNotFound => "Note paragraph not found at this address",
+    BodyNoteError::InvalidRange => "Invalid note UTF-8 range",
+    BodyNoteError::UnsupportedContent => "This note requires a different edit",
+    BodyNoteError::UpdateFailed => "Could not apply and verify the note edit",
+    BodyNoteError::RecoveryFailed => "Could not restore the note after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -916,6 +981,35 @@ impl Document {
     /// Read an unambiguous direct header or footer with a single plain paragraph.
     pub fn header_footer_text(&self, address: HeaderFooterAddress) -> Result<&str, HeaderFooterError> {
         self.inner.header_footer_text(address)
+    }
+
+    pub fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
+        self.inner.body_notes(anchor)
+    }
+
+    /// Find the next or previous body-owned note of the same kind in document order.
+    /// The destination is its first paragraph. Navigation stops at document boundaries.
+    pub fn adjacent_body_note(
+        &self, from: BodyNoteAddress, forward: bool,
+    ) -> Result<Option<BodyNoteAddress>, BodyNoteError> {
+        self.inner.adjacent_body_note(from, forward)
+    }
+
+    pub fn body_note_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.body_note_text(address)
+    }
+
+    pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
+        self.inner.body_note_return_position(address)
+    }
+
+    pub fn replace_body_note_text(
+        &mut self,
+        address: BodyNoteAddress,
+        bytes: Range<usize>,
+        replacement: &str,
+    ) -> Result<AppliedBodyNoteEdit, BodyNoteError> {
+        self.inner.replace_body_note_text(address, bytes, replacement)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
@@ -1428,6 +1522,18 @@ impl Document {
     /// Sets equal-width, left-to-right columns in an eligible body section.
     pub fn set_section_columns(&mut self, section: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
         self.inner.set_section_columns(section, count, gap)
+    }
+
+    /// Reads the basic text master shared by both odd and even pages.
+    pub fn section_master_text(&self, section: usize) -> Result<Option<MasterPageText>, PageSetupError> {
+        self.inner.section_master_text(section)
+    }
+
+    /// Sets the shared basic text master, or removes it when passed `None`.
+    pub fn set_section_master_text(
+        &mut self, section: usize, master: Option<&MasterPageText>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_master_text(section, master)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

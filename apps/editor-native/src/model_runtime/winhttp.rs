@@ -25,7 +25,7 @@ use windows::{
             WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_CONTEXT_VALUE,
             WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
             WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle,
+            WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle,
             WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
             WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetStatusCallback,
             WinHttpSetTimeouts,
@@ -99,6 +99,27 @@ pub(super) fn post_json(
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
+    post(endpoint, selection, key, body, budget, false)
+}
+
+pub(super) fn post_tool_json(
+    endpoint: Endpoint,
+    selection: &ModelSelection,
+    key: &ApiKey,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+) -> Result<Vec<u8>, ModelFailure> {
+    post(endpoint, selection, key, body, budget, true)
+}
+
+fn post(
+    endpoint: Endpoint,
+    selection: &ModelSelection,
+    key: &ApiKey,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+    require_json: bool,
+) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
     if endpoint.provider() != selection.provider() {
         return Err(ModelFailure::InvalidModel);
@@ -149,13 +170,33 @@ pub(super) fn post_json(
     budget.remaining()?;
     // Failure bodies can echo request data. Return only the typed HTTP status.
     let body = match status {
-        200..=299 => read_body(&request, &state, &callbacks, budget)?,
+        200..=299 => {
+            if require_json {
+                require_json_content_type(&request)?;
+            }
+            read_body(&request, &state, &callbacks, budget)?
+        }
         401 | 403 => return Err(ModelFailure::Authentication),
         429 => return Err(ModelFailure::RateLimited),
         status => return Err(ModelFailure::HttpStatus(status)),
     };
     budget.remaining()?;
     Ok(body)
+}
+
+fn require_json_content_type(request: &Handle) -> Result<(), ModelFailure> {
+    let mut value = [0u16; 256];
+    let mut length = size_of_val(&value) as u32;
+    unsafe {
+        WinHttpQueryHeaders(request.raw(), WINHTTP_QUERY_CONTENT_TYPE, PCWSTR::null(),
+            Some(value.as_mut_ptr().cast()), &mut length, ptr::null_mut())
+    }.map_err(|_| ModelFailure::InvalidResponse)?;
+    let value = String::from_utf16(&value[..length as usize / size_of::<u16>()])
+        .map_err(|_| ModelFailure::InvalidResponse)?;
+    if !value.split(';').next().is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json")) {
+        return Err(ModelFailure::InvalidResponse);
+    }
+    Ok(())
 }
 
 fn add_headers(request: &Handle, provider: ProviderId, key: &ApiKey) -> Result<(), ModelFailure> {

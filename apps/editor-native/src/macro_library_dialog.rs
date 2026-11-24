@@ -28,6 +28,7 @@ const DELETE: u16 = 618;
 const RUN_CELL: u16 = 619;
 const RECORD_SECTION: u16 = 620;
 const RUN_SECTION: u16 = 621;
+const COPY_FORM: u16 = 622;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
 const FAILED: isize = 3;
@@ -40,6 +41,7 @@ pub(crate) enum MacroLibraryAction {
     RunCell(usize),
     RecordSection(usize),
     RunSection(usize),
+    CopyForm(usize),
     Delete(usize),
 }
 
@@ -149,7 +151,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
-        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | DELETE, 0) => choose_displayed(window, state, id),
+        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -194,7 +196,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, false) => "정의를 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, DELETE] {
+    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, index.is_some()) };
     }
@@ -217,6 +219,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN_CELL => MacroLibraryAction::RunCell(index),
         RECORD_SECTION => MacroLibraryAction::RecordSection(index),
         RUN_SECTION => MacroLibraryAction::RunSection(index),
+        COPY_FORM => MacroLibraryAction::CopyForm(index),
         _ => MacroLibraryAction::Delete(index),
     };
     close_with(window, state, action)
@@ -289,6 +292,7 @@ fn native_template() -> Vec<u32> {
         (CANCEL, BUTTON, [292, 233, 78, 18], TAB | BS_DEFPUSHBUTTON as u32, "취소"),
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
+        (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 286, 0, 0];

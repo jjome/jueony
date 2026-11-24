@@ -8,6 +8,9 @@ mod window_gemini_agent_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_hyperclova_agent_test.rs"]
 mod window_hyperclova_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_error_test.rs"]
+mod window_agent_error_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -22,7 +25,6 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDOK, IDCANCEL, LB_SETCURSEL,
     PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, SendMessageW, WM_CLOSE,
@@ -34,6 +36,8 @@ mod pdf_driver;
 mod excel_reference_test;
 #[path = "window_office_reference_test.rs"]
 mod office_reference_test;
+#[path = "window_reference_evidence_test.rs"]
+mod reference_evidence_test;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
 
@@ -54,6 +58,16 @@ thread_local! {
     static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static HYPERCLOVA_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+fn select_fixture_body(state: &WindowState) {
+    let mut preview = state.preview.borrow_mut();
+    for _ in 0..4 {
+        preview.move_horizontal(crate::selection::Direction::Left, false);
+    }
+    for _ in 0..4 {
+        preview.move_horizontal(crate::selection::Direction::Right, true);
+    }
 }
 
 #[cfg(feature = "model-loopback-tests")]
@@ -161,6 +175,18 @@ fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, J
     (port, observed, server)
 }
 
+fn queue_openai_reference_response() -> (Receiver<Vec<u8>>, JoinHandle<()>) {
+    let response = serde_json::to_vec(&serde_json::json!({
+        "status": "completed", "output": [{
+            "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "합성 참고 응답"}]
+        }]
+    })).expect("fixed synthetic response");
+    let (port, request, server) = openai_server(response, false);
+    OPENAI_WIRE.set(Some(port));
+    (request, server)
+}
+
 pub(super) fn fixture_active() -> bool {
     FIXTURE.with_borrow(|fixture| fixture.is_some())
 }
@@ -208,20 +234,6 @@ fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
 }
 
-fn select_wire_test_body(state: &WindowState, original: &[u8]) {
-    use jueony_editor_native::view_preferences::{DocumentContentFingerprint, StoredBodySelection};
-
-    let fingerprint = DocumentContentFingerprint::of(original);
-    let paragraph = Paragraph { section: 0, index: 0 };
-    let selection = StoredBodySelection::capture(
-        fingerprint,
-        TextPosition { paragraph, byte: 0 },
-        TextPosition { paragraph, byte: 4 },
-        |_| Some("ABCD"),
-    ).unwrap();
-    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
-}
-
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_openai_rewrite_wire_integration() {
@@ -263,7 +275,7 @@ fn native_openai_rewrite_wire_integration() {
             let input = scratch.path().join(format!("{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            select_wire_test_body(state, &original);
+            select_fixture_body(state);
             {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();
@@ -381,7 +393,7 @@ fn exercise_word_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false,
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
         needle: "예산 & 😀", label: "sample.docx",
         location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
     };
@@ -608,9 +620,7 @@ fn exercise_menu() {
     }).unwrap();
     std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
     state.open_document_path(owner, input);
-    for _ in 0..4 {
-        window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-    }
+    select_fixture_body(state);
 
     for accept in [false, true] {
         with_review_driver(owner, gemini, Some("gemini-later"), None, None, || {

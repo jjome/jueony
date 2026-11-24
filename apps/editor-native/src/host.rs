@@ -18,6 +18,7 @@ use crate::model::{
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use crate::note_editing::{BodyNoteAddress, BodyNoteEditReceipt, ReplaceBodyNoteText};
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
@@ -29,6 +30,10 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    #[cfg(windows)]
+    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
+        Ok(self.current_document(version)?.engine_document())
+    }
     pub(crate) fn open() -> Self {
         Self {
             editing: Editing::new(factory::give()),
@@ -299,6 +304,31 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_inline_png(doc, version, at, width, height, png)
+    }
+
+    pub(crate) fn body_notes(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<BodyNoteAddress>, DocumentError> {
+        self.editing.body_notes(self.current_document(version)?, anchor)
+    }
+
+    pub(crate) fn body_note_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
+        self.editing.body_note_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn adjacent_body_note(
+        &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
+    ) -> Result<Option<BodyNoteAddress>, DocumentError> {
+        self.editing.adjacent_body_note(self.current_document(version)?, from, forward)
+    }
+
+    pub(crate) fn body_note_return_position(
+        &self, version: DocumentVersion, address: BodyNoteAddress,
+    ) -> Result<TextPosition, DocumentError> {
+        self.editing.body_note_return_position(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn replace_body_note_text(&mut self, request: ReplaceBodyNoteText<'_>) -> Result<BodyNoteEditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_note_text(document, request)
     }
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
@@ -599,6 +629,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_columns(document, version, section, count, gap)
+    }
+
+    pub(crate) fn section_master_line(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        self.editing.section_master_line(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_master_line(
+        &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_master_line(document, version, section, text)
     }
 
     pub(crate) fn section_page_setup(

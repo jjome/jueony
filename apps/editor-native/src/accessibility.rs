@@ -229,7 +229,7 @@ mod tests {
                 font_family: "Segoe UI".into(), font_size: 12.0, font_weight: FontWeight::Regular,
                 font_slant: FontSlant::Upright, underline: BodyUnderline::Off,
             }).collect(),
-            tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(),
+            tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(),
         }
     }
 }

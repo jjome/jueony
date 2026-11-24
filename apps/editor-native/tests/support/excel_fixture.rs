@@ -12,8 +12,8 @@ pub fn fixture_with_text(target: &str, second_name: &str, amount: &str, text: &s
     package(target, second_name, amount, text, "")
 }
 
-pub fn ranked_fixture() -> Vec<u8> {
-    package("worksheets/current.xml", "이전", "48000", "CITE-48000 EXCEL-FIRST", r#"
+pub fn ranked_fixture(previous_sheet: &str) -> Vec<u8> {
+    package("worksheets/current.xml", previous_sheet, "48000", "CITE-48000 EXCEL-FIRST", r#"
       <row r="2"><c r="C2" t="inlineStr"><is><t>둘째 CITE-48000</t></is></c></row>
       <row r="10"><c r="C10" t="inlineStr"><is><t>열째 CITE-48000</t></is></c></row>
     "#)

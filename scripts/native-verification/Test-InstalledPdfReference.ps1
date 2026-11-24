@@ -53,9 +53,10 @@ public static class PdfReferenceList {
         if(button==IntPtr.Zero || !Post(button,0x00f5,UIntPtr.Zero,IntPtr.Zero))
             throw new InvalidOperationException("PDF reference button click failed.");
     }
-    public static void Select(IntPtr dialog,int id,bool multi) {
+    public static void Select(IntPtr dialog,int id,bool multi) { Select(dialog,id,multi,0); }
+    public static void Select(IntPtr dialog,int id,bool multi,int row) {
         IntPtr list=GetDlgItem(dialog,id);
-        Invoke(list,multi ? 0x185u : 0x186u,multi ? 1u : 0u,IntPtr.Zero);
+        Invoke(list,multi ? 0x185u : 0x186u,multi ? 1u : (uint)row,multi ? (IntPtr)row : IntPtr.Zero);
         Invoke(dialog,0x111,(uint)id|0x10000u,list);
     }
 }

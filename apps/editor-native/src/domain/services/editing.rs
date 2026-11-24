@@ -449,6 +449,43 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn body_notes(
+        &self, document: &EngineDocument<E>, anchor: Paragraph,
+    ) -> Result<Vec<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.engine.body_notes(&document.document, anchor)
+    }
+
+    pub(crate) fn body_note_text<'a>(
+        &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.body_note_text(&document.document, address)
+    }
+
+    pub(crate) fn adjacent_body_note(
+        &self, document: &EngineDocument<E>, from: crate::note_editing::BodyNoteAddress, forward: bool,
+    ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.engine.adjacent_body_note(&document.document, from, forward)
+    }
+
+    pub(crate) fn body_note_return_position(
+        &self, document: &EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<TextPosition, DocumentError> {
+        self.engine.body_note_return_position(&document.document, address)
+    }
+
+    pub(crate) fn replace_body_note_text(
+        &self, document: &mut EngineDocument<E>, request: crate::note_editing::ReplaceBodyNoteText<'_>,
+    ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, (caret_byte, return_to)) = self.record_optional_change(document, |engine, document| {
+            engine.replace_body_note_text(document, request.address, request.bytes, request.replacement)
+                .map(|(caret_byte, return_to, changed)| ((caret_byte, return_to), changed))
+        })?;
+        Ok(crate::note_editing::BodyNoteEditReceipt { version, caret_byte, return_to })
+    }
+
     pub(crate) fn header_footers(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
@@ -793,6 +830,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_master_line(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        self.engine.section_master_line(&document.document, section)
+    }
+
+    pub(crate) fn set_section_master_line(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_master_line(document, section, text)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -953,6 +1008,14 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_master_line(&self, _: &String, _: usize) -> Result<Option<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn section_page_setup(&self, _: &String, _: usize) -> Result<SectionPageSetup, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -994,6 +1057,16 @@ mod tests {
 
         fn insert_page_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
+        }
+
+        fn replace_body_note_text(
+            &self, doc: &mut String, address: crate::note_editing::BodyNoteAddress,
+            bytes: Range<usize>, value: &str,
+        ) -> Result<(usize, TextPosition, bool), DocumentError> {
+            let changed = doc.get(bytes.clone()).ok_or(DocumentError::InvalidRange)? != value;
+            let caret_byte = bytes.start + value.len();
+            self.replace(doc, TextRange { paragraph: address.anchor, bytes }, value)?;
+            Ok((caret_byte, TextPosition { paragraph: address.anchor, byte: 0 }, changed))
         }
 
         fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
@@ -1220,5 +1293,33 @@ mod tests {
         let current = doc.version();
 
         assert_eq!(editing.replace(&mut doc, replace(current, 0..3, "한")), Ok(current));
+    }
+
+    #[test]
+    fn note_replacement_records_one_undo_and_preserves_the_return_position() {
+        use crate::note_editing::{BodyNoteAddress, BodyNoteKind, ReplaceBodyNoteText};
+        let editing = Editing::new(TestEngine);
+        let mut doc = editing.open(DocumentId(4), "각주😀".as_bytes()).unwrap();
+        let original = doc.version();
+        let address = BodyNoteAddress {
+            anchor: FIRST_PARAGRAPH, control: 2, paragraph: 0, kind: BodyNoteKind::Footnote,
+        };
+        let request = |version, bytes, replacement| ReplaceBodyNoteText { version, address, bytes, replacement };
+        let start = "각주".len();
+        let end = "각주😀".len();
+        let unchanged = editing.replace_body_note_text(&mut doc, request(original, start..end, "😀")).unwrap();
+        assert_eq!(unchanged.version, original);
+        assert_eq!(editing.restore(&mut doc, original, Direction::Undo), Err(DocumentError::HistoryUnavailable));
+
+        let applied = editing.replace_body_note_text(&mut doc, request(original, start..end, "한글")).unwrap();
+        assert_eq!(applied.caret_byte, "각주한글".len());
+        assert_eq!(applied.return_to, TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 });
+        assert_eq!(editing.replace_body_note_text(&mut doc, request(original, start..end, "😀")),
+            Err(DocumentError::StaleVersion));
+        let undone = editing.restore(&mut doc, applied.version, Direction::Undo).unwrap();
+        assert_eq!(editing.encode(&doc, DocumentFormat::Hwp).unwrap(), "각주😀".as_bytes());
+        assert_eq!(editing.restore(&mut doc, undone, Direction::Undo), Err(DocumentError::HistoryUnavailable));
+        editing.restore(&mut doc, undone, Direction::Redo).unwrap();
+        assert_eq!(editing.encode(&doc, DocumentFormat::Hwp).unwrap(), "각주한글".as_bytes());
     }
 }

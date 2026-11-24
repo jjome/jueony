@@ -2,15 +2,45 @@ use ::rhwp::model::{
     control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
     shape::ShapeObject,
 };
+use ::rhwp::renderer::render_tree::{EquationNode, RenderNode};
+use ::rhwp::DocumentCore;
 use std::ops::Range;
 
 use super::preservation::{
     character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
-use super::{body_paragraph, has_unmapped_annotations, replacement_source, EngineDocument};
-use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageLength};
+use super::{body_paragraph, has_unmapped_annotations, intersect_rects, page_rect, replacement_source, EngineDocument};
+use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageEquation, PageLength, Rect};
 
 const TABLE_CAPTION_CELL: usize = 65_534;
+
+pub(super) fn preview_equation(
+    core: &DocumentCore, node: &RenderNode, equation: &EquationNode, clip: Rect,
+) -> Option<PageEquation> {
+    if equation.cell_index.is_some() || equation.cell_para_index.is_some()
+        || equation.note_ref.is_some() || equation.svg_content.is_empty()
+    {
+        return None;
+    }
+    let anchor = BodyParagraph { section: equation.section_index?, paragraph: equation.para_index? };
+    let control = equation.control_index?;
+    let host = body_paragraph(core, anchor)?;
+    let Control::Equation(source) = host.controls.get(control)? else { return None };
+    if source.script.is_empty() || source.script != equation.script {
+        return None;
+    }
+    let frame = page_rect(node.bbox);
+    let untouched = frame.x >= clip.x && frame.y >= clip.y
+        && frame.x + frame.width <= clip.x + clip.width
+        && frame.y + frame.height <= clip.y + clip.height;
+    let clipped = intersect_rects(frame, clip)?;
+    let bounds = if untouched { frame } else { clipped };
+    let svg_content = (untouched && equation.svg_content.len() <= 4096)
+        .then(|| equation.svg_content.clone());
+    Some(PageEquation {
+        owner: BodyObjectAddress { anchor, control }, bounds, script: source.script.clone(), svg_content,
+    })
+}
 
 #[derive(Clone, Copy)]
 enum ObjectStory {

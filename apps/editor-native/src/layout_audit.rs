@@ -376,7 +376,7 @@ mod tests {
 
     fn empty_page() -> DocumentPage {
         DocumentPage { index: 7, size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
-            table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new() }
+            table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new() }
     }
 
     fn run(bounds: PageRect, baseline_y: f64, font_family: &str) -> PageTextRun {

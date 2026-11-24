@@ -7,13 +7,17 @@ param(
     [switch]$EditingCheckpoint,
     [switch]$GeminiExcel,
     [switch]$LayoutObjects,
+    [switch]$FourProviders,
+    [switch]$KeyboardEvidence,
+    [switch]$CalculationLayout,
+    [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -21,6 +25,10 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output direct
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $before = (Get-FileHash -LiteralPath $executable).Hash
 $pdfInputs = @()
+if ($FourProviders -or $KeyboardEvidence) {
+    $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
+    $pdfInputs = @(Get-FileHash -LiteralPath $PdfToText)
+}
 if ($OpenAiPdf) {
     $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
     $PdfFixture = (Resolve-Path -LiteralPath $PdfFixture).ProviderPath
@@ -42,22 +50,28 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
     if ($LayoutObjects) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
+    if ($CalculationLayout) {
+        $start.Environment['JUEONY_CALCULATION_MODAL_TEST_WORKER'] = '1'
+        $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1'
+    }
     $start.Environment['JUEONY_VERIFY_FORMAT'] = $Format
     $start.Environment['JUEONY_VERIFY_SCENARIO'] = $Scenario
     if ($OpenAiPdf) {
         $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText
         $start.Environment['JUEONY_PDF_UI_FIXTURE'] = $PdfFixture
     }
+    if ($FourProviders -or $KeyboardEvidence) { $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $finished = $child.WaitForExit(30000)
+        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout) { 75000 } else { 30000 }
+        $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
             $child.WaitForExit()
@@ -80,10 +94,26 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($LayoutObjects) {
+if ($CalculationLayout) {
+    $results += Invoke-Scenario 'calculation-matrix' 'window::window_table_calculation::tests::native_table_calculation_modal_round_trip'
+    $results += Invoke-Scenario 'uniform-columns' 'window::window_section_columns_test::section_columns_dialog_discovers_current_values_and_validates_or_cancels' -Unignored
+    $results += Invoke-Scenario 'master-page' 'window::window_master_page_test::master_page_menu_edits_and_removes_one_line_in_both_formats' -Unignored
+    $results += Invoke-Scenario 'picture-selection' 'window::window_tabs_test::native_inline_picture_highlight_restores_only_exact_saved_files' -Unignored
+    $results += Invoke-Scenario 'picture-undo' 'window::window_tabs_test::window_table_caption_test::native_selected_png_resize_modal_recovers_both_formats' -Unignored
+} elseif ($KeyboardEvidence) {
+    $results += Invoke-Scenario 'keyboard-span' 'window::body_span_paste_test::native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats' -Unignored -Marker 'focus.hwpx: Shift+arrow selection spans paragraphs'
+    $results += Invoke-Scenario 'provider-media' 'window::window_model_agent_test::window_agent_error_test::native_structured_errors_preserve_document_and_approved_chat'
+    $results += Invoke-Scenario 'version-evidence' 'window::window_model_agent_test::reference_evidence_test::native_version_conflict_and_insufficient_evidence'
+} elseif ($MacroStyle) {
+    $results += Invoke-Scenario 'body-macro' 'window::independent_macro_test::native_body_macro_cancel_approve_reopen_and_undo' -Unignored -Marker 'hwpx: Win32 cancel, approval, reopen, Undo and original bytes'
+    $results += Invoke-Scenario 'one-column' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: one column reopened and original preserved'
+    foreach ($extension in 'hwp', 'hwpx') {
+        $results += Invoke-Scenario "create-style-$extension" 'window::window_body_style::tests::body_style_creation_dialog_preserves_formatting_and_history' -Unignored -Scenario $extension -Marker "${extension}: style creation, cancel, Undo/Redo and original bytes"
+    }
+} elseif ($LayoutObjects) {
     $results += Invoke-Scenario 'section-columns' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: two columns reopened and original preserved'
     $results += Invoke-Scenario 'body-spacing' 'window::window_body_spacing_test::body_spacing_moves_next_paragraph_and_roundtrips' -Unignored -Marker 'hwpx: spacing, Undo/Redo, reopen and original preserved'
     $results += Invoke-Scenario 'inherited-story' 'window::window_inherited_story_test::inherited_story_edits_restore_win32_body_focus_in_both_formats' -Unignored -Marker 'hwpx Footer: inherited edit, focus, reopen, Undo and original preserved'
@@ -105,6 +135,13 @@ if ($LayoutObjects) {
     $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
     $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
     $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
+} elseif ($FourProviders) {
+    $prefix = 'window::window_model_agent_test'
+    $results += Invoke-Scenario 'openai-wire' "${prefix}::native_openai_rewrite_wire_integration"
+    foreach ($provider in 'claude', 'gemini', 'hyperclova') {
+        $results += Invoke-Scenario "$provider-wire" "${prefix}::window_${provider}_agent_test::native_${provider}_rewrite_winhttp_integration"
+    }
+    $results += Invoke-Scenario 'mixed-reference' "${prefix}::office_reference_test::native_ranked_office_reference_dispatch"
 } elseif ($GeminiExcel) {
     $results += Invoke-Scenario 'gemini-wire' 'window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration' -Marker 'Gemini apply: tool contract and source bytes verified'
     $results += Invoke-Scenario 'excel-reference' 'window::window_model_agent_test::excel_reference_test::native_excel_reference_dispatch' -Marker 'Excel InvalidWorkbook: rejected and workbook bytes verified'

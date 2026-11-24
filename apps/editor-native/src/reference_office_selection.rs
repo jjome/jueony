@@ -27,6 +27,12 @@ pub(super) struct OfficeHit {
     hit: Hit,
 }
 
+impl OfficeHit {
+    pub(super) fn same_source(&self, other: &Self) -> bool {
+        self.source == other.source
+    }
+}
+
 struct Sources {
     documents: Vec<(FolderRelativePath, Document)>,
     pdfs: Option<TemporaryReferences>,

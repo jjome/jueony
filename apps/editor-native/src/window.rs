@@ -366,7 +366,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message) {
+                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                        || window.state.route_picture_properties_key(window.hwnd, &message)
+                    {
                         continue;
                     }
                     let _ = TranslateMessage(&message);
@@ -1082,6 +1084,21 @@ impl WindowState {
     fn detach_tsf(&self) {
         let session = self.tsf.try_borrow_mut().ok().and_then(|mut stored| stored.take());
         drop(session);
+    }
+
+    fn route_picture_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
+            || unsafe { GetFocus() } != hwnd
+        {
+            return false;
+        }
+        let selected = self.preview.try_borrow().is_ok_and(|preview| preview.picture_selection_bounds().is_some());
+        if selected && message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, FileCommand::ResizePicture);
+        }
+        selected
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {

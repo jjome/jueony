@@ -30,6 +30,16 @@ N016 전달 커밋은 근거 문서만 포함한다. 그 문서가 참조하는 
 | `win32-status.log` | `e5b446b7f4f665c10c8ceffd0e270534bb81881d4c3209bea04c9387882c652e` |
 | `rag.log` | `b7905991606b33b7a1f3e17f6f791f57b442b7ae5699c3f13788e8a8d9bffaed` |
 
+## 혼합 자료 후속 검증
+
+HEAD `99caed5a4da1ab4ca5ed08cb4fc5a60b0aa5a9dd`에서 동일 `editor.exe`를 다시 사용했다. 검증 소스 `2c5044a8`과 HEAD 사이에는 이 근거 문서만 다르다. 새 폐기 프로필과 비활성 데스크톱에서 `JUEONY_PDFTOTEXT`를 `C:/Users/jjome/Documents/work/projects/jueony/jueony/build/rhwp-wrap/native-cli-pdf-poppler-probe/poppler/Library/bin/pdftotext.exe`로 지정했다. `native_ranked_office_reference_dispatch --include-ignored --test-threads=1 --nocapture`는 **1건 통과, 실패 0건, 종료 0**이었다. 앞서 환경 구성에서 멈춘 PDF·DOCX·XLSX 혼합 표적까지 검증됐다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| `editor.exe` | `d32a0b71831769678d774cb885e691de222134744eec6085ed71c8c913b8567a` |
+| `pdftotext.exe` | `1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f` |
+| `mixed-office-poppler/test.log` | `c13cc34859f19887b0918ca4bddafea6b57f0e3fdb32e7679a01d9e3cef2d7ec` |
+
 ## 재현
 
 Windows GNU Rust 1.93.1과 LLVM-MinGW, 준비 엔진 `51a97fdb577378f1`을 사용했다. 체크아웃 패치 254개의 SHA-256이 준비 매니페스트와 일치했다. `build/rhwp-wrap/integrate-2309` 아래에 캐시로 만든 시험 바이너리, 필터별 폐기 프로필과 로그를 뒀다. 앱 시험은 `native-isolated-desktop-tests,model-loopback-tests` 기능으로 빌드했다.

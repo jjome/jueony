@@ -3108,13 +3108,14 @@ impl WindowState {
                     if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
-                    let recording = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve())
+                    let save = record.then(|| (&store, workspace, definition.name()));
+                    let result = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 위치 변경을 취소했습니다."));
+                    }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
-                        return Ok(Some("위치를 바꿨지만 업무에 기록을 저장하지 못했습니다."));
-                    }
                     Ok(Some(if record { "바탕쪽 위치를 바꾸고 업무에 기록했습니다." } else { "바탕쪽 위치 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {

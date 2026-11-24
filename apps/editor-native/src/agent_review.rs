@@ -24,6 +24,10 @@ pub(crate) use agent_split_primary::split_primary_fixture;
 #[path = "agent_review/desktop_tests.rs"]
 mod desktop_tests;
 
+#[cfg(all(test, windows))]
+#[path = "agent_review/next_paragraph_style_tests.rs"]
+mod next_paragraph_style_tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentEditError {
     StaleDocument,

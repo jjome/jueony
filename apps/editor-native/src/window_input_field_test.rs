@@ -5,6 +5,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK, SendMessageW,
 };
 
+#[path = "window_cell_input_field_test.rs"]
+mod cell_input_field_test;
+
 thread_local! {
     static DRIVER: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
     static ORIGINAL: RefCell<Option<String>> = const { RefCell::new(None) };

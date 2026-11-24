@@ -314,7 +314,26 @@ impl MasterPositionProposal {
 
 pub struct ApprovedMasterPosition(MasterPositionProposal);
 
+
 impl ApprovedMasterPosition {
+    pub fn apply_with_recording<E>(
+        self, editor: &mut Jueony, version: DocumentVersion,
+        publish: impl FnOnce(&DocumentMacro) -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, ReplayError> {
+        let proposal = self.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        let change = proposal.change;
+        if MasterPositionProposal::preview(editor, version, change.section, change.after)?.change != change {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        let recipe = DocumentMacro {
+            variables: BTreeMap::new(),
+            commands: vec![Command::SetMasterPosition(change)],
+        };
+        editor.set_master_position_with_recording(version, change.section, change.after, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         let proposal = self.0;
         check_approval(&proposal.owner, proposal.version, editor, version)?;

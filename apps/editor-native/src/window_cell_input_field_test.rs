@@ -1,0 +1,229 @@
+use super::*;
+use jueony_editor_native::{
+    DocumentFormat, ReplaceText, TextRange,
+    note_editing::{BodyNoteKind, ReplaceBodyNoteText},
+    view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
+        ViewPreferencesError, ViewPreferencesStore},
+};
+use std::io::{Cursor, Read, Write};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+const RESTART_ROOT: &str = "JUEONY_N016_SYNTHETIC_CELL_FIELD_ROOT";
+const RESTART_TEST: &str = "window::window_input_field_test::cell_input_field_test::cell_input_field_boundary_probe";
+const NOTE: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };
+const TABLE: Paragraph = Paragraph { section: 0, index: 2 };
+const VALUE: &str = "가😀나다";
+
+fn fixture(cell_value: &str) -> Vec<u8> {
+    let mut editor = jueony_editor_native::open();
+    let first = Paragraph { section: 0, index: 0 };
+    let blank = editor.create_document().unwrap();
+    let body = editor.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "ROOT_SLOT각😀주",
+    }).unwrap();
+    let split = editor.split_paragraph(body, TextPosition { paragraph: first, byte: "ROOT_SLOT".len() }).unwrap();
+    let split = editor.split_paragraph(split.version, TextPosition { paragraph: NOTE.paragraph, byte: "각😀주".len() }).unwrap();
+    let table_version = editor.insert_table(split.version, split.caret, 1, 2).unwrap();
+    let note = editor.add_body_note(table_version, NOTE, BodyNoteKind::Footnote).unwrap();
+    let end = editor.body_note_text(note.version, note.address).unwrap().len();
+    let note = editor.replace_body_note_text(ReplaceBodyNoteText {
+        version: note.version, address: note.address, bytes: end..end, replacement: "각😀끝",
+    }).unwrap();
+    let saved = editor.encode_document(note.version, DocumentFormat::Hwpx).unwrap();
+    let mut input = ZipArchive::new(Cursor::new(saved)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let cells = tree.descendants().filter(|node| node.tag_name().name() == "tc")
+                .map(|cell| cell.descendants().find(|node| node.tag_name().name() == "run").unwrap().range())
+                .collect::<Vec<_>>();
+            assert_eq!(cells.len(), 2);
+            for (id, span) in cells.into_iter().enumerate().rev() {
+                xml.replace_range(span, &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(id + 10, cell_value)));
+            }
+            assert_eq!(xml.matches("<hp:t>ROOT_SLOT</hp:t>").count(), 1);
+            xml = xml.replace("<hp:t>ROOT_SLOT</hp:t>", &field_xml(12, VALUE));
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+fn field_xml(id: usize, value: &str) -> String {
+    format!(r#"<hp:t>가😀</hp:t><hp:ctrl><hp:fieldBegin id="{id}" type="CLICK_HERE" name="시험{id}" editable="1" dirty="1"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">Clickhere:set:44:Direction:wstring:2:입력 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>{value}</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{id}"/></hp:ctrl><hp:t>끝</hp:t>"#)
+}
+
+fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreferencesStore) -> StoredCellSelection {
+    let mut editor = jueony_editor_native::open();
+    let version = editor.open_document(bytes).unwrap();
+    let roots = editor.tables(version, TABLE).unwrap();
+    assert_eq!(roots.len(), 1);
+    let path = CellTablePath::new(roots[0], &[]).unwrap();
+    let resolver = editor.cell_view_resolver(version).unwrap();
+    let fingerprint = store.cell_document_fingerprint(bytes).unwrap();
+    let changed_fingerprint = store.cell_document_fingerprint(changed).unwrap();
+    let mut altered = jueony_editor_native::open();
+    let altered_version = altered.open_document(changed).unwrap();
+    let altered_resolver = altered.cell_view_resolver(altered_version).unwrap();
+    let selections = [0, 1].map(|column| {
+        let cell = CellCoordinate { row: 0, column };
+        assert!(resolver.contains_cell(&path, cell));
+        assert!(altered_resolver.contains_cell(&path, cell));
+        assert!(resolver.cell_paragraph(&path, cell, 0).is_none());
+        let caret = CellViewLocation::Caret { cell, paragraph: 0, byte: 7 };
+        assert!(matches!(StoredCellSelection::capture(fingerprint, path.clone(), caret, &resolver),
+            Err(ViewPreferencesError::InvalidCellPath)));
+        let location = CellViewLocation::Block { anchor: cell, focus: cell };
+        let saved = StoredCellSelection::capture(fingerprint, path.clone(), location, &resolver).unwrap();
+        assert_eq!(saved.restore(fingerprint, &resolver).unwrap(), (&path, location));
+        assert!(matches!(saved.restore(changed_fingerprint, &altered_resolver), Err(ViewPreferencesError::DocumentChanged)));
+        saved
+    });
+    assert_ne!(selections[0], selections[1]);
+    let fields = editor.body_fields(version).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].value, VALUE);
+    verify_cell_field_xml(&editor.encode_document(version, DocumentFormat::Hwpx).unwrap(), VALUE);
+    verify_cell_field_xml(&altered.encode_document(altered_version, DocumentFormat::Hwpx).unwrap(), "나😀가다");
+    let [_, last] = selections;
+    last
+}
+
+fn verify_cell_field_xml(bytes: &[u8], value: &str) {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    let cells = document.descendants().filter(|node| node.tag_name().name() == "tc").collect::<Vec<_>>();
+    assert_eq!(cells.len(), 2);
+    for (column, cell) in cells.into_iter().enumerate() {
+        assert_eq!(cell.ancestors().filter(|node| node.tag_name().name() == "tbl").count(), 1);
+        let begin = cell.descendants().find(|node| node.tag_name().name() == "fieldBegin").unwrap();
+        let end = cell.descendants().find(|node| node.tag_name().name() == "fieldEnd").unwrap();
+        let coordinate = cell.children().find(|node| node.tag_name().name() == "cellAddr").unwrap();
+        assert_eq!(coordinate.attribute("colAddr").unwrap().parse::<usize>().unwrap(), column);
+        assert_eq!(begin.attribute("type"), Some("CLICK_HERE"));
+        assert_eq!(begin.attribute("id"), end.attribute("beginIDRef"));
+        let text = cell.descendants().filter(|node| node.tag_name().name() == "t")
+            .filter_map(|node| node.text()).collect::<String>();
+        assert_eq!(text, format!("가😀{value}끝"));
+    }
+}
+
+fn visit_footnote(window: &Window, range: Option<(usize, usize)>) -> (usize, usize) {
+    let state = &window.state;
+    state.preview.borrow_mut().return_from_story(NOTE);
+    assert!(state.preview.borrow().input_field_at_caret().unwrap().is_none());
+    let original = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+    assert!(original.2.ends_with("각😀끝"));
+    let selection = super::super::window_footnote_test::exercise_story_modal_selection(window, MenuCommand::EditFootnote, range, false);
+    assert_eq!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap(), Some(original));
+    selection
+}
+
+fn exercise_cells(window: &Window) {
+    let state = &window.state;
+    state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 });
+    assert!(state.preview.borrow().input_field_at_caret().unwrap().is_none());
+    assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
+    for column in 0..2 {
+        if column == 0 {
+            position_input_field(window);
+        } else {
+            state.preview.borrow_mut().return_from_story(NOTE);
+        }
+        window_tabs_test::click_table_cell(window, 0, column, false);
+        let version = state.preview.borrow().page_with_version().unwrap().0;
+        assert!(state.preview.borrow().cell_view_active());
+        assert!(state.preview.borrow().input_field_at_caret().is_err());
+        assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditBodyInputField as usize)), None); }
+        assert_eq!(state.preview.borrow().notice(), Some("편집할 하나의 본문 누름틀에 캐럿을 놓으세요."));
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+    }
+}
+
+#[test]
+fn native_cell_input_field_boundary_survives_restart() {
+    window_tabs_test::on_worker_desktop("native_cell_input_field_boundary_survives_restart", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "셀 누름틀 경계" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let views = profile.ensure().unwrap();
+        let window = Window::create().unwrap();
+        window.state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let mut editor = jueony_editor_native::open();
+        let hwpx = fixture(VALUE);
+        let version = editor.open_document(&hwpx).unwrap();
+        let hwp = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let altered_hwpx = fixture("나😀가다");
+        let version = editor.open_document(&altered_hwpx).unwrap();
+        let altered_hwp = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let records = [("hwp", hwp, altered_hwp), ("hwpx", hwpx, altered_hwpx)];
+        for (extension, bytes, changed) in &records {
+            let path = scratch.path().join(format!("fields.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
+            let last = verify_depth_one_fixture(bytes, changed, &store);
+            let fingerprint = store.cell_document_fingerprint(bytes).unwrap();
+            window.state.open_document_path(window.hwnd, path);
+            assert_eq!(visit_input_field(&window, Some((3, 0))), (3, 0));
+            assert_eq!(visit_footnote(&window, Some((3, 3))), (3, 3));
+            exercise_cells(&window);
+            assert_eq!(window.state.preview.borrow().capture_cell_view(fingerprint), Some(last));
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", RESTART_TEST, "--nocapture"])
+            .env(RESTART_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        for (extension, bytes, _) in records {
+            assert_eq!(std::fs::read(scratch.path().join(format!("fields.{extension}"))).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+fn cell_input_field_boundary_probe() {
+    if std::env::var_os(RESTART_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(RESTART_TEST, || {
+        let root = PathBuf::from(std::env::var_os(RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let views = profile.ensure().unwrap();
+        window.state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        for extension in ["hwp", "hwpx"] {
+            let path = root.join(format!("fields.{extension}"));
+            let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&std::fs::read(&path).unwrap()).unwrap();
+            let snapshot = store.load().unwrap();
+            let saved = snapshot.cell_selection().unwrap();
+            window.state.open_document_path(window.hwnd, path);
+            assert_eq!(window.state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(saved));
+            assert!(window.state.preview.borrow().input_field_at_caret().is_err());
+            exercise_cells(&window);
+            assert_eq!(visit_input_field(&window, None), (3, 0));
+            assert_eq!(visit_footnote(&window, None), (3, 3));
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+    });
+}

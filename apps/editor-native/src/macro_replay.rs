@@ -61,6 +61,7 @@ enum Command {
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
     SetTableRowBreak(TableRowBreakChange),
+    EnableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
 }
 
@@ -121,13 +122,13 @@ impl TableRowBreakChange {
         self.target.paragraph == 0 && self.before < 2
     }
 
-    fn capture(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
+    fn read(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
         let error = |e| ReplayError::Recipe(document_error(e));
         if target.paragraph != 0 || editor.tables(version, target.table.anchor).map_err(error)? != [target.table] {
             return Err(ReplayError::ChangedTableRowBreak);
         }
         let settings = editor.table_pagination(version, target.table).map_err(error)?;
-        let change = Self {
+        Ok(Self {
             target,
             anchor: editor.paragraph(version, target.table.anchor).map_err(error)?.to_owned(),
             text: editor.cell_paragraph(version, target).map_err(error)?.to_owned(),
@@ -139,11 +140,36 @@ impl TableRowBreakChange {
             },
             header_rows: settings.header_rows,
             repeat_header: settings.repeat_header,
-        };
+        })
+    }
+
+    fn capture(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
+        let change = Self::read(editor, version, target)?;
         if !change.valid() {
             return Err(ReplayError::ChangedTableRowBreak);
         }
         Ok(change)
+    }
+
+    fn valid_heading_repeat(&self) -> bool {
+        self.target.paragraph == 0 && self.before == 2 && self.header_rows > 0 && !self.repeat_header
+    }
+
+    fn check_heading_repeat(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        if !self.valid_heading_repeat() || Self::read(editor, version, self.target)? != *self {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        Ok(())
+    }
+
+    fn heading_repeat_settings(&self) -> crate::TablePagination {
+        crate::TablePagination { repeat_header: true, ..self.settings() }
+    }
+
+    fn enable_heading_repeat(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check_heading_repeat(editor, version)?;
+        editor.set_table_pagination(version, self.target.table, self.heading_repeat_settings())
+            .map_err(document_error).map_err(ReplayError::Recipe)
     }
 
     fn settings(&self) -> crate::TablePagination {
@@ -204,6 +230,52 @@ impl ApprovedTableRowBreak {
         change.check(editor, version)?;
         let (table, settings) = (change.target.table, change.settings());
         let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetTableRowBreak(change)] };
+        editor.set_table_row_break_with_recording(version, table, settings, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+/// Enables repetition of existing heading rows in a table already split by row.
+pub struct TableHeadingRepeatProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: TableRowBreakChange,
+}
+
+impl TableHeadingRepeatProposal {
+    pub fn preview(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
+        let change = TableRowBreakChange::read(editor, version, target)?;
+        if !change.valid_heading_repeat() {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        Ok(Self { owner: editor.host_identity(), version, change })
+    }
+
+    pub fn review(&self) -> [crate::TablePagination; 2] {
+        [self.change.settings(), self.change.heading_repeat_settings()]
+    }
+
+    pub fn approve(self) -> ApprovedTableHeadingRepeat {
+        ApprovedTableHeadingRepeat(self)
+    }
+}
+
+pub struct ApprovedTableHeadingRepeat(TableHeadingRepeatProposal);
+
+impl ApprovedTableHeadingRepeat {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        self.0.change.enable_heading_repeat(editor, version)
+    }
+
+    pub fn record<E>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        let change = self.0.change;
+        change.check_heading_repeat(editor, version)?;
+        let (table, settings) = (change.target.table, change.heading_repeat_settings());
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::EnableTableHeadingRepeat(change)] };
         editor.set_table_row_break_with_recording(version, table, settings, || publish(&recipe))
             .map_err(document_error).map_err(ReplayError::Recipe)
     }
@@ -846,6 +918,22 @@ impl DocumentMacro {
         Ok(proposal)
     }
 
+    pub fn preview_recorded_table_heading_repeat(
+        &self, editor: &Jueony, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<TableHeadingRepeatProposal, ReplayError> {
+        let [Command::EnableTableHeadingRepeat(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedTableRowBreak);
+        };
+        if !self.variables.is_empty() || target != change.target {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        let proposal = TableHeadingRepeatProposal::preview(editor, version, target)?;
+        if proposal.change != *change {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        Ok(proposal)
+    }
+
     pub fn preview_recorded_table_row_break(
         &self, editor: &Jueony, v: DocumentVersion, target: CellParagraph,
     ) -> Result<TableRowBreakProposal, ReplayError> {
@@ -1055,6 +1143,7 @@ impl DocumentMacro {
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
+            Command::EnableTableHeadingRepeat(_) => 12,
             Command::ResizeInlinePng(_) => 10,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
@@ -1122,6 +1211,7 @@ impl DocumentMacro {
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
+                Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
                 Command::SetParagraphStyle(change) => self.variables.is_empty() && change.valid(),
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
@@ -1196,6 +1286,7 @@ impl DocumentMacro {
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,
+                Command::EnableTableHeadingRepeat(change) => change.enable_heading_repeat(&mut editor, version)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
                 Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,

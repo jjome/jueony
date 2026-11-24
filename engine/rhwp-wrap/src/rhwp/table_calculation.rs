@@ -55,7 +55,7 @@ fn validate_calculation_references(formula: &str, rows: u16, columns: u16) -> Op
         index += 1;
         match byte {
             b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
+            b')' => depth = depth.checked_sub(1)?,
             // The legacy evaluator accepts a prefix before a top-level comma.
             b',' if depth == 0 => return None,
             b'A'..=b'Z' | b'a'..=b'z' | b'?' => {
@@ -85,7 +85,7 @@ fn validate_calculation_references(formula: &str, rows: u16, columns: u16) -> Op
             _ => {}
         }
     }
-    Some(())
+    (depth == 0).then_some(())
 }
 
 fn format_table_number(value: f64, format: TableNumberFormat) -> String {

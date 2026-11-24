@@ -575,6 +575,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn join_table_with_next(&self, _: &mut Self::Document, _: TableAddress, _: TableAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn split_table_at_row(&self, _: &mut Self::Document, _: TableAddress, _: u16) -> Result<TableAddress, DocumentError> {
         Err(DocumentError::Unsupported)
     }

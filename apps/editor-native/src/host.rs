@@ -755,6 +755,13 @@ impl Host {
         self.editing.delete_table_strip(doc, version, cell, by_row)
     }
 
+    pub(crate) fn join_table_with_next(
+        &mut self, version: DocumentVersion, front: TableAddress, rear: TableAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.join_table_with_next(doc, version, front, rear)
+    }
+
     pub(crate) fn split_table_at_row(
         &mut self, version: DocumentVersion, table: TableAddress, row: u16,
     ) -> Result<(DocumentVersion, TableAddress), DocumentError> {

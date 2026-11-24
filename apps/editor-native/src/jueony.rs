@@ -873,6 +873,13 @@ impl Jueony {
         self.host.delete_table_strip(version, cell, by_row)
     }
 
+    /// Joins explicitly addressed adjacent HWPX tables in one history entry.
+    pub fn join_table_with_next(
+        &mut self, version: DocumentVersion, front: TableAddress, rear: TableAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.join_table_with_next(version, front, rear)
+    }
+
     /// Splits the supported HWPX table as one history entry and returns the rear table address.
     pub fn split_table_at_row(
         &mut self, version: DocumentVersion, table: TableAddress, row: u16,

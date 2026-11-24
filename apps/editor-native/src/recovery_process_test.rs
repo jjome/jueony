@@ -37,6 +37,7 @@ const ORIGINAL: &str = "기존 원문";
 const EXTERNAL: &str = "외부에서 저장한 원문";
 const INSERTED: &str = "자동 복구 한글🙂 ";
 const RECOVERED: &str = "자동 복구 한글🙂 기존 원문";
+const NEW_EDIT: &str = "!";
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 const WAIT_LIMIT: Duration = Duration::from_secs(25);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -408,7 +409,7 @@ fn run_cases(desktop: &str) {
         let mut readback = open();
         let saved = readback.open_file(saved_copy).unwrap();
         assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
-        eprintln!("{format:?}: verified timer publication, locked save, external conflict, forced exit and startup restore");
+        eprintln!("{format:?}: verified draft identity, external conflict, empty startup history and first recovered edit undo/redo");
     }
 }
 
@@ -566,6 +567,31 @@ fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
     bytes
 }
 
+fn history_command(window: &Window, command: super::MenuCommand) {
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+}
+
+fn assert_empty_history(window: &Window) {
+    let snapshot = || {
+        let preview = window.state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (snapshot.version, snapshot.caret, snapshot.anchor, snapshot.text.to_owned(),
+            preview.file_path().map(Path::to_path_buf))
+    };
+    let before = snapshot();
+    for action in [super::MenuCommand::Undo, super::MenuCommand::Redo] {
+        history_command(window, action);
+        assert_eq!(snapshot(), before);
+        assert_eq!(window.state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+    }
+}
+
+fn insert_new_edit(window: &Window) {
+    for unit in NEW_EDIT.encode_utf16() {
+        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+    }
+}
+
 fn run_writer(root: &Path, format: DocumentFormat) {
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
@@ -588,6 +614,10 @@ fn run_writer(root: &Path, format: DocumentFormat) {
         assert!(preview.has_unsaved_changes());
         assert_eq!(preview.preferred_format(), format);
     }
+    history_command(&window, super::MenuCommand::Undo);
+    assert_ne!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
+    history_command(&window, super::MenuCommand::Redo);
+    assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
     let mut recovery_ticks = 0;
     let mut published = false;
     let mut checked_conflict = false;
@@ -638,6 +668,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
 fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+    window.state.enable_document_tabs(window.hwnd).unwrap();
     let owner_address = window.hwnd.0.addr();
     let desktop = desktop.to_owned();
     let driver = thread::spawn(move || {
@@ -651,7 +682,31 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     });
     window.state.restore_on_startup_with(window.hwnd, Ok(location));
     driver.join().unwrap();
-    let mut preview = window.state.preview.borrow_mut();
+
+    let state = &window.state;
+    let recovered_tab = state.active_document_tab().unwrap();
+    let recovered_version = state.preview.borrow().text_snapshot().unwrap().version;
+    assert_empty_history(&window);
+    assert!(state.create_document_tab(window.hwnd, Some(source_path(root, format))));
+    assert_ne!(state.active_document_tab(), Some(recovered_tab));
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, EXTERNAL);
+    assert_empty_history(&window);
+    state.cycle_document_tab(window.hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(recovered_tab));
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, recovered_version);
+    assert_empty_history(&window);
+
+    insert_new_edit(&window);
+    let edited = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
+    assert_eq!(edited, format!("{NEW_EDIT}{RECOVERED}"));
+    history_command(&window, super::MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
+    history_command(&window, super::MenuCommand::Redo);
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, edited);
+    history_command(&window, super::MenuCommand::Undo);
+    assert_eq!(state.active_document_tab(), Some(recovered_tab));
+
+    let mut preview = state.preview.borrow_mut();
     assert!(preview.file_path().is_none(), "startup must restore a separate untitled document");
     assert!(preview.has_unsaved_changes());
     assert_eq!(preview.preferred_format(), format);
@@ -769,4 +824,102 @@ impl Drop for TestChild {
             let _ = wait_until(Duration::from_secs(5), || self.0.try_wait().ok().flatten());
         }
     }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+const SAVED_HISTORY_ROOT: &str = "JUEONY_N018_SYNTHETIC_SAVED_ROOT";
+#[cfg(feature = "native-isolated-desktop-tests")]
+const SAVED_HISTORY_PROBE: &str = "window::recovery_process_test::saved_history_restart_probe";
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn saved_history_restart_starts_empty_in_both_formats() {
+    super::window_tabs_test::on_worker_desktop("saved_history_restart_starts_empty_in_both_formats", || {
+        use super::MenuCommand;
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, WM_CLOSE};
+
+        let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut targets = Vec::new();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let source = source_path(&root, format);
+            let original = write_fixture(&source, format);
+            if format == DocumentFormat::Hwp {
+                state.open_document_path(window.hwnd, source.clone());
+            } else {
+                assert!(state.create_document_tab(window.hwnd, Some(source.clone())));
+            }
+            let tab = state.active_document_tab().unwrap();
+            let original_version = state.preview.borrow().text_snapshot().unwrap().version;
+            insert_new_edit(&window);
+            let copy = restored_path(&root, format);
+            assert!(state.document_file_session().save(Some(copy.clone())).is_ok());
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(state.preview.borrow().file_path(), Some(copy.as_path()));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().version.document, original_version.document);
+
+            history_command(&window, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
+            history_command(&window, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+            history_command(&window, MenuCommand::Save);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            targets.push((copy.clone(), fs::read(copy).unwrap()));
+            assert_eq!(fs::read(source).unwrap(), original);
+        }
+
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+        let result = Command::new(env::current_exe().unwrap())
+            .args(["--exact", SAVED_HISTORY_PROBE, "--nocapture"])
+            .env(SAVED_HISTORY_ROOT, &root).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        for (copy, bytes) in targets {
+            assert_eq!(fs::read(copy).unwrap(), bytes);
+        }
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn saved_history_restart_probe() {
+    if env::var_os(SAVED_HISTORY_ROOT).is_none() { return; }
+    super::window_tabs_test::on_worker_desktop(SAVED_HISTORY_PROBE, || {
+        let root = isolated_child_profile(Path::new(&env::var_os(SAVED_HISTORY_ROOT).unwrap()));
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let first = restored_path(&root, DocumentFormat::Hwp);
+        let second = restored_path(&root, DocumentFormat::Hwpx);
+        state.open_document_path(window.hwnd, first.clone());
+        let first_tab = state.active_document_tab().unwrap();
+        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+        assert_empty_history(&window);
+        assert!(state.create_document_tab(window.hwnd, Some(second.clone())));
+        let second_tab = state.active_document_tab().unwrap();
+        assert_ne!(first_tab, second_tab);
+        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+        assert_empty_history(&window);
+        state.cycle_document_tab(window.hwnd, false);
+        assert_eq!(state.active_document_tab(), Some(first_tab));
+        assert_eq!(state.preview.borrow().file_path(), Some(first.as_path()));
+        assert_empty_history(&window);
+        state.cycle_document_tab(window.hwnd, true);
+        assert_eq!(state.active_document_tab(), Some(second_tab));
+        assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
+        assert_empty_history(&window);
+    });
 }

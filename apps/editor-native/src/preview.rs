@@ -2314,7 +2314,7 @@ impl Preview {
 
     pub(crate) fn indent_body_first_line(&mut self) {
         self.apply_body_paragraph_measure(
-            |geometry| geometry.indent = 2000,
+            |geometry| { geometry.indent = 2000; Ok(()) },
             "현재 문단의 첫 줄은 이미 10pt 들여쓰기 상태입니다.",
             "현재 문단의 첫 줄 들여쓰기를 바꿀 수 없습니다.",
         );
@@ -2322,14 +2322,42 @@ impl Preview {
 
     pub(crate) fn space_after_body_paragraph(&mut self) {
         self.apply_body_paragraph_measure(
-            |geometry| geometry.spacing_after = 1200,
+            |geometry| { geometry.spacing_after = 1200; Ok(()) },
             "현재 문단 뒤에 이미 6pt 간격이 적용되어 있습니다.",
             "현재 문단 뒤 간격을 바꿀 수 없습니다.",
         );
     }
 
+    pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
+        if self.block_selection_active() || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
+            || self.pending_high_surrogate.is_some()
+        {
+            return;
+        }
+        const LIMIT: i32 = 999 * 200;
+        let adjust = |value: &mut i32, delta: i32, minimum: i32| {
+            if delta != 0 {
+                if !(minimum..=LIMIT).contains(value) {
+                    return Err(DocumentError::Unsupported);
+                }
+                *value = (*value + delta).clamp(minimum, LIMIT);
+            }
+            Ok(())
+        };
+        self.apply_body_paragraph_measure(
+            |geometry| {
+                adjust(&mut geometry.margin_left, left, 0)?;
+                adjust(&mut geometry.margin_right, right, 0)?;
+                adjust(&mut geometry.indent, indent, -LIMIT)
+            },
+            "현재 문단의 위치가 조절 한계에 있습니다.",
+            "현재 문단의 여백 또는 첫 줄 위치를 바꿀 수 없습니다.",
+        );
+    }
+
     fn apply_body_paragraph_measure(
-        &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry),
+        &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry) -> Result<(), DocumentError>,
         unchanged_notice: &str, failure_notice: &str,
     ) {
         if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
@@ -2338,7 +2366,7 @@ impl Preview {
         let paragraph = self.caret.paragraph;
         let result = self.editor.paragraph_geometry(self.version, paragraph).and_then(|mut geometry| {
             // Paragraph distances are stored in 1/14400 inch, or 200 units per point.
-            update(&mut geometry);
+            update(&mut geometry)?;
             self.editor.set_paragraph_geometry(self.version, paragraph, geometry)
         });
         match result {

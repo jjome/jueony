@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 29/246 · 부분 86 · 검증 22/246 · 부분 92 · Agent 7/122 · 부분 4
+**기능별 실행 작업 246개** · 구현 28/246 · 부분 87 · 검증 21/246 · 부분 93 · Agent 6/121 · 부분 4
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -33,7 +33,7 @@
 | [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 1/11 · 부분 3 | 1/11 · 부분 3 | 0/1 | [NR-16](#nr-16) |
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 7/21 · 부분 4 | 7/21 · 부분 4 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
-| [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 1/3 · 부분 2 | 1/3 · 부분 2 | 1/1 | [NR-19](#nr-19) |
+| [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 0/3 · 부분 3 | 0/3 · 부분 3 | — | [NR-19](#nr-19) |
 | [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 3/25 · 부분 18 | 2/25 · 부분 18 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
@@ -617,7 +617,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [G124](<features/15-output-and-tools.md#g124>) 행정 문서 글꼴과 표 읽기 검사 | [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [CLI 글꼴·표 검사](evidence/native-rust/nr-19-table-audit-dialog.md) · [중첩·병합 셀 CLI 검사](evidence/native-rust/nr-19-table-cell-projection.md) |
 | [G127](<features/15-output-and-tools.md#g127>) 2쪽·4쪽 모아찍기 | [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [Windows 1·2·4쪽 모아보기](../apps/editor-native/.dosa/print_preview.md) · [Windows 모아 인쇄·홀짝·역순](../apps/editor-native/.dosa/print_dialog.md) |
-| [G130](<features/15-output-and-tools.md#g130>) CLI·MCP에서 본문 수정 사본 저장 | [NR-19](#nr-19) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [Windows 구현과 검증 근거](evidence/native-rust/nr-19-g130-approved-copy-compatibility.md) |
+| [G130](<features/15-output-and-tools.md#g130>) CLI·MCP에서 본문 수정 사본 저장 | [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [명시 승인 CLI·MCP 계약](evidence/native-rust/nr-19-mcp-approved-copy-contract.md) · [두 형식의 승인 교체 사본 50건 검수](evidence/native-rust/nr-19-g130-approved-copy-compatibility.md) |
 
 ### 모듈·실행 기반·배포·최종 검수
 

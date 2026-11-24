@@ -3243,7 +3243,10 @@ impl WindowState {
                     let (target, format, text, proposal) = {
                         let preview = self.preview.borrow();
                         let target = preview.body_insertion().map_err(|_| "본문 문단에 커서를 두세요.")?;
-                        let snapshot = preview.paragraph_snapshot().map_err(|_| "대상 문단을 읽을 수 없습니다.")?;
+                        let snapshot = preview.text_snapshot().ok()
+                            .filter(|snapshot| snapshot.version == target.0
+                                && snapshot.paragraph == jueony_editor_native::DocumentSourceLocation::Body(target.1.paragraph))
+                            .ok_or("대상 문단을 읽을 수 없습니다.")?;
                         let proposal = preview.preview_paragraph_style_macro(target, saved.as_ref())
                             .map_err(|_| "기록과 일치하는 문단과 현재 스타일을 확인하세요.")?;
                         (target, preview.preferred_format(), snapshot.text.chars().take(240).collect::<String>(), proposal)

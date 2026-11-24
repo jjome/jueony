@@ -160,6 +160,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_style_rename(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        target: crate::agent_review::style_rename::RenameReview, comparison: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let tab = tab.ok_or("현재 문서 탭이 없습니다.")?;
+            preview.check_reviewed_style_rename(tab, &target).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::StyleRename(target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -230,6 +241,10 @@ impl ModelSession {
             }
             PendingDocumentEdit::LineNumbers(target) => preview.apply_agent_line_numbers(tab, target)
                 .map_err(|error| error.to_string()),
+            PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
+                .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
+                .and_then(|tab| preview.apply_reviewed_style_rename(tab, target.approve_fixed()).map_err(|error| error.to_string()))
+                .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::ReplacePrimary(review) => preview.apply_agent_replace_primary(review.approve())

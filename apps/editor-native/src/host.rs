@@ -164,6 +164,17 @@ impl Host {
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
     }
 
+    pub(crate) fn new_basic_bullet_characters(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {
+        self.editing.new_basic_bullet_characters(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn create_basic_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, character: char,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_basic_bullet(document, version, paragraph, character)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
     }
@@ -501,6 +512,10 @@ impl Host {
 
     pub(crate) fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
         self.editing.body_fields(self.current_document(version)?)
+    }
+
+    pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
+        self.editing.body_field_view_text(self.current_document(version)?, address)
     }
 
     pub(crate) fn replace_body_field_value(

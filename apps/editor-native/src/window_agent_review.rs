@@ -1,6 +1,9 @@
 use super::{WindowState, invalidate};
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
-use crate::agent_review::{AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, WindowAgentReview};
+use crate::agent_review::{
+    AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget,
+    RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
+};
 use crate::model_dialog::confirm_agent_edit;
 use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
@@ -53,6 +56,11 @@ impl WindowState {
     /// Internal entry point for point-bookmark proposals. Provider responses do not route here.
     pub(super) fn review_agent_bookmark(&self, hwnd: HWND, target: BookmarkTarget, calls: Vec<AddBookmarkCall>) {
         let staged = self.model_session.prepare_bookmark_review(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
+    pub(super) fn review_agent_bookmark_rename(&self, hwnd: HWND, target: RenameBookmarkTarget, calls: Vec<RenameBookmarkCall>) {
+        let staged = self.model_session.prepare_bookmark_rename(&self.preview.borrow(), target, calls);
         self.confirm_staged_agent_review(hwnd, staged);
     }
 

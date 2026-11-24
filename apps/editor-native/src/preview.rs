@@ -1111,6 +1111,27 @@ impl Preview {
         Ok(target.map(|field| (version, field)))
     }
 
+    pub(crate) fn capture_input_field_view(
+        &self, fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField, range: (usize, usize),
+    ) -> Option<jueony_editor_native::view_preferences::input_field_view::InputFieldView> {
+        let (current, target) = self.input_field_at_caret().ok()??;
+        if current != version || &target != field {
+            return None;
+        }
+        jueony_editor_native::view_preferences::input_field_view::InputFieldView::capture(
+            fingerprint, &self.editor, version, field, range,
+        )
+    }
+
+    pub(crate) fn restore_input_field_view(
+        &self, stored: jueony_editor_native::view_preferences::input_field_view::InputFieldView,
+        fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField,
+    ) -> Option<(usize, usize)> {
+        stored.restore(fingerprint, &self.editor, version, field)
+    }
+
     pub(crate) fn replace_input_field_value(
         &mut self, version: DocumentVersion, field: jueony_editor_native::field_editing::BodyField, value: &str,
     ) -> Result<bool, DocumentError> {
@@ -2184,6 +2205,17 @@ impl Preview {
         }
     }
 
+    pub(crate) fn basic_bullet_target(&self) -> Result<(Paragraph, Vec<char>), DocumentError> {
+        let (version, paragraph, _) = self.bullet_target()?;
+        Ok((paragraph, self.editor.new_basic_bullet_characters(version, paragraph)?))
+    }
+
+    pub(crate) fn create_basic_bullet(&mut self, paragraph: Paragraph, character: char) -> Result<(), DocumentError> {
+        let (version, _) = self.editor.create_basic_bullet(self.version, paragraph, character)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn bullet_target(&self) -> Result<(DocumentVersion, Paragraph, Option<u16>), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
             return Err(DocumentError::Unsupported);
@@ -2717,6 +2749,20 @@ impl Preview {
         let receipt = review.apply(&mut self.editor, version, at, format)?;
         self.apply_edit(Ok(receipt));
         Ok(())
+    }
+
+    pub(crate) fn capture_agent_bookmark_rename(&self) -> Result<crate::agent_review::RenameBookmarkTarget, AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let (_, bookmark) = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?
+            .filter(|(_, bookmark)| bookmark.position == at).ok_or(AgentEditError::InvalidRange)?;
+        crate::agent_review::RenameBookmarkTarget::capture(&self.editor, version, bookmark)
+    }
+
+    pub(crate) fn propose_agent_bookmark_rename(
+        &self, target: crate::agent_review::RenameBookmarkTarget, calls: Vec<crate::agent_review::RenameBookmarkCall>,
+    ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        target.propose(&self.editor, version, at, calls)
     }
 
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {

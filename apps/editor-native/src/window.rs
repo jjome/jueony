@@ -160,7 +160,7 @@ use crate::{
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
     reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
-    reference_selection_dialog::{SelectedReference, select_workspace_citation},
+    reference_selection_dialog::SelectedReference,
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
@@ -773,6 +773,7 @@ impl WindowState {
             MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
+            MenuCommand::CreateBasicBullet => self.create_basic_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);
@@ -2429,7 +2430,7 @@ impl WindowState {
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
         let opened = self.open_body_note_view(version, address);
-        let edited = crate::story_dialog::edit_note_text(
+        let edited = crate::story_dialog::edit_tracked_single_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
         );
@@ -2459,11 +2460,19 @@ impl WindowState {
             return self.set_notice(hwnd, "편집할 하나의 본문 누름틀에 캐럿을 놓으세요.");
         };
         let label = field.name.as_deref().unwrap_or("현재 본문 누름틀");
-        let value = crate::story_dialog::edit_single_line(hwnd, "누름틀 값 편집", label, &field.value);
+        let opened = self.open_input_field_view(version, &field);
+        let value = crate::story_dialog::edit_tracked_single_line(
+            hwnd, "누름틀 값 편집", label, &field.value, opened.as_ref().map(|view| view.range),
+        );
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let value = match value {
-            Ok(Some(value)) => value,
-            Ok(None) => return,
+            Ok((value, range)) => {
+                if let (Some(opened), Some(range)) = (opened, range) {
+                    self.persist_input_field_view(opened, version, &field, range);
+                }
+                let Some(value) = value else { return };
+                value
+            }
             Err(_) => return self.set_notice(hwnd, "누름틀 값 편집 창을 열 수 없습니다."),
         };
         let result = self.preview.borrow_mut().replace_input_field_value(version, field, &value);
@@ -3764,27 +3773,16 @@ fn file_error_message(error: FileError) -> &'static str {
 }
 
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
-    Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
+    Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>,
 > {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
-        return select_reference_from_directory(hwnd, &directory, pdf_tool);
+        return crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref());
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 참고 자료를 사용할 업무를 만드세요.")?;
-    select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
-}
-
-fn select_reference_from_directory(
-    hwnd: HWND, directory: &Path, pdf_tool: Option<PathBuf>,
-) -> std::result::Result<Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>> {
-    let mut store = WorkspaceStore::open(directory)?;
-    let pdf = pdf_tool.as_deref().map(|path| {
-        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
-    }).transpose()?;
-    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document,
-        |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()))?;
-    Ok(selected.map(|source| (store, source)))
+    let pdf_tool = std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from);
+    crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref())
 }
 
 fn workspace_session_fixture() -> Option<PathBuf> {

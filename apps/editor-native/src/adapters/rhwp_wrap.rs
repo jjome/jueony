@@ -551,6 +551,14 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_numbering_definition_count()
     }
 
+    fn new_basic_bullet_characters(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {
+        document.new_basic_bullet_characters(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn create_basic_bullet(&self, document: &mut Document, paragraph: Paragraph, character: char) -> Result<u16, DocumentError> {
+        document.create_basic_bullet(body_paragraph(paragraph), character).map_err(edit_error)
+    }
+
     fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
         document.paragraph_bullet_declarations()
     }
@@ -1355,6 +1363,12 @@ impl DocumentEngine for RhwpWrap {
                 value: field.value,
             }
         }).collect())
+    }
+
+    fn body_field_view_text<'a>(&self, document: &'a Document, address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
+        document.body_field_view_text(rhwp_wrap::BodyFieldAddress {
+            anchor: body_paragraph(address.anchor), control: address.control, field_id: address.field_id,
+        }).map_err(body_field_error)
     }
 
     fn replace_body_field_value(

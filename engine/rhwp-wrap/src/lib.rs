@@ -1230,6 +1230,10 @@ impl Document {
         self.inner.body_fields()
     }
 
+    pub fn body_field_view_text(&self, address: BodyFieldAddress) -> Result<&str, BodyFieldError> {
+        self.inner.body_field_view_text(address)
+    }
+
     pub fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
         self.inner.replace_body_field_value(address, value)
     }
@@ -1376,6 +1380,14 @@ impl Document {
     /// Get the stored definition ID of a basic character bullet in one body paragraph.
     pub fn body_paragraph_bullet(&self, paragraph: BodyParagraph) -> Result<Option<u16>, EditDocumentError> {
         self.inner.body_paragraph_bullet(paragraph)
+    }
+
+    pub fn new_basic_bullet_characters(&self, paragraph: BodyParagraph) -> Result<Vec<char>, EditDocumentError> {
+        self.inner.new_basic_bullet_characters(paragraph)
+    }
+
+    pub fn create_basic_bullet(&mut self, paragraph: BodyParagraph, character: char) -> Result<u16, EditDocumentError> {
+        self.inner.create_basic_bullet(paragraph, character)
     }
 
     pub fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {

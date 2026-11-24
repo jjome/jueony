@@ -31,7 +31,7 @@ struct PendingReview {
 
 pub(crate) enum PendingDocumentEdit {
     ReplaceBody(WindowAgentReview),
-    AddBookmark(BookmarkReview),
+    Bookmark(BookmarkReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -110,7 +110,7 @@ impl ModelSession {
         let pending = slot.as_mut().filter(|pending| pending.id == id)?;
         let result = match &mut pending.review {
             PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
-            PendingDocumentEdit::AddBookmark(_) => Ok(()),
+            PendingDocumentEdit::Bookmark(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

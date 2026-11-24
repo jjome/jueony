@@ -4,6 +4,9 @@ use crate::selection::Direction::{Left, Right};
 use jueony_editor_native::TextPosition;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
+#[path = "window_agent_bookmark_rename_test.rs"]
+mod rename_test;
+
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 const AT: TextPosition = TextPosition { paragraph: BODY, byte: 3 };
 const NAME: &str = "합성 책갈피";

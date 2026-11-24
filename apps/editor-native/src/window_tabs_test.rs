@@ -1151,7 +1151,7 @@ pub(super) fn answer_single_line_dialog(
     drive_single_line_dialog(window, menu, title, input, None);
 }
 
-fn drive_single_line_dialog(
+pub(super) fn drive_single_line_dialog(
     window: &Window, menu: MenuCommand, title: &'static str, input: Option<&'static str>,
     before_submit: Option<fn(HWND)>,
 ) {
@@ -1678,7 +1678,7 @@ fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> L
     LPARAM(((y as isize) << 16) | x as isize)
 }
 
-fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
+pub(super) fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
     let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
     assert!(!menu.0.is_null());

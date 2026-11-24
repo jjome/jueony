@@ -686,6 +686,14 @@ pub enum TableStructureError {
     RecoveryFailed,
 }
 
+/// Margins in HWP units, ordered left, right, top, bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellPadding {
+    pub stored: [i16; 4],
+    pub table_default: [i16; 4],
+    pub custom: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableColumnInsertionError {
     TableNotFound,
@@ -1417,6 +1425,16 @@ impl Document {
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
         self.inner.calculate_table_cell(target, formula, format)
+    }
+
+    pub fn table_cell_padding(&self, table: TableAddress, cell: (u16, u16)) -> Result<CellPadding, EditDocumentError> {
+        self.inner.table_cell_padding(table, cell)
+    }
+
+    pub fn set_table_cell_padding(&mut self, table: TableAddress, cell: (u16, u16), padding: Option<[i16; 4]>)
+        -> Result<(), EditDocumentError>
+    {
+        self.inner.set_table_cell_padding(table, cell, padding)
     }
 
     pub fn table_cell_size(

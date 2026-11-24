@@ -69,4 +69,4 @@ pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use rhwp_wrap::BackgroundParity;
-pub use rhwp_wrap::{TablePageBreak, TablePagination};
+pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};

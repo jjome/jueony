@@ -64,6 +64,8 @@ mod window_table_calculation;
 mod window_table_pagination;
 #[path = "window_table_cell_size.rs"]
 mod window_table_cell_size;
+#[path = "window_table_cell_padding.rs"]
+mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
 #[path = "window_format_copy.rs"]
@@ -653,6 +655,7 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::TableCellPadding => self.run_table_cell_padding(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -1792,6 +1795,7 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::TableCellPadding.set_available(menu, preview.is_some_and(|preview| preview.table_cell_padding_target().is_some()));
         true
     }
 

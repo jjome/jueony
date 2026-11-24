@@ -528,6 +528,17 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
+    pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        self.host.table_cell_padding(version, cell)
+    }
+
+    /// Set four custom margins or use the table defaults while keeping the stored cell values.
+    pub fn set_table_cell_padding(
+        &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_padding(version, cell, padding)
+    }
+
     /// Read the selected cell's declared width and height in HWP units.
     pub fn table_cell_size(
         &self, version: DocumentVersion, cell: CellParagraph,

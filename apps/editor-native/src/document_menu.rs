@@ -142,6 +142,7 @@ pub(crate) enum MenuCommand {
     SectionPageBorderPolicy = 1572,
     TableCellSize = 1573,
     SectionMasterPosition = 1574,
+    TableCellPadding = 1578,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -239,6 +240,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
+        (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -472,6 +474,7 @@ mod tests {
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
             (1574, MenuCommand::SectionMasterPosition),
+            (1578, MenuCommand::TableCellPadding),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

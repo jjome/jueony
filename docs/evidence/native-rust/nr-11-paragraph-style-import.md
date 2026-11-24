@@ -4,7 +4,7 @@
 
 대상에 이미 있는 선언 중 언어별 글꼴 레코드와 일치하는 정의를 찾아 참조 ID를 바꾼다. 탭 정의도 같은 방식으로 매핑한 뒤, 매핑된 참조를 포함하는 기존 문단·글자 모양을 찾아 새 스타일에 연결한다. 테두리 참조는 같은 ID의 이미지 없는 레코드가 일치해야 한다. 가져오기는 정의 한 개를 추가하는 편집이며 현재 본문과 직접 서식에 적용하는 작업은 기존 스타일 포트에서 별도로 실행한다.
 
-현재 검증 범위는 HWP→HWP 및 HWPX→HWPX다. 일치하는 리소스가 없거나 번호·글머리표, 임베디드 글꼴, 이미지 테두리가 필요한 정의는 거절한다. 새 리소스 복사, 교차 형식 호환성 검증 및 스타일 내보내기는 후속 범위다.
+일치하는 리소스가 없거나 번호·글머리표, 임베디드 글꼴, 이미지 테두리가 필요한 정의는 거절한다. 새 리소스 복사와 스타일 내보내기는 후속 범위다.
 
 ## 재현 명령
 
@@ -23,8 +23,23 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --te
 
 ## Win32 독립 경로
 
-**편집 → 문단 스타일 가져오기**의 명령 ID는 `1517`이다. 원본 HWP/HWPX의 전체 경로를 입력하고, 기존 Win32 스타일 팝업에서 원본 선언을 선택한 뒤 대상 문서에서 쓸 이름을 입력한다. 원본은 읽기 전용으로 열고 일반 파일의 입력 크기를 64 MiB로 제한한다. 원본 스타일 목록과 이식에 동일한 바이트를 사용하며, 적용 직전 대상 버전을 다시 검사한다.
+**편집 → 문단 스타일 가져오기**의 통합 명령 ID는 `1521`이다. 원본 HWP/HWPX의 전체 경로를 입력하고, 기존 Win32 스타일 팝업에서 원본 선언을 선택한 뒤 대상 문서에서 쓸 이름을 입력한다. 원본은 읽기 전용으로 열고 일반 파일의 입력 크기를 64 MiB로 제한한다. 원본 스타일 목록과 이식에 동일한 바이트를 사용하며, 적용 직전 대상 버전을 다시 검사한다.
 
 격리 Windows 데스크톱의 `import_body_style_menu_preserves_source_and_target_history`에서 두 형식을 각각 실행했다. 원본의 언어별 글꼴 선언 ID를 교환하고 원본의 참조도 맞춰 의미를 보존했다. 대상의 기존 숫자 ID가 다른 글꼴을 가리키는 경우에도 가져오기가 성공했다. 필요한 글꼴 정의가 없는 원본, 없는 파일, 중복 이름, 경로 창 취소 및 이름 창 취소는 리비전을 증가시키지 않았다. 성공 후 저장·재열기와 한 번의 Undo에서 대상의 본문 스타일·정렬·부분 밑줄, 정상 및 거절 원본의 바이트 불변을 확인했다.
 
 `build/rhwp-wrap/style-import-win32-tests.exe --nocapture --test-threads=1 import_body_style_menu body_style_creation_and_popup_application`은 **2건 통과, 0건 실패**였다. 실행 로그는 작업 트리의 `build/rhwp-wrap/style-import-win32.log`에 있다. 이 후보는 담당 브랜치의 `43e2fe93`에서 검증했으며 main의 `ea639b9e`는 메뉴 ID 확인에 사용했다.
+
+## ad0da2bb 교차 형식 스타일 이식
+
+다른 형식으로 열린 HWP와 HWPX의 리소스를 비교할 때만, 모델이 재직렬화할 수 있는 글꼴·테두리 원시 레코드와 대응하는 글꼴 종류 표기, 라틴 줄바꿈 기본값, 투명 무늬 없는 기본 채우기 표기를 정규화한다. 글꼴과 탭은 대상 ID로 재매칭하고, 매핑 후 문단·글자 모양이 대상에 있어야 한다. 테두리는 같은 ID에서 렌더링 정의가 일치해야 한다. 이식에서 원본 리소스를 대상에 복사하지 않는다. 해석하지 못한 글꼴 종류, 비기본 줄나눔과 실제 리소스 차이는 동일성 검사에 남는다. 동일 형식의 비교 규칙은 유지된다.
+
+교차 형식 검수는 글꼴 ID를 교환한 원본으로 양방향 이식, 대상 이름·원본 경로 취소, 필요한 글꼴이 없는 원본의 거절, 한 번의 Undo/Redo와 각각의 저장·재열기를 확인한다. 기존 대상 본문과 스타일 연결, 정렬, 이모지 부분 밑줄과 글꼴 참조를 비교한다. 정상·실패 원본의 바이트를 읽어 대조한다.
+
+고정 엔진 `1a76570e833917d15817415a53c09ad61ab3203f`의 준비 소스 `51a97fdb577378f1`에서 패치 해시 254개가 일치했다. 작업 트리의 격리 타깃 경로에 오프라인 GNU 테스트를 빌드했다.
+
+```powershell
+cargo test --offline --locked --manifest-path engine/rhwp-wrap/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/cross-style-target --lib paragraph_alignment -- --nocapture
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/cross-style-target --features native-isolated-desktop-tests --bin jueony-editor-native -- import_body_style_menu --nocapture --test-threads=1
+```
+
+래퍼 **11건**, 격리 Win32 **1건** 통과. Win32 한 건에서 HWP→HWP, HWPX→HWPX, HWP→HWPX, HWPX→HWP가 각각 성공했다. 래퍼에서 실제로 다른 줄바꿈 값과 미인식 글꼴 종류도 거절했다. 로그는 각각 `build/rhwp-wrap/cross-style-wrapper.log`와 `build/rhwp-wrap/cross-style-win32.log`다.

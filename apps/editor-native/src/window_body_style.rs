@@ -317,7 +317,11 @@ mod tests {
                 let target_path = scratch.path().join(format!("대상-{source_ext}.{extension}"));
                 std::fs::write(&source, &bytes).unwrap();
                 std::fs::write(&absent, &absent_bytes).unwrap();
-                std::fs::write(&target_path, editor.encode_document(target, format).unwrap()).unwrap();
+                let target_bytes = editor.encode_document(target, format).unwrap();
+                let initial_target = editor.open_document(&target_bytes).unwrap();
+                let at_emoji = TextPosition { paragraph, byte: 6 };
+                let target_fonts = editor.body_font_ids_at(initial_target, at_emoji).unwrap();
+                std::fs::write(&target_path, target_bytes).unwrap();
                 state.open_document_path(hwnd, target_path);
                 for _ in 0..3 {
                     shortcut(state, hwnd, VK_RIGHT.0, false, false);
@@ -343,17 +347,12 @@ mod tests {
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
                 import_via_menu(hwnd, Some(&source), Some(NAME), 3);
                 let after = revision();
-                let matching_format = source_format == format;
-                assert_eq!(after.revision, before.revision + u64::from(matching_format),
+                assert_eq!(after.revision, before.revision + 1,
                     "{source_ext} → {extension}: {:?}", state.preview.borrow().notice());
                 assert_eq!(selection(), selected);
-                if matching_format {
-                    import_via_menu(hwnd, Some(&source), Some(NAME), 3);
-                    assert_eq!(revision(), after);
-                    assert!(state.preview.borrow().notice().unwrap().contains("중복"));
-                } else {
-                    assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
-                }
+                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                assert_eq!(revision(), after);
+                assert!(state.preview.borrow().notice().unwrap().contains("중복"));
                 let verify = |editor: &mut jueony_editor_native::Jueony, label: &str, imported| {
                     let saved = scratch.path().join(format!("{label}-{source_ext}.{extension}"));
                     state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
@@ -365,15 +364,17 @@ mod tests {
                     assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(original));
                     assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞한📝끝"));
                     assert_eq!(editor.paragraph_alignment(reopened, paragraph), Ok(ParagraphAlignment::Center));
-                    assert_eq!(editor.body_underline_at(reopened, TextPosition { paragraph, byte: 6 }), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.body_underline_at(reopened, at_emoji), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.body_font_ids_at(reopened, at_emoji), Ok(target_fonts));
                 };
-                verify(&mut editor, "after-import", matching_format);
-                if matching_format {
-                    send_command(hwnd, MenuCommand::Undo);
-                    verify(&mut editor, "undone", false);
-                }
+                verify(&mut editor, "after-import", true);
+                send_command(hwnd, MenuCommand::Undo);
+                verify(&mut editor, "undone", false);
+                send_command(hwnd, MenuCommand::Redo);
+                verify(&mut editor, "redone", true);
                 assert!(std::fs::read(&source).unwrap() == bytes);
                 assert!(std::fs::read(&absent).unwrap() == absent_bytes);
+                println!("{source_ext} -> {extension}: import, cancellation, rejection, Undo/Redo and reopen passed");
             }
         });
     }

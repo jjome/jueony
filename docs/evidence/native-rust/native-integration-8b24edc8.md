@@ -35,3 +35,7 @@ G107은 격리 HWND 및 문서 저장 세션을 검증했다. 설치 키트에�
 | --- | --- |
 | `win32-status.log` | `9499c8c412e417c998e850dba431a5ceec18d557848af595c61d2c7560aeaf51` |
 | `domain.log` | `dfe31a3b8a4df29c2be485929fcbee1685d7700bbe4c0a23a8eaed1d579afc4d` |
+| `release.log` | `1e8f0b7621ded76721eded0ebc52903ed563e444c72fef0cc2e9889858bab96d` |
+| `cargo-all.log` | `d75dda7f24804b65edbc8b501578845e05e2b8ec0a6fa4739ec326d29bbe3948` |
+
+정규 Windows 릴리스와 전체 Cargo 모두 종료 0이었다. 세 제품 실행 파일을 생성했다. 전체 Cargo는 58개 타깃에서 445건 통과, 실패 0건, 기본 제외 29건이다. 자식 테스트 출력을 중복 합산하지 않았다. `cargo-targets.json`에 타깃별 결과를 기록했다.

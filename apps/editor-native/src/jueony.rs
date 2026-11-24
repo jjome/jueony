@@ -726,6 +726,12 @@ impl Jueony {
         self.host.section_line_numbers(version, section)
     }
 
+    pub fn section_page_border_policy(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+        self.host.section_page_border_policy(version, section)
+    }
+
     /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
     pub fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
@@ -738,6 +744,12 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_line_numbers(version, section, settings)
+    }
+
+    pub fn set_section_page_border_policy(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionPageBorderPolicy,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_border_policy(version, section, settings)
     }
 
     /// Changes the default tab interval in one undoable edit.

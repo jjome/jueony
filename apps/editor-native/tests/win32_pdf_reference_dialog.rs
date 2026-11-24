@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+#[path = "../src/clipboard.rs"]
+mod clipboard;
 #[path = "../src/reference_review_dialog.rs"]
 mod reference_review_dialog;
 #[path = "../src/reference_selection_dialog.rs"]

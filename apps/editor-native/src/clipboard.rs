@@ -6,7 +6,7 @@ use windows::Win32::System::DataExchange::{
     SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::{System::Ole::{CF_HDROP, CF_UNICODETEXT}, UI::Shell::HDROP};
 
 const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
 
@@ -75,6 +75,31 @@ pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<Strin
         return Err(ClipboardError::UnsupportedMultiline);
     }
     Ok((!text.is_empty()).then_some(text))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SYNTHETIC_FILE_CLIPBOARD: std::cell::Cell<Option<HDROP>> = const { std::cell::Cell::new(None) };
+}
+
+/// The clipboard owns the HDROP and keeps it valid only during this read.
+pub(crate) fn with_file_drop<T>(
+    owner: HWND,
+    read: impl FnOnce(HDROP) -> Option<T>,
+) -> Result<Option<T>, ClipboardError> {
+    #[cfg(test)]
+    if let Some(drop) = SYNTHETIC_FILE_CLIPBOARD.take() {
+        return Ok(read(drop));
+    }
+    let _access = ClipboardAccess::open(owner)?;
+    let format = CF_HDROP.0 as u32;
+    unsafe {
+        if IsClipboardFormatAvailable(format).is_err() {
+            return Ok(None);
+        }
+        let handle = GetClipboardData(format).map_err(|_| ClipboardError::TransferFailed)?;
+        Ok(read(HDROP(handle.0)))
+    }
 }
 
 struct ClipboardAccess;

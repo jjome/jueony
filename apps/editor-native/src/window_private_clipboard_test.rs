@@ -132,9 +132,14 @@ fn native_private_clipboard_roundtrip() {
 #[test]
 #[ignore = "worker for the private clipboard roundtrip"]
 fn native_private_clipboard_editor() {
+    let station = enter_private_clipboard_station();
+    let folder = std::path::PathBuf::from(std::env::var_os(EXCHANGE).unwrap());
+    exercise_text_clipboard(&station, &folder);
+}
+
+pub(in crate::window) fn enter_private_clipboard_station() -> String {
     let station = std::env::var(STATION).unwrap();
     assert!(station.strip_prefix("JueonyClipboard-").is_some_and(|id| id.parse::<u32>().is_ok()));
-    let folder = std::path::PathBuf::from(std::env::var_os(EXCHANGE).unwrap());
     let name = wide(&station);
     let desktop = wide("Exchange");
     // This dedicated worker never touches a clipboard before checking its station.
@@ -146,7 +151,11 @@ fn native_private_clipboard_editor() {
     assert!(!desktop.is_invalid(), "{}", Error::from_thread());
     assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
     verify_desktop(&station);
-    let peer = start_peer(&station);
+    station
+}
+
+fn exercise_text_clipboard(station: &str, folder: &Path) {
+    let peer = start_peer(station);
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;

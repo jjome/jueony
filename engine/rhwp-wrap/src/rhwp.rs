@@ -778,7 +778,7 @@ impl EngineDocument {
             return Err(EncodeDocumentError::ContentLoss);
         }
         if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
-            && self.has_unrepresentable_hwp_field_parameters()
+            && self.has_unrepresentable_hwp_field_data()
         {
             return Err(EncodeDocumentError::ContentLoss);
         }

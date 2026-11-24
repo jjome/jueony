@@ -760,6 +760,16 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn resize_inline_png_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        owner: BodyObjectAddress, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, document| {
+            engine.resize_inline_png(document, owner, size)
+        }, publish)
+    }
+
     pub(crate) fn inline_png_for_cut(
         &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
     ) -> Result<Vec<u8>, DocumentError> {

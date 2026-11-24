@@ -564,6 +564,14 @@ impl Host {
         self.editing.resize_inline_png(doc, version, owner, size)
     }
 
+    pub(crate) fn resize_inline_png_with_recording<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_inline_png_with_recording(document, version, owner, size, publish)
+    }
+
     pub(crate) fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
         height: crate::model::PageLength, png: &[u8],

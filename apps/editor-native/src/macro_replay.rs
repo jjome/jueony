@@ -29,6 +29,7 @@ pub enum ReplayError {
     MissingCellGeometry,
     ChangedCellGeometry,
     ChangedTableRowBreak,
+    ChangedInlinePng,
     MissingMatch,
 }
 
@@ -58,6 +59,7 @@ enum Command {
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
     SetTableRowBreak(TableRowBreakChange),
+    ResizeInlinePng(InlinePngResize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +203,105 @@ impl ApprovedTableRowBreak {
         let (table, settings) = (change.target.table, change.settings());
         let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetTableRowBreak(change)] };
         editor.set_table_row_break_with_recording(version, table, settings, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+struct InlinePngResize {
+    anchor: Paragraph,
+    control: usize,
+    anchor_text: String,
+    png_digest: [u8; 32],
+    before: (crate::PageLength, crate::PageLength),
+    after: (crate::PageLength, crate::PageLength),
+}
+
+impl InlinePngResize {
+    fn owner(&self) -> crate::BodyObjectAddress {
+        crate::BodyObjectAddress { anchor: self.anchor, control: self.control }
+    }
+
+    fn valid(&self) -> bool {
+        self.after.0.0 > 0 && self.after.1.0 > 0 && self.before != self.after
+    }
+
+    fn capture(
+        editor: &Jueony, version: DocumentVersion, target: crate::BodyObjectAddress,
+        after: (crate::PageLength, crate::PageLength),
+    ) -> Result<Self, ReplayError> {
+        let error = |e| ReplayError::Recipe(document_error(e));
+        let layout = editor.page_layout(version, 0..1).map_err(error)?;
+        let [page] = layout.pages.as_slice() else { return Err(ReplayError::ChangedInlinePng) };
+        let [picture] = page.pictures.as_slice() else { return Err(ReplayError::ChangedInlinePng) };
+        if layout.total_pages != 1 || !picture.inline || picture.owner != Some(target) {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        let change = Self {
+            anchor: target.anchor, control: target.control,
+            anchor_text: editor.paragraph(version, target.anchor).map_err(error)?.to_owned(),
+            png_digest: Sha256::digest(&picture.png).into(),
+            before: editor.inline_png_size(version, target).map_err(error)?,
+            after,
+        };
+        if !change.valid() {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        Ok(change)
+    }
+
+    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        if Self::capture(editor, version, self.owner(), self.after)? != *self {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        Ok(())
+    }
+
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version)?;
+        editor.resize_inline_png(version, self.owner(), self.after).map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct InlinePngResizeProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: InlinePngResize,
+}
+
+impl InlinePngResizeProposal {
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, target: crate::BodyObjectAddress,
+        after: (crate::PageLength, crate::PageLength),
+    ) -> Result<Self, ReplayError> {
+        Ok(Self { owner: editor.host_identity(), version, change: InlinePngResize::capture(editor, version, target, after)? })
+    }
+
+    pub fn review(&self) -> [(crate::PageLength, crate::PageLength); 2] {
+        [self.change.before, self.change.after]
+    }
+
+    pub fn approve(self) -> ApprovedInlinePngResize { ApprovedInlinePngResize(self) }
+}
+
+pub struct ApprovedInlinePngResize(InlinePngResizeProposal);
+
+impl ApprovedInlinePngResize {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        self.0.change.apply(editor, version)
+    }
+
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        let change = self.0.change;
+        change.check(editor, version)?;
+        let (owner, after) = (change.owner(), change.after);
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::ResizeInlinePng(change)] };
+        editor.resize_inline_png_with_recording(version, owner, after, || publish(&recipe))
             .map_err(document_error).map_err(ReplayError::Recipe)
     }
 }
@@ -614,6 +715,22 @@ impl ApprovedBodySelection {
 }
 
 impl DocumentMacro {
+    pub fn preview_recorded_inline_png_resize(
+        &self, editor: &Jueony, version: DocumentVersion, target: crate::BodyObjectAddress,
+    ) -> Result<InlinePngResizeProposal, ReplayError> {
+        let [Command::ResizeInlinePng(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedInlinePng);
+        };
+        if !self.variables.is_empty() || target != change.owner() {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        let proposal = InlinePngResizeProposal::preview(editor, version, target, change.after)?;
+        if proposal.change != *change {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        Ok(proposal)
+    }
+
     pub fn preview_recorded_table_row_break(
         &self, editor: &Jueony, v: DocumentVersion, target: CellParagraph,
     ) -> Result<TableRowBreakProposal, ReplayError> {
@@ -824,6 +941,7 @@ impl DocumentMacro {
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
+            Command::ResizeInlinePng(_) => 10,
             Command::CenterParagraph(_) => 7,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
@@ -889,6 +1007,7 @@ impl DocumentMacro {
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
+                Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
@@ -961,6 +1080,7 @@ impl DocumentMacro {
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,
+                Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,

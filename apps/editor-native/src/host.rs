@@ -159,6 +159,14 @@ impl Host {
         self.editing.set_paragraph_style(doc, version, paragraph, style_id)
     }
 
+    pub(crate) fn set_paragraph_style_with_recording<P>(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style: u8,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_style_with_recording(doc, version, paragraph, style, publish)
+    }
+
     pub(crate) fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         self.editing.paragraph_alignment(self.current_document(version)?, paragraph)
     }

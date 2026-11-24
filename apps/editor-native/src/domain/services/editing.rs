@@ -187,6 +187,15 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_paragraph_style_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        style: u8, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_paragraph_style(doc, paragraph, style)
+        }, publish)
+    }
+
     pub(crate) fn paragraph_alignment(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphAlignment, DocumentError> {

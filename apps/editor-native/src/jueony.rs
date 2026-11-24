@@ -222,6 +222,13 @@ impl Jueony {
         self.host.set_paragraph_style(version, paragraph, style_id)
     }
 
+    pub(crate) fn set_paragraph_style_with_recording<P>(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style: u8,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_paragraph_style_with_recording(version, paragraph, style, publish)
+    }
+
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         self.host.paragraph_alignment(version, paragraph)
     }

@@ -23,6 +23,7 @@ pub enum ReplayError {
     ChangedSectionBackground,
     ChangedMasterPosition,
     ChangedAlignmentTarget,
+    ChangedParagraphStyle,
     InvalidTableSize,
     ChangedTableTarget,
     ChangedCellText,
@@ -56,6 +57,7 @@ enum Command {
     SetSectionBackground(SectionBackgroundChange),
     SetMasterPosition(MasterPositionChange),
     CenterParagraph(CenterParagraphRecipe),
+    SetParagraphStyle(ParagraphStyleChange),
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
     SetTableRowBreak(TableRowBreakChange),
@@ -302,6 +304,96 @@ impl ApprovedInlinePngResize {
         let (owner, after) = (change.owner(), change.after);
         let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::ResizeInlinePng(change)] };
         editor.resize_inline_png_with_recording(version, owner, after, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+struct ParagraphStyleChange {
+    paragraph: Paragraph,
+    text: String,
+    before: (u8, String),
+    before_alignment: crate::ParagraphAlignment,
+    after: (u8, String),
+}
+
+impl ParagraphStyleChange {
+    fn valid(&self) -> bool {
+        !self.text.is_empty() && self.before.0 != self.after.0
+            && !self.before.1.trim().is_empty() && !self.after.1.trim().is_empty()
+    }
+
+    fn capture(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, after: (u8, &str)) -> Result<Self, ReplayError> {
+        let error = |err| ReplayError::Recipe(document_error(err));
+        let styles = editor.paragraph_style_declarations(version).map_err(error)?;
+        if !styles.iter().any(|(id, name)| (*id, name.as_str()) == after) {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        let before = editor.paragraph_style(version, paragraph).map_err(error)?;
+        let previous = styles.into_iter().find(|(id, _)| *id == before).ok_or(ReplayError::ChangedParagraphStyle)?;
+        let change = Self {
+            paragraph,  before: previous,
+            text: editor.paragraph(version, paragraph).map_err(error)?.to_owned(),
+            before_alignment: editor.paragraph_alignment(version, paragraph).map_err(error)?,
+            after: (after.0, after.1.to_owned()),
+        };
+        if !change.valid() {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        Ok(change)
+    }
+
+    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        if Self::capture(editor, version, self.paragraph, (self.after.0, &self.after.1))? != *self {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        Ok(())
+    }
+
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version)?;
+        editor.set_paragraph_style(version, self.paragraph, self.after.0).map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct ParagraphStyleProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: ParagraphStyleChange,
+}
+
+impl ParagraphStyleProposal {
+    pub fn preview(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, style: (u8, &str)) -> Result<Self, ReplayError> {
+        Ok(Self { owner: editor.host_identity(), version, change: ParagraphStyleChange::capture(editor, version, paragraph, style)? })
+    }
+
+    pub fn review(&self) -> [(u8, &str); 2] {
+        [(self.change.before.0, &self.change.before.1), (self.change.after.0, &self.change.after.1)]
+    }
+
+    pub fn approve(self) -> ApprovedParagraphStyle {
+        ApprovedParagraphStyle(self)
+    }
+}
+
+pub struct ApprovedParagraphStyle(ParagraphStyleProposal);
+
+impl ApprovedParagraphStyle {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        self.0.change.apply(editor, version)
+    }
+
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        let change = self.0.change;
+        change.check(editor, version)?;
+        let (paragraph, style) = (change.paragraph, change.after.0);
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetParagraphStyle(change)] };
+        editor.set_paragraph_style_with_recording(version, paragraph, style, || publish(&recipe))
             .map_err(document_error).map_err(ReplayError::Recipe)
     }
 }
@@ -715,6 +807,22 @@ impl ApprovedBodySelection {
 }
 
 impl DocumentMacro {
+    pub fn preview_recorded_paragraph_style(
+        &self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<ParagraphStyleProposal, ReplayError> {
+        let [Command::SetParagraphStyle(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedParagraphStyle);
+        };
+        if !self.variables.is_empty() || paragraph != change.paragraph {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        let proposal = ParagraphStyleProposal::preview(editor, version, paragraph, (change.after.0, &change.after.1))?;
+        if proposal.change != *change {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        Ok(proposal)
+    }
+
     pub fn preview_recorded_inline_png_resize(
         &self, editor: &Jueony, version: DocumentVersion, target: crate::BodyObjectAddress,
     ) -> Result<InlinePngResizeProposal, ReplayError> {
@@ -942,6 +1050,7 @@ impl DocumentMacro {
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
             Command::ResizeInlinePng(_) => 10,
+            Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
@@ -1008,6 +1117,7 @@ impl DocumentMacro {
                 Command::SetMasterPosition(change) => change.valid_offsets(),
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
+                Command::SetParagraphStyle(change) => self.variables.is_empty() && change.valid(),
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
@@ -1081,6 +1191,7 @@ impl DocumentMacro {
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
+                Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,

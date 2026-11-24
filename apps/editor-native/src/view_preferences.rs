@@ -117,6 +117,7 @@ impl TryFrom<u16> for ZoomPercent {
 #[serde(from = "StoredView", into = "StoredView")]
 pub enum ViewPreferences {
     FitPage,
+    FitWidth,
     ActualSize,
     Percent(ZoomPercent),
 }
@@ -125,6 +126,7 @@ pub enum ViewPreferences {
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum StoredView {
     FitPage {},
+    FitWidth {},
     ActualSize {},
     Percent { percent: ZoomPercent },
 }
@@ -133,6 +135,7 @@ impl From<StoredView> for ViewPreferences {
     fn from(view: StoredView) -> Self {
         match view {
             StoredView::FitPage {} => Self::FitPage,
+            StoredView::FitWidth {} => Self::FitWidth,
             StoredView::ActualSize {} => Self::ActualSize,
             StoredView::Percent { percent } => Self::Percent(percent),
         }
@@ -143,6 +146,7 @@ impl From<ViewPreferences> for StoredView {
     fn from(view: ViewPreferences) -> Self {
         match view {
             ViewPreferences::FitPage => Self::FitPage {},
+            ViewPreferences::FitWidth => Self::FitWidth {},
             ViewPreferences::ActualSize => Self::ActualSize {},
             ViewPreferences::Percent(percent) => Self::Percent { percent },
         }

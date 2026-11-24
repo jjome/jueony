@@ -320,7 +320,12 @@ impl Surface {
             )?;
             let background = self.page_background.prepare_background(&self.target, &page, viewport,
                 document_page.and_then(|document| document.png_background.as_ref()))?;
-            let mode = if page.fit { "쪽 맞춤 " } else { "" };
+            use jueony_editor_native::view_preferences::ViewPreferences;
+            let mode = match frame.view.preference() {
+                ViewPreferences::FitPage => "쪽 맞춤 ",
+                ViewPreferences::FitWidth => "폭 맞춤 ",
+                _ => "",
+            };
             let label: Vec<_> = match frame.notice {
                 Some(notice) => notice.encode_utf16().collect(),
                 None => format!("A4  ·  {mode}{:.0}%", page.zoom * 100.0).encode_utf16().collect(),

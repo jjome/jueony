@@ -181,6 +181,7 @@ pub(crate) enum MenuCommand {
     ConvertSemicolonTextToTable = 1757,
     ConvertTableToCommaText = 1758,
     ConvertTableToSemicolonText = 1759,
+    FitWidth = 1760,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -352,6 +353,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),
         (MenuCommand::NextPage, w!("다음 쪽\tCtrl+PageDown")),
         (MenuCommand::FitPage, w!("쪽 맞춤")),
+        (MenuCommand::FitWidth, w!("폭 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
         (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),

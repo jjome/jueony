@@ -823,6 +823,7 @@ impl WindowState {
             MenuCommand::PreviousPage => self.navigate_document_page(hwnd, PageDirection::Previous),
             MenuCommand::NextPage => self.navigate_document_page(hwnd, PageDirection::Next),
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
+            MenuCommand::FitWidth => self.change_view(hwnd, |view, _, _, _| *view = View::from_preference(ViewPreferences::FitWidth)),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
             MenuCommand::SaveStartupView => self.save_startup_view(hwnd),
             MenuCommand::ExportStartupView => self.transfer_startup_view(hwnd, true),

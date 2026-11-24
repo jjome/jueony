@@ -34,6 +34,7 @@ pub struct View {
 #[derive(Clone, Copy)]
 enum Zoom {
     Fit,
+    FitWidth,
     ActualSize,
     Manual(f32),
 }
@@ -66,6 +67,7 @@ impl View {
     pub fn from_preference(preference: ViewPreferences) -> Self {
         let zoom = match preference {
             ViewPreferences::FitPage => Zoom::Fit,
+            ViewPreferences::FitWidth => Zoom::FitWidth,
             ViewPreferences::ActualSize => Zoom::ActualSize,
             ViewPreferences::Percent(percent) => Zoom::Manual(f32::from(percent.get()) / 100.0),
         };
@@ -75,6 +77,7 @@ impl View {
     pub fn preference(self) -> ViewPreferences {
         match self.zoom {
             Zoom::Fit => ViewPreferences::FitPage,
+            Zoom::FitWidth => ViewPreferences::FitWidth,
             Zoom::ActualSize => ViewPreferences::ActualSize,
             Zoom::Manual(zoom) => ViewPreferences::Percent(
                 ZoomPercent::new((zoom * 100.0).round() as u16).expect("manual view zoom is within 15% to 300%"),
@@ -93,6 +96,7 @@ impl View {
             Zoom::Fit => ((width - 2.0 * GUTTER).max(1.0) / sheet.width)
                 .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height)
                 .min(1.0),
+            Zoom::FitWidth => ((width - 2.0 * GUTTER).max(1.0) / sheet.width).min(3.0),
             Zoom::ActualSize => 1.0,
             Zoom::Manual(scale) => scale,
         };

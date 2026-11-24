@@ -82,10 +82,11 @@ impl SplitPrimaryTarget {
             return Err(AgentEditError::InvalidRange);
         }
         self.verify(editor, version, page, cell, format)?;
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1,
+            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
         let comparison = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열의 가로 병합 셀", u64::from(page) + 1,
-                u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1),
-            after: "기존 격자로 분할합니다. 주 셀에 문단을 유지합니다.".into(),
+            before: format!("{location}\r\n가로 병합 셀"),
+            after: format!("{location}\r\n기존 격자로 분할 · 주 셀에 문단 유지"),
             changed: 1,
         };
         Ok((SplitPrimaryReview(self), comparison))
@@ -126,12 +127,37 @@ impl ReplacePrimaryTarget {
             u64::from(page) + 1, u32::from(self.paragraph.row) + 1, u32::from(self.paragraph.column) + 1,
             self.paragraph.paragraph + 1, self.range.start, self.range.end);
         let comparison = AgentReviewText {
-            before: format!("{location}\r\n{selected}"),
-            after: format!("{location}\r\n{replacement}"),
+            before: format!("{location}\r\n{}", comparison_fragment(selected)),
+            after: format!("{location}\r\n{}", comparison_fragment(replacement)),
             changed: usize::from(updated != self.original),
         };
         Ok((ReplacePrimaryReview(self, updated), comparison))
     }
+}
+
+// Keep invisible direction changes and line breaks visible in the comparison only.
+fn comparison_fragment(text: &str) -> String {
+    use std::fmt::Write;
+    if text.is_empty() {
+        return "(빈 문자열)".into();
+    }
+    let mut display = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => display.push_str("\\\\"),
+            '\r' => display.push_str("\\r"),
+            '\n' => display.push_str("\\n"),
+            '\t' => display.push_str("\\t"),
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                let _ = write!(display, "\\u{{{:04X}}}", u32::from(ch));
+            }
+            ch if ch.is_control() => {
+                let _ = write!(display, "\\u{{{:04X}}}", u32::from(ch));
+            }
+            ch => display.push(ch),
+        }
+    }
+    display
 }
 
 impl ReplacePrimaryReview {

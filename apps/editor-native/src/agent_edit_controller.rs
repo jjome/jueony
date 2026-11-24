@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
-use crate::agent_review::{AgentReviewText, AgentToolPortError, WindowAgentReview};
-use crate::model_session::ModelSession;
+use crate::agent_review::{AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, WindowAgentReview};
+use crate::model_session::{ModelSession, PendingDocumentEdit};
 use crate::preview::Preview;
 
 pub(crate) enum ReviewDecision {
@@ -34,7 +34,18 @@ impl ModelSession {
         if comparison.changed == 0 {
             return Err("변경 전과 변경 후가 같습니다.".into());
         }
-        let id = self.stage_review(review).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
+        let id = self.stage_review(PendingDocumentEdit::ReplaceBody(review)).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
+        Ok((id, comparison))
+    }
+
+    pub(crate) fn prepare_bookmark_review(
+        &self, preview: &Preview, target: BookmarkTarget, calls: Vec<AddBookmarkCall>,
+    ) -> Result<(usize, AgentReviewText), String> {
+        if self.has_request() || self.has_review() {
+            return Err("이미 진행 중인 AI 요청이 있습니다.".into());
+        }
+        let (review, comparison) = preview.propose_agent_bookmark(target, calls)?;
+        let id = self.stage_review(PendingDocumentEdit::AddBookmark(review)).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
         Ok((id, comparison))
     }
 
@@ -69,10 +80,15 @@ impl ModelSession {
         if blocked() {
             return ReviewApplication::Notice("열린 대화상자나 한글 입력 조합 때문에 AI 제안 적용을 취소했습니다.".into());
         }
-        match preview.borrow_mut().apply_agent_tool_review(review) {
+        let mut preview = preview.borrow_mut();
+        let result = match review {
+            PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review).map_err(|error| error.to_string()),
+            PendingDocumentEdit::AddBookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
+        };
+        match result {
             Ok(true) => ReviewApplication::Changed,
             Ok(false) => ReviewApplication::Notice("변경 전과 변경 후가 같습니다.".into()),
-            Err(error) => ReviewApplication::Notice(error.to_string()),
+            Err(error) => ReviewApplication::Notice(error),
         }
     }
 }

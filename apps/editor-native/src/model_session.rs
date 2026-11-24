@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
 
-use crate::agent_review::{AgentToolPortError, WindowAgentReview};
+use crate::agent_review::{AgentToolPortError, BookmarkReview, WindowAgentReview};
 use crate::chat_record::ChatRecording;
 use crate::model_job::{ModelJob, ModelOutput};
 
@@ -25,8 +25,13 @@ struct PendingRequest {
 
 struct PendingReview {
     id: usize,
-    review: WindowAgentReview,
+    review: PendingDocumentEdit,
     confirmed: bool,
+}
+
+pub(crate) enum PendingDocumentEdit {
+    ReplaceBody(WindowAgentReview),
+    AddBookmark(BookmarkReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -86,7 +91,7 @@ impl ModelSession {
         Some(ModelCompletion { result, cancellation, edit, recording })
     }
 
-    pub(crate) fn stage_review(&self, review: WindowAgentReview) -> Option<usize> {
+    pub(crate) fn stage_review(&self, review: PendingDocumentEdit) -> Option<usize> {
         let mut slot = self.review.borrow_mut();
         if slot.is_some() {
             return None;
@@ -103,16 +108,22 @@ impl ModelSession {
     pub(crate) fn confirm_review(&self, id: usize) -> Option<Result<(), AgentToolPortError>> {
         let mut slot = self.review.borrow_mut();
         let pending = slot.as_mut().filter(|pending| pending.id == id)?;
-        Some(pending.review.confirm().map(|()| pending.confirmed = true))
+        let result = match &mut pending.review {
+            PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
+            PendingDocumentEdit::AddBookmark(_) => Ok(()),
+        };
+        Some(result.map(|()| pending.confirmed = true))
     }
 
     pub(crate) fn cancel_review(&self) {
-        if let Some(mut pending) = self.review.borrow_mut().take() {
-            pending.review.cancel();
+        if let Some(PendingReview { review: PendingDocumentEdit::ReplaceBody(mut review), .. }) =
+            self.review.borrow_mut().take()
+        {
+            review.cancel();
         }
     }
 
-    pub(crate) fn take_review(&self, id: usize) -> Option<WindowAgentReview> {
+    pub(crate) fn take_review(&self, id: usize) -> Option<PendingDocumentEdit> {
         let mut slot = self.review.borrow_mut();
         if !slot.as_ref().is_some_and(|pending| pending.id == id && pending.confirmed) {
             return None;

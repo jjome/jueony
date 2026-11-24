@@ -51,6 +51,35 @@ impl Preview {
         })
     }
 
+    pub(crate) fn prepare_agent_cell_padding(&self, units: [i16; 4]) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
+        use crate::agent_review::{AgentEditError, agent_cell_padding::CellPaddingReview, agent_cell_width::Selection};
+        let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
+        let name = target.file.as_deref().and_then(std::path::Path::file_name)
+            .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
+        let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
+        let (review, mut text) = CellPaddingReview::prepare(&self.editor, selection, units)?;
+        text.before = format!("{name}\r\n{}", text.before);
+        text.after = format!("{name}\r\n{}", text.after);
+        Ok((target, review, text))
+    }
+
+    pub(crate) fn apply_agent_cell_padding(
+        &mut self, target: TableCellTarget, review: crate::agent_review::agent_cell_padding::ApprovedCellPadding,
+    ) -> Result<bool, DocumentError> {
+        use crate::agent_review::agent_cell_width::Selection;
+        let page = target.page;
+        let format = self.preferred_format();
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            review.apply(editor, Selection { version, page, cell, format }).map_err(|error| match error {
+                crate::agent_review::AgentEditError::Engine(error) => error,
+                _ => DocumentError::StaleVersion,
+            })
+        })
+    }
+
     pub(crate) fn merged_paragraph_target(&self) -> Option<MergedParagraphTarget> {
         Some(MergedParagraphTarget {
             editor: self.editor.review_identity(),

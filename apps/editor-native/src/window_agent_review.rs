@@ -54,6 +54,42 @@ impl WindowState {
         });
     }
 
+    pub(super) fn review_local_cell_padding(&self, hwnd: HWND, units: [i16; 4]) {
+        if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
+            || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)
+        {
+            return;
+        }
+        let tab = self.active_document_tab();
+        let prepared = self.preview.borrow().prepare_agent_cell_padding(units);
+        let (target, review, comparison) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(false) => return self.set_notice(hwnd, "셀 안 여백 변경을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(true) => {}
+        }
+        if self.active_document_tab() != tab || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_agent_cell_padding(target, review.approve()) {
+                Ok(_) => preview.show_notice("선택한 셀의 안 여백을 변경했습니다."),
+                Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+            }
+        });
+    }
+
     /// Local candidates share one selection captured before any modal can dispatch messages.
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(super) fn review_local_body_candidates(&self, hwnd: HWND, replacements: &[String]) {

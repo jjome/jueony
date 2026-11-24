@@ -281,6 +281,23 @@ impl<E: DocumentEngine> Editing<E> {
         })
     }
 
+    pub(crate) fn paragraph_solid_background(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.engine.paragraph_solid_background(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_solid_background(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_solid_background(doc, paragraph, color).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }

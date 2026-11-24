@@ -2216,6 +2216,22 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn paragraph_background_target(&self) -> Result<(Paragraph, Option<[u8; 3]>), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((paragraph, self.editor.paragraph_solid_background(self.version, paragraph)?))
+    }
+
+    pub(crate) fn set_paragraph_solid_background(&mut self, paragraph: Paragraph, color: [u8; 3]) -> Result<(), DocumentError> {
+        let updated = self.editor.set_paragraph_solid_background(self.version, paragraph, color)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn bullet_target(&self) -> Result<(DocumentVersion, Paragraph, Option<u16>), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
             return Err(DocumentError::Unsupported);

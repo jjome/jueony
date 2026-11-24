@@ -174,6 +174,16 @@ impl Jueony {
         self.host.create_basic_bullet(version, paragraph, character)
     }
 
+    pub fn paragraph_solid_background(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.paragraph_solid_background(version, paragraph)
+    }
+
+    pub fn set_paragraph_solid_background(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_solid_background(version, paragraph, color)
+    }
+
     pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         self.host.paragraph_bullet_declarations(version)
     }

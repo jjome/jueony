@@ -224,6 +224,7 @@ mod tests {
         let bounds = PageRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 };
         DocumentPage {
             index: 0, size: bounds, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None,
+            paragraph_backgrounds: Vec::new(),
             text: runs.iter().map(|(text, baseline_y)| PageTextRun {
                 text: (*text).into(), bounds, baseline_y: *baseline_y,
                 font_family: "Segoe UI".into(), font_size: 12.0, font_weight: FontWeight::Regular,

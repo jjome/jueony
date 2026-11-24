@@ -141,6 +141,96 @@ mod tests {
     }
 
     #[test]
+    fn linked_numeric_citations_preview_the_exact_body_or_cell_in_both_formats() {
+        use jueony_editor_native::{CellParagraph, CellTextRange, ReplaceCellText, TextPosition};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 숫자" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let body_text = "본문 😀 47,500";
+        let mut version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: body_text,
+        }).unwrap();
+        version = editor.insert_table(version, TextPosition { paragraph: body, byte: body_text.len() }, 2, 3).unwrap();
+        let anchor = Paragraph { section: 0, index: 1 };
+        let table = editor.tables(version, anchor).unwrap()[0];
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let selected = cell(0, 1);
+        let selected_text = "승인 😀 47,500원";
+        let neighbor_text = "참고 47,500원";
+        let next_row_text = "보류 47,500원";
+        for (paragraph, replacement) in [
+            (cell(0, 0), "검사용 자재"), (selected, selected_text),
+            (cell(0, 2), neighbor_text), (cell(1, 1), next_row_text),
+        ] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+
+        for name in ["numeric.hwp", "numeric.hwpx", "excluded.hwp"] {
+            let path = linked.join(name);
+            std::fs::write(&path, editor.encode_document(version, path_format(&path).unwrap()).unwrap()).unwrap();
+        }
+
+        for name in ["numeric.hwp", "numeric.hwpx"] {
+            let path = FolderRelativePath::parse(Path::new(name)).unwrap();
+            let original = std::fs::read(linked.join(name)).unwrap();
+            let mut sources = NativeSources::new(
+                &store, workspace, store.state().revision(), folder, vec![path.clone()],
+            ).unwrap();
+            let reader = |store: &WorkspaceStore, workspace, folder, requested: &FolderRelativePath| {
+                assert_eq!(requested, &path);
+                store.read_linked_document(workspace, folder, requested)
+            };
+
+            let number = "47,500";
+            let exact = sources.search(&mut store, &reader, number, false).unwrap().citations;
+            let expected = [
+                (DocumentSourceLocation::Body(body), body_text, "1구역 본문 1번째 문단"),
+                (DocumentSourceLocation::Cell(selected), selected_text, "1구역 2번째 문단의 표 1 · 행 1 · 열 2 · 셀 문단 1"),
+                (DocumentSourceLocation::Cell(cell(0, 2)), neighbor_text, "1구역 2번째 문단의 표 1 · 행 1 · 열 3 · 셀 문단 1"),
+                (DocumentSourceLocation::Cell(cell(1, 1)), next_row_text, "1구역 2번째 문단의 표 1 · 행 2 · 열 2 · 셀 문단 1"),
+            ];
+            assert_eq!(exact.len(), expected.len(), "{name}");
+            for (citation, (location, source, displayed)) in exact.iter().zip(expected) {
+                let start = source.find(number).unwrap();
+                let end = start + number.len();
+                assert_eq!(citation.location(), location, "{name}");
+                assert_eq!(citation.bytes(), start..end, "{name}");
+                assert_eq!(citation_location(citation), format!("{displayed} · UTF-8 {start}..{end}"));
+                assert_eq!(sources.preview(&mut store, &reader, citation).unwrap(), number);
+            }
+
+            let ranked = sources.search(&mut store, &reader, "검사용 자재 승인 47,500원", true).unwrap().citations;
+            let target = ranked.first().expect("ranked evidence");
+            assert_eq!(target.location(), DocumentSourceLocation::Cell(selected), "{name}");
+            assert_eq!(target.bytes(), 0..selected_text.len(), "{name}");
+            assert_eq!(sources.preview(&mut store, &reader, target).unwrap(), selected_text);
+            let selection = sources.into_selection(target.clone()).unwrap();
+            assert_eq!(selection.citation, *target);
+            assert_eq!(selection.relative_path, path);
+            assert_eq!(selection.workspace, workspace);
+            assert_eq!(selection.folder, folder);
+            assert_eq!(selection.source_sha256, <[u8; 32]>::from(Sha256::digest(&original)));
+            assert_eq!(selection.index.read(workspace, &selection.citation).unwrap(), (name, selected_text));
+            assert_eq!(std::fs::read(linked.join(name)).unwrap(), original);
+        }
+    }
+
+
+    #[test]
     fn linked_native_refresh_withdraws_and_restores_in_selection_order() {
         let scratch = tempfile::tempdir().unwrap();
         let folder_path = scratch.path().join("linked");

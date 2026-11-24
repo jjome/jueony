@@ -113,7 +113,7 @@ pub(crate) struct SelectedCaptionEdit {
     pub(crate) original: String,
 }
 
-pub(crate) struct HeaderFooterDeletion {
+pub(crate) struct HeaderFooterSelection {
     owner: Arc<()>,
     version: DocumentVersion,
     page: u32,
@@ -595,27 +595,59 @@ impl Preview {
 
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
-    ) -> Result<Option<HeaderFooterDeletion>, DocumentError> {
-        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
-        let (version, caret) = self.body_insertion()?;
-        let Some(address) = self.editor.direct_page_header_footer(version, page, kind)? else { return Ok(None) };
-        let original = self.editor.header_footer_text(version, address)?.to_owned();
-        Ok(Some(HeaderFooterDeletion { owner: self.formatting_owner.clone(), version, page, caret, address, original }))
+    ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
+        self.header_footer_selection(kind, true)
     }
 
-    pub(crate) fn delete_header_footer(&mut self, target: HeaderFooterDeletion) -> Result<(), DocumentError> {
+    pub(crate) fn header_footer_for_alignment(
+        &self, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
+        self.header_footer_selection(kind, false)
+    }
+
+    fn header_footer_selection(
+        &self, kind: HeaderFooterKind, direct_only: bool,
+    ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let (version, caret) = self.body_insertion()?;
+        let address = if direct_only {
+            self.editor.direct_page_header_footer(version, page, kind)?
+        } else {
+            self.editor.page_header_footer(version, page, kind)?
+        };
+        let Some(address) = address else { return Ok(None) };
+        let original = self.editor.header_footer_text(version, address)?.to_owned();
+        Ok(Some(HeaderFooterSelection { owner: self.formatting_owner.clone(), version, page, caret, address, original }))
+    }
+
+    fn verify_header_footer_selection(&self, target: &HeaderFooterSelection, direct_only: bool) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&self.formatting_owner, &target.owner) || self.version != target.version {
             return Err(DocumentError::StaleVersion);
         }
-        let current = self.header_footer_for_deletion(target.address.kind)?.ok_or(DocumentError::StaleVersion)?;
-        if (current.page, current.caret, current.address, current.original) !=
-            (target.page, target.caret, target.address, target.original)
+        let current = self.header_footer_selection(target.address.kind, direct_only)?.ok_or(DocumentError::StaleVersion)?;
+        if (current.page, current.caret, current.address, current.original.as_str()) !=
+            (target.page, target.caret, target.address, target.original.as_str())
         {
             return Err(DocumentError::StaleVersion);
         }
+        Ok(())
+    }
+
+    pub(crate) fn delete_header_footer(&mut self, target: HeaderFooterSelection) -> Result<(), DocumentError> {
+        self.verify_header_footer_selection(&target, true)?;
         let updated = self.editor.delete_header_footer(target.version, target.address)?;
         self.refresh_story_page(updated);
         Ok(())
+    }
+
+    pub(crate) fn center_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
+        self.verify_header_footer_selection(&target, false)?;
+        let updated = self.editor.center_header_footer(target.version, target.address)?;
+        if updated == target.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        Ok(true)
     }
 
     pub(crate) fn restore_story_view(

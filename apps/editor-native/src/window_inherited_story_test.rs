@@ -3,7 +3,88 @@ use jueony_editor_native::{DocumentFormat, DocumentSourceLocation, Paragraph};
 use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, SendMessageW, GW_ENABLEDPOPUP, GW_OWNER};
 
 thread_local! {
-    static DELETE_ANSWER: Cell<Option<bool>> = const { Cell::new(None) };
+    static STORY_ANSWER: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+#[test]
+fn center_story_from_direct_and_inherited_pages_roundtrips_both_formats() {
+    window_tabs_test::on_worker_desktop("center_story_from_direct_and_inherited_pages_roundtrips_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let fixture = include_bytes!("../tests/fixtures/inherited-story.hwpx");
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(fixture).unwrap();
+        let hwp = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
+        let command = |command: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+        for (extension, bytes) in [("hwp", hwp.as_slice()), ("hwpx", fixture.as_slice())] {
+            for (kind, menu, page, prefix) in [
+                (HeaderFooterKind::Header, MenuCommand::CenterHeader, 0, "가"),
+                (HeaderFooterKind::Footer, MenuCommand::CenterFooter, 1, "꼬리"),
+            ] {
+                let path = scratch.path().join(format!("{page}.{extension}"));
+                std::fs::write(&path, bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                unsafe {
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                let loaded = editor.open_document(bytes).unwrap();
+                if page == 1 {
+                    state.navigate_document_page(hwnd, PageDirection::Next);
+                    click_story_body(&window, &editor, loaded, 1, "둘".len());
+                }
+                let address = editor.page_header_footer(loaded, page, kind).unwrap().unwrap();
+                let baseline = editor.header_footers(loaded, 0).unwrap();
+                let (before, caret) = state.preview.borrow().body_insertion().unwrap();
+                assert_eq!(address.anchor.section, 0);
+                assert_eq!(caret.paragraph.section, page as usize);
+                assert_eq!(state.preview.borrow().header_footer_for_alignment(kind).unwrap().unwrap().address, address);
+                let x_at = |editor: &jueony_editor_native::Jueony, version, page| {
+                    editor.page_layout(version, page..page + 1).unwrap().pages[0].text.iter()
+                        .find(|run| run.text.starts_with(prefix)).unwrap().bounds.x
+                };
+                let original_x = x_at(&editor, loaded, page);
+                for (confirmed, revision) in [(false, 0), (true, 1), (true, 1)] {
+                    STORY_ANSWER.set(Some(confirmed));
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_action)) }, 0);
+                    command(menu);
+                    unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                    assert_eq!(STORY_ANSWER.take(), None);
+                    let preview = state.preview.borrow();
+                    let (current, actual) = preview.body_insertion().unwrap();
+                    assert_eq!((current.revision, actual), (before.revision + revision, caret));
+                    let displayed = preview.page().unwrap();
+                    assert_eq!(displayed.index, page);
+                    let x = displayed.text.iter().find(|run| run.text.starts_with(prefix)).unwrap().bounds.x;
+                    if revision == 0 { assert_eq!(x, original_x); }
+                    else { assert!(x > original_x + 10.0, "{extension} {kind:?} displayed page {page}: {x}"); }
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                for undo in [false, true] {
+                    if undo { command(MenuCommand::Undo); }
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                    assert_eq!(state.preview.borrow().body_insertion().unwrap().1, caret);
+                    state.preview.borrow_mut().save_file().unwrap();
+                    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    assert_eq!(editor.header_footers(saved, 0).unwrap(), baseline);
+                    assert!(editor.header_footers(saved, 1).unwrap().is_empty());
+                    for index in [0, 1] {
+                        assert_eq!(editor.page_header_footer(saved, index, kind).unwrap(), Some(address));
+                        let x = x_at(&editor, saved, index);
+                        if undo { assert_eq!(x, x_at(&editor, loaded, index)); }
+                        else { assert!(x > original_x + 10.0, "{extension} {kind:?} page {index}: {x}"); }
+                    }
+                    for declaration in &baseline {
+                        assert_eq!(editor.header_footer_text(saved, *declaration), editor.header_footer_text(loaded, *declaration));
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[test]
@@ -41,22 +122,22 @@ fn direct_story_delete_preserves_inherited_scope_and_neighbors_in_both_formats()
                 assert_eq!(editor.page_header_footer(loaded, 1, kind).unwrap(), Some(target));
                 state.navigate_document_page(hwnd, PageDirection::Next);
                 click_story_body(&window, &editor, loaded, 1, "둘".len());
-                DELETE_ANSWER.set(Some(false));
-                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_delete)) }, 0);
+                STORY_ANSWER.set(Some(false));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_action)) }, 0);
                 command(menu);
                 unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
-                assert_eq!(DELETE_ANSWER.take(), Some(false), "inherited story opened a confirmation");
+                assert_eq!(STORY_ANSWER.take(), Some(false), "inherited story opened a confirmation");
                 assert_eq!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().1, target);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
 
                 state.navigate_document_page(hwnd, PageDirection::Previous);
                 let caret = state.preview.borrow().body_insertion().unwrap().1;
                 for confirmed in [false, true] {
-                    DELETE_ANSWER.set(Some(confirmed));
-                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_delete)) }, 0);
+                    STORY_ANSWER.set(Some(confirmed));
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(confirm_story_action)) }, 0);
                     command(menu);
                     unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
-                    assert_eq!(DELETE_ANSWER.take(), None);
+                    assert_eq!(STORY_ANSWER.take(), None);
                     let preview = state.preview.borrow();
                     let (version, actual_caret) = preview.body_insertion().unwrap();
                     assert_eq!((version.revision, actual_caret), (before.revision + u64::from(confirmed), caret));
@@ -89,15 +170,15 @@ fn direct_story_delete_preserves_inherited_scope_and_neighbors_in_both_formats()
     });
 }
 
-unsafe extern "system" fn confirm_story_delete(owner: HWND, _: u32, timer: usize, _: u32) {
-    let Some(confirmed) = DELETE_ANSWER.get() else { return };
+unsafe extern "system" fn confirm_story_action(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(confirmed) = STORY_ANSWER.get() else { return };
     let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
     if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
         return;
     }
     let answer = if confirmed { IDYES } else { IDNO };
     if unsafe { GetDlgItem(Some(dialog), answer.0) }.is_err() { return; }
-    DELETE_ANSWER.set(None);
+    STORY_ANSWER.set(None);
     unsafe {
         let _ = KillTimer(Some(owner), timer);
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(answer.0 as usize)), None);

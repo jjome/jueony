@@ -1217,6 +1217,11 @@ impl Document {
         self.inner.delete_header_footer(address)
     }
 
+    /// Center one supported plain header or footer paragraph at its stored definition.
+    pub fn center_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        self.inner.center_header_footer(address)
+    }
+
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
     pub fn replace_header_footer_text(
         &mut self,

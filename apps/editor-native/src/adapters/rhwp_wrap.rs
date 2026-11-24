@@ -1339,6 +1339,10 @@ impl DocumentEngine for RhwpWrap {
         document.delete_header_footer(engine_footer(address)).map_err(footer_error)
     }
 
+    fn center_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        document.center_header_footer(engine_footer(address)).map_err(footer_error)
+    }
+
     fn body_object_owners(
         &self, document: &Self::Document, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {

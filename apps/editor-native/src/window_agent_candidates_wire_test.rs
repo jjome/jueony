@@ -61,7 +61,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
-                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
+                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "converge-apply", "converge-decline", "cancel-wire", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
                 (false, true, DocumentFormat::Hwp) => &["revision-race"],
                 (false, true, DocumentFormat::Hwpx) => &["tab-race"],
                 (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
@@ -109,7 +109,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 }]}).to_string().into_bytes();
                 let responses = if BOUNDED {
                     match case {
-                        "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
+                        "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\"")), reply(json!("\"첫 후보\""))],
+                        "converge-apply" | "converge-decline" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "stale-wire" | "revision-race" | "nested-borrow" => vec![reply(json!("\"첫 후보\""))],
@@ -247,9 +248,14 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     let _ = KillTimer(Some(owner), timer);
                 }
                 let shown = matches!(case, "apply" | "decline");
-                assert_eq!(STEPS.get(), if shown { candidates.len() + 10 } else { 0 });
+                let converged = matches!(case, "converge-apply" | "converge-decline");
+                assert_eq!(STEPS.get(), if shown { candidates.len() + 10 } else if converged { 10 } else { 0 });
                 let displayed = DISPLAYED.take();
-                if shown {
+                if converged {
+                    assert_eq!(displayed.len(), 1);
+                    assert_eq!(displayed[0].0, "AI 본문 변경 확인");
+                    assert!(displayed[0].1.ends_with("\r\n첫 후보"));
+                } else if shown {
                     assert_eq!(displayed.len(), candidates.len() + 1);
                     for (index, ((title, text), candidate)) in displayed.iter().zip(candidates).enumerate() {
                         assert_eq!(title, &format!("AI 본문 후보 검토 {}/{}", index + 1, candidates.len()));
@@ -272,15 +278,16 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 assert_eq!(text(), if case == "revision-race" { "zABCDqX" } else { "zABCDq" });
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, case == "apply");
+                assert_eq!(queued, matches!(case, "apply" | "converge-apply"));
                 if queued {
                     unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
-                    assert_eq!(text(), "z둘째 후보q");
-                    let output = scratch.path().join(format!("approved.{ext}"));
+                    let expected = if converged { "z첫 후보q" } else { "z둘째 후보q" };
+                    assert_eq!(text(), expected);
+                    let output = scratch.path().join(format!("{case}-approved.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut saved = jueony_editor_native::open();
                     let version = saved.open_file(output).unwrap();
-                    assert_eq!(saved.paragraph(version, paragraph), Ok("z둘째 후보q"));
+                    assert_eq!(saved.paragraph(version, paragraph), Ok(expected));
                 }
                 if queued || case == "revision-race" { menu(owner, MenuCommand::Undo); }
                 assert_eq!(text(), "zABCDq");

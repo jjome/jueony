@@ -128,6 +128,16 @@ impl OpenAiResponses {
         )
     }
 
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_subdivision_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        Self::loopback(port).send_single_slot_tool(
+            request, key, cancellation, timeout, "split_table_cell_into",
+            "Propose applying the locally selected subdivision to slot 0.",
+        )
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

@@ -485,6 +485,10 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.paragraph_style_declarations())
     }
 
+    fn move_paragraph_style(&self, doc: &mut Document, from: u8, to: u8) -> Result<bool, DocumentError> {
+        doc.move_paragraph_style(from, to).map_err(edit_error)
+    }
+
     fn rename_paragraph_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
         document.rename_paragraph_style(id, name).map_err(edit_error)
     }

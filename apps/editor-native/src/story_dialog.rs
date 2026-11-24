@@ -60,7 +60,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original, None)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -76,14 +76,14 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off).map(|(text, _)| text)
+    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off, None).map(|(text, _)| text)
 }
 
 pub(crate) fn edit_tracked_single_line(
     owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(),
-        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off })?;
+        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off }, None)?;
     let range = units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -97,7 +97,7 @@ pub(crate) fn edit_text_box(
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let capture = if tracked { SelectionCapture::Edited } else { SelectionCapture::Off };
     let (edited, units) = show_native_text(owner, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용",
-        original, false, initial, capture)?;
+        original, false, initial, capture, None)?;
     let range = edited.as_deref().zip(units).and_then(|(text, (anchor, focus))| {
         let byte = |offset| text.char_indices().map(|(index, _)| index).chain([text.len()])
             .find(|&index| text[..index].encode_utf16().count() == offset);
@@ -114,12 +114,28 @@ enum SelectionCapture {
 }
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off).map(|_| ())
+    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None).map(|_| ())
+}
+
+pub(crate) const STYLE_UP: u16 = 612;
+pub(crate) const STYLE_DOWN: u16 = 613;
+
+struct StyleMove<'a> {
+    available: [bool; 2],
+    apply: &'a dyn Fn(usize) -> Result<(), &'static str>,
+}
+
+pub(crate) fn edit_style_name(
+    owner: HWND, title: &str, original: &str, available: [bool; 2],
+    apply: &dyn Fn(usize) -> Result<(), &'static str>,
+) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, title, "새 표시 이름 또는 이동 방향", original, false, None,
+        SelectionCapture::Off, Some(StyleMove { available, apply })).map(|(text, _)| text)
 }
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>, capture: SelectionCapture,
+    selection: Option<(usize, usize)>, capture: SelectionCapture, style_move: Option<StyleMove<'_>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -130,7 +146,9 @@ fn show_native_text(
     if !read_only && !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
+    let template = native_template(title, label, read_only, style_move.as_ref().map(|action| action.available));
     let state = DialogState {
+        style_move,
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
         capture,
         directed_selection: Cell::new(None),
@@ -138,7 +156,6 @@ fn show_native_text(
             original.get(..a)?.encode_utf16().count(), original.get(..b)?.encode_utf16().count(),
         ))),
     };
-    let template = native_template(title, label, read_only);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(StoryDialogError::Windows)?;
     // The DWORD-aligned template and modal state stay live through the dialog loop.
     let response = unsafe {
@@ -156,7 +173,8 @@ fn show_native_text(
     }
 }
 
-struct DialogState {
+struct DialogState<'a> {
+    style_move: Option<StyleMove<'a>>,
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
@@ -202,6 +220,21 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_CLOSE || message == WM_COMMAND && word.0 == usize::from(CANCEL) {
         if let Some(state) = state { remember_selection(window, state); }
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message == WM_COMMAND && matches!(word.0 as u16, STYLE_UP | STYLE_DOWN) {
+        let direction = usize::from(word.0 as u16 == STYLE_DOWN);
+        if let Some(action) = state.and_then(|state| state.style_move.as_ref()) {
+            if action.available[direction] {
+                match (action.apply)(direction) {
+                    Ok(()) => { let _ = unsafe { EndDialog(window, CANCEL as isize) }; }
+                    Err(message) => {
+                        let message: Vec<_> = message.encode_utf16().chain([0]).collect();
+                        let _ = unsafe { SetDlgItemTextW(window, MESSAGE.into(), PCWSTR(message.as_ptr())) };
+                    }
+                }
+            }
+        }
         return 1;
     }
     if message != WM_COMMAND || word.0 != usize::from(APPLY) {
@@ -382,11 +415,11 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template(title: &str, label: &str, read_only: bool) -> Vec<u32> {
+fn native_template(title: &str, label: &str, read_only: bool, moves: Option<[bool; 2]>) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
-    let (height, fields) = if read_only {
+    let (height, mut fields) = if read_only {
         (144, vec![
             (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
@@ -402,6 +435,13 @@ fn native_template(title: &str, label: &str, read_only: bool) -> Vec<u32> {
             (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
         ])
     };
+    if let Some(available) = moves {
+        use windows::Win32::UI::WindowsAndMessaging::WS_DISABLED;
+        for (index, (id, x, label)) in [(STYLE_UP, 10, "위로 이동"), (STYLE_DOWN, 80, "아래로 이동")].into_iter().enumerate() {
+            let style = if available[index] { WS_TABSTOP.0 } else { WS_DISABLED.0 };
+            fields.push((id, BUTTON, [x, 75, 62, 16], style, label));
+        }
+    }
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];
     units.extend(title.encode_utf16().chain([0, 9]));

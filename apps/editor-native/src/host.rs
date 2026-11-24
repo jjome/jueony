@@ -103,6 +103,13 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn move_paragraph_style(
+        &mut self, version: DocumentVersion, from: u8, to: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.move_paragraph_style(doc, version, from, to)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

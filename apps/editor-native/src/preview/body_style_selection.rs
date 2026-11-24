@@ -114,6 +114,27 @@ impl Preview {
         Ok((self.version, self.editor.paragraph_style_declarations(self.version)?))
     }
 
+    pub(crate) fn move_body_style(
+        &mut self, version: DocumentVersion, from: &(u8, String), to: &(u8, String),
+    ) -> Result<(), DocumentError> {
+        let (current, declarations) = self.stored_body_styles()?;
+        if current != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if from.0 == 0 || to.0 == 0 || from.0.abs_diff(to.0) != 1
+            || !declarations.windows(2).any(|pair| {
+                (&pair[0] == from && &pair[1] == to) || (&pair[0] == to && &pair[1] == from)
+            })
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        let next = self.editor.move_paragraph_style(version, from.0, to.0)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
     pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
         let version = self.editor.rename_paragraph_style(self.version, id, name)?;
         self.refresh_formatted_body(version);

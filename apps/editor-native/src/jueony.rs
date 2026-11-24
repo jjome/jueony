@@ -133,6 +133,12 @@ impl Jueony {
     }
 
     /// Changes the local name of an existing paragraph style while keeping its declaration ID.
+    pub fn move_paragraph_style(
+        &mut self, version: DocumentVersion, from: u8, to: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.move_paragraph_style(version, from, to)
+    }
+
     pub fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

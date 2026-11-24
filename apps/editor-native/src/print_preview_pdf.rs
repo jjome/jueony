@@ -51,7 +51,7 @@ fn impose(source: &[u8], count: u32, mode: NUpMode) -> Result<Vec<u8>, String> {
             failure = Some(invalid());
             return ControlFlow::Break(());
         }
-        let rgb: Vec<_> = raster.bgrx.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
+        let rgb = compact_bgrx(raster.bgrx);
         let encoded = miniz_oxide::deflate::compress_to_vec_zlib(&rgb, 6);
         image_bytes += encoded.len();
         if image_bytes > MAX_IMAGE_BYTES {
@@ -95,6 +95,75 @@ fn impose(source: &[u8], count: u32, mode: NUpMode) -> Result<Vec<u8>, String> {
     if kids.len() != sheet_count { return Err(invalid()); }
     pdf.pages(tree).kids(kids).count(sheet_count as i32);
     Ok(pdf.finish())
+}
+
+// The raster validator guarantees tightly packed complete pixels. Read all
+// three channels before writing because input and output may overlap.
+fn compact_bgrx(mut bytes: Vec<u8>) -> Vec<u8> {
+    let pixels = bytes.len() / 4;
+    for index in 0..pixels {
+        let source = 4 * index;
+        let rgb = [bytes[source + 2], bytes[source + 1], bytes[source]];
+        let target = 3 * index;
+        bytes[target..target + 3].copy_from_slice(&rgb);
+    }
+    bytes.truncate(3 * pixels);
+    bytes
+}
+
+#[cfg(test)]
+#[test]
+fn compact_rgb_keeps_pixel_order_and_validates_stride_boundaries() {
+    let mut raster = super::PrintRasterPage {
+        index: 0, width: 2, height: 2, source_width_dips: 2.0, source_height_dips: 2.0,
+        stride: 8, bgrx: (0..16).collect(),
+    };
+    assert!(valid_raster(&raster));
+    let expected = [2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12];
+    assert_eq!(compact_bgrx(raster.bgrx.clone()), expected);
+    assert_eq!(compact_bgrx(vec![6, 5, 4, 99]), [4, 5, 6]);
+    raster.bgrx.pop();
+    assert!(!valid_raster(&raster));
+    raster.bgrx.push(0);
+    raster.stride = 7;
+    assert!(!valid_raster(&raster));
+    raster.stride = 8;
+    raster.width = 0;
+    assert!(!valid_raster(&raster));
+    raster.width = u32::MAX;
+    assert!(!valid_raster(&raster));
+    raster.width = 2;
+    raster.height = u32::MAX;
+    assert!(!valid_raster(&raster));
+}
+
+#[cfg(test)]
+#[test]
+fn compact_rgb_save_rejects_invalid_input_before_writing() {
+    use std::fs;
+    let scratch = tempfile::tempdir().unwrap();
+    let mut source = Pdf::new();
+    let tree = Ref::new(2);
+    source.catalog(Ref::new(1)).pages(tree);
+    source.pages(tree).kids([Ref::new(3)]).count(1);
+    source.page(Ref::new(3)).parent(tree).media_box(Rect::new(0.0, 0.0, 100.0, 120.0)).contents(Ref::new(4));
+    source.stream(Ref::new(4), b"1 0 0 rg 0 0 100 120 re f");
+    let source = source.finish();
+    let original = scratch.path().join("input.pdf");
+    fs::write(&original, &source).unwrap();
+    for mode in [NUpMode::Two, NUpMode::Four] {
+        let target = scratch.path().join(format!("copy-{}.pdf", mode.pages_per_sheet()));
+        assert!(save_copy(&source, 0, mode, target.clone()).is_err());
+        assert!(save_copy(b"broken", 1, mode, target.clone()).is_err());
+        assert!(save_copy(&source, 2, mode, target.clone()).is_err());
+        assert!(!target.exists());
+        save_copy(&source, 1, mode, target.clone()).unwrap();
+        let saved = fs::read(&target).unwrap();
+        assert!(save_copy(&source, 2, mode, target.clone()).is_err());
+        assert!(save_copy(&source, 1, mode, target.clone()).is_err());
+        assert_eq!(fs::read(target).unwrap(), saved);
+        assert_eq!(fs::read(&original).unwrap(), source);
+    }
 }
 
 #[cfg(test)]

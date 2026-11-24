@@ -1,0 +1,152 @@
+use super::*;
+use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
+use jueony_editor_native::model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::check_configured_request};
+use serde_json::{Value, json};
+
+const TOOL: &str = "replace_primary_cell_range";
+const PROMPT: &str = "병합 주 셀에서 선택한 문구를 바꿀 문자열 하나를 제안하세요.";
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_replace_primary_loopback() {
+    on_test_desktop("OpenAiReplacePrimaryWire", |_| {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        let (source, merged, primary) = split_primary_fixture();
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut nested = jueony_editor_native::open();
+            let nested_version = nested.open_document(include_bytes!("../tests/fixtures/g132-nested-span.hwpx")).unwrap();
+            let nested_bytes = nested.encode_document(nested_version, format).unwrap();
+            let nested_path = scratch.path().join(format!("nested.{ext}"));
+            std::fs::write(&nested_path, &nested_bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(nested_path.clone())));
+            let mut preview = state.preview.borrow_mut();
+            let bounds = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+            assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
+            assert!(preview.capture_agent_replace_primary(0, 0..3).is_err());
+            drop(preview);
+            assert_eq!(std::fs::read(nested_path).unwrap(), nested_bytes);
+            let original = source.encode_document(merged, format).unwrap();
+            for scenario in ["deny-send", "policy", "malformed", "address", "duplicate", "control", "limit",
+                "cancel", "decline", "stale", "apply"]
+            {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                click_table_cell(&window, 0, 0, true);
+                let target = state.preview.borrow().capture_agent_replace_primary(1, 0..3).unwrap();
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = version();
+                let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT)).unwrap();
+                let approved = if scenario == "deny-send" {
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, dialog)
+                } else {
+                    with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, dialog)
+                };
+                if scenario == "deny-send" {
+                    assert!(approved.is_none());
+                    assert_eq!(version(), before);
+                    continue;
+                }
+                let approved = approved.unwrap();
+                assert!(approved.replacement_key.is_none());
+                let request = GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) };
+                let configured = if scenario == "policy" { scratch.path().join("missing.json") } else { policy.clone() };
+                let verdict = check_configured_request(Some(&configured), &request, false, false);
+                if scenario == "policy" {
+                    assert!(matches!(verdict, Err(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read)));
+                    assert_eq!(version(), before);
+                    continue;
+                }
+                verdict.unwrap();
+                let args = match scenario {
+                    "malformed" => "{".into(),
+                    "address" => json!({"slot":0,"replacement":"첫","row":1,"paragraph":0}).to_string(),
+                    "control" => json!({"slot":0,"replacement":"첫\n째"}).to_string(),
+                    "limit" => json!({"slot":0,"replacement":"a".repeat(4001)}).to_string(),
+                    _ => json!({"slot":0,"replacement":"첫"}).to_string(),
+                };
+                let call = json!({"type":"function_call","status":"completed","call_id":"call_replace","name":TOOL,"arguments":args});
+                let output = if scenario == "duplicate" { vec![call.clone(), call] } else { vec![call] };
+                let bytes = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
+                let (release, gate) = mpsc::channel();
+                let (port, wire, server) = openai_server_with_response_gate(bytes, false, Some(gate));
+                let cancellation = Cancellation::default();
+                let token = cancellation.clone();
+                let worker = std::thread::spawn(move || {
+                    let request = GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) };
+                    OpenAiResponses::generate_replace_primary_loopback(port, request,
+                        &ApiKey::new("synthetic-only".into()).unwrap(), &token, Duration::from_secs(5))
+                });
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                assert_eq!(payload["input"], PROMPT);
+                assert_eq!(payload["tool_choice"], json!({"type":"function","name":TOOL}));
+                assert_eq!(payload["tools"].as_array().unwrap().len(), 1);
+                assert_eq!(payload["tools"][0]["parameters"], json!({
+                    "type":"object","properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string","maxLength":4000}},
+                    "required":["slot","replacement"],"additionalProperties":false,
+                }));
+                if scenario == "stale" {
+                    menu(owner, MenuCommand::SplitTableCell);
+                    assert_ne!(version(), before);
+                }
+                if scenario == "cancel" { cancellation.cancel(); }
+                release.send(()).unwrap();
+                let response = worker.join().unwrap();
+                server.join().unwrap();
+                let before_review = version();
+                if matches!(scenario, "apply" | "decline" | "stale") {
+                    let replacement = response.unwrap();
+                    REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                    let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                    assert_ne!(timer, 0);
+                    state.review_agent_replace_primary(owner, target, &[ReplacePrimaryCall { slot: 0, replacement }]);
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert_eq!(REVIEW_ACTION.take().is_none(), scenario != "stale");
+                    if scenario != "stale" {
+                        let [_, old, new] = OBSERVED.take().unwrap();
+                        assert!(old.ends_with("\r\n둘") && new.ends_with("\r\n첫"));
+                    }
+                } else {
+                    assert_eq!(response, Err(if scenario == "cancel" { ModelFailure::Cancelled } else { ModelFailure::InvalidResponse }));
+                }
+                assert_eq!(version(), before_review);
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, scenario == "apply");
+                if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    let paragraph = CellParagraph { paragraph: 1, ..primary };
+                    let mut reopened = jueony_editor_native::open();
+                    for (phase, text) in [("changed", "첫째"), ("undo", "둘째")] {
+                        if phase == "undo" { menu(owner, MenuCommand::Undo); }
+                        let output = scratch.path().join(format!("{phase}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let saved = reopened.open_file(output).unwrap();
+                        assert_eq!(reopened.merged_primary_paragraph(saved, paragraph), Ok(text));
+                        assert_eq!(reopened.cell_paragraph(saved, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                    }
+                    let undone = version();
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(version(), undone);
+                }
+                assert!(!state.model_session.has_review());
+                assert_eq!(std::fs::read(path).unwrap(), original);
+                println!("{ext}/{scenario}: verified");
+            }
+        }
+        FIXTURE.take();
+    });
+}

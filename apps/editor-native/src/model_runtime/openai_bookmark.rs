@@ -91,6 +91,34 @@ impl OpenAiResponses {
         )
     }
 
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_replace_primary_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            slot: usize,
+            replacement: String,
+        }
+        let arguments = Self::loopback(port).send_strict_tool(
+            request, key, cancellation, timeout, "replace_primary_cell_range",
+            "Propose replacement text for the locally captured merged primary cell range.",
+            json!({
+                "type":"object",
+                "properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string","maxLength":4000}},
+                "required":["slot","replacement"],"additionalProperties":false
+            }),
+        )?;
+        let Arguments { slot: 0, replacement } = serde_json::from_str(&arguments)
+            .map_err(|_| ModelFailure::InvalidResponse)?
+        else { return Err(ModelFailure::InvalidResponse) };
+        if replacement.chars().count() > 4000 || replacement.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(replacement)
+    }
+
     pub fn generate_split_primary(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

@@ -66,6 +66,10 @@ fn office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits() {
         };
         assert_eq!(range, start..end);
         assert_eq!(batch.preview(&mut store, hit).unwrap(), corpus::QUERY);
+        let mut wrong_source = hit.clone();
+        wrong_source.source = (hit.source + 1) % 3;
+        assert!(matches!(batch.preview(&mut store, &wrong_source),
+            Err(TemporaryReferenceError::Index(ReferenceError::StaleCitation))));
     }
     let (_, SearchCitation::Office(old)) = &results[6] else { panic!("word citation") };
     std::fs::write(&word, corpus::replaced_document()).unwrap();

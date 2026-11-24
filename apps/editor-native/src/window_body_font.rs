@@ -1,3 +1,9 @@
+use jueony_editor_native::view_preferences::{
+    ViewPreferencesStore,
+    recent_fonts::{LIMIT, RecentFonts},
+};
+
+use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, MenuCommand, POINT, WindowState};
@@ -16,17 +22,59 @@ impl WindowState {
         if unsafe { GetCursorPos(&mut point) }.is_err() {
             return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
         }
+        let recent = self.load_recent_fonts().unwrap_or_default();
         self.file_prompt.set(true);
-        let choice = captured.choose(hwnd, point.x, point.y);
+        let choice = captured.choose(hwnd, point.x, point.y, &recent);
         self.file_prompt.set(false);
         match choice {
-            Ok(Some(id)) => self.run_edit_key(hwnd, |preview| {
-                if preview.apply_body_font_menu(captured, id).is_err() {
-                    preview.show_notice("현재 선택 범위에 글꼴을 적용할 수 없습니다.");
+            Ok(Some(BodyFontChoice::Declaration(id))) => self.run_edit_key(hwnd, |preview| {
+                match preview.apply_body_font_menu(captured, id) {
+                    Ok(Some(font)) if self.view_profile.borrow().is_some() => {
+                        if self.recent_font_store().and_then(|store| Ok(store.record_recent_font(font)?)).is_err() {
+                            preview.show_notice("글꼴은 적용했지만 최근 글꼴 기록을 저장할 수 없습니다.");
+                        }
+                    }
+                    Err(_) => preview.show_notice("현재 선택 범위에 글꼴을 적용할 수 없습니다."),
+                    Ok(_) => {}
                 }
             }),
+            Ok(Some(BodyFontChoice::DisplayOptions)) => {
+                self.choose_recent_font_display(hwnd, point, recent);
+            }
             Ok(None) => {}
             Err(_) => self.set_notice(hwnd, "글꼴 메뉴를 열 수 없습니다."),
+        }
+    }
+
+    fn load_recent_fonts(&self) -> std::result::Result<RecentFonts, Box<dyn std::error::Error>> {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(RecentFonts::default()) };
+        let Some(directory) = profile.existing()? else { return Ok(RecentFonts::default()) };
+        Ok(ViewPreferencesStore::open(&directory)?.load_recent_fonts()?)
+    }
+
+    fn recent_font_store(&self) -> std::result::Result<ViewPreferencesStore, Box<dyn std::error::Error>> {
+        let profile = self.view_profile.borrow();
+        let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
+        Ok(ViewPreferencesStore::open(&profile.ensure()?)?)
+    }
+
+    fn choose_recent_font_display(&self, hwnd: HWND, point: POINT, recent: RecentFonts) {
+        let options: Vec<_> = std::iter::once((0u16, "숨기기".to_owned()))
+            .chain((1..=LIMIT).map(|count| (u16::from(count), format!("{count}개 표시"))))
+            .collect();
+        self.file_prompt.set(true);
+        let current = if recent.shown { u16::from(recent.count) } else { 0 };
+        let choice = choose_declaration(hwnd, point.x, point.y, &options, Some(current));
+        self.file_prompt.set(false);
+        let result = match choice {
+            Ok(Some(count)) => self.recent_font_store()
+                .and_then(|store| Ok(store.set_recent_font_display((count != 0).then_some(count as u8))?)),
+            Ok(None) => return,
+            Err(error) => Err(error.into()),
+        };
+        if result.is_err() {
+            self.set_notice(hwnd, "최근 글꼴 표시 옵션을 저장할 수 없습니다.");
         }
     }
 }
@@ -60,6 +108,7 @@ pub(super) mod tests {
     thread_local! {
         static ACTION: Cell<u8> = const { Cell::new(0) };
         static INPUT: Cell<Option<PopupInput>> = const { Cell::new(None) };
+        static OPTION_KEY: Cell<Option<u8>> = const { Cell::new(None) };
         static BEFORE_KEY: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
     }
 
@@ -79,6 +128,11 @@ pub(super) mod tests {
                         }
                     },
                     None => {}
+                }
+            }
+            2 if OPTION_KEY.with(Cell::get).is_some() => {
+                if let Some(key) = OPTION_KEY.with(Cell::take) {
+                    unsafe { let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(usize::from(key)), LPARAM(1)); }
                 }
             }
             _ => unsafe {
@@ -123,7 +177,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn font_menu_command_applies_and_cancels_through_win32() {
+    fn font_menu_recent_fonts_round_trip_through_win32() {
         on_test_desktop("FontMenu", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -141,6 +195,10 @@ pub(super) mod tests {
             }
 
             let scratch = tempfile::tempdir().unwrap();
+            let profile = crate::profile_directory::ProfileDirectory::from_local_app_data(
+                scratch.path(), crate::profile_directory::ProfileArea::ViewPreferences,
+            ).unwrap();
+            state.load_view_profile(profile.clone());
             let mut editor = jueony_editor_native::open();
             let paragraph = Paragraph { section: 0, index: 0 };
             let blank = editor.create_document().unwrap();
@@ -150,7 +208,7 @@ pub(super) mod tests {
             let at = |byte| TextPosition { paragraph, byte };
             let original = editor.body_font_ids_at(source, at(3)).unwrap();
             let language = 1;
-            let chosen = editor.font_declarations(source, language).unwrap().first().unwrap().0;
+            let (chosen, font_name) = editor.font_declarations(source, language).unwrap().remove(0);
             assert_ne!(chosen, original[language]);
             let mut expected = original;
             expected[language] = chosen;
@@ -174,17 +232,81 @@ pub(super) mod tests {
             operate_popup(hwnd, MenuCommand::FontLatin, None);
             assert_eq!(revision(), before);
             assert_eq!(selection(), selected);
+            assert!(profile.existing().unwrap().is_none());
             operate_popup(hwnd, MenuCommand::FontLatin, Some(b'1'));
             assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
             assert_eq!(selection(), selected);
+            let recent = state.load_recent_fonts().unwrap();
+            assert_eq!(recent.visible(language).collect::<Vec<_>>(), [font_name.as_str()]);
+            assert_eq!(recent.visible(0).count(), 0);
+            let file = profile.existing().unwrap().unwrap().join("recent-fonts.json");
+            let bytes = std::fs::read(&file).unwrap();
+            operate_popup(hwnd, MenuCommand::FontLatin, Some(b'1'));
+            assert_eq!(revision().revision, before.revision + 1);
+            assert_eq!(std::fs::read(file).unwrap(), bytes);
+
+            OPTION_KEY.with(|key| key.set(Some(b'1')));
+            choose_last_popup_entry(hwnd, MenuCommand::FontLatin, None);
+            assert!(!state.load_recent_fonts().unwrap().shown);
+            OPTION_KEY.with(|key| key.set(Some(b'3')));
+            choose_last_popup_entry(hwnd, MenuCommand::FontLatin, None);
+            let options = state.load_recent_fonts().unwrap();
+            assert!(options.shown);
+            assert_eq!(options.count, 2);
+            assert_eq!(revision().revision, before.revision + 1);
             for extension in ["hwp", "hwpx"] {
                 let output = scratch.path().join(format!("edited.{extension}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let reopened = editor.open_file(output).unwrap();
+                let reopened = editor.open_file(output.clone()).unwrap();
                 assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞한📝끝"));
                 for (byte, wanted) in [(0, original), (3, expected), (6, expected), (10, original)] {
                     assert_eq!(editor.body_font_ids_at(reopened, at(byte)), Ok(wanted));
                 }
+            }
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "window::window_body_font::tests::recent_fonts_restart_probe", "--nocapture"])
+                .env("JUEONY_G112_TEST_PROFILE", scratch.path())
+                .env("JUEONY_G112_TEST_FONT", &font_name)
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(result.status.success() && stdout.contains("1 passed"),
+                "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        });
+    }
+
+    #[test]
+    fn recent_fonts_restart_probe() {
+        if std::env::var_os("JUEONY_G112_TEST_PROFILE").is_none() {
+            return;
+        }
+        on_test_desktop("RecentFontsRestart", |_| {
+            let root = std::path::PathBuf::from(std::env::var_os("JUEONY_G112_TEST_PROFILE").unwrap());
+            let font_name = std::env::var("JUEONY_G112_TEST_FONT").unwrap();
+            let profile = crate::profile_directory::ProfileDirectory::from_local_app_data(
+                &root, crate::profile_directory::ProfileArea::ViewPreferences,
+            ).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.load_view_profile(profile);
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let recent = state.load_recent_fonts().unwrap();
+            assert!(recent.shown);
+            assert_eq!(recent.count, 2);
+            assert_eq!(recent.visible(1).collect::<Vec<_>>(), [font_name.as_str()]);
+            assert_eq!(state.new_document_defaults().unwrap(), Default::default());
+            for extension in ["hwp", "hwpx"] {
+                state.open_document_path(hwnd, root.join(format!("edited.{extension}")));
+                for _ in 0..2 {
+                    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                }
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                let preview = state.preview.borrow();
+                let captured = preview.capture_body_font_menu(1).unwrap();
+                assert_eq!(captured.displayed_declarations(&recent)[0].1, format!("최근 · {font_name}"));
+                let korean = preview.capture_body_font_menu(0).unwrap();
+                assert!(korean.displayed_declarations(&recent).iter().all(|(_, name)| !name.starts_with("최근 · ")));
             }
         });
     }

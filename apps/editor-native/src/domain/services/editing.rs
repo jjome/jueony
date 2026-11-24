@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -77,6 +78,21 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<u8, DocumentError> {
         self.engine.paragraph_style(&document.document, paragraph)
+    }
+
+    pub(crate) fn next_paragraph_style(&self, document: &EngineDocument<E>, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.engine.next_paragraph_style(&document.document, style)
+    }
+
+    pub(crate) fn set_next_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_next_paragraph_style(doc, style, next).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
@@ -211,8 +227,12 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn create(&self, id: DocumentId) -> Result<EngineDocument<E>, DocumentError> {
+        self.create_from(id, self.engine.create()?)
+    }
+
+    pub(crate) fn create_from(&self, id: DocumentId, document: E::Document) -> Result<EngineDocument<E>, DocumentError> {
         Ok(OpenDocument {
-            document: self.engine.create()?,
+            document,
             version: DocumentVersion::initial(id),
             history: History::new(),
         })
@@ -536,6 +556,16 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
+    pub(crate) fn add_body_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| engine.add_body_note(document, at, kind))?;
+        Ok(BodyNoteCreationReceipt { version, address })
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, document: &EngineDocument<E>, from: crate::note_editing::BodyNoteAddress, forward: bool,
     ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
@@ -779,10 +809,45 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
+    pub(crate) fn table_pagination(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.engine.table_pagination(&document.document, table)
+    }
+
+    pub(crate) fn set_table_pagination(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, options: crate::TablePagination,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_pagination(document, table)? == options {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_pagination(document, table, options))?;
+        Ok(version)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, document: &EngineDocument<E>, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
         self.engine.can_edit_table_span(&document.document, table, edit)
+    }
+
+    pub(crate) fn can_edit_nested_table_span(
+        &self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.engine.can_edit_nested_table_span(&document.document, path, edit)
+    }
+
+    pub(crate) fn edit_nested_table_span(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.edit_nested_table_span(document, path, edit))?;
+        Ok(version)
     }
 
     pub(crate) fn edit_table_span(
@@ -938,6 +1003,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_line_numbers(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.engine.section_line_numbers(&document.document, section)
+    }
+
+    pub(crate) fn set_section_line_numbers(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_line_numbers(document, section, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_default_tab_spacing(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<crate::PageLength, DocumentError> {
@@ -1054,6 +1137,21 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_page_setup(document, section, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_all_section_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_all_section_page_setup(document, setup)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1178,6 +1276,14 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_line_numbers(&self, _: &String, _: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_line_numbers(&self, _: &mut String, _: usize, _: crate::SectionLineNumbers) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -1223,6 +1329,10 @@ mod tests {
         }
 
         fn set_section_page_setup(&self, _: &mut String, _: usize, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_all_section_page_setup(&self, _: &mut String, _: SectionPageSetup) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 
@@ -1372,7 +1482,19 @@ mod tests {
         ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
+        fn table_pagination(&self, _: &String, _: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_table_pagination(&self, _: &mut String, _: TableAddress, _: crate::TablePagination) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
+        fn can_edit_nested_table_span(&self, _: &String, _: &crate::view_preferences::CellTablePath, _: crate::model::TableSpanEdit) -> bool { false }
+        fn edit_nested_table_span(&self, _: &mut String, _: &crate::view_preferences::CellTablePath, _: crate::model::TableSpanEdit) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
 
         fn edit_table_span(
             &self, _: &mut String, _: TableAddress, _: crate::model::TableSpanEdit,

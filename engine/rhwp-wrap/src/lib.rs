@@ -14,6 +14,8 @@ pub struct ParagraphTabs {
     pub auto_right: bool,
 }
 
+pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
+
 mod rhwp;
 
 pub use rhwp::table_projection::{
@@ -1048,6 +1050,20 @@ pub fn new_document(settings: NewDocument) -> Result<Document, CreateDocumentErr
     Ok(Document { inner })
 }
 
+/// Creates a blank document with optional page setup and existing template font IDs.
+pub fn new_document_with_defaults(
+    paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+) -> Result<Document, CreateDocumentError> {
+    let mut document = new_document(NewDocument::default())?;
+    if let Some(paper) = paper {
+        document.set_section_page_setup(0, paper).map_err(|_| CreateDocumentError)?;
+    }
+    if let Some(font_ids) = font_ids {
+        document.inner.initialize_blank_fonts(font_ids)?;
+    }
+    Ok(document)
+}
+
 pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
     let inner = rhwp::EngineDocument::open(bytes)?;
     Ok(Document { inner })
@@ -1105,6 +1121,11 @@ impl Document {
 
     pub fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
         self.inner.body_notes(anchor)
+    }
+
+    /// Insert a body-owned note at a UTF-8 byte boundary and return its first paragraph.
+    pub fn add_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
+        self.inner.add_body_note(at, kind)
     }
 
     /// Find the next or previous body-owned note of the same kind in document order.
@@ -1196,6 +1217,16 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    /// Read the stored next style, if it resolves to a valid paragraph style.
+    pub fn next_paragraph_style(&self, style: u8) -> Result<Option<u8>, EditDocumentError> {
+        self.inner.next_paragraph_style(style)
+    }
+
+    /// Change one existing paragraph style's next-style link.
+    pub fn set_next_paragraph_style(&mut self, style: u8, next: u8) -> Result<bool, EditDocumentError> {
+        self.inner.set_next_paragraph_style(style, next)
+    }
+
     pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
         self.inner.body_paragraph_style(paragraph)
     }
@@ -1282,6 +1313,13 @@ impl Document {
     /// Find tables directly inside the identified cell paragraph.
     pub fn nested_tables_in_cell(&self, parent: CellParagraph) -> Result<Vec<NestedTableAddress>, TableStructureError> {
         self.inner.nested_tables_in_cell(parent)
+    }
+
+    /// Check whether the nested table model supports the requested span change.
+    pub fn can_edit_nested_table_span(
+        &self, table: NestedTableAddress, row: u16, column: u16, last_column: Option<u16>,
+    ) -> bool {
+        self.inner.can_edit_nested_table_span(table, row, column, last_column)
     }
 
     /// Merge adjacent columns of a single row of a nested table.
@@ -1510,6 +1548,12 @@ impl Document {
         self.inner.view_cell(root, owners, row, column).is_some()
     }
 
+    /// Identifies a canonical horizontal merge for structural selection.
+    pub fn has_horizontal_cell_span_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column)
+            .is_some_and(|cell| cell.row_span == 1 && cell.col_span > 1)
+    }
+
     /// Reads a plain cell paragraph for caret validation without editing the document.
     pub fn cell_paragraph_text_at(
         &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
@@ -1600,6 +1644,12 @@ impl Document {
 
     pub fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
         self.inner.nested_cell_text(address)
+    }
+
+    pub fn delete_cell_word(
+        &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<usize>, EditDocumentError> {
+        self.inner.delete_cell_word(address, bytes, join_next)
     }
 
     pub fn replace_nested_cell_ranges(
@@ -1705,8 +1755,16 @@ impl Document {
         self.inner.section_page_setup(section)
     }
 
+    pub fn section_line_numbers(&self, section: usize) -> Result<SectionLineNumbers, PageSetupError> {
+        self.inner.section_line_numbers(section)
+    }
+
     pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
         self.inner.section_default_tab_spacing(section)
+    }
+
+    pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
+        self.inner.set_section_line_numbers(section, settings)
     }
 
     pub fn set_section_default_tab_spacing(
@@ -1758,6 +1816,11 @@ impl Document {
         &mut self, section: usize, color: Option<[u8; 3]>,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_solid_background(section, color)
+    }
+
+    /// Applies one page setup atomically to every section that needs a change.
+    pub fn set_all_section_page_setup(&mut self, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
+        self.inner.set_all_section_page_setup(setup)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

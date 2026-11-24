@@ -89,6 +89,89 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
 }
 
 #[test]
+fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
+    on_test_desktop("NewDocDefaults", |_| {
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, ReplaceText, TextPosition, TextRange};
+        use jueony_editor_native::view_preferences::NewDocumentDefaults;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "첫 업무" }).unwrap();
+        let first = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무" }).unwrap();
+        let second = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let p = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph: p, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let original_paper = editor.section_page_setup(blank, 0).unwrap();
+        let original_fonts = editor.body_font_ids_at(blank, at).unwrap();
+        let mut fonts = original_fonts;
+        for (language, id) in fonts.iter_mut().enumerate() {
+            if let Some((alternative, _)) = editor.font_declarations(blank, language).unwrap().into_iter().find(|(candidate, _)| candidate != id) {
+                *id = alternative;
+            }
+        }
+        assert_ne!(fonts, original_fonts, "blank fixture must declare a different font");
+        let paper = jueony_editor_native::SectionPageSetup { paper_width: PageLength(original_paper.paper_width.0 + 1000), ..original_paper };
+        let defaults = NewDocumentDefaults { paper: Some(paper), font_ids: Some(fonts) };
+        let edited = editor.replace_text(ReplaceText { version: blank, range: TextRange { paragraph: p, bytes: 0..0 }, replacement: "원문" }).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            store.save_new_document_defaults(NewDocumentDefaults::default()).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(edited, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let open = || {
+                use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_QUIT};
+                let mut quit = MSG::default();
+                while unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+                let window = Window::create().unwrap();
+                window.state.load_view_profile(profile.clone());
+                window.state.enable_document_tabs(window.hwnd).unwrap();
+                window
+            };
+            let window = open();
+            assert!(window.state.create_document_tab(window.hwnd, Some(source.clone())));
+            unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('가' as usize)), Some(LPARAM(1))) };
+            let dirty = window.state.preview.borrow().dirty_version().unwrap();
+            let recovery = window.state.preview.borrow().recovery_snapshot(dirty).unwrap();
+            store.save_new_document_defaults(defaults).unwrap();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
+            assert!(window.state.create_document_tab(window.hwnd, None));
+            assert!(window.state.preview.borrow().dirty_version().is_none());
+            unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('새' as usize)), Some(LPARAM(1))) };
+            let target = scratch.path().join(format!("new.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
+            let created = editor.open_file(target).unwrap();
+            assert_eq!(editor.section_page_setup(created, 0).unwrap(), paper);
+            // HWPX can remap resource IDs, so compare the resolved font names.
+            let actual_fonts = editor.body_font_ids_at(created, at).unwrap();
+            for language in 0..7 {
+                let names = |version, id| editor.font_declarations(version, language).unwrap().into_iter()
+                    .find(|(candidate, _)| *candidate == id).unwrap().1;
+                assert_eq!(names(created, actual_fonts[language]), names(edited, fonts[language]));
+            }
+            window.state.cycle_document_tab(window.hwnd, true);
+            assert_eq!(window.state.preview.borrow().dirty_version(), Some(dirty));
+            let restored = recovery.restore(&mut editor).unwrap();
+            assert_eq!(editor.section_page_setup(restored, 0).unwrap(), original_paper);
+            assert!(editor.paragraph(restored, p).unwrap().contains('가'));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            drop(window);
+            let fresh = open();
+            assert_eq!(fresh.state.new_document_defaults().unwrap(), defaults);
+            assert!(fresh.state.create_document_tab(fresh.hwnd, Some(source)));
+            assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
+            assert!(fresh.state.create_document_tab(fresh.hwnd, None));
+            assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, paper);
+        }
+    });
+}
+
+#[test]
 fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
     thread_local! {

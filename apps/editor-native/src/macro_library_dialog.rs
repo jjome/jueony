@@ -29,6 +29,9 @@ const RUN_CELL: u16 = 619;
 const RECORD_SECTION: u16 = 620;
 const RUN_SECTION: u16 = 621;
 const COPY_FORM: u16 = 622;
+const DRAFT_LETTER: u16 = 625;
+const DRAFT_PLAN: u16 = 626;
+const DRAFT_RESULTS: u16 = 627;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -44,6 +47,7 @@ pub(crate) enum MacroLibraryAction {
     RecordSection(usize),
     RunSection(usize),
     CopyForm(usize),
+    BasicDraft(jueony_editor_native::business_form::BasicDraft),
     Delete(usize),
 }
 
@@ -152,6 +156,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let Some(state) = state else { return 0 };
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
+        (DRAFT_LETTER | DRAFT_PLAN | DRAFT_RESULTS, 0) => {
+            use jueony_editor_native::business_form::BasicDraft;
+            let kind = match id {
+                DRAFT_LETTER => BasicDraft::OfficialLetter,
+                DRAFT_PLAN => BasicDraft::Plan,
+                _ => BasicDraft::Results,
+            };
+            close_with(window, state, MacroLibraryAction::BasicDraft(kind))
+        }
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
         (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | DELETE, 0) => choose_displayed(window, state, id),
@@ -295,11 +308,14 @@ fn native_template() -> Vec<u32> {
         (CANCEL, BUTTON, [292, 233, 78, 18], TAB | BS_DEFPUSHBUTTON as u32, "취소"),
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
+        (DRAFT_LETTER, BUTTON, [12, 302, 100, 18], TAB, "공문 기본 초안"),
+        (DRAFT_PLAN, BUTTON, [118, 302, 100, 18], TAB, "계획 기본 초안"),
+        (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
         (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 310, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 333, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

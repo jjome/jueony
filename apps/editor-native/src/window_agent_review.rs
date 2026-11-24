@@ -1,5 +1,5 @@
 use super::{WindowState, invalidate};
-use crate::agent_review::{AgentToolCall, AgentToolPortError, WindowAgentReview};
+use crate::agent_review::{AgentReviewText, AgentToolCall, AgentToolPortError, WindowAgentReview};
 use crate::model_dialog::confirm_agent_edit;
 use jueony_editor_native::model_runtime::Cancellation;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,7 +51,7 @@ impl WindowState {
 
     fn review_agent_response(
         &self, hwnd: HWND, mut review: WindowAgentReview,
-        receive: impl FnOnce(&mut WindowAgentReview) -> Result<(String, String), AgentToolPortError>,
+        receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
         if self.agent_review.borrow().is_some() {
             return self.set_notice(hwnd, "이미 검토 중인 AI 제안이 있습니다.");
@@ -59,10 +59,16 @@ impl WindowState {
         if !self.preview.borrow().is_current_version(review.version()) {
             return self.set_notice(hwnd, "응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.");
         }
-        let (before, after) = match receive(&mut review) {
+        if !self.preview.borrow().matches_agent_review_selection(&review) {
+            return self.set_notice(hwnd, "응답을 기다리는 동안 선택 범위가 바뀌어 이 제안을 표시할 수 없습니다.");
+        }
+        let AgentReviewText { before, after, changed } = match receive(&mut review) {
             Ok(previews) => previews,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        if changed == 0 {
+            return self.set_notice(hwnd, "변경 전과 변경 후가 같습니다.");
+        }
         let Ok(id) = NEXT_REVIEW.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
             return self.set_notice(hwnd, "AI 검토 요청을 시작할 수 없습니다.");
         };

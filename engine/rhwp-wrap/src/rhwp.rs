@@ -14,6 +14,8 @@ mod master_page;
 mod page_background;
 mod page_break;
 mod notes;
+pub(super) mod line_numbers;
+
 mod page_setup;
 mod section_tabs;
 mod section_merge;
@@ -411,16 +413,36 @@ impl EngineDocument {
             paragraph: first.paragraph + 1,
             ..first
         };
+        let next_style = suffix.is_empty().then(|| self.next_body_style_shapes(original.style_id)).flatten();
+        let next_meta = next_style.map(|(style_id, para_shape_id, _)| {
+            let mut planned = original.clone().split_at(offset).capture_meta();
+            planned.style_id = style_id;
+            planned.para_shape_id = para_shape_id;
+            planned
+        });
 
         self.atomic_edit(|core| {
-            core.split_paragraph_native(first.section, first.paragraph, offset, None)
+            core.split_paragraph_native(first.section, first.paragraph, offset, next_meta)
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            if let Some((_, _, character)) = next_style {
+                core.set_char_shape_id_native(next.section, next.paragraph, 0, 0, u32::from(character))
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             let paragraphs = &core.document().sections[first.section].paragraphs;
             if paragraphs.len() != original_count + 1
                 || paragraphs[first.paragraph].text != prefix
                 || paragraphs[next.paragraph].text != suffix
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some((style, shape, character)) = next_style {
+                let inserted = &paragraphs[next.paragraph];
+                if inserted.style_id != style || inserted.para_shape_id != shape
+                    || !matches!(inserted.char_shapes.as_slice(), [run]
+                        if run.start_pos == 0 && run.char_shape_id == u32::from(character))
+                {
+                    return Err(EditDocumentError::EditFailed);
+                }
             }
             Ok(())
         })?;
@@ -721,6 +743,12 @@ impl EngineDocument {
     }
 
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
+        if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| {
+            section.section_def.line_numbers != Default::default()
+        }) {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
+
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
             DocumentFormat::Hwpx => self.core.export_hwpx_native_with_report(),

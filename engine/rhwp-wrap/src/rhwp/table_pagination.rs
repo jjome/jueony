@@ -68,6 +68,7 @@ impl EngineDocument {
         let section_index = address.anchor.section;
         let paragraph = address.anchor.paragraph;
         let control = address.control;
+        let common_attr = table.common.attr;
         let document = self.core.document();
         let section = &document.sections[section_index];
         let mut expected_section = copy_section_model(section);
@@ -86,12 +87,24 @@ impl EngineDocument {
             let update = (|| {
                 for (index, header) in changes {
                     let cell_properties = format!(r#"{{"isHeader":{header}}}"#);
-                    core.set_cell_properties_native(section_index, paragraph, control, index, &cell_properties)?;
+                    core.set_cell_properties_native(section_index, paragraph, control, index, &cell_properties)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
                 }
                 core.set_table_properties_native(section_index, paragraph, control, &table_properties)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                // The native setter synchronizes these two fields even for
+                // pagination-only edits. HWPX can load them independently.
+                let target = core.document_mut().sections.get_mut(section_index)
+                    .and_then(|section| section.paragraphs.get_mut(paragraph))
+                    .and_then(|host| host.controls.get_mut(control));
+                let Some(super::Control::Table(table)) = target else {
+                    return Err(EditDocumentError::EditFailed);
+                };
+                table.common.attr = common_attr;
+                Ok(())
             })();
-            let end = core.end_batch_native();
-            update.and(end).map_err(|_| EditDocumentError::EditFailed)?;
+            let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
+            update.and(end)?;
 
             let document = core.document();
             let mut section = copy_section_model(&document.sections[section_index]);

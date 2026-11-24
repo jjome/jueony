@@ -123,12 +123,16 @@ pub(crate) enum MenuCommand {
     EditBodyMemo = 1558,
     ParagraphBullet = 1529,
     ExportParagraphStyle = 1530,
+    TablePagination = 1548,
+    AllSectionsPageSetup = 1549,
     DeleteBodyMemo = 1559,
     FindBodyMemo = 1560,
     PreviousBodyMemo = 1561,
     NextBodyMemo = 1562,
     PreviousFootnote = 1563,
     NextFootnote = 1564,
+    AddFootnote = 1565,
+    SectionLineNumbers = 1566,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -163,6 +167,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
@@ -215,6 +221,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -226,6 +233,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
+        (MenuCommand::AddFootnote, w!("새 각주 삽입")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
@@ -431,8 +439,12 @@ mod tests {
             (1528, MenuCommand::ImportStartupView),
             (1529, MenuCommand::ParagraphBullet),
             (1530, MenuCommand::ExportParagraphStyle),
+            (1548, MenuCommand::TablePagination),
+            (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),
             (1559, MenuCommand::DeleteBodyMemo),
+            (1565, MenuCommand::AddFootnote),
+            (1566, MenuCommand::SectionLineNumbers),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

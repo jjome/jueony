@@ -17,6 +17,7 @@ struct ModalSteps {
 }
 
 thread_local! {
+    static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
 
@@ -45,7 +46,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if GetDlgItem(Some(popup), 592).is_ok() {
-                SetDlgItemTextW(popup, 592, w!("term=검토 완료")).unwrap();
+                DRAFT_VALUES.with_borrow(|value| {
+                    let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
+                    SetDlgItemTextW(popup, 592, value).unwrap();
+                });
             }
             let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
         }
@@ -53,9 +57,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
 }
 
 fn run_menu(window: &Window, approval: Option<bool>, output: Option<(PathBuf, bool)>) {
-    let mut steps = VecDeque::from([("저장된 반복 치환", 622)]);
+    run_draft_menu(window, 622, approval, output);
+}
+
+fn run_draft_menu(window: &Window, button: usize, approval: Option<bool>, output: Option<(PathBuf, bool)>) {
+    let mut steps = VecDeque::from([("저장된 반복 치환", button)]);
     if let Some(approved) = approval {
-        steps.push_back(("본문 반복 치환", IDOK.0 as usize));
+        steps.push_back((if button == 622 { "본문 반복 치환" } else { "기본 초안 변수" }, IDOK.0 as usize));
         steps.push_back(("업무 양식 사본 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
     }
     STEPS.set(Some(ModalSteps {
@@ -77,6 +85,20 @@ fn run_menu(window: &Window, approval: Option<bool>, output: Option<(PathBuf, bo
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_business_form_menu_saves_only_approved_new_paths() {
+    const REOPEN: &str = "JUEONY_NR23_REOPEN_COPY";
+    if std::env::var_os(REOPEN).is_some() {
+        on_test_desktop("BusinessFormReopen", |_| {
+            let window = Window::create().unwrap();
+            let path = PathBuf::from(std::env::var_os(REOPEN).unwrap());
+            let profile = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(profile.path().to_owned()));
+            window.state.open_document_path(window.hwnd, path.clone());
+            let view = window.state.preview.borrow();
+            assert_eq!(view.file_path(), Some(path.as_path()));
+            assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: 검토 완료");
+        });
+        return;
+    }
     on_test_desktop("BusinessFormCopy", |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -89,6 +111,7 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
         MacroStore::open(&macros).unwrap().save(workspace, "합성 양식", "PLACEHOLDER", "${term}").unwrap();
 
         let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
         run_menu(&window, None, Some((scratch.path().join("unexpected.hwp"), true)));
         assert!(!scratch.path().join("unexpected.hwp").exists());
@@ -118,6 +141,19 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(std::fs::read(occupied).unwrap(), b"existing target");
             assert!(!target.exists());
             run_menu(&window, Some(true), Some((target.clone(), false)));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+            window.state.close_active_tab(window.hwnd);
+            let again = scratch.path().join(format!("repeat.{ext}"));
+            run_menu(&window, Some(true), Some((again.clone(), false)));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(again.as_path()));
+            window.state.close_active_tab(window.hwnd);
+            if format == DocumentFormat::Hwpx {
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "window::window_form_copy_test::native_business_form_menu_saves_only_approved_new_paths", "--ignored"])
+                    .env(REOPEN, &again)
+                    .status().unwrap();
+                assert!(result.success());
+            }
             let saved = editor.open_file(target).unwrap();
             assert!(editor.encode_document(saved, format).is_ok());
             assert_eq!(editor.paragraph(saved, paragraph).unwrap(), "상태: 검토 완료");
@@ -130,6 +166,82 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: PLACEHOLDER");
             assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
         }
+        let WorkspaceChange::WorkspaceCreated(other) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "별도 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert!(MacroStore::open(&macros).unwrap().list(other).unwrap().is_empty());
+        assert_eq!(MacroStore::open(&macros).unwrap().list(workspace).unwrap().len(), 1);
         MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_basic_drafts_review_save_and_reopen_hwpx() {
+    const REOPEN: &str = "JUEONY_NR23_G089_REOPEN";
+    if std::env::var_os(REOPEN).is_some() {
+        on_test_desktop("BasicDraftReopen", |_| {
+            let profile = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(profile.path().to_owned()));
+            let window = Window::create().unwrap();
+            let path = PathBuf::from(std::env::var_os(REOPEN).unwrap());
+            window.state.open_document_path(window.hwnd, path.clone());
+            let view = window.state.preview.borrow();
+            assert_eq!(view.file_path(), Some(path.as_path()));
+            assert_eq!(view.paragraph_snapshot().unwrap().text, "연습용 기본 초안");
+        });
+        return;
+    }
+    on_test_desktop("BasicDrafts", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macros = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspaces).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        let macro_store = MacroStore::open(&macros).unwrap();
+        macro_store.save(workspace, "기존 정의", "전", "후").unwrap();
+        let original_revision = store.state().revision();
+        let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
+        let original_tab = window.state.active_document_tab().unwrap();
+        let occupied = scratch.path().join("occupied.hwpx");
+        std::fs::write(&occupied, b"protected target").unwrap();
+        for (button, values, expected) in [
+            (625, "title=안내\r\nrecipient=업무팀\r\nrequest=회신", "공문 · 제목: 안내 / 수신: 업무팀 / 요청: 회신"),
+            (626, "title=정리\r\npurpose=정비\r\nschedule=11월", "계획 · 제목: 정리 / 목적: 정비 / 일정: 11월"),
+            (627, "title=정리\r\nactivity=점검\r\noutcome=완료", "결과 보고 · 제목: 정리 / 수행 내용: 점검 / 결과: 완료"),
+        ] {
+            DRAFT_VALUES.set(Some(values.encode_utf16().chain([0]).collect()));
+            let output = scratch.path().join(format!("draft-{button}.hwpx"));
+            run_draft_menu(&window, button, Some(false), Some((output.clone(), true)));
+            assert!(!output.exists());
+            run_draft_menu(&window, button, Some(true), Some((occupied.clone(), false)));
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"protected target");
+            assert_eq!(window.state.active_document_tab(), Some(original_tab));
+            run_draft_menu(&window, button, Some(true), Some((output.clone(), false)));
+            assert_ne!(window.state.active_document_tab(), Some(original_tab));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(output.as_path()));
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(output.clone()).unwrap();
+            let paragraph = Paragraph { section: 0, index: 1 };
+            assert_eq!(reader.paragraph(saved, paragraph).unwrap(), expected);
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "window::window_form_copy_test::native_basic_drafts_review_save_and_reopen_hwpx", "--ignored"])
+                .env(REOPEN, &output).status().unwrap();
+            assert!(result.success());
+            window.state.close_active_tab(window.hwnd);
+            assert_eq!(window.state.active_document_tab(), Some(original_tab));
+        }
+        store.refresh().unwrap();
+        assert_eq!(store.state().revision(), original_revision);
+        let definitions = macro_store.list(workspace).unwrap();
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(definitions[0].name(), "기존 정의");
+        assert_eq!(definitions[0].needle_template(), "전");
+        assert_eq!(definitions[0].replacement_template(), "후");
     });
 }

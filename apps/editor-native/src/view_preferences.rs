@@ -406,6 +406,30 @@ pub struct ViewPreferencesStore {
 }
 
 const BACKUP_KIND: &str = "jueony-startup-view";
+const NEW_DOCUMENT_DEFAULTS: &str = "new-document-defaults.json";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewDocumentDefaults {
+    pub paper: Option<crate::SectionPageSetup>,
+    pub font_ids: Option<[u16; 7]>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefaultsSnapshot {
+    schema: u32,
+    defaults: NewDocumentDefaults,
+}
+
+fn decode_defaults(bytes: &[u8]) -> Result<NewDocumentDefaults, ViewPreferencesError> {
+    let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+    if header.schema != 1 {
+        return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
+    }
+    let saved: DefaultsSnapshot = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+    Ok(saved.defaults)
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -416,6 +440,45 @@ struct StartupViewBackup {
 }
 
 impl ViewPreferencesStore {
+    pub fn load_new_document_defaults(&self) -> Result<NewDocumentDefaults, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let bytes = snapshot_bytes(&self.directory.join(NEW_DOCUMENT_DEFAULTS), MAX_BYTES)?;
+        Ok(bytes.as_deref().map(decode_defaults).transpose()?.unwrap_or_default())
+    }
+
+    pub fn save_new_document_defaults(&self, defaults: NewDocumentDefaults) -> Result<(), ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        rhwp_wrap::new_document_with_defaults(defaults.paper.map(crate::adapters::engine_page_setup), defaults.font_ids)
+            .map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        let _writer = lock_writers(&self.directory.join("new-document-defaults.lock"))?;
+        let target = self.directory.join(NEW_DOCUMENT_DEFAULTS);
+        let previous = snapshot_bytes(&target, MAX_BYTES)?;
+        if let Some(bytes) = &previous {
+            if decode_defaults(bytes)? == defaults {
+                return Ok(());
+            }
+        }
+        let bytes = serde_json::to_vec(&DefaultsSnapshot { schema: 1, defaults })
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        let mut stage = NamedTempFile::new_in(&self.directory)?;
+        stage.write_all(&bytes)?;
+        stage.as_file().sync_all()?;
+        if snapshot_bytes(&target, MAX_BYTES)? != previous {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        if previous.is_some() {
+            stage.persist(target)
+        } else {
+            stage.persist_noclobber(target)
+        }.map_err(|error| error.error)?;
+        Ok(())
+    }
     /// Exports the effective startup view without creating or modifying profile files.
     pub fn export_startup_view(&self) -> Result<Vec<u8>, ViewPreferencesError> {
         if self.document {
@@ -785,3 +848,6 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
 #[cfg(test)]
 #[path = "view_preferences_tests.rs"]
 mod tests;
+
+#[path = "view_preferences_recent_fonts.rs"]
+pub mod recent_fonts;

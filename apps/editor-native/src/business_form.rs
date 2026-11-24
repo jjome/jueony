@@ -4,6 +4,63 @@ use crate::file_storage::FileBinding;
 use crate::macro_replay::{DocumentMacro, ReplayError};
 use crate::{DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, SaveReceipt};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BasicDraft {
+    OfficialLetter,
+    Plan,
+    Results,
+}
+
+impl BasicDraft {
+    pub const MARKER: &'static str = "초안 내용";
+    pub const NOTICE: &'static str = "연습용 기본 초안";
+
+    pub fn template(self) -> &'static str {
+        match self {
+            Self::OfficialLetter => "공문 · 제목: ${title} / 수신: ${recipient} / 요청: ${request}",
+            Self::Plan => "계획 · 제목: ${title} / 목적: ${purpose} / 일정: ${schedule}",
+            Self::Results => "결과 보고 · 제목: ${title} / 수행 내용: ${activity} / 결과: ${outcome}",
+        }
+    }
+
+    pub fn preview(self, values: &BTreeMap<String, String>) -> Result<FormReview, ReplayError> {
+        use crate::macro_recipe::MacroRecipeError;
+        use crate::macro_replay::VariableType;
+        use crate::{Paragraph, ReplaceText, TextPosition, TextRange};
+
+        let fields = match self {
+            Self::OfficialLetter => ["title", "recipient", "request"],
+            Self::Plan => ["title", "purpose", "schedule"],
+            Self::Results => ["title", "activity", "outcome"],
+        };
+        let mut recipe = DocumentMacro::default();
+        for field in fields {
+            if values.get(field).is_none_or(|value| value.trim().is_empty()) {
+                return Err(ReplayError::InvalidVariable(field.into()));
+            }
+            recipe.declare_variable(field, VariableType::Text)?;
+        }
+        recipe.add_replacement(Self::MARKER, self.template())?;
+
+        let document_error = |error| ReplayError::Recipe(MacroRecipeError::Document(error));
+        let mut editor = crate::open();
+        let version = editor.create_document().map_err(document_error)?;
+        let top = Paragraph { section: 0, index: 0 };
+        let version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: top, bytes: 0..0 }, replacement: Self::NOTICE,
+        }).map_err(document_error)?;
+        let split = editor.split_paragraph(version, TextPosition { paragraph: top, byte: Self::NOTICE.len() })
+            .map_err(document_error)?;
+        let version = editor.replace_text(ReplaceText {
+            version: split.version,
+            range: TextRange { paragraph: split.caret.paragraph, bytes: 0..0 },
+            replacement: Self::MARKER,
+        }).map_err(document_error)?;
+        let source = editor.encode_document(version, DocumentFormat::Hwpx).map_err(document_error)?;
+        BusinessForm::new(source, recipe).preview(values)
+    }
+}
+
 pub struct BusinessForm {
     template: Vec<u8>,
     recipe: DocumentMacro,
@@ -34,6 +91,10 @@ pub struct FormReview {
 }
 
 impl FormReview {
+    pub fn paragraph(&self, paragraph: crate::Paragraph) -> Result<&str, DocumentError> {
+        self.editor.paragraph(self.version, paragraph)
+    }
+
     pub fn document_bytes(&self, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.editor.encode_document(self.version, format)
     }

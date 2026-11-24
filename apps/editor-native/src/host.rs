@@ -21,7 +21,7 @@ use crate::model::{
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use crate::note_editing::{BodyNoteAddress, BodyNoteEditReceipt, ReplaceBodyNoteText};
+use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEditReceipt, BodyNoteKind, ReplaceBodyNoteText};
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
@@ -63,6 +63,16 @@ impl Host {
         self.register(Editing::create)
     }
 
+    pub(crate) fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| {
+            let document = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+                .map_err(|_| DocumentError::InvalidRange)?;
+            editing.create_from(id, document)
+        })
+    }
+
     pub(crate) fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         self.editing.paragraph_tabs(self.current_document(version)?, paragraph)
     }
@@ -76,6 +86,17 @@ impl Host {
 
     pub(crate) fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.editing.next_paragraph_style(self.current_document(version)?, style)
+    }
+
+    pub(crate) fn set_next_paragraph_style(
+        &mut self, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_next_paragraph_style(doc, version, style, next)
     }
 
     pub(crate) fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
@@ -354,6 +375,13 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn add_body_note(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_body_note(document, version, at, kind)
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
     ) -> Result<Option<BodyNoteAddress>, DocumentError> {
@@ -524,6 +552,15 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.editing.table_pagination(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_pagination(doc, version, table, options)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -535,6 +572,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.edit_table_span(doc, version, table, edit)
+    }
+
+    pub(crate) fn can_edit_nested_table_span(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_edit_nested_table_span(document, path, edit))
+    }
+
+    pub(crate) fn edit_nested_table_span(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_nested_table_span(doc, version, path, edit)
     }
 
     pub(crate) fn insert_table_column(
@@ -595,6 +645,17 @@ impl Host {
         &self, version: DocumentVersion, needle: &str,
     ) -> Result<crate::NestedCellTextMatches, DocumentError> {
         self.editing.find_nested_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn delete_cell_word(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: Option<Range<usize>>, join_next: bool,
+    ) -> Result<Option<(DocumentVersion, usize)>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editing.delete_cell_word(document, address, bytes, join_next)
     }
 
     pub(crate) fn replace_nested_cell_match(
@@ -697,10 +758,23 @@ impl Host {
         self.editing.layout(doc, pages)
     }
 
+    pub(crate) fn section_line_numbers(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.editing.section_line_numbers(self.current_document(version)?, section)
+    }
+
     pub(crate) fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<crate::PageLength, DocumentError> {
         self.editing.section_default_tab_spacing(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_line_numbers(document, version, section, settings)
     }
 
     pub(crate) fn set_section_default_tab_spacing(
@@ -784,6 +858,15 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_page_setup(doc, version, section, setup)
+    }
+
+    pub(crate) fn set_all_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_all_section_page_setup(doc, version, setup)
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

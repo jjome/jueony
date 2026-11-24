@@ -14,7 +14,7 @@ use windows::{
             CoInitializeEx, CoTaskMemFree, CoUninitialize,
         },
         UI::Shell::{
-            Common::COMDLG_FILTERSPEC, FOS_ALLNONSTORAGEITEMS, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+            Common::COMDLG_FILTERSPEC, FOS_ALLNONSTORAGEITEMS, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
             FOS_NOCHANGEDIR, FOS_NOTESTFILECREATE, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
             FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
             IFileSaveDialog, SIGDN_FILESYSPATH,
@@ -57,6 +57,23 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     let dialog = configured_open_dialog()?;
     selected_path(&dialog, owner)
 }
+
+pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("이 요청에 첨부할 참고 파일", &[COMDLG_FILTERSPEC {
+        pszName: w!("참고 파일 (*.hwp; *.hwpx; *.txt; *.md)"),
+        pszSpec: w!("*.hwp;*.hwpx;*.txt;*.md"),
+    }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = TEMPORARY_REFERENCE_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use modal_test::TEMPORARY_REFERENCE_REQUEST;
 
 fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
     configured_input_dialog("문서 열기", &[COMDLG_FILTERSPEC {

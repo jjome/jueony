@@ -55,6 +55,29 @@ fn repeated_heading_insertion_only_accepts_the_first_body_boundary() {
 }
 
 #[test]
+fn repeated_heading_deletion_keeps_a_body_row_and_preserves_the_heading() {
+    let (mut document, table) = sample_rows(4);
+    let options = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    document.set_table_pagination(table, options).unwrap();
+    for format in FORMATS {
+        let mut copy = open_document(&document.encode(format).unwrap()).unwrap();
+        let before = copy.encode(format).unwrap();
+        for (index, by_row) in [(0, true), (1, true), (3, true), (0, false)] {
+            assert!(!copy.can_delete_table_strip(table, index, by_row));
+        }
+        assert!(copy.encode(format).unwrap() == before);
+        assert_eq!(copy.delete_table_strip(table, 2, true).unwrap(), (3, 2), "{format:?}");
+        let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+        assert!(!reopened.can_delete_table_strip(table, 2, true));
+        assert_eq!(reopened.table_pagination(table).unwrap(), options);
+        assert_eq!(reopened.layout(PageRange(0..0)).unwrap().total_pages, 1);
+        for (row, text) in [(0, "첫제목"), (1, "둘째제목"), (2, "마지막데이터")] {
+            assert_eq!(reopened.cell_paragraph_text(CellParagraph { table, row, column: 0, paragraph: 0 }).unwrap(), text);
+        }
+    }
+}
+
+#[test]
 fn page_modes_and_heading_rows_survive_both_formats() {
     let (mut document, table) = sample();
     let malformed = TablePagination { page_break: TablePageBreak::Row, header_rows: 0, repeat_header: true };

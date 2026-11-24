@@ -74,3 +74,64 @@ fn hwpx_paragraph_text_direction_round_trip_and_hwp_loss_boundary() {
         assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout, "{direction:?}");
     }
 }
+
+#[test]
+fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
+    use crate::{BodyParagraph, CharacterFormat, FontSlant, FontWeight, TextPosition, TextRange};
+    use ParagraphTextDirection::{Ltr, Rtl};
+
+    for direction in [Ltr, Rtl] {
+        let mut fixture = EngineDocument::open(&hwpx_fixture(Some(direction.clone()))).unwrap();
+        let mut model = fixture.core.document().clone();
+        let paragraph = &mut model.sections[0].paragraphs[0];
+        let style_id = u8::try_from(model.doc_info.styles.len()).unwrap();
+        let mut style = model.doc_info.styles[0].clone();
+        style.raw_data = None;
+        style.local_name = "N039 검토".into();
+        style.english_name = "N039 review".into();
+        style.para_shape_id = paragraph.para_shape_id;
+        style.next_style_id = style_id;
+        model.doc_info.styles.push(style);
+        paragraph.style_id = style_id;
+        model.doc_info.raw_stream_dirty = true;
+        fixture.core.set_document(model);
+
+        let target = BodyParagraph { section: 0, paragraph: 0 };
+        fixture.set_body_character_format(
+            TextRange { paragraph: target, bytes: 0..5 },
+            CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) },
+        ).unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let source = fixture.encode(format).unwrap();
+            let mut document = EngineDocument::open(&source).unwrap();
+            let source_paragraph = &document.core.document().sections[0].paragraphs[0];
+            let source_shape = source_paragraph.para_shape_id;
+            let source_runs = super::preservation::character_shapes(source_paragraph).unwrap();
+            assert_ne!(source_runs[0], source_runs[5]);
+            let caret = TextPosition { paragraph: target, byte: BODY.len() };
+            document.paste_body(caret, caret, &["첫🚀", "둘째"]).unwrap();
+
+            let output = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&output).unwrap();
+            for result in [&document, &reopened] {
+                let model = result.core.document();
+                let paragraphs = &model.sections[0].paragraphs;
+                assert_eq!(paragraphs.len(), 2);
+                assert_eq!(paragraphs[0].text, format!("{BODY}첫🚀"));
+                assert_eq!(paragraphs[1].text, "둘째");
+                for paragraph in paragraphs {
+                    assert_eq!(paragraph.style_id, style_id);
+                    assert_eq!(model.doc_info.styles[usize::from(style_id)].english_name, "N039 review");
+                    assert_eq!(paragraph.para_shape_id, source_shape);
+                    let shape = &model.doc_info.para_shapes[usize::from(source_shape)];
+                    assert_eq!(shape.hwpx_text_direction.as_ref(), Some(&direction));
+                }
+                let runs = super::preservation::character_shapes(&paragraphs[0]).unwrap();
+                assert_eq!(&runs[..source_runs.len()], source_runs.as_slice());
+                let formatted = &model.doc_info.char_shapes[source_runs[0] as usize];
+                assert!(formatted.bold && formatted.italic);
+            }
+        }
+    }
+}

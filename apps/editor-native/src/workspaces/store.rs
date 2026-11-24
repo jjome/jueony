@@ -121,7 +121,8 @@ impl WorkspaceStore {
         &self.state
     }
 
-    pub(crate) fn directory(&self) -> &Path {
+    /// Canonical directory of the active profile store.
+    pub fn directory(&self) -> &Path {
         &self.directory
     }
 

@@ -1,3 +1,7 @@
+#[allow(dead_code)] // The typed Agent port has no provider or menu registration.
+#[path = "preview_agent_solid_background.rs"]
+mod agent_solid_background;
+
 #[path = "preview_selection_read.rs"]
 mod selection_read;
 
@@ -4322,7 +4326,12 @@ mod tests {
             return;
         }
         #[cfg(feature = "native-isolated-desktop-tests")]
-        crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
+        crate::window::on_test_desktop("StoredMacro", |desktop| {
+            use windows::{Win32::Foundation::HANDLE, core::BOOL};
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> BOOL);
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            exercise_nr23_win32_cell_and_section_modals();
+        });
         #[cfg(not(feature = "native-isolated-desktop-tests"))]
         exercise_nr23_win32_cell_and_section_modals();
     }
@@ -4534,6 +4543,47 @@ mod tests {
             consumer.restore_history(false);
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            {
+                let mut source = jueony_editor_native::open();
+                let original = source.create_document().unwrap();
+                let old = [210, 220, 230];
+                let new = [230, 220, 210];
+                let original = source.set_section_solid_background(original, 0, Some(old)).unwrap();
+                let input = scratch.path().join(format!("agent-solid-source.{ext}"));
+                source.save_new_file(original, input.clone()).unwrap();
+                let bytes = std::fs::read(&input).unwrap();
+                let mut view = Preview::new().unwrap();
+                view.open_file(input.clone()).unwrap();
+                let review = view.review_agent_solid_background(new).unwrap();
+                assert_eq!((review.review().section, review.review().before, review.review().after),
+                    (0, Some(old), Some(new)));
+                let accept = modal(owner.0, "구역 단색 배경 기록 확인", IDCANCEL.0 as usize, ||
+                    crate::model_dialog::confirm_background_macro(owner.0, review.review())).unwrap();
+                assert!(review.respond(accept).is_none());
+                let before = view.version;
+                assert_eq!(view.current_solid_background(None).unwrap().1, Some(old));
+                assert_eq!(view.editor.undo(before), Err(DocumentError::HistoryUnavailable));
+
+                let stale = view.review_agent_solid_background(new).unwrap().respond(true).unwrap();
+                let review = view.review_agent_solid_background(new).unwrap();
+                let accept = modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_background_macro(owner.0, review.review())).unwrap();
+                view.apply_agent_solid_background(review.respond(accept).unwrap()).unwrap();
+                assert_eq!(view.version.revision, before.revision + 1);
+                assert_eq!(view.current_solid_background(None).unwrap().1, Some(new));
+                assert!(view.apply_agent_solid_background(stale).is_err());
+                assert_eq!(view.version.revision, before.revision + 1);
+                let output = scratch.path().join(format!("agent-solid-copy.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reopened = Preview::new().unwrap();
+                reopened.open_file(output).unwrap();
+                assert_eq!(reopened.current_solid_background(None).unwrap().1, Some(new));
+                view.restore_history(false);
+                assert_eq!(view.current_solid_background(None).unwrap().1, Some(old));
+                assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                println!("A044 {ext}: typed solid color review, Win32 cancel and approval, stale rejection, reopen, one Undo");
+            }
             let mut background = Preview::new().unwrap();
             background.open_file(section_file.clone()).unwrap();
             let (captured, before) = background.current_solid_background(None).unwrap();

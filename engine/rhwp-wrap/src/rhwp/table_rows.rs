@@ -69,11 +69,19 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let section = &self.core.document().sections[address.anchor.section];
+        let repeated_row = by_row && if index == 0 {
+            table.repeat_header && self.table_pagination(address).is_ok_and(|options| {
+                (2..table.row_count).contains(&options.header_rows)
+            }) && supports_repeated_flat_grid(table) && self.core.page_count() == 1
+                && self.core.document().sections.iter().flat_map(|section| &section.paragraphs)
+                    .flat_map(|paragraph| &paragraph.controls)
+                    .filter(|control| matches!(control, Control::Table(_))).take(2).count() == 1
+        } else {
+            index + 1 < table.row_count && self.is_repeated_first_body_row(address, index, table)
+        };
         if !simple_table_anchor(&self.core, address)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !(if supports_simple_table(table) || (by_row
-                && index + 1 < table.row_count && self.is_repeated_first_body_row(address, index, table))
-            {
+            || !(if supports_simple_table(table) || repeated_row {
                 complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
             } else {
                 by_row && self.exact_vertical_delete(address, index, table)?
@@ -93,6 +101,7 @@ impl EngineDocument {
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::EditFailed;
         let table = self.deletable_table_strip(address, index, by_row)?;
+        let first_repeated_heading = table.repeat_header && by_row && index == 0;
         let mut expected = table.clone();
         if by_row { expected.delete_row(index) } else { expected.delete_column(index) }
             .map_err(|_| EditFailed)?;
@@ -104,7 +113,9 @@ impl EngineDocument {
             } else {
                 core.delete_table_column_native(section, paragraph, address.control, index)
             }.map_err(|_| EditFailed)?;
-            if !complete_table_on_one_page(core, address, rows, columns)? {
+            if (first_repeated_heading && core.page_count() != 1)
+                || !complete_table_on_one_page(core, address, rows, columns)?
+            {
                 return Err(EditFailed);
             }
             Ok(())
@@ -1029,9 +1040,9 @@ mod tests {
 
     #[test]
     fn repeated_heading_row_edits_reject_merged_grids() {
-        for (start, end, span) in [((0, 0), (1, 0), (2, 1)), ((1, 0), (1, 1), (1, 2))] {
+        for (start, end, span) in [((1, 0), (2, 0), (2, 1)), ((0, 0), (0, 1), (1, 2))] {
             let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
-            sample.core.create_table_native(0, 0, 0, 3, 2).unwrap();
+            sample.core.create_table_native(0, 0, 0, 4, 2).unwrap();
             let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
             sample.core.merge_table_cells_native(0, 0, address.control, start.0, start.1, end.0, end.1).unwrap();
             let Control::Table(table) = &mut sample.core.document_mut().sections[0].paragraphs[0].controls[address.control]
@@ -1039,18 +1050,19 @@ mod tests {
             table.repeat_header = true;
             table.page_break = TablePageBreak::RowBreak;
             for cell in &mut table.cells {
-                cell.set_header(cell.row == 0);
+                cell.set_header(cell.row < 2);
             }
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
                 let before = document.encode(format).unwrap();
-                assert_eq!(document.table_pagination(address).unwrap().header_rows, 1);
+                assert_eq!(document.table_pagination(address).unwrap().header_rows, 2);
                 let table = body_table(&document.core, address).unwrap();
-                assert_eq!(table.row_count, 3);
+                assert_eq!(table.row_count, 4);
                 assert!(table.cells.iter().any(|cell| (cell.row, cell.col) == start
                     && (cell.row_span, cell.col_span) == span));
-                assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
-                assert_eq!(document.delete_table_strip(address, 1, true), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.insert_table_row(address, 2), Err(TableStructureError::UnsupportedContent));
+                assert_eq!(document.delete_table_strip(address, 2, true), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.delete_table_strip(address, 0, true), Err(EditDocumentError::UnsupportedContent));
                 assert!(document.encode(format).unwrap() == before, "{format:?}");
             }
         }

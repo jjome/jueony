@@ -2,16 +2,19 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 
 use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETLIMITTEXT, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETLIMITTEXT, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, EndDialog,
-    GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetCaretPos, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IDCANCEL, IDOK, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
@@ -57,7 +60,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, false)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -73,16 +76,28 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, title, label, original, false, None).map(|(text, _)| text)
+    show_native_text(owner, title, label, original, false, None, false).map(|(text, _)| text)
+}
+
+pub(crate) fn edit_note_text(
+    owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(), view.is_some())?;
+    let range = units.and_then(|(anchor, focus)| {
+        let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
+            .find(|&index| original[..index].encode_utf16().count() == offset);
+        Some((byte(anchor)?, byte(focus)?))
+    });
+    Ok((edited, range))
 }
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, title, label, text, true, None).map(|_| ())
+    show_native_text(owner, title, label, text, true, None, false).map(|_| ())
 }
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>,
+    selection: Option<(usize, usize)>, note_view: bool,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -95,6 +110,8 @@ fn show_native_text(
     }
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
+        note_view,
+        note_selection: Cell::new(None),
         selection: Cell::new(selection.and_then(|(a, b)| Some((
             original.get(..a)?.encode_utf16().count(), original.get(..b)?.encode_utf16().count(),
         )))),
@@ -109,9 +126,10 @@ fn show_native_text(
     if let Some(error) = state.failure.take() {
         return Err(StoryDialogError::Windows(error));
     }
+    let selection = if note_view { state.note_selection.get() } else { state.selection.get() };
     match response {
-        response if response == APPLY as isize => Ok((state.applied.into_inner(), state.selection.get())),
-        response if response == CANCEL as isize => Ok((None, state.selection.get())),
+        response if response == APPLY as isize => Ok((state.applied.into_inner(), selection)),
+        response if response == CANCEL as isize => Ok((None, selection)),
         _ => Err(StoryDialogError::Windows(Error::from_thread())),
     }
 }
@@ -120,6 +138,8 @@ struct DialogState {
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
+    note_view: bool,
+    note_selection: Cell<Option<(usize, usize)>>,
     selection: Cell<Option<(usize, usize)>>,
 }
 
@@ -131,6 +151,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let edit = unsafe { GetDlgItem(Some(window), EDIT.into())? };
             unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS + 1)), None) };
             unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr()))? };
+            if state.note_view && !unsafe { SetWindowSubclass(edit, Some(note_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
+                return Err(Error::from_thread());
+            }
             if state.selection.get().is_some() {
                 unsafe { PostMessageW(Some(window), RESTORE_SELECTION, WPARAM(0), LPARAM(0))? };
             }
@@ -145,7 +168,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some((anchor, focus)) = state.and_then(|state| state.selection.get()) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
                 let _ = unsafe { SetFocus(Some(edit)) };
-                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
+                if state.is_some_and(|state| state.note_view) && anchor > focus {
+                    restore_reverse_note_selection(edit, anchor, focus);
+                } else {
+                    set_edit_selection(edit, anchor, focus);
+                }
             }
         }
         return 1;
@@ -183,14 +210,101 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
     unsafe { SetDlgItemTextW(window, MESSAGE.into(), w!("한 줄의 일반 텍스트를 입력하세요.")) }
 }
 
-fn remember_selection(window: HWND, state: &DialogState) {
-    let Ok(edit) = (unsafe { GetDlgItem(Some(window), EDIT.into()) }) else { return };
+fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
+    unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
+}
+
+fn restore_reverse_note_selection(edit: HWND, anchor: usize, focus: usize) {
+    // A standard Win32 EDIT normalizes reversed EM_SETSEL arguments. Extend from the
+    // anchor with its own Shift+Left handling so the active endpoint is really on the left.
+    set_edit_selection(edit, anchor, anchor);
+    let mut saved = [0u8; 256];
+    if unsafe { GetKeyboardState(&mut saved) }.is_ok() {
+        let mut shifted = saved;
+        shifted[VK_CONTROL.0 as usize] = 0;
+        shifted[VK_MENU.0 as usize] = 0;
+        shifted[VK_SHIFT.0 as usize] = 0x80;
+        if unsafe { SetKeyboardState(&shifted) }.is_ok() {
+            let mut previous = anchor;
+            while previous > focus {
+                unsafe { SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0.into())), Some(LPARAM(1))) };
+                let (start, end) = edit_selection(edit);
+                if end != anchor || start >= previous || start < focus {
+                    break;
+                }
+                previous = start;
+            }
+            let _ = unsafe { SetKeyboardState(&saved) };
+            if previous == focus {
+                return;
+            }
+        }
+    }
+    set_edit_selection(edit, focus, focus);
+}
+
+unsafe extern "system" fn note_edit_proc(
+    edit: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, reference: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    if message == WM_KILLFOCUS {
+        let state = unsafe { &*(reference as *const DialogState) };
+        remember_note_selection(edit, state);
+    }
+    unsafe { DefSubclassProc(edit, message, word, data) }
+}
+
+fn remember_note_selection(edit: HWND, state: &DialogState) {
+    // The endpoints refer to the original note. An edited, cancelled input has different offsets.
+    let mut text = vec![0; state.initial.len()];
+    if unsafe { GetWindowTextLengthW(edit) } as usize + 1 != text.len()
+        || unsafe { GetWindowTextW(edit, &mut text) } as usize + 1 != text.len()
+        || text != state.initial
+    {
+        state.note_selection.set(None);
+        return;
+    }
+    let (start, end) = edit_selection(edit);
+    if start == end {
+        state.note_selection.set(Some((start, end)));
+        return;
+    }
+    let position = |index| {
+        let point = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(index)), None) }.0;
+        (point != -1).then_some(i32::from(point as i16))
+    };
+    let mut caret = POINT::default();
+    if unsafe { GetCaretPos(&mut caret) }.is_err() {
+        state.note_selection.set(None);
+        return;
+    }
+    let start_active = position(start) == Some(caret.x);
+    let end_active = position(end) == Some(caret.x);
+    state.note_selection.set(match (start_active, end_active) {
+        (true, false) => Some((end, start)),
+        (false, true) => Some((start, end)),
+        _ => None,
+    });
+}
+
+fn edit_selection(edit: HWND) -> (usize, usize) {
     let mut start = 0u32;
     let mut end = 0u32;
     unsafe { SendMessageW(edit, EM_GETSEL, Some(WPARAM((&mut start as *mut u32) as usize)),
         Some(LPARAM((&mut end as *mut u32) as isize))) };
-    let reversed = state.selection.get() == Some((end as usize, start as usize));
-    state.selection.set(Some(if reversed { (end as usize, start as usize) } else { (start as usize, end as usize) }));
+    (start as usize, end as usize)
+}
+
+fn remember_selection(window: HWND, state: &DialogState) {
+    let Ok(edit) = (unsafe { GetDlgItem(Some(window), EDIT.into()) }) else { return };
+    if state.note_view {
+        if unsafe { GetFocus() } == edit {
+            remember_note_selection(edit, state);
+        }
+        return;
+    }
+    let (start, end) = edit_selection(edit);
+    let reversed = state.selection.get() == Some((end, start));
+    state.selection.set(Some(if reversed { (end, start) } else { (start, end) }));
 }
 
 fn valid_text(value: &str) -> bool {

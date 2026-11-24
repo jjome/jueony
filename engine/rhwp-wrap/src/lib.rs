@@ -1162,6 +1162,10 @@ impl Document {
         self.inner.body_note_text(address)
     }
 
+    pub fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.footnote_view_text(address)
+    }
+
     pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
         self.inner.body_note_return_position(address)
     }

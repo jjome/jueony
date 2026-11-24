@@ -318,3 +318,164 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
     }
 }
+
+const FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G032_SYNTHETIC_ROOT";
+const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view_restart_probe";
+
+thread_local! {
+    static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static NOTE_RANGE_OBSERVED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETSEL};
+    use windows::Win32::UI::WindowsAndMessaging::GetCaretPos;
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
+    let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    if let Some((anchor, focus)) = NOTE_RANGE_INPUT.take() {
+        unsafe {
+            let _ = SetFocus(Some(field));
+            if anchor > focus {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_SHIFT};
+                SendMessageW(field, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(anchor as isize)));
+                let mut saved = [0; 256];
+                if GetKeyboardState(&mut saved).is_ok() {
+                    let mut shift = saved;
+                    shift[VK_SHIFT.0 as usize] = 0x80;
+                    if SetKeyboardState(&shift).is_ok() {
+                        for _ in 0..2 {
+                            SendMessageW(field, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0.into())), Some(LPARAM(1)));
+                        }
+                        let _ = SetKeyboardState(&saved);
+                    }
+                }
+            } else {
+                SendMessageW(field, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize)));
+            }
+        }
+    }
+    let mut start = 0u32;
+    let mut end = 0u32;
+    unsafe {
+        SendMessageW(field, EM_GETSEL, Some(WPARAM((&mut start as *mut u32) as usize)),
+            Some(LPARAM((&mut end as *mut u32) as isize)));
+    }
+    let mut caret = POINT::default();
+    let start_x = unsafe { SendMessageW(field, EM_POSFROMCHAR, Some(WPARAM(start as usize)), None) }.0 as i16;
+    let has_caret = unsafe { GetCaretPos(&mut caret) }.is_ok();
+    let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
+    NOTE_RANGE_OBSERVED.set(Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) }));
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+}
+
+fn footnote_view_enter(window: &Window) {
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    if state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none() {
+        for _ in 0..2 {
+            window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        }
+    }
+    assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_some());
+}
+
+fn exercise_note_selection(window: &Window, input: Option<(usize, usize)>) -> (usize, usize) {
+    let hwnd = window.hwnd;
+    NOTE_RANGE_INPUT.set(input);
+    NOTE_RANGE_OBSERVED.set(None);
+    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x352, 40, Some(drive_note_selection)) }, 0);
+    unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditFootnote as usize)), None);
+        let _ = KillTimer(Some(hwnd), 0x352);
+    }
+    NOTE_RANGE_OBSERVED.take().unwrap()
+}
+
+#[test]
+fn footnote_view_win32_preserves_directed_selection_and_caret_after_restart() {
+    window_tabs_test::on_worker_desktop("footnote_view_win32_preserves_directed_selection_and_caret_after_restart", || {
+        use jueony_editor_native::{DocumentFormat, ReplaceText, TextRange};
+        use jueony_editor_native::note_editing::ReplaceBodyNoteText;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        WorkspaceStore::open(&workspaces).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "각주 보기 검사" }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "가😀나다",
+        }).unwrap();
+        let marker = TextPosition { paragraph, byte: "가😀".len() };
+        let note = editor.add_body_note(body, marker, BodyNoteKind::Footnote).unwrap();
+        let end = editor.body_note_text(note.version, note.address).unwrap().len();
+        let edit = editor.replace_body_note_text(ReplaceBodyNoteText {
+            version: note.version, address: note.address, bytes: end..end, replacement: "각😀끝",
+        }).unwrap();
+        for (extension, format, range) in [
+            ("hwp", DocumentFormat::Hwp, (5, 2)),
+            ("hwpx", DocumentFormat::Hwpx, (5, 5)),
+        ] {
+            let path = root.path().join(format!("note.{extension}"));
+            let bytes = editor.encode_document(edit.version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            if extension == "hwp" {
+                state.open_document_path(window.hwnd, path.clone());
+            } else {
+                assert!(state.create_document_tab(window.hwnd, Some(path.clone())));
+            }
+            footnote_view_enter(&window);
+            let before = state.preview.borrow().text_snapshot().unwrap().version;
+            assert_eq!(exercise_note_selection(&window, Some(range)), range);
+            let preview = state.preview.borrow();
+            let after = preview.text_snapshot().unwrap();
+            assert_eq!((after.version, after.caret, after.anchor), (before, marker.byte, None));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        window_tabs_test::shortcut(state, window.hwnd, VK_TAB.0, true, true);
+        assert_eq!(exercise_note_selection(&window, None), (5, 2));
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", FOOTNOTE_RESTART_TEST, "--nocapture"])
+            .env(FOOTNOTE_RESTART_ROOT, root.path())
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn footnote_view_restart_probe() {
+    if std::env::var_os(FOOTNOTE_RESTART_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(FOOTNOTE_RESTART_TEST, || {
+        let root = PathBuf::from(std::env::var_os(FOOTNOTE_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        window.state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        for (extension, range) in [("hwp", (5, 2)), ("hwpx", (5, 5))] {
+            let path = root.join(format!("note.{extension}"));
+            window.state.open_document_path(window.hwnd, path);
+            footnote_view_enter(&window);
+            assert_eq!(exercise_note_selection(&window, None), range);
+        }
+    });
+}

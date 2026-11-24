@@ -885,6 +885,32 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn footnote_view_owner(&self) -> Arc<()> {
+        self.formatting_owner.clone()
+    }
+
+    pub(crate) fn capture_footnote_view(
+        &self, fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+        range: (usize, usize),
+    ) -> Option<jueony_editor_native::view_preferences::footnote_view::FootnoteView> {
+        let (current, current_address, _) = self.body_note_for_edit(address.kind).ok()??;
+        if current != version || current_address != address {
+            return None;
+        }
+        jueony_editor_native::view_preferences::footnote_view::FootnoteView::capture(
+            fingerprint, &self.editor, version, address, range,
+        )
+    }
+
+    pub(crate) fn restore_footnote_view(
+        &self, stored: jueony_editor_native::view_preferences::footnote_view::FootnoteView,
+        fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+    ) -> Option<(usize, usize)> {
+        stored.restore(fingerprint, &self.editor, version, address)
+    }
+
     pub(crate) fn body_note_for_edit(
         &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {

@@ -28,6 +28,10 @@ A019 외부 제품 메뉴나 실서비스 호출은 실행 범위에 없다. 실
 
 일반 릴리스와 격리 Win32 13개 표적이 모두 종료 코드 0이었다. 예약값 교차 변환은 실제 출시 CLI에서 종료 코드 1과 `Document(ContentLoss)`를 반환하고 대상 HWPX를 만들지 않았다. 같은 형식 사본과 입력 해시는 일치했다. 출시 EXE에는 A018 메뉴 문구가 있으며 A019 전용 합성 wire 설명문은 없었다.
 
+전체 오프라인 Cargo는 57개 상위 타깃에서 433건 통과, 0건 실패, 28건 기본 제외로 종료 코드 0이었다. 별도 엔진 릴리스의 BorderFill·예약 정렬값 2건도 통과했다. `native_rag_corpus`를 `--nocapture --test-threads=1`로 다시 실행한 7건의 지표는 정답 문서 Top 1 15/18, 회수 17/18, 완전 근거 14/18, 무답 오탐 0/4였다. 수량 표적은 Top 1·근거 2/2, 무답 오탐 0/2, 무관 숫자 코드 인용 0이었다.
+
+검증 로그는 복구 worktree의 `build/rhwp-wrap/integration-0009-evidence`에 보존했다.
+
 | 로그 | SHA-256 |
 | --- | --- |
 | `integration-0009-release.log` | `f25835f99843f28000f053533b4c907aa8c06f2262cc4329befcad0b1152b225` |
@@ -35,3 +39,6 @@ A019 외부 제품 메뉴나 실서비스 호출은 실행 범위에 없다. 실
 | `integration-0009-release-feature-gates.log` | `a8f957b94c0e7ec7e9bc2d244265641be3fd1150df2ddad670f2874e1244e43b` |
 | `integration-0009-win32-status.log` | `d6cb15b7c08d45b94ceaf58a36c26ddf77299a2b818770ffd2c8f4056b205e7d` |
 | `integration-0009-featured.log` | `4c94b941e153e92b13c38bb80d457693484b26f4366fdf3cbec026bbdedc3ef8` |
+| `integration-0009-cargo-all.log` | `31b0c949958699d61e0b8cf00164995aac9623b37ff533e43e7557509279afe5` |
+| `integration-0009-metrics.log` | `9041bba2956959f3a9716682b67e5c95828a845ac7b7b44de38b29da04c641d8` |
+| `integration-0009-wrapper.log` | `c75abbd1e70df74c7a7da32921479069528c512fbbf7ba8e65ffa9b99fecb3e0` |

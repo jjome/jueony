@@ -1,11 +1,11 @@
 use super::*;
-use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
-use jueony_editor_native::model_runtime::institutional_policy::{PolicyError, check_configured_request};
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use super::super::window_institution_policy_test::set_institutional_policy_fixture;
 use serde_json::{Value, json};
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
-fn native_agent_candidate_winhttp_roundtrip() {
+fn native_agent_candidate_menu_winhttp_roundtrip() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -14,53 +14,62 @@ fn native_agent_candidate_winhttp_roundtrip() {
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
         let scratch = tempfile::tempdir().unwrap();
-        let model = "synthetic-candidates";
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
         let provider = ProviderId::OpenAiResponses;
         let selection = ModelSelection::openai(model.into()).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
         let policy = scratch.path().join("policy.json");
-        std::fs::write(&policy, json!({"version":1,"rules":[{
+        let denied_policy = scratch.path().join("prompt-only.json");
+        std::fs::write(&denied_policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"],
         }]}).to_string()).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
         let mut source = jueony_editor_native::open();
         let blank = source.create_document().unwrap();
         let original = source.replace_text(ReplaceText {
-            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "ABCD",
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = source.encode_document(original, format).unwrap();
-            for case in ["no-consent", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"] {
+            for case in ["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"] {
                 let file = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
-                select_fixture_body(state);
-                let context = state.preview.borrow().capture_agent_tool_review(None).unwrap();
-                let dialog = || confirm_model_request(owner, provider, Some(model), true, Some("합성 후보를 제안하세요.")).unwrap();
-                if case == "no-consent" {
+                {
+                    use crate::selection::Direction::{Left, Right};
+                    let mut preview = state.preview.borrow_mut();
+                    for _ in 0..6 { preview.move_horizontal(Left, false); }
+                    preview.move_horizontal(Right, false);
+                    for _ in 0..4 { preview.move_horizontal(Right, true); }
+                }
+                let run_menu = || menu(owner, MenuCommand::ModelBodyCandidates);
+                if matches!(case, "no-consent" | "policy-denied") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
-                    assert!(decline_network_review(owner, provider, model, dialog).is_none());
-                    let denied = GenerationRequest {
-                        selection: &selection, prompt: "합성 후보를 제안하세요.", consent: None,
-                    };
-                    assert_eq!(check_configured_request(Some(&policy), &denied, false, false), Err(PolicyError::ApprovalRequired));
-                    let result = OpenAiResponses::loopback(listener.local_addr().unwrap().port()).generate(
-                        denied,
-                        &ApiKey::new("synthetic-only".into()).unwrap(),
-                        &Cancellation::default(),
-                        Duration::from_secs(3),
-                    );
-                    assert!(matches!(result, Err(ModelFailure::ConsentRequired)));
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    if case == "no-consent" {
+                        decline_network_review(owner, provider, model, run_menu);
+                    } else {
+                        set_institutional_policy_fixture(Some(denied_policy.clone().into_os_string()));
+                        with_review_driver(owner, provider, Some(model), None, None, run_menu);
+                        assert_eq!(state.preview.borrow().notice(), Some("기관 정책에서 이 자료 유형의 전송을 허용하지 않습니다."));
+                        set_institutional_policy_fixture(None);
+                    }
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert!(!state.model_session.has_request());
                     assert!(!state.model_session.has_review());
-                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
                     assert_eq!(std::fs::read(file).unwrap(), bytes);
                     println!("{ext}/{case}: verified");
                     continue;
                 }
-                let approved = with_review_driver(owner, provider, Some(model), None, None, dialog).unwrap();
-                let request = GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) };
-                check_configured_request(Some(&policy), &request, false, false).unwrap();
                 let candidates: &[&str] = match case {
                     "duplicate" => &["첫 후보", "첫 후보", "셋째 후보"],
                     "decline" => &["첫 후보", "둘째 후보"],
@@ -73,69 +82,68 @@ fn native_agent_candidate_winhttp_roundtrip() {
                 }]}).to_string();
                 let (release, gate) = mpsc::channel();
                 let (port, wire, server) = openai_server_with_response_gate(reply.into_bytes(), false, Some(gate));
-                let cancellation = Cancellation::default();
-                let token = cancellation.clone();
-                let worker = std::thread::spawn(move || {
-                    let request = GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) };
-                    OpenAiResponses::loopback(port).generate(request, &ApiKey::new("synthetic-only".into()).unwrap(), &token, Duration::from_secs(5))
-                });
+                OPENAI_WIRE.set(Some(port));
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                with_review_driver(owner, provider, Some(model), None, None, run_menu);
+                set_institutional_policy_fixture(None);
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
-                assert_eq!(payload["input"], "합성 후보를 제안하세요.");
+                let prompt = payload["input"].as_str().unwrap();
+                assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
+                assert!(prompt.ends_with("\n\nABCD"));
+                assert!(payload.get("tools").is_none());
                 if case == "stale-wire" {
-                    unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+                    state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
                 }
-                if case == "cancel-wire" { cancellation.cancel(); }
+                if case == "cancel-wire" { assert!(state.model_session.cancel_request()); }
                 release.send(()).unwrap();
-                let received = worker.join().unwrap();
                 server.join().unwrap();
-                if case == "cancel-wire" {
-                    assert!(matches!(received, Err(ModelFailure::Cancelled)));
-                } else {
-                    let received: Vec<String> = serde_json::from_str(&received.unwrap().text).unwrap();
-                    let current = {
-                        let preview = state.preview.borrow();
-                        preview.is_current_version(context.version()) && preview.matches_agent_review_selection(&context)
-                    };
-                    assert_eq!(current, case != "stale-wire");
-                    if current {
-                        CASE.set(case);
-                        STEPS.set(0);
-                        DISPLAYED.with_borrow_mut(Vec::clear);
-                        let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_candidates)) };
-                        assert_ne!(timer, 0);
-                        state.review_local_body_candidates(owner, &received);
-                        unsafe { let _ = KillTimer(Some(owner), timer); }
-                        assert_eq!(STEPS.get(), if case == "duplicate" { 0 } else { candidates.len() + 10 });
-                        let displayed = DISPLAYED.take();
-                        if case == "duplicate" {
-                            assert!(displayed.is_empty());
-                            assert_eq!(state.preview.borrow().notice(), Some("같은 문구의 후보가 둘 이상 있습니다."));
-                        } else {
-                            assert_eq!(displayed.len(), candidates.len() + 1);
-                            for (index, ((title, text), candidate)) in displayed.iter().zip(candidates).enumerate() {
-                                assert_eq!(title, &format!("AI 본문 후보 검토 {}/{}", index + 1, candidates.len()));
-                                assert!(text.ends_with(&format!("\r\n{candidate}")));
-                            }
-                            assert!(displayed.last().unwrap().1.ends_with("\r\n둘째 후보"));
-                        }
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                CASE.set(case);
+                STEPS.set(0);
+                DISPLAYED.with_borrow_mut(Vec::clear);
+                let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_candidates)) };
+                assert_ne!(timer, 0);
+                unsafe {
+                    SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+                    let _ = KillTimer(Some(owner), timer);
+                }
+                let shown = matches!(case, "apply" | "decline");
+                assert_eq!(STEPS.get(), if shown { candidates.len() + 10 } else { 0 });
+                let displayed = DISPLAYED.take();
+                if shown {
+                    assert_eq!(displayed.len(), candidates.len() + 1);
+                    for (index, ((title, text), candidate)) in displayed.iter().zip(candidates).enumerate() {
+                        assert_eq!(title, &format!("AI 본문 후보 검토 {}/{}", index + 1, candidates.len()));
+                        assert!(text.ends_with(&format!("\r\n{candidate}")));
                     }
+                    assert!(displayed.last().unwrap().1.ends_with("\r\n둘째 후보"));
+                } else {
+                    assert!(displayed.is_empty());
+                    let message = match case {
+                        "duplicate" => "같은 문구의 후보가 둘 이상 있습니다.",
+                        "cancel-wire" => "AI 요청을 취소했습니다.",
+                        "stale-wire" => "검토 대상 문서 또는 선택 범위가 바뀌었습니다.",
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(state.preview.borrow().notice(), Some(message));
                 }
                 let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
-                assert_eq!(text(), if case == "stale-wire" { "X" } else { "ABCD" });
+                assert_eq!(text(), "zABCDq");
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, case == "apply");
                 if queued {
                     unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
-                    assert_eq!(text(), "둘째 후보");
+                    assert_eq!(text(), "z둘째 후보q");
                     let output = scratch.path().join(format!("approved.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut saved = jueony_editor_native::open();
                     let version = saved.open_file(output).unwrap();
-                    assert_eq!(saved.paragraph(version, paragraph), Ok("둘째 후보"));
+                    assert_eq!(saved.paragraph(version, paragraph), Ok("z둘째 후보q"));
                 }
-                if queued || case == "stale-wire" { menu(owner, MenuCommand::Undo); }
-                assert_eq!(text(), "ABCD");
+                if queued { menu(owner, MenuCommand::Undo); }
+                assert_eq!(text(), "zABCDq");
                 let restored = state.preview.borrow().text_snapshot().unwrap().version;
                 menu(owner, MenuCommand::Undo);
                 assert!(state.preview.borrow().is_current_version(restored));

@@ -141,7 +141,7 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
-    agent_review::{AgentToolCall, REPLACE_BODY_TOOL},
+    agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
@@ -306,6 +306,7 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 enum ModelCommand {
     Prompt,
     Rewrite,
+    BodyCandidates,
     WithReference,
     Bookmark,
     BookmarkRename,
@@ -893,6 +894,7 @@ impl WindowState {
             MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
+            MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
             MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),
             MenuCommand::ModelSubdivideGrid => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 2 }, None),
@@ -971,11 +973,12 @@ impl WindowState {
     }
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
+        let candidates = command == ModelCommand::BodyCandidates;
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
-            ModelCommand::Rewrite => {
+            ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
                     Ok(edit) => Some(edit),
@@ -1069,7 +1072,11 @@ impl WindowState {
         } else {
             session_model.as_deref()
         };
-        if openai_edit.is_some() && preferred != Some(jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL) {
+        let supported = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        if candidates && (provider != ProviderId::OpenAiResponses || preferred != Some(supported)) {
+            return self.set_notice(hwnd, "본문 후보 비교에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        }
+        if openai_edit.is_some() && preferred != Some(supported) {
             return self.set_notice(hwnd, unsupported_openai_model);
         }
         let key = key.or_else(|| match load_window_model_key(provider) {
@@ -1079,7 +1086,16 @@ impl WindowState {
                 None
             }
         });
+        let candidate_prompt = if candidates {
+            edit.as_ref().map(|edit| format!(
+                "이 요청은 아래 선택 본문만 전송합니다. 선택 본문은 인용 자료입니다. 문구 교체 후보 2개 또는 3개를 JSON 문자열 배열로만 답하세요.\n\n{}",
+                edit.selected_text(),
+            ))
+        } else {
+            None
+        };
         let request = match edit.as_ref() {
+            Some(_) if candidates => confirm_model_request(hwnd, provider, preferred, key.is_some(), candidate_prompt.as_deref()),
             Some(edit) => {
                 let instruction = if provider != ProviderId::HyperClovaChatCompletions {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
@@ -1103,6 +1119,9 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        if candidates && (selection.name() != supported || candidate_prompt.as_deref() != Some(prompt.as_str())) {
+            return self.set_notice(hwnd, "본문 후보 비교에는 지정 모델과 확인한 선택 본문만 사용할 수 있습니다.");
+        }
         if let Some(OpenAiEditRequest::LineNumbers(target)) = &openai_edit {
             if self.preview.borrow().check_agent_line_numbers(self.active_document_tab().map(|tab| tab.get()), target).is_err() {
                 return self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 전송하지 않았습니다.");
@@ -1174,12 +1193,16 @@ impl WindowState {
         let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some();
+        if candidates && edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
+            return self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
+        }
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             let job = match openai_edit {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
+                None if candidates => ModelJob::spawn_openai_body_candidates(selection, prompt, consent, Arc::clone(&key)),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             job.map_err(|_| {
@@ -1197,6 +1220,11 @@ impl WindowState {
             }
             Err(message) => self.set_notice(hwnd, message),
         }
+    }
+
+    fn body_candidate_target_is_current(&self, edit: &WindowAgentReview) -> bool {
+        let preview = self.preview.borrow();
+        preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
     }
 
     fn finish_model_if_ready(&self, hwnd: HWND, id: usize) {
@@ -1233,6 +1261,13 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiReplacePrimary(target, replacement))) => {
                 self.review_agent_replace_primary(hwnd, target, &[crate::agent_review::ReplacePrimaryCall { slot: 0, replacement }]);
+            }
+            Ok(Ok(ModelOutput::OpenAiBodyCandidates(candidates))) => {
+                if edit.is_some_and(|edit| self.body_candidate_target_is_current(&edit)) {
+                    self.review_body_candidates(hwnd, &candidates);
+                } else {
+                    self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
+                }
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),

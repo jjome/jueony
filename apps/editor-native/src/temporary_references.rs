@@ -22,7 +22,7 @@ pub use word::{ApprovedWordReference, WordCitation, WordReference, WordReference
 pub(crate) use word::ValidatedWordReference;
 #[path = "temporary_excel_reference.rs"]
 mod excel;
-pub use excel::{ApprovedExcelReference, ExcelCitation, ExcelReference, ExcelReferenceReview};
+pub use excel::{ApprovedExcelReference, ExcelCitation, ExcelOriginal, ExcelReference, ExcelReferenceReview};
 pub(crate) use excel::ValidatedExcelReference;
 
 use crate::{

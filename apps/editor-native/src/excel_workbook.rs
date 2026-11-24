@@ -166,6 +166,32 @@ pub(super) fn extract(bytes: &[u8]) -> ExcelResult<BTreeMap<String, Sheet>> {
     Ok(output)
 }
 
+pub(super) fn check_original_package(bytes: &[u8]) -> Result<(), String> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+    for name in zip.file_names() {
+        let name = name.to_ascii_lowercase();
+        if name.contains("vbaproject") || name.starts_with("xl/macrosheets/") {
+            return Err("매크로가 포함된 통합 문서는 원본 확인을 지원하지 않습니다.".into());
+        }
+        if name.starts_with("xl/externallinks/") || name == "xl/connections.xml" || name.starts_with("xl/querytables/") {
+            return Err("외부 연결이 있는 통합 문서는 원본 확인을 지원하지 않습니다.".into());
+        }
+    }
+    let mut budget = MAX_PART_BYTES;
+    let relationships = read_part(&mut zip, "xl/_rels/workbook.xml.rels", &mut budget)
+        .map_err(|error| error.to_string())?;
+    let document = parse(&relationships).map_err(|error| error.to_string())?;
+    for rel in get_relationships(&document).map_err(|error| error.to_string())?.values() {
+        if relation_is(rel.kind, "vbaProject") || relation_is(rel.kind, "xlMacrosheet") {
+            return Err("매크로가 포함된 통합 문서는 원본 확인을 지원하지 않습니다.".into());
+        }
+        if !rel.internal || relation_is(rel.kind, "externalLink") || relation_is(rel.kind, "connections") {
+            return Err("외부 연결이 있는 통합 문서는 원본 확인을 지원하지 않습니다.".into());
+        }
+    }
+    Ok(())
+}
+
 fn read_part(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str, remaining: &mut usize) -> ExcelResult<String> {
     let file = zip.by_name(path).map_err(|_| InvalidExcelDocument)?;
     let limit = MAX_PART_BYTES.min(*remaining);

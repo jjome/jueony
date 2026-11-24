@@ -21,13 +21,18 @@ enum Hit {
     Excel(ExcelCitation),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct OfficeHit {
     source: usize,
     hit: Hit,
 }
 
 impl OfficeHit {
+    pub(super) fn original_location(&self) -> Option<String> {
+        let Hit::Excel(citation) = &self.hit else { return None };
+        Some(format!("{}!{}", visible_text(citation.sheet()), citation.cell()))
+    }
+
     pub(super) fn same_source(&self, other: &Self) -> bool {
         self.source == other.source
     }
@@ -168,6 +173,14 @@ impl Sources {
         Ok(excerpt.to_owned())
     }
 
+    fn bind_original(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<OriginalBinding, String> {
+        let Some((_, Document::Excel(reference))) = self.documents.get(hit.source) else {
+            return Err(stale().to_string());
+        };
+        let Hit::Excel(citation) = &hit.hit else { return Err(stale().to_string()) };
+        reference.bind_original(store, citation).map(OriginalBinding::Excel)
+    }
+
     fn selected(self, selection: OfficeHit) -> Result<SelectedReference, TemporaryReferenceError> {
         let (_, document) = self.documents.into_iter().nth(selection.source).ok_or_else(stale)?;
         match (document, selection.hit) {
@@ -234,7 +247,17 @@ pub(super) fn select(
         SearchCitation::Office(hit) => sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, count, false, false, &find, &preview, None)? {
+    let bind = |hit: &SearchCitation| match hit {
+        SearchCitation::Office(hit) => sources.borrow().bind_original(&mut store.borrow_mut(), hit),
+        _ => Err(WrongFormat.to_string()),
+    };
+    let open = |binding: &OriginalBinding| match binding {
+        OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
+        _ => Err(WrongFormat.to_string()),
+    };
+    let original = sources.borrow().documents.iter().any(|(_, doc)| matches!(doc, Document::Excel(_)))
+        .then_some(OriginalActions { bind: &bind, open: &open });
+    match search_citation(owner, count, false, false, &find, &preview, original)? {
         Some(SearchCitation::Office(hit)) => sources.into_inner().selected(hit).map(Some).map_err(Temporary),
         Some(_) => Err(WrongFormat),
         None => Ok(None),

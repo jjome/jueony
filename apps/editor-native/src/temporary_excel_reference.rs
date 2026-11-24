@@ -3,7 +3,7 @@ use std::ops::Range;
 use super::*;
 use crate::{
     model_runtime::ModelReferenceData, reference_transfer::MAX_EXCERPT_BYTES,
-    workspaces::{FolderId, FolderRelativePath},
+    workspaces::{FolderId, FolderRelativePath, LinkedFileSnapshot},
 };
 
 #[path = "excel_workbook.rs"]
@@ -33,6 +33,19 @@ impl ExcelCitation {
     pub fn sheet(&self) -> &str { &self.sheet }
     pub fn cell(&self) -> &str { &self.cell }
     pub fn bytes(&self) -> Range<usize> { self.bytes.clone() }
+}
+
+/// A read-only view of one explicitly selected linked workbook cell.
+pub struct ExcelOriginal {
+    file: LinkedFileSnapshot,
+    text: String,
+}
+
+impl ExcelOriginal {
+    pub fn open(&self, store: &mut WorkspaceStore) -> Result<&str, String> {
+        self.file.open(store).map_err(|error| error.to_string())?;
+        Ok(&self.text)
+    }
 }
 
 pub struct ExcelReferenceReview {
@@ -170,6 +183,21 @@ impl ExcelReference {
         let scope = self.scope.checked_index(store)?.identity();
         self.excerpt(scope, citation)?;
         self.verified_bytes(store)
+    }
+
+    pub fn bind_original(
+        &self, store: &mut WorkspaceStore, citation: &ExcelCitation,
+    ) -> Result<ExcelOriginal, String> {
+        let scope = self.scope.checked_index(store).map_err(|error| error.to_string())?.identity();
+        self.excerpt(scope, citation).map_err(|error| error.to_string())?;
+        let (folder, path) = self.linked.as_ref().ok_or("연결된 XLSX 원본만 확인할 수 있습니다.")?;
+        let revision = store.state().revision();
+        let (file, bytes) = LinkedFileSnapshot::bind(
+            store, self.scope.workspace, revision, *folder, path.clone(), self.source.fingerprint,
+        ).map_err(|error| error.to_string())?;
+        workbook::check_original_package(&bytes)?;
+        let text = self.sheets[&citation.sheet][&citation.cell].clone();
+        Ok(ExcelOriginal { file, text })
     }
 
     pub fn capture_review(

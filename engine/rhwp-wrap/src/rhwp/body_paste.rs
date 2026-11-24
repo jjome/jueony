@@ -1,6 +1,76 @@
 use super::*;
 
 impl EngineDocument {
+    pub(crate) fn paste_inline_body(
+        &mut self, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let target = range.paragraph;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        if runs.is_empty() || runs.len() > 128 || runs.iter().any(|(text, _)| text.is_empty())
+            || runs.iter().map(|(text, _)| text.len()).try_fold(0_usize, usize::checked_add)
+                .is_none_or(|bytes| bytes > 256 * 1024)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let replacement: String = runs.iter().map(|(text, _)| *text).collect();
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, &replacement)?;
+        let start = before.chars().count();
+        let end = start + selected.chars().count();
+        let mut spans = Vec::with_capacity(runs.len());
+        let mut next = start;
+        for &(text, bold) in runs {
+            let limit = next + text.chars().count();
+            spans.push((next..limit, bold));
+            next = limit;
+        }
+        let mut receipt = AppliedEdit {
+            changed: false,
+            affected_from: target,
+            insertion_end: Some(TextPosition { paragraph: target, byte: range.bytes.start + replacement.len() }),
+        };
+        let text_changed = selected != replacement;
+        if !text_changed && inline_weights_match(&self.core, paragraph, &spans)? {
+            return Ok(receipt);
+        }
+        let mut expected = paragraph.text.clone();
+        expected.replace_range(range.bytes, &replacement);
+        let paste = InlinePaste {
+            target, range: start..end, replacement, text_changed, spans, expected,
+            prefix: super::body_fonts::effective_shape_ids(paragraph).take(start).collect(),
+            suffix: super::body_fonts::effective_shape_ids(paragraph).skip(end).collect(),
+        };
+        self.apply_inline_paste(paste)?;
+        receipt.changed = true;
+        Ok(receipt)
+    }
+
+    fn apply_inline_paste(&mut self, paste: InlinePaste) -> Result<(), EditDocumentError> {
+        let InlinePaste { target, range, replacement, text_changed, spans, expected, prefix, suffix } = paste;
+        let start = range.start;
+        let end = spans.last().ok_or(EditDocumentError::InvalidRange)?.0.end;
+        self.atomic_edit(|core| {
+            if text_changed {
+                replace_body_scalars(core, target, range, &replacement)?;
+            }
+            for (scalars, bold) in &spans {
+                let current = body_paragraph(core, target).ok_or(EditDocumentError::EditFailed)?;
+                if !character_shapes_match(core, current, scalars.clone(), &|shape| Ok(shape.bold == *bold))? {
+                    let properties = if *bold { r#"{"bold":true}"# } else { r#"{"bold":false}"# };
+                    core.apply_char_format_native(target.section, target.paragraph, scalars.start, scalars.end, properties)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                }
+            }
+            let actual = body_paragraph(core, target).ok_or(EditDocumentError::EditFailed)?;
+            if actual.text != expected || !inline_weights_match(core, actual, &spans)?
+                || !super::body_fonts::effective_shape_ids(actual).take(start).eq(prefix)
+                || !super::body_fonts::effective_shape_ids(actual).skip(end).eq(suffix)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn paste_body(
         &mut self, start: TextPosition, end: TextPosition, inserted: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -81,9 +151,53 @@ impl EngineDocument {
     }
 }
 
+struct InlinePaste {
+    target: BodyParagraph,
+    range: Range<usize>,
+    replacement: String,
+    text_changed: bool,
+    spans: Vec<(Range<usize>, bool)>,
+    expected: String,
+    prefix: Vec<u32>,
+    suffix: Vec<u32>,
+}
+
+fn inline_weights_match(
+    core: &DocumentCore, paragraph: &Paragraph, spans: &[(Range<usize>, bool)],
+) -> Result<bool, EditDocumentError> {
+    for (scalars, bold) in spans {
+        if !character_shapes_match(core, paragraph, scalars.clone(), &|shape| Ok(shape.bold == *bold))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_paste_rolls_back_text_and_bold_after_late_verification_failure() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let target = BodyParagraph { section: 0, paragraph: 0 };
+        let origin = TextPosition { paragraph: target, byte: 0 };
+        document.paste_body(origin, origin, &["한🙂글"]).unwrap();
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let original = formats.map(|format| document.encode(format).unwrap());
+        let shape_ids: Vec<_> = super::super::body_fonts::effective_shape_ids(
+            body_paragraph(&document.core, target).unwrap(),
+        ).collect();
+        let shapes_before = document.core.document().doc_info.char_shapes.len();
+        let result = document.apply_inline_paste(InlinePaste {
+            target, range: 1..2, replacement: "🚀".to_owned(), text_changed: true,
+            spans: vec![(1..2, true)], expected: "일부러 다른 원문".to_owned(),
+            prefix: vec![shape_ids[0]], suffix: vec![shape_ids[2]],
+        });
+        assert_eq!(result, Err(EditDocumentError::EditFailed));
+        assert_eq!(document.core.document().doc_info.char_shapes.len(), shapes_before);
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), original);
+    }
 
     #[test]
     fn body_paste_rolls_back_late_validation_failure_in_both_save_formats() {

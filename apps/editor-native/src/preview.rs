@@ -37,7 +37,7 @@ use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphPro
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
-use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph, read_text};
+use crate::clipboard::{ClipboardCommand, ClipboardError, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
 use crate::page::{PageDirection, Sheet};
@@ -365,6 +365,20 @@ impl Preview {
             GradientChange::Replace(color) =>
                 self.editor.replace_section_page_gradient(target.0, section, parity, color)?,
         };
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_section_png_background(
+        &mut self, target: (DocumentVersion, TextPosition), bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_png_background(target.0, target.1.paragraph.section, bytes, sha256)?;
         if updated == self.version {
             return Ok(false);
         }
@@ -2527,8 +2541,8 @@ impl Preview {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
-                ClipboardError::UnsupportedFormat => "클립보드에 붙여넣을 일반 텍스트가 없습니다.",
-                ClipboardError::UnsupportedTarget => "현재 선택에는 일반 텍스트를 붙여넣을 수 없습니다.",
+                ClipboardError::UnsupportedFormat => "현재 클립보드 형식은 붙여넣을 수 없습니다.",
+                ClipboardError::UnsupportedTarget => "현재 선택에는 클립보드 내용을 붙여넣을 수 없습니다.",
                 ClipboardError::TooLarge => "클립보드 텍스트가 붙여넣기 크기 제한을 초과했습니다.",
                 ClipboardError::UnsupportedMultiline => "표 셀에는 한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
             });
@@ -2556,8 +2570,26 @@ impl Preview {
         {
             return Err(ClipboardError::UnsupportedTarget);
         }
+        let input = match clipboard.read_paste()? {
+            PasteInput::Text(text) => text,
+            PasteInput::Html(runs) => {
+                if self.cell_focus.is_some() || self.has_body_span() {
+                    return Err(ClipboardError::UnsupportedTarget);
+                }
+                let bytes = self.active_selection().map_err(|_| ClipboardError::InvalidText)?
+                    .unwrap_or(self.caret.byte..self.caret.byte);
+                let range = TextRange { paragraph: self.caret.paragraph, bytes };
+                let runs: Vec<_> = runs.iter().map(|(text, bold)| (text.as_str(), *bold)).collect();
+                let result = self.editor.paste_inline_body(self.version, range, &runs);
+                if result.is_ok() {
+                    self.cancel_pending_input();
+                }
+                self.apply_edit(result);
+                return Ok(());
+            }
+        };
         if self.cell_focus.is_some() {
-            if let Some(text) = read_paragraph(clipboard)? {
+            if let Some(text) = read_paragraph(input)? {
                 let at = self.active_byte();
                 let range = self.active_selection().map_err(|_| ClipboardError::InvalidText)?.unwrap_or(at..at);
                 self.cancel_pending_input();
@@ -2565,7 +2597,7 @@ impl Preview {
             }
             return Ok(());
         }
-        if let Some(text) = read_text(clipboard)? {
+        if let Some(text) = read_text(input)? {
             let anchor = self.selection.anchor().unwrap_or(self.caret);
             let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
             if result.is_ok() {

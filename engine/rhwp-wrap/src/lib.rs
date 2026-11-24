@@ -519,6 +519,7 @@ pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
     pub gradient_background: Option<PageGradientPaint>,
+    pub png_background: Option<PagePngBackground>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -1551,6 +1552,14 @@ impl Document {
         self.inner.table_cell_size(table, cell)
     }
 
+    pub fn equal_rows_pending(&self, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, EditDocumentError> {
+        self.inner.equal_rows_pending(table, columns, rows.0, rows.1)
+    }
+
+    pub fn equalize_rows(&mut self, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<(), EditDocumentError> {
+        self.inner.equalize_rows(table, columns, rows.0, rows.1)
+    }
+
     pub fn equal_columns_pending(&self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, EditDocumentError> {
         self.inner.equal_columns_pending(table, rows, columns.0, columns.1)
     }
@@ -1834,6 +1843,13 @@ impl Document {
         self.inner.paste_body(start, end, paragraphs)
     }
 
+    /// Replace one plain body range with text and explicit weight as a single edit.
+    pub fn paste_inline_body(
+        &mut self, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.paste_inline_body(range, runs)
+    }
+
     /// Set weight or slant in a plain body paragraph's UTF-8 range.
     /// Empty and already-matching selections preserve the document.
     pub fn set_body_character_format(
@@ -1974,6 +1990,19 @@ impl Document {
     }
 
     /// Returns the section's uniform page background as RGB, or no fill.
+    /// Embeds a small RGB PNG as the first page's centered background in a simple section.
+    /// The caller supplies the SHA-256 of bytes read from its approved source.
+    pub fn set_section_png_background(
+        &mut self, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_png_background(section, bytes, sha256)
+    }
+
+    /// Returns the embedded bytes' SHA-256 for matching centered first-page PNG backgrounds.
+    pub fn section_png_background_sha256(&self, section: usize) -> Result<Option<[u8; 32]>, PageSetupError> {
+        self.inner.section_png_background_sha256(section)
+    }
+
     pub fn section_page_gradient(&self, section: usize, parity: Option<BackgroundParity>) -> Result<Option<PageGradient>, PageSetupError> {
         self.inner.section_page_gradient(section, parity)
     }
@@ -2090,4 +2119,11 @@ pub struct PageGradientPaint {
     pub start: (f64, f64),
     pub end: (f64, f64),
     pub stops: Vec<(f64, [u8; 3])>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePngBackground {
+    pub bounds: Rect,
+    pub clip: Rect,
+    pub png: Vec<u8>,
 }

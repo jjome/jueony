@@ -5,20 +5,31 @@ use jueony_editor_native::PageLength;
 const TITLE: &str = "표·셀 크기";
 
 impl WindowState {
-    pub(super) fn run_equal_columns(&self, hwnd: HWND) {
+    pub(super) fn run_equal_table_sizes(&self, hwnd: HWND, by_rows: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
         self.cancel_text_drag(hwnd);
-        let target = self.preview.borrow().equal_columns_target();
-        let Some(target) = target else {
-            return self.set_notice(hwnd, "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요.");
+        let target = {
+            let preview = self.preview.borrow();
+            if by_rows { preview.equal_rows_target() } else { preview.equal_columns_target() }
         };
-        self.run_edit_key(hwnd, |preview| match preview.apply_equal_columns(target) {
-            Ok(true) => preview.show_notice("선택한 열의 너비를 같게 했습니다."),
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => preview.show_notice("선택한 열의 대상이 변경되었습니다."),
-            Err(_) => preview.show_notice("선택한 열의 너비를 바꿀 수 없습니다."),
+        let Some(target) = target else {
+            return self.set_notice(hwnd, if by_rows {
+                "한 쪽 일반 HWPX 표에서 높이가 다른 행 두 개 이상을 전체 열에 걸쳐 선택하세요."
+            } else {
+                "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요."
+            });
+        };
+        self.run_edit_key(hwnd, |preview| {
+            let result = if by_rows { preview.apply_equal_rows(target) } else { preview.apply_equal_columns(target) };
+            match result {
+                Ok(true) => preview.show_notice(if by_rows { "선택한 행의 높이를 같게 했습니다." } else { "선택한 열의 너비를 같게 했습니다." }),
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택한 표의 대상이 변경되었습니다."),
+                Err(_) if by_rows => preview.show_notice("선택한 행에 내용이 들어가는 높이를 적용할 수 없습니다."),
+                Err(_) => preview.show_notice("선택한 열의 너비를 바꿀 수 없습니다."),
+            }
         });
     }
 
@@ -190,6 +201,151 @@ mod tests {
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn native_hwpx_equal_rows_preserves_remainder_and_common_height_slack() {
+        on_test_desktop("EqualTableRows", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let created = editor.insert_table_with_width(
+                blank, TextPosition { paragraph: anchor, byte: 0 }, 4, 2, PageLength(24002),
+            ).unwrap();
+            let table = created.table;
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let original_heights = [2900, 3200, 5000, 6802];
+            let mut seed = created.version;
+            for (row, height) in original_heights.into_iter().enumerate() {
+                let target = cell(row as u16, 0);
+                let (width, _) = editor.table_cell_size(seed, target).unwrap();
+                seed = editor.set_table_cell_size(seed, target, (width, PageLength(height))).unwrap();
+            }
+            let entries = [(0, 0, "이웃"), (1, 0, "첫 행"), (3, 1, "마지막")];
+            for (row, column, replacement) in entries {
+                seed = editor.replace_cell_text(ReplaceCellText {
+                    version: seed, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let common_height = original_heights.iter().sum::<u32>() + 3000;
+            let input = scratch.path().join("rows.hwpx");
+            let bytes = replace_table_dimension(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), "height", common_height);
+            std::fs::write(&input, &bytes).unwrap();
+            let second_tab = scratch.path().join("copy.hwpx");
+            std::fs::write(&second_tab, &bytes).unwrap();
+            let overflow = scratch.path().join("contents-too-tall.hwpx");
+            let reopened = editor.open_document(&bytes).unwrap();
+            let padding = editor.table_cell_padding(reopened, cell(3, 1)).unwrap().table_default;
+            let tall = editor.set_table_cell_padding(reopened, cell(3, 1), Some([padding[0], padding[1], 2300, 2300])).unwrap();
+            let overflow_bytes = editor.encode_document(tall, DocumentFormat::Hwpx).unwrap();
+            std::fs::write(&overflow, &overflow_bytes).unwrap();
+            let overflow_version = editor.open_document(&overflow_bytes).unwrap();
+            let before_rejection = editor.encode_document(overflow_version, DocumentFormat::Hwpx).unwrap();
+            assert_eq!(editor.equal_rows_pending(overflow_version, table, 2, (1, 3)), Ok(true));
+            assert_eq!(editor.equalize_rows(overflow_version, table, 2, (1, 3)), Err(DocumentError::InvalidRange));
+            assert_eq!(editor.encode_document(overflow_version, DocumentFormat::Hwpx).unwrap(), before_rejection);
+
+            let menu = MenuCommand::EqualTableRows;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let shown = || state.preview.borrow().page().unwrap().table_cells.clone();
+            let select = |reverse, full_width| {
+                let (row, col, direction, across) = if reverse { (3, 1, VK_UP, VK_LEFT) } else { (1, 0, VK_DOWN, VK_RIGHT) };
+                click_table_cell(&window, row, col, false);
+                for key in [VK_F5, direction, direction] {
+                    shortcut(state, hwnd, key.0, false, false);
+                }
+                if full_width {
+                    shortcut(state, hwnd, across.0, false, false);
+                }
+            };
+
+            state.open_document_path(hwnd, overflow.clone());
+            select(true, true);
+            assert!(edit_menu_enabled(hwnd, menu));
+            let before = version();
+            let original = shown();
+            command(hwnd, menu);
+            assert_eq!(version(), before, "{:?}", state.preview.borrow().notice());
+            assert_eq!(shown(), original);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+            assert_eq!(std::fs::read(&overflow).unwrap(), overflow_bytes);
+
+            assert!(state.create_document_tab(hwnd, Some(input.clone())));
+            select(false, false);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            let before = version();
+            command(hwnd, menu);
+            assert_eq!(version(), before);
+            select(false, true);
+            let target = state.preview.borrow().equal_rows_target().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(second_tab.clone())));
+            select(true, true);
+            assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 6);
+            let before = version();
+            assert_eq!(state.preview.borrow_mut().apply_equal_rows(target), Err(DocumentError::StaleVersion));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+
+            let original = shown();
+            let expected_heights = [2900, 5001, 5001, 5000];
+            let mut first_result = None;
+            for reverse in [true, false] {
+                select(reverse, true);
+                let before = version();
+                assert!(edit_menu_enabled(hwnd, menu));
+                command(hwnd, menu);
+                assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+                assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 6);
+                let applied = shown();
+                for (after, before) in applied.iter().zip(&original) {
+                    assert_eq!((after.bounds.x, after.bounds.width), (before.bounds.x, before.bounds.width));
+                    if after.row == 0 {
+                        assert_eq!(after.bounds, before.bounds);
+                    }
+                }
+                if let Some(first) = &first_result {
+                    assert_eq!(&applied, first);
+                }
+                first_result = Some(applied);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(shown(), original);
+                let undone = version();
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), undone);
+            }
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(shown(), *first_result.as_ref().unwrap());
+            let output = scratch.path().join("equal-rows.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output.clone()).unwrap();
+            for column in 0..2 {
+                let heights = [0, 1, 2, 3].map(|row| editor.table_cell_size(saved, cell(row, column)).unwrap().1.0);
+                assert_eq!(heights, expected_heights);
+                assert_eq!(heights[1..].iter().sum::<u32>(), 15002);
+            }
+            for (row, column, text) in entries {
+                assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(text));
+            }
+            let saved_bytes = std::fs::read(&output).unwrap();
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(saved_bytes)).unwrap();
+            let xml = std::io::read_to_string(archive.by_name("Contents/section0.xml").unwrap()).unwrap();
+            let section = roxmltree::Document::parse(&xml).unwrap();
+            let table_node = section.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
+            let size = table_node.children().find(|node| node.has_tag_name("sz")).unwrap();
+            assert_eq!(size.attribute("height").unwrap().parse::<u32>(), Ok(common_height));
+            state.open_document_path(hwnd, output);
+            assert_eq!(shown(), first_result.unwrap());
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(second_tab).unwrap(), bytes);
+        });
     }
 
     #[test]

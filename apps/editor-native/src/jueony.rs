@@ -293,6 +293,13 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    /// Replace one body range with inline text and explicit weight in one history step.
+    pub fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_inline_body(version, range, runs)
+    }
+
     pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_insert_page_break(version, at)
     }
@@ -630,6 +637,14 @@ impl Jueony {
     }
 
     /// Resize the selected cell's column and row together on a simple grid.
+    pub fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.host.equal_rows_pending(version, table, columns, rows)
+    }
+
+    pub fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        self.host.equalize_rows(version, table, columns, rows)
+    }
+
     pub fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.host.equal_columns_pending(version, table, rows, columns)
     }
@@ -918,6 +933,19 @@ impl Jueony {
     }
 
     /// Reads a section's uniform solid background as RGB.
+    /// Applies pre-read, approved PNG bytes as the first page's background.
+    pub fn set_section_png_background(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_png_background(version, section, bytes, sha256)
+    }
+
+    pub fn section_png_background_sha256(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.host.section_png_background_sha256(version, section)
+    }
+
     pub fn section_solid_background(&self, version: DocumentVersion, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
         self.host.section_solid_background(version, section)
     }

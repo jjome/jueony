@@ -4,18 +4,21 @@ use crate::model_job::{provider_label, select_model};
 use jueony_editor_native::model_runtime::{ApiKey, ModelSelection, NetworkConsent, ProviderId};
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT},
-            Input::KeyboardAndMouse::SetFocus,
+            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_RETURN, VK_SHIFT},
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
                 DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
-                SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
-                WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
+                GetParent, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
+                WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_IME_ENDCOMPOSITION,
+                WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS,
+                WS_BORDER, WS_CAPTION, WS_CHILD,
                 WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
@@ -262,11 +265,19 @@ struct DialogState<'a> {
     stage: Stage<'a>,
     request: RefCell<Option<Draft>>,
     failure: Cell<Option<ModelDialogError>>,
+    prompt_keys: Cell<PromptKeys>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct PromptKeys {
+    composing: bool,
+    composition_enter: bool,
+    shift_enter: Option<bool>,
 }
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), failure: Cell::new(None) }
+        Self { stage, request: RefCell::new(None), failure: Cell::new(None), prompt_keys: Cell::default() }
     }
 }
 
@@ -304,7 +315,7 @@ unsafe extern "system" fn dialog_proc(
         // WM_INITDIALOG holds the pointer supplied by run_dialog for this modal invocation.
         let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
-        match initialize(window, state.stage) {
+        match initialize(window, state.stage).and_then(|()| install_prompt_keys(window, state)) {
             Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
             Err(error) => {
                 fail_dialog(window, state, error);
@@ -355,6 +366,63 @@ unsafe extern "system" fn dialog_proc(
     }
     finish_dialog(window, ACTION as isize);
     1
+}
+
+fn install_prompt_keys(window: HWND, state: &DialogState<'_>) -> Result<(), ModelDialogError> {
+    if !matches!(state.stage, Stage::Input { .. }) {
+        return Ok(());
+    }
+    let prompt = unsafe { GetDlgItem(Some(window), i32::from(PROMPT)) }.map_err(native_error)?;
+    if !unsafe { SetWindowSubclass(prompt, Some(prompt_keys_proc), 1, &state.prompt_keys as *const _ as usize) }.as_bool() {
+        return Err(native_error(Error::from_thread()));
+    }
+    Ok(())
+}
+
+unsafe extern "system" fn prompt_keys_proc(
+    edit: HWND, message: u32, word: WPARAM, parameter: LPARAM, id: usize, data: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        unsafe { let _ = RemoveWindowSubclass(edit, Some(prompt_keys_proc), id); }
+        return unsafe { DefSubclassProc(edit, message, word, parameter) };
+    }
+    // The input dialog owns this state until the edit control has been destroyed.
+    let keys = unsafe { &*(data as *const Cell<PromptKeys>) };
+    let mut input = keys.get();
+    let enter = word.0 == usize::from(VK_RETURN.0);
+    match message {
+        WM_IME_STARTCOMPOSITION => input.composing = true,
+        WM_IME_ENDCOMPOSITION => {
+            input.composing = false;
+            input.composition_enter |= unsafe { GetKeyState(i32::from(VK_RETURN.0)) } < 0;
+        }
+        WM_KEYDOWN if enter => {
+            input.composition_enter |= input.composing;
+            input.shift_enter = Some(unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0);
+        }
+        WM_KEYUP if enter => input.composition_enter = false,
+        WM_KILLFOCUS | WM_SETFOCUS => input = PromptKeys::default(),
+        WM_CHAR if enter => {
+            let shift = input.shift_enter.take()
+                .unwrap_or_else(|| unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0);
+            keys.set(input);
+            if input.composing || input.composition_enter {
+                return LRESULT(0);
+            }
+            if !shift {
+                if parameter.0 & (1 << 30) == 0 {
+                    if let Ok(dialog) = unsafe { GetParent(edit) } {
+                        // Enter advances to review. Only its separate button can approve transfer.
+                        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(ACTION))), None); }
+                    }
+                }
+                return LRESULT(0);
+            }
+        }
+        _ => {}
+    }
+    keys.set(input);
+    unsafe { DefSubclassProc(edit, message, word, parameter) }
 }
 
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
@@ -574,7 +642,7 @@ const INPUT_CONTROLS: [Control; 10] = [
     control(LABEL, STATIC, [12, 46, 354, 11], 0, "API 키"),
     control(KEY, EDIT, [12, 59, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(KEY_HINT, STATIC, [12, 75, 354, 20], 0, ""),
-    control(LABEL, STATIC, [12, 98, 354, 11], 0, "보낼 내용"),
+    control(LABEL, STATIC, [12, 98, 354, 11], 0, "보낼 내용 (Enter: 전송 확인, Shift+Enter: 줄바꿈)"),
     control(PROMPT, EDIT, [12, 112, 354, 70], MULTILINE, ""),
     control(INPUT_ERROR, STATIC, [12, 187, 354, 13], 0, ""),
     control(ACTION, BUTTON, [222, 203, 70, 15], WS_TABSTOP.0, "계속"),

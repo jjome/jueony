@@ -169,6 +169,7 @@ struct Surface {
     text: ID2D1SolidColorBrush,
     equation_ink: ID2D1SolidColorBrush,
     pictures: PictureCache,
+    page_background: PictureCache,
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
     dpi: u32,
@@ -205,6 +206,7 @@ impl Surface {
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
                 equation_ink: target.CreateSolidColorBrush(&rgb(0, 0, 0), None)?,
                 pictures: PictureCache::default(),
+                page_background: PictureCache::default(),
                 target,
                 size,
                 dpi,
@@ -314,6 +316,12 @@ impl Surface {
                 viewport,
                 document_page.map_or(&[], |document| document.pictures.as_slice()),
             )?;
+            let background = document_page.and_then(|document| document.png_background.as_ref());
+            let to_rect = |rect: rhwp_wrap::Rect| PageRect {
+                x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            };
+            let background_draw = self.page_background.prepare_sources(&self.target, &page, viewport,
+                background.map(|image| (to_rect(image.bounds), image.png.as_slice())))?;
             let mode = if page.fit { "쪽 맞춤 " } else { "" };
             let label: Vec<_> = match frame.notice {
                 Some(notice) => notice.encode_utf16().collect(),
@@ -351,6 +359,13 @@ impl Surface {
                     None::<&ID2D1StrokeStyle>,
                 );
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                if let Some(image) = background.filter(|_| !background_draw.is_empty()) {
+                    self.target.PushAxisAlignedClip(&document_rect(to_rect(image.clip), &page), D2D1_ANTIALIAS_MODE_ALIASED);
+                    for picture in background_draw {
+                        picture.draw(&self.target);
+                    }
+                    self.target.PopAxisAlignedClip();
+                }
                 if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {
                     let bounds = document_rect(rectangle.bounds, &page);
                     if let Some([r, g, b]) = rectangle.fill {

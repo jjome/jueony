@@ -987,6 +987,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_size(&document.document, cell)
     }
 
+    pub(crate) fn equal_rows_pending(&self, doc: &EngineDocument<E>, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_rows_pending(&doc.document, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_rows_pending(doc, table, columns, rows)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_rows(doc, table, columns, rows))?;
+        Ok(version)
+    }
+
     pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.engine.equal_columns_pending(&doc.document, table, rows, columns)
     }
@@ -1324,6 +1339,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_section_png_background(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_png_background(document, section, bytes, sha256)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn section_png_background_sha256(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.engine.section_png_background_sha256(&document.document, section)
+    }
+
     pub(crate) fn section_solid_background(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -1609,6 +1642,14 @@ mod tests {
         }
 
         fn set_section_master_position(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_png_background(&self, _: &mut String, _: usize, _: &[u8], _: [u8; 32]) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_png_background_sha256(&self, _: &String, _: usize) -> Result<Option<[u8; 32]>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

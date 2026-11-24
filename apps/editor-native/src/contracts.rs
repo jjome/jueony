@@ -351,6 +351,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paste_inline_body(
+        &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
 
     fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
@@ -544,6 +550,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn equal_rows_pending(&self, _doc: &Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_rows(&self, _doc: &mut Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn equal_columns_pending(&self, _doc: &Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -662,6 +676,14 @@ pub(crate) trait DocumentEngine {
     fn set_section_master_position(
         &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
+
+    fn set_section_png_background(
+        &self, document: &mut Self::Document, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError>;
+
+    fn section_png_background_sha256(
+        &self, document: &Self::Document, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError>;
 
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
 

@@ -39,6 +39,9 @@ fn proposal(slot: usize) -> AddBookmarkCall {
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_bookmark_wire_test.rs"]
 mod wire_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_bookmark_menu_test.rs"]
+mod menu_test;
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]

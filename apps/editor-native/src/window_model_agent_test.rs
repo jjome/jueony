@@ -17,6 +17,9 @@ mod window_hyperclova_agent_test;
 #[path = "window_agent_error_test.rs"]
 mod window_agent_error_test;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_prompt_keys_test.rs"]
+mod window_prompt_keys_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_delete_test.rs"]
 mod window_agent_delete_test;
 #[path = "window_agent_receipt_test.rs"]
@@ -785,7 +788,7 @@ fn exercise_menu() {
 
     for accept in [false, true] {
         with_review_driver(owner, gemini, Some("gemini-later"), None, None, || {
-            menu(owner, MenuCommand::ModelRewrite);
+            window_tabs_test::shortcut(state, owner, VK_R.0, true, true);
         });
         let (model, prompt) = observed.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!((model.provider(), model.name()), (gemini, "gemini-later"));
@@ -839,7 +842,7 @@ fn exercise_menu() {
     let observed_switch = switched.clone();
     with_review_driver(owner, gemini, Some("gemini-later"), None, Some(Box::new(move || {
         observed_switch.set(competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).is_ok());
-    })), || menu(owner, MenuCommand::ModelPrompt));
+    })), || window_tabs_test::shortcut(state, owner, VK_M.0, true, true));
     assert!(switched.get());
     assert!(!state.model_session.has_request());
     assert!(observed.try_recv().is_err());

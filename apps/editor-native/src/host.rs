@@ -322,6 +322,13 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_inline_body(doc, version, range, runs)
+    }
+
     pub(crate) fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_insert_page_break(document, at))
     }
@@ -675,6 +682,15 @@ impl Host {
         self.editing.table_cell_size(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_rows_pending(self.current_document(version)?, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_rows(doc, version, table, columns, rows)
+    }
+
     pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.editing.equal_columns_pending(self.current_document(version)?, table, rows, columns)
     }
@@ -979,6 +995,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_master_position(document, version, section, position)
+    }
+
+    pub(crate) fn set_section_png_background(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_png_background(document, version, section, bytes, sha256)
+    }
+
+    pub(crate) fn section_png_background_sha256(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.editing.section_png_background_sha256(self.current_document(version)?, section)
     }
 
     pub(crate) fn section_solid_background(

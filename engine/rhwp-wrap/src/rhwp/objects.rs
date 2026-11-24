@@ -1,8 +1,8 @@
 use ::rhwp::model::{
     control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
-    shape::{ShapeObject, TextWrap}, style::FillType,
+    shape::{RectangleControlKind, ShapeObject, TextWrap}, style::FillType,
 };
-use ::rhwp::renderer::render_tree::{EquationNode, RectangleNode, RenderNode, RenderNodeType};
+use ::rhwp::renderer::render_tree::{ControlCode, EquationNode, RectangleNode, RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
 use std::ops::Range;
 
@@ -25,7 +25,7 @@ pub(super) fn preview_basic_rectangle(core: &DocumentCore, root: &RenderNode, pa
     let mut candidates = Vec::new();
     body_rectangles(body, &mut candidates);
     candidates.extend(root.children.iter().filter(|node| {
-        node.visible && !node.editor_only && matches!(node.node_type, RenderNodeType::Rectangle(_))
+        node.visible && !node.editor_only && is_independent_rectangle(node)
             && node.layer.is_some_and(|layer| !layer.master_page)
     }));
     let [node] = candidates.as_slice() else { return None };
@@ -83,9 +83,14 @@ fn body_rectangles<'a>(node: &'a RenderNode, candidates: &mut Vec<&'a RenderNode
     match node.node_type {
         RenderNodeType::Body { .. } | RenderNodeType::Column(_) | RenderNodeType::TextLine(_) =>
             node.children.iter().for_each(|child| body_rectangles(child, candidates)),
-        RenderNodeType::Rectangle(_) => candidates.push(node),
+        RenderNodeType::Rectangle(_) if is_independent_rectangle(node) => candidates.push(node),
         _ => {}
     }
+}
+
+fn is_independent_rectangle(node: &RenderNode) -> bool {
+    matches!(node.node_type, RenderNodeType::Rectangle(_))
+        && matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::Rectangle))
 }
 
 fn overlaps_rectangle(node: &RenderNode, owner_node: u32, ink: Rect) -> bool {

@@ -1,15 +1,21 @@
 use std::ptr::NonNull;
 
+use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    SetClipboardData,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::{System::Ole::{CF_HDROP, CF_UNICODETEXT}, UI::Shell::HDROP};
 
 const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+#[path = "clipboard_html.rs"]
+mod html;
+#[cfg(test)]
+pub(crate) use html::envelope as synthetic_html;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClipboardError {
@@ -29,27 +35,50 @@ pub enum ClipboardCommand {
     Paste,
 }
 
+pub enum PasteInput {
+    Text(Option<String>),
+    Html(Vec<(String, bool)>),
+}
+
 pub trait TextClipboard {
     fn read(&mut self) -> Result<Option<String>, ClipboardError>;
     fn write(&mut self, text: &str) -> Result<(), ClipboardError>;
+
+    fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
+        self.read().map(PasteInput::Text)
+    }
 }
 
 pub struct WindowsClipboard(pub HWND);
 
 impl TextClipboard for WindowsClipboard {
+    fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
+        #[cfg(test)]
+        if let Some(bytes) = SYNTHETIC_HTML.take() {
+            return html::decode(&bytes).map(PasteInput::Html);
+        }
+        let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+        if format == 0 {
+            return Err(ClipboardError::TransferFailed);
+        }
+        let _access = ClipboardAccess::open(self.0)?;
+        if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
+            return read_open_unicode().map(PasteInput::Text);
+        }
+        let handle = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
+        let memory = HGLOBAL(handle.0);
+        let size = unsafe { GlobalSize(memory) };
+        if size > html::MAX_HTML_BYTES {
+            return Err(ClipboardError::TooLarge);
+        }
+        let locked = LockedMemory::new(memory)?;
+        let bytes = unsafe { std::slice::from_raw_parts(locked.address.as_ptr().cast::<u8>(), size) };
+        html::decode(bytes).map(PasteInput::Html)
+    }
+
     fn read(&mut self) -> Result<Option<String>, ClipboardError> {
         let _access = ClipboardAccess::open(self.0)?;
-        unsafe {
-            if IsClipboardFormatAvailable(UNICODE_TEXT).is_err() {
-                return if CountClipboardFormats() == 0 {
-                    Ok(None)
-                } else {
-                    Err(ClipboardError::UnsupportedFormat)
-                };
-            }
-            let handle = GetClipboardData(UNICODE_TEXT).map_err(|_| ClipboardError::TransferFailed)?;
-            read_memory(HGLOBAL(handle.0)).map(Some)
-        }
+        read_open_unicode()
     }
 
     fn write(&mut self, text: &str) -> Result<(), ClipboardError> {
@@ -66,6 +95,20 @@ impl TextClipboard for WindowsClipboard {
     }
 }
 
+fn read_open_unicode() -> Result<Option<String>, ClipboardError> {
+    unsafe {
+        if IsClipboardFormatAvailable(UNICODE_TEXT).is_err() {
+            return if CountClipboardFormats() == 0 {
+                Ok(None)
+            } else {
+                Err(ClipboardError::UnsupportedFormat)
+            };
+        }
+        let handle = GetClipboardData(UNICODE_TEXT).map_err(|_| ClipboardError::TransferFailed)?;
+        read_memory(HGLOBAL(handle.0)).map(Some)
+    }
+}
+
 pub fn copy_selection(clipboard: &mut impl TextClipboard, selected: &str) -> Result<bool, ClipboardError> {
     if selected.is_empty() {
         return Ok(false);
@@ -74,8 +117,8 @@ pub fn copy_selection(clipboard: &mut impl TextClipboard, selected: &str) -> Res
     Ok(true)
 }
 
-pub fn read_text(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
-    let Some(text) = clipboard.read()? else { return Ok(None) };
+pub fn read_text(input: Option<String>) -> Result<Option<String>, ClipboardError> {
+    let Some(text) = input else { return Ok(None) };
     if text.contains('\0') {
         return Err(ClipboardError::InvalidText);
     }
@@ -86,8 +129,8 @@ pub fn read_text(clipboard: &mut impl TextClipboard) -> Result<Option<String>, C
     Ok((!text.is_empty()).then_some(text))
 }
 
-pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
-    let text = read_text(clipboard)?;
+pub fn read_paragraph(input: Option<String>) -> Result<Option<String>, ClipboardError> {
+    let text = read_text(input)?;
     if text.as_ref().is_some_and(|text| text.contains(['\r', '\n'])) {
         return Err(ClipboardError::UnsupportedMultiline);
     }
@@ -97,6 +140,7 @@ pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<Strin
 #[cfg(test)]
 thread_local! {
     pub(crate) static SYNTHETIC_FILE_CLIPBOARD: std::cell::Cell<Option<HDROP>> = const { std::cell::Cell::new(None) };
+    pub(crate) static SYNTHETIC_HTML: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
 }
 
 /// The clipboard owns the HDROP and keeps it valid only during this read.
@@ -289,10 +333,10 @@ mod tests {
     #[test]
     fn pasting_a_paragraph_does_not_flatten_multiline_content() {
         let mut clipboard = TestClipboard { input: Some("한글\r\n다음".into()), output: Vec::new(), busy: false };
-        assert_eq!(read_paragraph(&mut clipboard), Err(ClipboardError::UnsupportedMultiline));
+        assert_eq!(read_paragraph(clipboard.read().unwrap()), Err(ClipboardError::UnsupportedMultiline));
         clipboard.input = Some("한📝글".into());
-        assert_eq!(read_paragraph(&mut clipboard), Ok(Some("한📝글".into())));
+        assert_eq!(read_paragraph(clipboard.read().unwrap()), Ok(Some("한📝글".into())));
         clipboard.input = Some(String::new());
-        assert_eq!(read_paragraph(&mut clipboard), Ok(None));
+        assert_eq!(read_paragraph(clipboard.read().unwrap()), Ok(None));
     }
 }

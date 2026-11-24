@@ -11,6 +11,8 @@ use windows::core::{PCWSTR, Result, w};
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuCommand {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    ModelBookmarkPrototype = 900,
     New = 1000,
     Open,
     Save,
@@ -124,7 +126,7 @@ pub(crate) enum MenuCommand {
     ParagraphNumbering = 1524,
     ParagraphOutline = 1594,
     CreateBasicNumbering = 1595,
-    CloneBasicNumbering = 1597,
+    CloneBasicNumbering = 1598,
     EditBodyMemo = 1558,
     ParagraphBullet = 1529,
     ExportParagraphStyle = 1530,
@@ -160,7 +162,9 @@ pub(crate) enum MenuCommand {
     BoldHeader = 1588,
     DocumentFocusView = 1589,
     SectionRangePageSetup = 1590,
+    SectionPngBackground = 1591,
     EqualTableColumns = 1596,
+    EqualTableRows = 1597,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -207,6 +211,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
         (MenuCommand::SectionOddBackground, w!("홀수 쪽 단색 배경...")),
         (MenuCommand::SectionEvenBackground, w!("짝수 쪽 단색 배경...")),
+        (MenuCommand::SectionPngBackground, w!("구역 첫 쪽 PNG 배경...")),
         (MenuCommand::SectionPageGradient, w!("구역 두 색 그러데이션...")),
         (MenuCommand::SectionOddGradient, w!("홀수 쪽 두 색 그러데이션...")),
         (MenuCommand::SectionEvenGradient, w!("짝수 쪽 두 색 그러데이션...")),
@@ -267,6 +272,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게")),
+        (MenuCommand::EqualTableRows, w!("선택한 행 높이 같게")),
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
@@ -336,6 +342,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        (MenuCommand::ModelBookmarkPrototype, w!("OpenAI 점 책갈피 제안 (시험)")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
@@ -481,6 +489,9 @@ mod tests {
                 }
             }
         }
+        let has_bookmark_prototype = cfg!(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"));
+        assert_eq!(ids.contains(&900), has_bookmark_prototype);
+        assert_eq!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_some(), has_bookmark_prototype);
         for (id, command) in [
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),
@@ -497,7 +508,7 @@ mod tests {
             (1524, MenuCommand::ParagraphNumbering),
             (1594, MenuCommand::ParagraphOutline),
             (1595, MenuCommand::CreateBasicNumbering),
-            (1597, MenuCommand::CloneBasicNumbering),
+            (1598, MenuCommand::CloneBasicNumbering),
             (1525, MenuCommand::SectionOddBackground),
             (1526, MenuCommand::SectionEvenBackground),
             (1527, MenuCommand::ExportStartupView),
@@ -514,6 +525,7 @@ mod tests {
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
             (1596, MenuCommand::EqualTableColumns),
+            (1597, MenuCommand::EqualTableRows),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),
@@ -529,6 +541,7 @@ mod tests {
             (1588, MenuCommand::BoldHeader),
             (1589, MenuCommand::DocumentFocusView),
             (1590, MenuCommand::SectionRangePageSetup),
+            (1591, MenuCommand::SectionPngBackground),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

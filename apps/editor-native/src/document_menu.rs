@@ -174,6 +174,7 @@ pub(crate) enum MenuCommand {
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     EditMergedPrimaryParagraph = 1753,
+    ConvertTabularText = 1754,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -279,6 +280,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::ConvertTabularText, w!("탭 구분 문자열을 표로")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
@@ -554,6 +556,7 @@ mod tests {
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1753, MenuCommand::EditMergedPrimaryParagraph),
+            (1754, MenuCommand::ConvertTabularText),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),

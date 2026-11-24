@@ -484,6 +484,13 @@ impl Host {
         self.editing.insert_table_with_width(doc, version, at, rows, columns, width)
     }
 
+    pub(crate) fn convert_tabular_text(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.convert_tabular_text(doc, version, start, end)
+    }
+
     pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.editing.tables(self.current_document(version)?, anchor)
     }

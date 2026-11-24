@@ -1306,6 +1306,11 @@ impl DocumentEngine for RhwpWrap {
         Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
     }
 
+    fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::ConvertTabularText { start: engine_position(start), end: engine_position(end) })
+            .map(|_| ()).map_err(edit_error)
+    }
+
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         let addresses = document.tables_in_paragraph(body_paragraph(anchor)).map_err(read_error)?;
         Ok(addresses.into_iter().map(app_table).collect())

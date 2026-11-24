@@ -97,6 +97,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_table_conversion_test.rs"]
+mod window_table_conversion_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_point_memo_test.rs"]
 mod window_point_memo_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -714,6 +717,7 @@ impl WindowState {
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
+            MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text()),
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),

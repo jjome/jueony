@@ -47,10 +47,17 @@ impl EngineDocument {
         }
         let mut paragraphs = Vec::new();
         for index in first.paragraph..=last.paragraph {
-            let source = &structurally_editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?.text;
+            let paragraph = editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
+            if has_unmapped_annotations(paragraph)
+                || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let source = &paragraph.text;
             let from = if index == first.paragraph { start.byte } else { 0 };
             let to = if index == last.paragraph { end.byte } else { source.len() };
-            let (prefix, selected) = replacement_source(source, &(from..to), "")?;
+            let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
+            let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
             let offset = prefix.chars().count();
             paragraphs.push((source, offset..offset + selected.chars().count()));
         }

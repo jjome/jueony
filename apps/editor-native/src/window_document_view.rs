@@ -30,6 +30,10 @@ impl WindowState {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.picture_selection(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_picture_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.cell_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_cell_view(fingerprint, selection);
@@ -78,6 +82,16 @@ impl WindowState {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        let picture = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_picture_view(fingerprint));
+        if let Some(picture) = picture {
+            if let Ok(committed) = binding.store.save_document_picture_state(
+                &binding.snapshot, view.preference(), view.saved_scroll(), picture,
+            ) {
+                binding.snapshot = committed;
+            }
+            return;
+        }
         let cell = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_cell_view(fingerprint));
         if let Some(cell) = cell {
@@ -97,7 +111,9 @@ impl WindowState {
         }
         let selection = fingerprint.and_then(|fingerprint| preview.capture_view_selection(fingerprint));
         let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
-        if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none() {
+        if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
+            && binding.snapshot.picture_selection().is_none()
+        {
             return;
         }
         if let Ok(committed) = binding.store.save_document_state(&binding.snapshot, next) {

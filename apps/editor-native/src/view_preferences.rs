@@ -22,6 +22,59 @@ pub use cell_view_state::{
 const SCHEMA: u32 = 1;
 const DOCUMENT_STATE_SCHEMA: u32 = 2;
 const CELL_STATE_SCHEMA: u32 = 3;
+const PICTURE_STATE_SCHEMA: u32 = 4;
+
+/// A direct body paragraph and the index of its inline picture control.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BodyPictureAddress {
+    pub section: u32,
+    pub paragraph: u32,
+    pub control: u32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredPictureSelection {
+    fingerprint: CellDocumentFingerprint,
+    owner: BodyPictureAddress,
+    asset: DocumentContentFingerprint,
+    width: u32,
+    height: u32,
+}
+
+impl StoredPictureSelection {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        owner: BodyPictureAddress,
+    ) -> Result<Self, ViewPreferencesError> {
+        let document = editor.picture_document(version).map_err(|_| ViewPreferencesError::DocumentChanged)?;
+        let picture = document.body_png_picture(rhwp_wrap::PictureAddress {
+            anchor: rhwp_wrap::BodyParagraph { section: owner.section as usize, paragraph: owner.paragraph as usize },
+            control: owner.control as usize,
+        }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        if !picture.inline {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        Ok(Self {
+            fingerprint, owner, asset: DocumentContentFingerprint::of(&picture.png),
+            width: picture.width.0, height: picture.height.0,
+        })
+    }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+    ) -> Result<BodyPictureAddress, ViewPreferencesError> {
+        if self.fingerprint != fingerprint {
+            return Err(ViewPreferencesError::DocumentChanged);
+        }
+        let current = Self::capture(fingerprint, editor, version, self.owner)?;
+        if current != self {
+            return Err(ViewPreferencesError::DocumentChanged);
+        }
+        Ok(self.owner)
+    }
+}
 const SNAPSHOT_FILE: &str = "view-preferences.json";
 const LOCK_FILE: &str = "view-preferences.lock";
 const MAX_BYTES: u64 = 512;
@@ -243,6 +296,10 @@ impl VersionedViewPreferences {
     pub fn cell_selection(&self) -> Option<&StoredCellSelection> {
         self.current.as_ref()?.cell_selection.as_ref()
     }
+
+    pub fn picture_selection(&self) -> Option<StoredPictureSelection> {
+        self.current.as_ref()?.picture_selection
+    }
 }
 
 impl fmt::Debug for VersionedViewPreferences {
@@ -327,6 +384,8 @@ struct Snapshot {
     state: DocumentViewState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cell_selection: Option<StoredCellSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_selection: Option<StoredPictureSelection>,
 }
 
 pub struct ViewPreferencesStore {
@@ -383,7 +442,7 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
-        self.save_state(expected, state, expected.cell_selection().cloned())
+        self.save_state(expected, state, expected.cell_selection().cloned(), expected.picture_selection())
     }
 
     /// Saves zoom, scroll and selection together using the revision from this document store.
@@ -395,7 +454,7 @@ impl ViewPreferencesStore {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
-        self.save_state(expected, state, None)
+        self.save_state(expected, state, None, None)
     }
 
     /// Replaces any body selection with a cell selection in the same revision.
@@ -415,7 +474,20 @@ impl ViewPreferencesStore {
         if selection.scope() != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
-        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, Some(selection))
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, Some(selection), None)
+    }
+
+    pub fn save_document_picture_state(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: StoredPictureSelection,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, Some(selection))
     }
 
     pub fn cell_document_fingerprint(&self, bytes: &[u8]) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
@@ -436,6 +508,7 @@ impl ViewPreferencesStore {
         expected: &VersionedViewPreferences,
         state: DocumentViewState,
         cell_selection: Option<StoredCellSelection>,
+        picture_selection: Option<StoredPictureSelection>,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
@@ -446,7 +519,9 @@ impl ViewPreferencesStore {
         if expected.bytes != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref() {
+        if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref()
+            && observed.picture_selection() == picture_selection
+        {
             return Ok(observed);
         }
 
@@ -454,7 +529,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if cell_selection.is_some() {
+        let schema = if picture_selection.is_some() {
+            PICTURE_STATE_SCHEMA
+        } else if cell_selection.is_some() {
             CELL_STATE_SCHEMA
         } else if state.scroll.is_some() || state.selection.is_some()
             || observed.current.as_ref().is_some_and(|snapshot| snapshot.schema >= DOCUMENT_STATE_SCHEMA)
@@ -463,7 +540,7 @@ impl ViewPreferencesStore {
         } else {
             SCHEMA
         };
-        let updated = Snapshot { schema, generation, state, cell_selection };
+        let updated = Snapshot { schema, generation, state, cell_selection, picture_selection };
         let bytes = if schema == SCHEMA {
             serde_json::to_vec(&ZoomSnapshot { schema, generation, view: state.view })
         } else {
@@ -505,6 +582,8 @@ impl ViewPreferencesStore {
         let current = bytes.as_deref().map(|bytes| decode(bytes, self.document)).transpose()?;
         if current.as_ref().and_then(|snapshot| snapshot.cell_selection.as_ref())
             .is_some_and(|selection| selection.scope() != self.cell_scope())
+            || current.as_ref().and_then(|snapshot| snapshot.picture_selection)
+                .is_some_and(|selection| selection.fingerprint.scope != self.cell_scope())
         {
             return Err(ViewPreferencesError::Conflict);
         }
@@ -605,16 +684,18 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 generation: zoom.generation,
                 state: DocumentViewState { view: zoom.view, scroll: None, selection: None },
                 cell_selection: None,
+                picture_selection: None,
             })
         }
-        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA if document => {
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
             let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
-            match (&snapshot.cell_selection, header.schema) {
-                (Some(selection), CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
-                (None, DOCUMENT_STATE_SCHEMA) => {},
+            match (&snapshot.cell_selection, snapshot.picture_selection, header.schema) {
+                (Some(selection), None, CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
+                (None, Some(_), PICTURE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, None, DOCUMENT_STATE_SCHEMA) => {},
                 _ => return Err(ViewPreferencesError::CorruptSnapshot),
             }
             if snapshot.state.selection.is_some_and(|selection| {

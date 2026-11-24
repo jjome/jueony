@@ -1,3 +1,5 @@
+#[path = "audit_dialog.rs"]
+mod audit_dialog;
 use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -635,6 +637,7 @@ impl WindowState {
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::AuditCells => self.show_cell_audit(hwnd),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
@@ -1870,6 +1873,33 @@ impl WindowState {
         })();
         if let Err(error) = result {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn show_cell_audit(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let audit = self.preview.borrow().current_cell_audit();
+        let (checked, report) = match audit {
+            Ok(audit) => audit,
+            Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
+        };
+        if report.issues.is_empty() {
+            return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
+        }
+        match audit_dialog::choose(hwnd, &report) {
+            Ok(Some(index)) => {
+                if tab != self.active_document_tab() || !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
+                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                }
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                invalidate(hwnd);
+            }
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 

@@ -1113,6 +1113,33 @@ impl Preview {
         Some(())
     }
 
+    pub(crate) fn current_cell_audit(
+        &self,
+    ) -> Result<(jueony_editor_native::layout_audit::LayoutAuditReport,
+                 jueony_editor_native::layout_audit::projected_cells::Report), DocumentError> {
+        use jueony_editor_native::layout_audit::{audit_layout, projected_cells};
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let checked = audit_layout(&self.editor, self.version, page..page + 1)
+            .map_err(|_| DocumentError::InvalidPageRange)?;
+        let report = projected_cells::audit(&self.editor, &checked)?;
+        Ok((checked, report))
+    }
+
+    pub(crate) fn follow_cell_audit(
+        &mut self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
+        issue: &jueony_editor_native::layout_audit::projected_cells::Issue,
+    ) -> bool {
+        if checked.version != self.version {
+            return false;
+        }
+        let Ok(Some((path, location, caret))) =
+            jueony_editor_native::layout_audit::projected_cells::caret_target(&self.editor, checked, issue)
+        else { return false };
+        self.publish_cell_view(CellViewFocus {
+            version: self.version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+        }).is_some()
+    }
+
     fn set_cell_view(&mut self, path: CellTablePath, location: CellViewLocation) -> Option<()> {
         let version = self.version;
         let resolver = self.editor.cell_view_resolver(version).ok()?;

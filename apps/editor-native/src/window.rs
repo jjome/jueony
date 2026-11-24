@@ -2338,8 +2338,11 @@ impl WindowState {
     }
 
     fn add_body_bookmark(&self, hwnd: HWND) {
-        let target = self.preview.borrow().body_insertion();
-        let Ok(target) = target else {
+        let (owner, target) = {
+            let preview = self.preview.borrow();
+            (preview.bookmark_navigation_owner(), preview.body_insertion())
+        };
+        let Ok((_, at)) = target else {
             return self.set_notice(hwnd, "책갈피를 추가할 본문 위치에 캐럿을 놓으세요.");
         };
         let name = crate::story_dialog::edit_single_line(
@@ -2351,7 +2354,7 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "책갈피 추가 창을 열 수 없습니다."),
         };
-        let result = self.preview.borrow_mut().add_body_bookmark(target, &name);
+        let result = self.preview.borrow_mut().add_body_bookmark(owner, at, &name);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -2362,8 +2365,11 @@ impl WindowState {
     }
 
     fn delete_body_bookmark(&self, hwnd: HWND) {
-        let target = self.preview.borrow().body_bookmark_at_caret();
-        let Ok(Some((version, bookmark))) = target else {
+        let (owner, target) = {
+            let preview = self.preview.borrow();
+            (preview.bookmark_navigation_owner(), preview.body_bookmark_at_caret())
+        };
+        let Ok(Some((_, bookmark))) = target else {
             return self.set_notice(hwnd, "삭제할 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
         };
         let question: Vec<_> = format!("본문 책갈피 ‘{}’을 삭제할까요?", bookmark.name).encode_utf16().chain([0]).collect();
@@ -2375,7 +2381,7 @@ impl WindowState {
         if answer != IDYES {
             return;
         }
-        let result = self.preview.borrow_mut().delete_body_bookmark(version, bookmark);
+        let result = self.preview.borrow_mut().delete_body_bookmark(owner, bookmark);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -2386,8 +2392,11 @@ impl WindowState {
     }
 
     fn rename_body_bookmark(&self, hwnd: HWND) {
-        let target = self.preview.borrow().body_bookmark_at_caret();
-        let Ok(Some((version, bookmark))) = target else {
+        let (owner, target) = {
+            let preview = self.preview.borrow();
+            (preview.bookmark_navigation_owner(), preview.body_bookmark_at_caret())
+        };
+        let Ok(Some((_, bookmark))) = target else {
             return self.set_notice(hwnd, "이름을 바꿀 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
         };
         let name = crate::story_dialog::edit_single_line(
@@ -2399,7 +2408,7 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "책갈피 이름 편집 창을 열 수 없습니다."),
         };
-        let result = self.preview.borrow_mut().rename_body_bookmark(version, bookmark, &name);
+        let result = self.preview.borrow_mut().rename_body_bookmark(owner, bookmark, &name);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

@@ -59,6 +59,7 @@ pub struct Preview {
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -174,6 +175,7 @@ impl Preview {
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
+            text_box_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -438,6 +440,47 @@ impl Preview {
                 .then_some(owner);
         }
         self.selected_direct_table()
+    }
+
+    pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let (version, page, owner) = self.text_box_focus.ok_or(DocumentError::Unsupported)?;
+        if version != self.version || self.page().is_none_or(|current| current.index != page) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let story = BodyObjectStory::TextBox;
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(version, owner, story, paragraph + 1) {
+                Ok(text) => { paragraph += 1; original = text; }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(SelectedCaptionEdit { version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_selected_text_box_text(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let current = self.selected_text_box_for_edit().map_err(|_| DocumentError::StaleVersion)?;
+        if (current.version, current.owner, current.paragraph, &current.original)
+            != (capture.version, capture.owner, capture.paragraph, &capture.original)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == capture.original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&capture.original, edited);
+        let version = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version: capture.version, owner: capture.owner, story: BodyObjectStory::TextBox,
+            paragraph: capture.paragraph, bytes, replacement,
+        })?;
+        self.refresh_story_page(version);
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner))
+            .map(|page| (version, page.index, capture.owner));
+        Ok(version != capture.version)
     }
 
     pub(crate) fn selected_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
@@ -800,6 +843,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         self.cancel_pending_input();
@@ -870,6 +914,7 @@ impl Preview {
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.text_box_focus = None;
         let version = self.version;
         self.equation_focus = None;
         self.picture_focus = None;
@@ -901,6 +946,17 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.equation_focus = Some((version, page, owner));
             self.show_notice("수식을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            page.text_boxes.iter().rev().find(|item| {
+                let bounds = item.bounds;
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            }).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.text_box_focus = Some((version, page, owner));
+            self.show_notice("글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -966,6 +1022,7 @@ impl Preview {
     }
 
     fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
@@ -1017,6 +1074,7 @@ impl Preview {
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;

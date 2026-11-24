@@ -109,6 +109,7 @@ pub(crate) enum MenuCommand {
     InspectEquation = 1519,
     SectionSolidBackground = 1520,
     ParagraphStyleImport = 1521,
+    EditTextBox = 1522,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -186,6 +187,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
+        (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),

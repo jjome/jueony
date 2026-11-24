@@ -95,6 +95,10 @@ fn a043_synthetic_line_number_review_checks_context_and_reopens_copy() {
 }
 
 pub(super) fn exercise_line_number_wire(confirm: impl Fn(&AgentReviewText, bool) -> bool) {
+    exercise_line_number_wire_with(|| {}, confirm);
+}
+
+pub(crate) fn exercise_line_number_wire_with(authorize: impl Fn(), confirm: impl Fn(&AgentReviewText, bool) -> bool) {
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -136,6 +140,7 @@ pub(super) fn exercise_line_number_wire(confirm: impl Fn(&AgentReviewText, bool)
     assert_eq!(comparison.before, format!("1구역 · {before:?}"));
     assert_eq!(comparison.after, format!("1구역 · {settings:?}"));
     assert_eq!(comparison.changed, 1);
+    authorize();
     assert!(!confirm(&comparison, false));
     drop(pending);
     let baseline = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
@@ -152,6 +157,7 @@ pub(super) fn exercise_line_number_wire(confirm: impl Fn(&AgentReviewText, bool)
     assert_eq!(editor.encode_document(restored, DocumentFormat::Hwpx).unwrap(), baseline);
     let pending = PendingLineNumbers::capture(&editor, restored, 0, settings).unwrap();
     let comparison = pending.review(&editor, restored, 0, RESPONSE).unwrap();
+    authorize();
     assert!(confirm(&comparison, true));
     let edited = pending.approve().apply(&mut editor, restored, 0).unwrap();
     assert_eq!(edited.revision, restored.revision + 1);

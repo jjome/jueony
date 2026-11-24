@@ -2433,8 +2433,9 @@ impl Preview {
         match result {
             Ok(EditReceipt { version, caret }) => {
                 let displayed = self.page().map_or(0, |page| page.index);
-                let page_index = self.editor.caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
-                let page = document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version));
+                let page = self.editor.page_after_caret(version, caret, displayed)
+                    .and_then(|(rect, layout)| validate_page(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                    .or_else(|_| first_page(&self.editor, version));
                 self.version = version;
                 self.caret = caret;
                 self.selection.clear();
@@ -2466,7 +2467,11 @@ fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage,
 
 fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Result<DocumentPage, DocumentError> {
     let end = index.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
-    let page = editor.page_layout(version, index..end)?.pages.into_iter().next()
+    validate_page(editor.page_layout(version, index..end)?, index)
+}
+
+fn validate_page(layout: jueony_editor_native::PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
+    let page = layout.pages.into_iter().next()
         .ok_or(DocumentError::EngineFailure)?;
     let width = page.size.width as f32;
     let height = page.size.height as f32;

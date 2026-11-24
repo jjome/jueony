@@ -1,0 +1,23 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 69806b20..8de20df4 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -1237,6 +1237,18 @@ impl DocumentCore {
+         self.refresh_exact_font_measurement_contexts();
+     }
+ 
++    /// Reuse an already-built page tree for the current layout when present.
++    pub fn reuse_cached_page_render_tree(&self, page_num: u32) -> Result<PageRenderTree, HwpError> {
++        self.require_portable_metrics()?;
++        let existing = self.page_tree_cache.borrow().get(page_num as usize).and_then(Clone::clone);
++        let tree = match existing {
++            Some(tree) => tree,
++            None => self.build_page_tree(page_num)?,
++        };
++        let _overflows = self.layout_engine.take_overflows();
++        Ok(tree)
++    }
++
+     /// 페이지 렌더 트리를 생성하여 반환한다 (native bridge / 외부 렌더러용).
+     pub fn build_page_render_tree(&self, page_num: u32) -> Result<PageRenderTree, HwpError> {
+         self.require_portable_metrics()?;

@@ -1,0 +1,35 @@
+PASS unavailable asset rejected before installation.
+Installed 0.1.0 CLI inspected hwp (2 pages).
+Installed 0.1.0 CLI inspected hwpx (2 pages).
+Installed 0.1.0 CLI inspected hwp (2 pages).
+Installed 0.1.0 CLI inspected hwpx (2 pages).
+Installed 0.1.0-install.qa.2026 CLI inspected hwp (2 pages).
+Installed 0.1.0-install.qa.2026 CLI inspected hwpx (2 pages).
+Windows junction creation is unavailable in this test environment.
+Windows junction creation is unavailable in this test environment.
+PASS app notice 5f0a679bcc5425b68d3dc947a368a3b89011f9092c244e09f9b1b1876b6b4a57 LICENSE.txt in kit, old, interrupted stage and retried installation.
+PASS app notice 81a801ec7b8a98eba43cdf355164cab9ee2b1f6b6396d34fa584ef7434f31b3a THIRD_PARTY_NOTICES.md in kit, old, interrupted stage and retried installation.
+PASS app notice d6ea0e91bf1e6136b606e288e7e22dc44e39b4f087d4bdcde2bd0d8aaf5314dd rhwp-LICENSE.txt in kit, old, interrupted stage and retried installation.
+PASS app notice ad324d500b8165dc6b2b77ee0805f741891690cb510c2c9fb806e24f70addb6d rhwp-THIRD_PARTY_LICENSES.md in kit, old, interrupted stage and retried installation.
+PASS app notice d93d65853736bde4e8649691233a98848ba709673873aeb39487bc1ca6ee292a Rust-COPYRIGHT-library.html in kit, old, interrupted stage and retried installation.
+PASS app notice 20fe7b00e904ed690e3b9fd6073784d3fc428141dbd10b81c01fd143d0797f58 svg2pdf-LICENSE-APACHE.txt in kit, old, interrupted stage and retried installation.
+PASS app notice 9eb6f69d48a1dd764e8a33f14a584f460d3cec653477c136a95dd6df9c249211 svg2pdf-LICENSE-MIT.txt in kit, old, interrupted stage and retried installation.
+PASS app notice f649c958e0c20a3edad9cd4719538dcb9afef8e06ce3d00267c30fb88ca08c8c svg2pdf-NOTICE.txt in kit, old, interrupted stage and retried installation.
+PASS optional kit payload 3ede03d028d3120c1b9cacadc5962e62dfc1041602c6d5548e220d63d97e72b7 poppler.json preserved after app install and retry.
+PASS optional kit payload 1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f pdftotext.exe preserved after app install and retry.
+PASS optional kit payload ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6 poppler-COPYING.txt preserved after app install and retry.
+PASS optional kit payload 1508a65984b6be6a6be9762bb1cb6f9bdb497d45891fb7c70d06fd5b8f66c13f THIRD_PARTY_NOTICES.txt preserved after app install and retry.
+PASS approved declaration 8d7bbd00cfab0c83c6c15ce6b426221aeb41b6eb608352b72d9b8466e7439e13 and both manifests still verify.
+
+Result                : PASS
+Scratch               : C:\Users\jjome\.codex\worktrees\c923\jueony\build\g002-86798a66\run\install-retry
+PreviousVersion       : C:\Users\jjome\.codex\worktrees\c923\jueony\build\g002-86798a66\run\install-retry\설치 폴더\Jueony-0.1.0-win-x64
+InstalledVersion      : C:\Users\jjome\.codex\worktrees\c923\jueony\build\g002-86798a66\run\install-retry\설치 폴더\Jueony-0.1.0-install.qa.2026-win-x64
+InterruptedStage      : C:\Users\jjome\.codex\worktrees\c923\jueony\build\g002-86798a66\run\install-retry\설치 폴더\.jueony-install-331a52faf34a496b8ecfa192f090699f
+GuiSmoke              : NOT_RUN
+ViewProfileSmoke      : NOT_RUN
+WorkspaceProfileSmoke : NOT_RUN
+RecoveryProfileSmoke  : NOT_RUN
+TabbedPageBreakSmoke  : NOT_RUN
+ReparseInput          : NOT_RUN
+ReparseOutput         : NOT_RUN

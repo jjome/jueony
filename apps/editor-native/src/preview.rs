@@ -114,7 +114,7 @@ pub struct Preview {
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
-    draft_text_box: Option<(DocumentVersion, DraftTextBoxSelection)>,
+    draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -935,20 +935,24 @@ impl Preview {
     ) -> bool {
         let mut editor = jueony_editor_native::open();
         let Ok(version) = snapshot.restore(&mut editor) else { return false };
+        Self::later_text_box_target(&editor, version, page, selection).is_some()
+    }
+
+    fn later_text_box_target(
+        editor: &Jueony, version: DocumentVersion, page: u32, selection: DraftTextBoxSelection,
+    ) -> Option<(DocumentPage, TextPosition)> {
         let owner = selection.owner();
-        let Ok(layout) = document_page(&editor, version, page) else { return false };
+        let layout = document_page(editor, version, page).ok()?;
         if page < 2 || !matches!(layout.text_boxes.as_slice(), [item]
             if item.owner == owner && item.restorable_selection)
+            || selection.restore(owner, editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0).ok()?).is_none()
         {
-            return false;
+            return None;
         }
-        let Some(index) = owner.anchor.index.checked_add(1) else { return false };
-        let following = Paragraph { index, ..owner.anchor };
-        [owner.anchor, following].into_iter().any(|paragraph| {
-            editor.caret_rect(version, TextPosition { paragraph, byte: 0 })
-                .is_ok_and(|caret| caret.page_index == page)
-        }) && editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
-            .is_ok_and(|text| selection.restore(owner, text).is_some())
+        let following = Paragraph { index: owner.anchor.index.checked_add(1)?, ..owner.anchor };
+        let caret = [owner.anchor, following].into_iter().map(|paragraph| TextPosition { paragraph, byte: 0 })
+            .find(|&at| editor.caret_rect(version, at).is_ok_and(|rect| rect.page_index == page))?;
+        Some((layout, caret))
     }
 
     fn draft_text_box_second_page(&self, owner: BodyObjectAddress) -> Option<(DocumentPage, TextPosition)> {
@@ -981,12 +985,15 @@ impl Preview {
         self.draft_text_box = self.selected_text_box_for_edit().ok()
             .filter(|current| current.owner == owner && self.supports_draft_text_box(owner))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
-            .map(|selection| (self.version, selection));
+            .and_then(|selection| Some((self.version, self.page()?.index, selection)));
     }
 
     pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
-        let (version, selection) = self.draft_text_box?;
-        (self.has_unsaved_changes() && captured.version == version && self.supports_draft_text_box(captured.owner))
+        let (version, page, selection) = self.draft_text_box?;
+        (self.has_unsaved_changes() && captured.version == version
+            && self.page()?.index == page
+            && (self.supports_draft_text_box(captured.owner)
+                || (page >= 2 && self.text_box_view_matches(captured))))
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
     }
 
@@ -3747,11 +3754,11 @@ impl Preview {
     }
 
     pub fn recovery_snapshot(&self, version: DocumentVersion) -> Result<DraftSnapshot, DocumentError> {
-        let selection = self.draft_text_box.filter(|(captured, selection)| {
+        let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
                 && self.supports_draft_text_box(selection.owner())
-        }).map(|(_, selection)| selection);
+        }).map(|(_, _, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
             .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
         let captured_at_ms = std::time::SystemTime::now()
@@ -3871,7 +3878,15 @@ impl Preview {
         self.saved_version = None;
         self.file = None;
         self.recovered_format = Some(snapshot.format());
-        if let Some(selection) = snapshot.text_box_selection() {
+        if let Some((index, selection)) = snapshot.captured_text_box_selection() {
+            if let Some((page, caret)) = Self::later_text_box_target(&self.editor, version, index, selection)
+                && self.set_pointer_selection(caret, caret).is_some()
+            {
+                self.page = Some(page);
+                self.text_box_focus = Some((version, index, selection.owner()));
+                self.draft_text_box = Some((version, index, selection));
+            }
+        } else if let Some(selection) = snapshot.text_box_selection() {
             let owner = selection.owner();
             if self.supports_draft_text_box(owner)
                 && (snapshot.has_verified_integrity_envelope()
@@ -3880,7 +3895,7 @@ impl Preview {
                     .is_ok_and(|text| selection.restore(owner, text).is_some())
             {
                 self.text_box_focus = Some((self.version, 0, owner));
-                self.draft_text_box = Some((self.version, selection));
+                self.draft_text_box = Some((self.version, 0, selection));
             } else if snapshot.has_verified_integrity_envelope()
                 && let Some((page, caret)) = self.draft_text_box_second_page(owner)
                 && self.version == version
@@ -3891,7 +3906,7 @@ impl Preview {
                 let index = page.index;
                 self.page = Some(page);
                 self.text_box_focus = Some((version, index, owner));
-                self.draft_text_box = Some((version, selection));
+                self.draft_text_box = Some((version, index, selection));
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");

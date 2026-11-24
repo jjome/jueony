@@ -281,6 +281,21 @@ impl<E: DocumentEngine> Editing<E> {
         })
     }
 
+    pub(crate) fn paragraph_solid_border(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.engine.paragraph_solid_border(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_solid_border(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_solid_border(doc, paragraph, color).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_solid_background(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -592,6 +607,15 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, caret) = self.record_change(document, |engine, document| {
             engine.insert_section_break(document, at)
         })?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn preview_body_page_removal(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        self.engine.preview_body_page_removal(&doc.document, page)
+    }
+
+    pub(crate) fn remove_body_page(&self, doc: &mut EngineDocument<E>, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<EditReceipt, DocumentError> {
+        let (version, caret) = self.record_change(doc, |engine, doc| engine.remove_body_page(doc, page, plan))?;
         Ok(EditReceipt { version, caret })
     }
 
@@ -1862,6 +1886,13 @@ mod tests {
         }
 
         fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_body_page_removal(&self, _: &String, _: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+        fn remove_body_page(&self, _: &mut String, _: u32, _: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

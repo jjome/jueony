@@ -559,6 +559,14 @@ impl DocumentEngine for RhwpWrap {
         document.create_basic_bullet(body_paragraph(paragraph), character).map_err(edit_error)
     }
 
+    fn paragraph_solid_border(&self, doc: &Document, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.body_paragraph_solid_border(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_solid_border(&self, doc: &mut Document, paragraph: Paragraph, color: [u8; 3]) -> Result<bool, DocumentError> {
+        doc.set_body_paragraph_solid_border(body_paragraph(paragraph), color).map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_solid_background(&self, doc: &Document, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         doc.body_paragraph_solid_background(body_paragraph(paragraph)).map_err(edit_error)
     }
@@ -688,6 +696,13 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::SourceReadError::NotFound => DocumentError::InvalidRange,
             rhwp_wrap::SourceReadError::UnsupportedContent => DocumentError::Unsupported,
         })
+    }
+
+    fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        document.preview_body_page_removal(page).map_err(edit_error)
+    }
+    fn remove_body_page(&self, document: &mut Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.remove_body_page(page, plan).map_err(edit_error)?)
     }
 
     fn can_remove_empty_section(&self, document: &Document, at: TextPosition) -> bool {
@@ -1709,6 +1724,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             png_background: page.png_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             paragraph_backgrounds: page.paragraph_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
+            paragraph_borders: page.paragraph_borders.into_iter().map(|(bounds, color, width)| (page_rect(bounds), color, width)).collect(),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
                 text: run.text,

@@ -53,11 +53,10 @@ impl OpenAiResponses {
             "Propose one point bookmark name at the locally selected body caret.")
     }
 
-    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    pub fn generate_bookmark_rename_loopback(
-        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    pub fn generate_bookmark_rename(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        Self::loopback(port).generate_bookmark_name(request, key, cancellation, timeout, "rename_body_bookmark",
+        self.generate_bookmark_name(request, key, cancellation, timeout, "rename_body_bookmark",
             "Propose one new name for the existing point bookmark selected locally.")
     }
 

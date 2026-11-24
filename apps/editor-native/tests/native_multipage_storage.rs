@@ -167,6 +167,52 @@ fn reopen_structure(path: &Path) -> Vec<PageStructure> {
 }
 
 #[test]
+fn g070_terminal_paragraph_survives_native_save_reopen_and_undo() {
+    let fixture = include_bytes!(
+        "../../../engine/rhwp-wrap/tests/fixtures/g070-equal-long-owned.hwpx"
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let mut app = open();
+    let seed = app.open_document(fixture).unwrap();
+    let tail = Paragraph { section: 0, index: 2 };
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let bytes = if format == DocumentFormat::Hwpx {
+            fixture.to_vec()
+        } else {
+            app.encode_document(seed, format).unwrap()
+        };
+        let original = scratch.path().join(format!("original.{extension}"));
+        let working = scratch.path().join(format!("working.{extension}"));
+        fs::write(&original, &bytes).unwrap();
+        let before = app.open_file(original.clone()).unwrap();
+        let original_layout = document_structure(&app, before);
+        assert_eq!(original_layout.len(), 2);
+        assert!(original_layout[0].tables.is_empty());
+        assert_eq!(original_layout[1].tables.len(), 1);
+        assert_eq!(app.paragraph(before, tail).unwrap(), "");
+
+        let edited = app.replace_text(ReplaceText {
+            version: before,
+            range: TextRange { paragraph: FIRST, bytes: 0..0 },
+            replacement: "검증 ",
+        }).unwrap();
+        let edited_layout = document_structure(&app, edited);
+        assert_eq!(edited_layout.len(), original_layout.len());
+        assert_ne!(edited_layout[0].text, original_layout[0].text);
+        assert_eq!(edited_layout[1], original_layout[1]);
+        app.save_new_file(edited, working.clone()).unwrap();
+        assert_eq!(reopen_structure(&working), edited_layout);
+
+        let undone = app.undo(edited).unwrap();
+        assert_eq!(app.paragraph(undone, tail).unwrap(), "");
+        assert_eq!(document_structure(&app, undone), original_layout);
+        app.save_document(undone).unwrap();
+        assert_eq!(reopen_structure(&working), original_layout);
+        assert_eq!(fs::read(original).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn g072_hwp_memo_carrier_is_not_searchable_or_editable_body() {
     use std::io::{Cursor, Read, Write};
 

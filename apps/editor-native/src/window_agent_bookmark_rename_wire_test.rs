@@ -1,34 +1,17 @@
 use super::*;
-use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use jueony_editor_native::model_runtime::{
-    OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::{PolicyError, check_configured_request},
+    OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::PolicyError,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
 
 const TOOL: &str = "rename_body_bookmark";
 const PROMPT: &str = "현재 점 책갈피의 새 이름 하나를 제안하세요.";
 
-#[derive(Debug)]
-enum RequestError {
-    Policy(PolicyError),
-    Model(ModelFailure),
-}
-
-fn send(owner: HWND, port: u16, policy: Option<&Path>) -> std::result::Result<Option<String>, RequestError> {
-    let Some(approved) = confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT)).unwrap()
-    else { return Ok(None) };
-    assert!(approved.replacement_key.is_none());
-    let request = GenerationRequest { selection: &approved.selection, prompt: &approved.prompt, consent: Some(&approved.consent) };
-    check_configured_request(policy, &request, false, false).map_err(RequestError::Policy)?;
-    let key = ApiKey::new("synthetic-only".into()).unwrap();
-    OpenAiResponses::generate_bookmark_rename_loopback(port, request, &key, &Cancellation::default(), Duration::from_secs(5))
-        .map(Some).map_err(RequestError::Model)
-}
-
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
-fn native_openai_bookmark_rename_loopback() {
+fn native_openai_bookmark_rename_release_menu() {
     on_test_desktop("OpenAiBookmarkRenameWire", |_| {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -38,6 +21,11 @@ fn native_openai_bookmark_rename_loopback() {
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
         let mut editor = jueony_editor_native::open();
         let blank = editor.create_document().unwrap();
         let body = editor.replace_text(ReplaceText {
@@ -57,28 +45,62 @@ fn native_openai_bookmark_rename_loopback() {
         }]}).to_string()).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = editor.encode_document(doc.version, format).unwrap();
-            for scenario in ["deny-send", "policy", "old-name", "address", "slot", "names", "multiple", "wrong-tool",
-                "duplicate", "decline", "stale", "apply"]
+            for scenario in ["no-bookmark", "range", "other-provider", "other-model", "deny-send", "policy",
+                "old-name", "address", "slot", "names", "multiple", "wrong-tool", "duplicate", "decline", "stale", "apply"]
             {
                 let file = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&file, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
+                if scenario == "no-bookmark" {
+                    menu(owner, MenuCommand::ModelBookmarkRename);
+                    assert_eq!(state.preview.borrow().notice(), Some(AgentEditError::InvalidRange.to_string().as_str()));
+                    assert!(!state.model_session.has_request());
+                    continue;
+                }
                 state.preview.borrow_mut().move_horizontal(Right, false);
                 let (version, original_mark) = state.preview.borrow().body_bookmark_at_caret().unwrap().unwrap();
                 assert_eq!((original_mark.position, original_mark.name.as_str()), (AT, NAME));
-                let target = state.preview.borrow().capture_agent_bookmark_rename().unwrap();
+                if matches!(scenario, "range" | "other-provider" | "other-model") {
+                    let expected = match scenario {
+                        "range" => {
+                            state.preview.borrow_mut().move_horizontal(Right, true);
+                            AgentEditError::InvalidRange.to_string()
+                        }
+                        "other-provider" => {
+                            state.last_provider.set(ProviderId::GeminiGenerateContent);
+                            "점 책갈피 제안에는 OpenAI 모델을 선택하세요.".into()
+                        }
+                        _ => {
+                            state.model_preferences.borrow_mut()[0].model = "unsupported-model".into();
+                            "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.".into()
+                        }
+                    };
+                    menu(owner, MenuCommand::ModelBookmarkRename);
+                    assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
+                    assert!(!state.model_session.has_request());
+                    assert!(state.preview.borrow().is_current_version(version));
+                    state.last_provider.set(ProviderId::OpenAiResponses);
+                    state.model_preferences.borrow_mut()[0].model = MODEL.into();
+                    continue;
+                }
                 if matches!(scenario, "deny-send" | "policy") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
                     if scenario == "deny-send" {
-                        assert!(decline_network_review(owner, ProviderId::OpenAiResponses, MODEL,
-                            || send(owner, port, None)).unwrap().is_none());
+                        decline_network_review(owner, ProviderId::OpenAiResponses, MODEL,
+                            || menu(owner, MenuCommand::ModelBookmarkRename));
                     } else {
                         let missing = scratch.path().join("missing-policy.json");
-                        assert!(matches!(with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
-                            || send(owner, port, Some(&missing))), Err(RequestError::Policy(PolicyError::Read))));
+                        set_institutional_policy_fixture(Some(missing.into_os_string()));
+                        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                            || menu(owner, MenuCommand::ModelBookmarkRename));
+                        assert_eq!(state.preview.borrow().notice(), Some(PolicyError::Read.to_string().as_str()));
+                        set_institutional_policy_fixture(None);
                     }
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(!state.model_session.has_request());
                     assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
                     assert!(state.preview.borrow().is_current_version(version));
                     assert_eq!(std::fs::read(&file).unwrap(), original);
@@ -97,26 +119,33 @@ fn native_openai_bookmark_rename_loopback() {
                     "arguments":args.to_string()});
                 let output = if scenario == "multiple" { vec![call.clone(), call] } else { vec![call] };
                 let (port, wire, server) = openai_server(serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap(), false);
-                let configured_policy = (scenario == "apply").then_some(policy.as_path());
-                let result = with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
-                    || send(owner, port, configured_policy));
+                set_institutional_policy_fixture((scenario == "apply").then(|| policy.clone().into_os_string()));
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                    || menu(owner, MenuCommand::ModelBookmarkRename));
+                set_institutional_policy_fixture(None);
+                assert!(state.model_session.has_request());
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
                 server.join().unwrap();
                 assert_eq!(payload["input"], PROMPT);
+                assert_eq!(payload["model"], MODEL);
                 assert_eq!(payload["tool_choice"], json!({"type":"function","name":TOOL}));
                 assert_eq!(payload["tools"].as_array().unwrap().len(), 1);
                 assert_eq!(payload["tools"][0]["parameters"], json!({
                     "type":"object","properties":{"slot":{"type":"integer","enum":[0]},"name":{"type":"string"}},
                     "required":["slot","name"],"additionalProperties":false,
                 }));
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
                 if matches!(scenario, "old-name" | "address" | "slot" | "names" | "multiple" | "wrong-tool") {
-                    assert!(matches!(result, Err(RequestError::Model(ModelFailure::InvalidResponse))));
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 } else {
                     let visible = scenario != "duplicate";
                     REVIEW_ACTION.set(Some((visible && scenario != "decline", Instant::now() + Duration::from_secs(5))));
                     let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                     assert_ne!(timer, 0);
-                    state.review_agent_bookmark_rename(owner, target, vec![RenameBookmarkCall { slot: 0, name: result.unwrap().unwrap() }]);
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert_eq!(REVIEW_ACTION.take().is_none(), visible);
                     if visible {
@@ -145,6 +174,7 @@ fn native_openai_bookmark_rename_loopback() {
                     assert!(state.preview.borrow().is_current_version(version));
                 }
                 assert!(!state.model_session.has_review());
+                assert!(!state.model_session.has_request());
                 println!("{ext}/{scenario}: verified");
             }
         }

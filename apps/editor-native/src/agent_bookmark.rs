@@ -63,6 +63,15 @@ impl BookmarkTarget {
 
     /// Run the existing structural guard on an in-memory copy before requesting a name.
     pub(crate) fn check_supported(&self, editor: &Jueony, format: DocumentFormat) -> Result<(), AgentEditError> {
+        self.probe(editor, format, |copy, version, name| {
+            copy.add_body_bookmark(version, self.at, name).map_err(document_error)?;
+            Ok(())
+        })
+    }
+
+    fn probe(&self, editor: &Jueony, format: DocumentFormat,
+        edit: impl FnOnce(&mut Jueony, DocumentVersion, &str) -> Result<(), AgentEditError>,
+    ) -> Result<(), AgentEditError> {
         let bytes = editor.encode_document(self.version, format).map_err(document_error)?;
         let mut copy = super::open();
         let version = copy.open_document(&bytes).map_err(document_error)?;
@@ -71,8 +80,7 @@ impl BookmarkTarget {
         let name = (0..=existing.len()).map(|index| format!("Jueony Point Bookmark {index}"))
             .find(|name| !existing.iter().any(|bookmark| &bookmark.name == name))
             .expect("more candidate names than existing bookmarks");
-        copy.add_body_bookmark(version, self.at, &name).map_err(document_error)?;
-        Ok(())
+        edit(&mut copy, version, &name)
     }
 
     pub(crate) fn propose(
@@ -114,6 +122,16 @@ impl BookmarkTarget {
 }
 
 impl RenameBookmarkTarget {
+    pub(crate) fn check_supported(&self, editor: &Jueony, format: DocumentFormat) -> Result<(), AgentEditError> {
+        self.point.probe(editor, format, |copy, version, name| {
+            if !copy.body_bookmarks(version).map_err(document_error)?.contains(&self.previous) {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            copy.rename_body_bookmark(version, self.previous.address, name).map_err(document_error)?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, previous: BodyBookmark) -> Result<Self, AgentEditError> {
         let point = BookmarkTarget::capture(editor, version, previous.position)?;
         Ok(Self { point, previous })

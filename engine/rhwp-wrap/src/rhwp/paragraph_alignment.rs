@@ -55,8 +55,11 @@ impl EngineDocument {
                 && solid.pattern_color <= 0xffffff,
             _ => false,
         };
+        let first = border.borders[0];
+        let plain_line = first.line_type == BorderLineType::Solid && first.width <= 15
+            && first.color <= 0xffffff && border.borders == [first; 4];
         if !plain_fill || border.attr != 0 || border.three_d || border.center_line != Default::default()
-            || border.borders != [no_border; 4]
+            || (border.borders != [no_border; 4] && !plain_line)
             || border.fill.gradient.is_some() || border.fill.image.is_some() || border.fill.alpha != 0
         {
             return Err(EditDocumentError::UnsupportedContent);
@@ -92,6 +95,44 @@ impl EngineDocument {
             fill_type: FillType::Solid, solid: Some(SolidFill { background_color: color, pattern_color, pattern_type: -1 }),
             ..Fill::default()
         };
+        let [pr, pg, pb] = super::page_background::rgb(pattern_color);
+        let mut request = serde_json::json!({
+            "borderFillId": source, "fillType": "solid", "fillColor": format!("#{r:02X}{g:02X}{b:02X}"),
+            "patternType": -1, "patternColor": format!("#{pr:02X}{pg:02X}{pb:02X}"),
+        });
+        if source == 0 {
+            for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
+                request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
+            }
+        }
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
+    pub(crate) fn body_paragraph_solid_border(&self, target: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        let (_, border) = self.paragraph_background_source(target)?;
+        let line = border.borders[0];
+        Ok((line.line_type == BorderLineType::Solid).then(|| super::page_background::rgb(line.color)))
+    }
+
+    pub(crate) fn set_body_paragraph_solid_border(
+        &mut self, target: BodyParagraph, [r, g, b]: [u8; 3],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color: u32::from_le_bytes([r, g, b, 0]) };
+        if desired.borders == [line; 4] {
+            return Ok(applied(target, false));
+        }
+        desired.borders = [line; 4];
+        let mut request = serde_json::json!({"borderFillId": source});
+        for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
+            request[side] = serde_json::json!({"type": 1, "width": line.width, "color": format!("#{r:02X}{g:02X}{b:02X}")});
+        }
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
+    fn apply_paragraph_border_fill(
+        &mut self, target: BodyParagraph, source: u16, desired: BorderFill, request: serde_json::Value,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let document = self.core.document();
         let fills = &document.doc_info.border_fills;
         let existing = fills.iter().position(|entry| {
@@ -106,10 +147,23 @@ impl EngineDocument {
         });
         const CONNECT_BORDER: u32 = 1 << 28;
         let current = shape_at(target.paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
+        let shares_border = |shape: &ParaShape| {
+            let Some(border) = shape.border_fill_id.checked_sub(1).and_then(|index| fills.get(usize::from(index))) else {
+                return false;
+            };
+            let original = source.checked_sub(1).and_then(|index| fills.get(usize::from(index)));
+            let has_decoration = |border: &BorderFill| border.borders.iter().any(|side| side.line_type != BorderLineType::None)
+                || border.fill.solid.is_some_and(|solid| solid.background_color != u32::MAX);
+            shape.border_fill_id == id
+                || (has_decoration(border) && original.is_some_and(|old| {
+                    shape.border_fill_id == source || (old.borders[2].line_type == BorderLineType::Solid && old.borders[2] == border.borders[2])
+                }))
+                || (desired.borders[2].line_type == BorderLineType::Solid && desired.borders[2] == border.borders[2])
+        };
         let previous_connects = target.paragraph.checked_sub(1).and_then(shape_at)
-            .is_some_and(|shape| shape.attr1 & CONNECT_BORDER != 0 && shape.border_fill_id == id);
+            .is_some_and(|shape| shape.attr1 & CONNECT_BORDER != 0 && shares_border(shape));
         let next_connects = current.attr1 & CONNECT_BORDER != 0
-            && shape_at(target.paragraph + 1).is_some_and(|shape| shape.border_fill_id == id);
+            && shape_at(target.paragraph + 1).is_some_and(shares_border);
         if previous_connects || next_connects {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -123,16 +177,6 @@ impl EngineDocument {
             }))
         {
             return Err(EditDocumentError::UnsupportedContent);
-        }
-        let [pr, pg, pb] = super::page_background::rgb(pattern_color);
-        let mut request = serde_json::json!({
-            "borderFillId": source, "fillType": "solid", "fillColor": format!("#{r:02X}{g:02X}{b:02X}"),
-            "patternType": -1, "patternColor": format!("#{pr:02X}{pg:02X}{pb:02X}"),
-        });
-        if source == 0 {
-            for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
-                request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
-            }
         }
         let request = request.to_string();
         let mods = ParaShapeMods { border_fill_id: Some(id), ..ParaShapeMods::default() };
@@ -1601,6 +1645,36 @@ mod tests {
             assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(previous));
             assert_eq!(reopened.encode(format).unwrap(), original_file);
         }
+    }
+
+    #[test]
+    fn paragraph_solid_border_keeps_fill_and_shared_record_in_both_formats() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.insert_text_native(0, 0, 0, "대상 이웃").unwrap();
+        seed.split_paragraph(crate::TextPosition { paragraph: BODY, byte: "대상 ".len() }).unwrap();
+        let neighbor = BodyParagraph { paragraph: 1, ..BODY };
+        let fill = [248, 226, 139];
+        let stroke = [28, 66, 136];
+        seed.set_body_paragraph_solid_background(BODY, fill).unwrap();
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let shared = doc.core.document().doc_info.border_fills.clone();
+            assert!(doc.set_body_paragraph_solid_border(BODY, stroke).unwrap_or_else(|error| panic!("{format:?}: {error:?}")).changed);
+            assert!(!doc.set_body_paragraph_solid_border(BODY, stroke).unwrap().changed);
+            assert_eq!(&doc.core.document().doc_info.border_fills[..shared.len()], &shared);
+            let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_solid_border(BODY), Ok(Some(stroke)));
+            assert_eq!(reopened.body_paragraph_solid_background(BODY), Ok(Some(fill)));
+            assert_eq!(reopened.body_paragraph_solid_border(neighbor), Ok(None));
+            let page = &reopened.layout(crate::PageRange(0..1)).unwrap().pages[0];
+            assert_eq!(page.paragraph_borders.iter().map(|(_, c, _)| *c).collect::<Vec<_>>(), [stroke]);
+            assert_eq!(page.paragraph_backgrounds.iter().map(|(_, c)| *c).collect::<Vec<_>>(), [fill]);
+        }
+        let doc = seed.core.document_mut();
+        let id = doc.sections[0].paragraphs[0].para_shape_id;
+        let fill_id = doc.doc_info.para_shapes[usize::from(id)].border_fill_id;
+        doc.doc_info.border_fills[usize::from(fill_id - 1)].borders[0].line_type = BorderLineType::Dash;
+        assert_eq!(seed.set_body_paragraph_solid_border(BODY, stroke), Err(EditDocumentError::UnsupportedContent));
     }
 
     #[test]

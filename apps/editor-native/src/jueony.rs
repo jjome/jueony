@@ -29,6 +29,18 @@ pub fn open() -> Jueony {
     Jueony { host: Host::open(), identity: Arc::new(()) }
 }
 
+#[derive(Debug)]
+pub struct BodyPageRemovalPreview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    plan: rhwp_wrap::BodyPageRemoval,
+}
+
+impl BodyPageRemovalPreview {
+    pub fn page(&self) -> u32 { self.plan.page() }
+    pub fn text(&self) -> &str { self.plan.text() }
+}
+
 impl Jueony {
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
@@ -172,6 +184,16 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, character: char,
     ) -> Result<(DocumentVersion, u16), DocumentError> {
         self.host.create_basic_bullet(version, paragraph, character)
+    }
+
+    pub fn paragraph_solid_border(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.paragraph_solid_border(version, paragraph)
+    }
+
+    pub fn set_paragraph_solid_border(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_solid_border(version, paragraph, color)
     }
 
     pub fn paragraph_solid_background(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -375,8 +397,21 @@ impl Jueony {
         self.host.insert_section_break(version, at)
     }
 
-    /// Merges the current body section into its preceding section.
-    /// The receipt points to the join in the preceding section.
+    /// Verifies one complete interior body page for explicit removal.
+    pub fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<BodyPageRemovalPreview, DocumentError> {
+        Ok(BodyPageRemovalPreview { owner: self.host_identity(), version, plan: self.host.preview_body_page_removal(version, page)? })
+    }
+
+    pub fn remove_body_page(&mut self, version: DocumentVersion, page: u32, approved: BodyPageRemovalPreview) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) || approved.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if approved.page() != page {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.host.remove_body_page(version, page, &approved.plan)
+    }
+
     pub fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_remove_empty_section(version, at)
     }
@@ -386,6 +421,8 @@ impl Jueony {
         self.host.remove_empty_section(version, at)
     }
 
+    /// Merges the current body section into its preceding section.
+    /// The receipt points to the join in the preceding section.
     pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
         self.host.merge_section_boundary(version, right_section)
     }

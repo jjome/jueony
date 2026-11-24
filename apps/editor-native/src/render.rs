@@ -365,6 +365,11 @@ impl Surface {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
                     }
+                    for &(bounds, [r, g, b], width) in &document.paragraph_borders {
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.DrawRectangle(&document_rect(bounds, &page), &self.paper,
+                            width as f32 * page.zoom, None::<&ID2D1StrokeStyle>);
+                    }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
                 if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {

@@ -102,7 +102,7 @@ pub(crate) enum MenuCommand {
     ResizePicture = 1516,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
-    ParagraphStyleImport = 1519,
+    ParagraphStyleImport = 1521,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -369,7 +369,7 @@ mod tests {
             (1516, MenuCommand::ResizePicture),
             (1517, MenuCommand::SectionColumnsDialog),
             (1518, MenuCommand::SectionMasterLine),
-            (1519, MenuCommand::ParagraphStyleImport),
+            (1521, MenuCommand::ParagraphStyleImport),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

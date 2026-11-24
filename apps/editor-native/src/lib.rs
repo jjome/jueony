@@ -52,6 +52,8 @@ pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSea
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use rhwp_wrap::PageHideFlags;
+#[cfg(windows)]
+pub use jueony::user_style_shortcuts;
 pub use jueony::PageHidePreview;
 
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, open};

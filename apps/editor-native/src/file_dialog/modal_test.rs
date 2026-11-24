@@ -37,6 +37,14 @@ const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVer
 #[cfg(feature = "native-isolated-desktop-tests")]
 thread_local! {
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static VIEW_BACKUP_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_view_backup(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
+    let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+    check_dialog(dialog, owner, &item, path, cancel, selected_filesystem_path)
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]

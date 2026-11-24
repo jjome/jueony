@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabStop, ParagraphTabs};
@@ -155,6 +156,21 @@ fn app_bookmark(address: rhwp_wrap::BodyBookmarkAddress) -> BodyBookmarkAddress 
     BodyBookmarkAddress {
         anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
         control: address.control,
+    }
+}
+
+fn memo_error(error: rhwp_wrap::BodyMemoError) -> DocumentError {
+    use rhwp_wrap::BodyMemoError::*;
+    match error {
+        NotFound | InvalidText => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn engine_memo(address: BodyMemoAddress) -> rhwp_wrap::BodyMemoAddress {
+    rhwp_wrap::BodyMemoAddress {
+        anchor: body_paragraph(address.anchor), control: address.control, field_id: address.field_id,
     }
 }
 
@@ -1045,6 +1061,26 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress) -> Result<(), DocumentError> {
         document.delete_body_bookmark(engine_bookmark(address)).map_err(bookmark_error)
+    }
+
+    fn body_memos(&self, document: &Document) -> Result<Vec<BodyMemo>, DocumentError> {
+        Ok(document.body_memos().map_err(memo_error)?.into_iter().map(|memo| {
+            let anchor = Paragraph { section: memo.address.anchor.section, index: memo.address.anchor.paragraph };
+            BodyMemo {
+                address: BodyMemoAddress { anchor, control: memo.address.control, field_id: memo.address.field_id },
+                position: TextPosition { paragraph: anchor, byte: memo.position.byte },
+                author: memo.author,
+                text: memo.text,
+            }
+        }).collect())
+    }
+
+    fn update_body_memo(&self, document: &mut Document, address: BodyMemoAddress, text: &str) -> Result<bool, DocumentError> {
+        document.update_body_memo(engine_memo(address), text).map_err(memo_error)
+    }
+
+    fn delete_body_memo(&self, document: &mut Document, address: BodyMemoAddress) -> Result<(), DocumentError> {
+        document.delete_body_memo(engine_memo(address)).map_err(memo_error)
     }
 
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

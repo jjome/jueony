@@ -293,6 +293,42 @@ fn record_header(id: &RecoveryId, snapshot: &RecoverySnapshot, schema: u16, flag
     header
 }
 
+/// Encodes a synthetic v4 record without publishing or replacing a draft.
+#[cfg(test)]
+fn encode_captured_page_candidate(
+    id: &RecoveryId, snapshot: &RecoverySnapshot, page: u32, page_count: u32,
+    owner: crate::BodyObjectAddress, text: &str,
+) -> Option<Vec<u8>> {
+    if !(2..page_count).contains(&page)
+        || snapshot.bytes.len() as u64 > MAX_PAYLOAD
+        || !has_signature(snapshot.format, &snapshot.bytes)
+    {
+        return None;
+    }
+    let selection = snapshot.text_box?;
+    selection.restore(owner, text)?;
+    let selection = selection.encode()?;
+    let metadata = match &snapshot.metadata {
+        Some(metadata) => encode_metadata(metadata)?,
+        None => Vec::new(),
+    };
+    let flags = HAS_TEXT_BOX | u8::from(!metadata.is_empty()) * HAS_METADATA;
+    let header = record_header(id, snapshot, CAPTURED_PAGE_SCHEMA, flags);
+    let page = page.to_le_bytes();
+    let fields = [snapshot.bytes.as_slice(), &selection, &page, &metadata];
+    let mut hash = Sha256::new();
+    hash.update(header);
+    for field in fields {
+        hash.update(field);
+    }
+    let mut encoded = header.to_vec();
+    encoded.extend_from_slice(&hash.finalize());
+    for field in fields {
+        encoded.extend_from_slice(field);
+    }
+    Some(encoded)
+}
+
 fn matches_legacy_record(id: &RecoveryId, snapshot: &RecoverySnapshot, previous: &VerifiedRecord) -> bool {
     if !matches!(previous.schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA)
         || snapshot.metadata.is_some() || snapshot.text_box != previous.text_box
@@ -685,14 +721,26 @@ mod tests {
             assert_eq!(&v3[8..10], &3_u16.to_le_bytes());
             let payload = HEADER_LENGTH + DIGEST_LENGTH;
             let page_offset = payload + original.bytes.len() + DraftTextBoxSelection::LENGTH;
-            let mut v4 = v3.clone();
-            v4[8..10].copy_from_slice(&4_u16.to_le_bytes());
-            v4.splice(page_offset..page_offset, 2_u32.to_le_bytes());
+            let encode = |snapshot: &RecoverySnapshot, page, page_count, owner, text| {
+                encode_captured_page_candidate(&id, snapshot, page, page_count, owner, text)
+            };
+            let v4 = encode(&original, 2, 3, selection.owner(), "글상자").unwrap();
+            assert_eq!(encode(&original, 2, 3, selection.owner(), "글상자"), Some(v4.clone()));
+            assert_eq!(fs::read(&path).unwrap(), v3);
+            assert!(encode(&original, 1, 3, selection.owner(), "글상자").is_none());
+            assert!(encode(&original, 3, 3, selection.owner(), "글상자").is_none());
+            assert!(encode(&original, 2, 3, selection.owner(), "다른 값").is_none());
+            let wrong_owner = crate::BodyObjectAddress { control: 0, ..selection.owner() };
+            assert!(encode(&original, 2, 3, wrong_owner, "글상자").is_none());
+            let mut invalid = original.clone();
+            let mut invalid_range = selection.encode().unwrap();
+            invalid_range[16..20].copy_from_slice(&1_u32.to_le_bytes());
+            invalid.text_box = Some(DraftTextBoxSelection::decode(invalid_range));
+            assert!(encode(&invalid, 2, 3, selection.owner(), "글상자").is_none());
             let rehash = |bytes: &mut [u8]| {
                 let digest = Sha256::digest([&bytes[..HEADER_LENGTH], &bytes[payload..]].concat());
                 bytes[HEADER_LENGTH..payload].copy_from_slice(&digest);
             };
-            rehash(&mut v4);
             fs::write(&path, &v4).unwrap();
             let (read, evidence) = store.read_with_integrity(&id).unwrap().unwrap();
             assert_eq!((read.bytes, read.metadata), (original.bytes.clone(), original.metadata.clone()));

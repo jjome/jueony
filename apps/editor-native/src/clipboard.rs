@@ -2,13 +2,14 @@ use std::ptr::NonNull;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::{System::Ole::{CF_HDROP, CF_UNICODETEXT}, UI::Shell::HDROP};
 
 const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
+const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClipboardError {
@@ -16,6 +17,9 @@ pub enum ClipboardError {
     TransferFailed,
     InvalidText,
     UnsupportedMultiline,
+    UnsupportedFormat,
+    UnsupportedTarget,
+    TooLarge,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,7 +41,11 @@ impl TextClipboard for WindowsClipboard {
         let _access = ClipboardAccess::open(self.0)?;
         unsafe {
             if IsClipboardFormatAvailable(UNICODE_TEXT).is_err() {
-                return Ok(None);
+                return if CountClipboardFormats() == 0 {
+                    Ok(None)
+                } else {
+                    Err(ClipboardError::UnsupportedFormat)
+                };
             }
             let handle = GetClipboardData(UNICODE_TEXT).map_err(|_| ClipboardError::TransferFailed)?;
             read_memory(HGLOBAL(handle.0)).map(Some)
@@ -66,15 +74,24 @@ pub fn copy_selection(clipboard: &mut impl TextClipboard, selected: &str) -> Res
     Ok(true)
 }
 
-pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
+pub fn read_text(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
     let Some(text) = clipboard.read()? else { return Ok(None) };
     if text.contains('\0') {
         return Err(ClipboardError::InvalidText);
     }
-    if text.contains(['\r', '\n']) {
-        return Err(ClipboardError::UnsupportedMultiline);
+    let max_units = MAX_TEXT_BYTES / size_of::<u16>();
+    if text.encode_utf16().take(max_units).count() == max_units {
+        return Err(ClipboardError::TooLarge);
     }
     Ok((!text.is_empty()).then_some(text))
+}
+
+pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
+    let text = read_text(clipboard)?;
+    if text.as_ref().is_some_and(|text| text.contains(['\r', '\n'])) {
+        return Err(ClipboardError::UnsupportedMultiline);
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -162,7 +179,10 @@ impl Drop for LockedMemory {
 
 fn read_memory(memory: HGLOBAL) -> Result<String, ClipboardError> {
     let size = unsafe { GlobalSize(memory) };
-    if size < size_of::<u16>() || size > isize::MAX as usize {
+    if size > MAX_TEXT_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
+    if size < size_of::<u16>() {
         return Err(ClipboardError::InvalidText);
     }
     let locked = LockedMemory::new(memory)?;
@@ -217,6 +237,15 @@ mod tests {
             self.output.push(text.to_owned());
             Ok(())
         }
+    }
+
+    #[test]
+    fn clipboard_allocation_over_limit_is_rejected_before_decode() {
+        let bytes = MAX_TEXT_BYTES + size_of::<u16>();
+        let memory = OwnedMemory(unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.unwrap());
+        assert_eq!(read_memory(memory.0), Err(ClipboardError::TooLarge));
+        let memory = OwnedMemory::from_text("한🙂").unwrap();
+        assert_eq!(read_memory(memory.0).unwrap(), "한🙂");
     }
 
     #[test]

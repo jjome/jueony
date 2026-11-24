@@ -528,6 +528,18 @@ impl Jueony {
         self.host.edit_table_span(version, table, edit)
     }
 
+    pub fn can_edit_nested_table_span(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.host.can_edit_nested_table_span(version, path, edit)
+    }
+
+    pub fn edit_nested_table_span(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_nested_table_span(version, path, edit)
+    }
+
     /// Inserts one blank column on the requested side of the selected column.
     /// On success this records one versioned edit and preserves the original column widths.
     pub fn insert_table_column(
@@ -707,6 +719,13 @@ impl Jueony {
         self.host.layout(version, pages)
     }
 
+    /// Reads supported HWPX body line numbering.
+    pub fn section_line_numbers(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.host.section_line_numbers(version, section)
+    }
+
     /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
     pub fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
@@ -714,7 +733,14 @@ impl Jueony {
         self.host.section_default_tab_spacing(version, section)
     }
 
-    /// Changes a section's default tab interval in one undoable edit.
+    /// Changes HWPX line numbering in one undoable edit.
+    pub fn set_section_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_line_numbers(version, section, settings)
+    }
+
+    /// Changes the default tab interval in one undoable edit.
     pub fn set_section_default_tab_spacing(
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

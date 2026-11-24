@@ -1,8 +1,8 @@
-use std::{collections::HashSet, fmt};
+use std::{collections::HashSet, fmt, path::PathBuf};
 use std::sync::Arc;
 
 use jueony_editor_native::{
-    DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
+    DocumentError, DocumentFormat, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange, open,
 };
 use jueony_editor_native::model_runtime::{
     AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OpenAiResponses,
@@ -24,6 +24,8 @@ pub(crate) enum AgentEditError {
     ProtectedRange,
     OutsideScope,
     InvalidBatch,
+    PreflightSave,
+    PreflightReadback,
     Engine(DocumentError),
 }
 
@@ -38,6 +40,8 @@ impl fmt::Display for AgentEditError {
             Self::ProtectedRange => "이 본문 위치는 제안한 편집을 지원하지 않습니다.",
             Self::OutsideScope => "요청한 도구 대상이 검토 범위를 벗어났습니다.",
             Self::InvalidBatch => "도구 요청이 비어 있거나 허용된 개수를 초과했습니다.",
+            Self::PreflightSave => "같은 형식의 임시 사본에 변경을 저장할 수 없습니다.",
+            Self::PreflightReadback => "저장한 임시 사본을 다시 열거나 문서 구조를 검증할 수 없습니다.",
             Self::Engine(_) => "선택한 본문 변경을 적용할 수 없습니다.",
         })
     }
@@ -271,8 +275,16 @@ impl AgentToolReview {
 pub(crate) struct ApprovedAgentTools(AgentToolReview);
 
 impl ApprovedAgentTools {
+    #[cfg(test)]
     pub(crate) fn apply(
         self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
+    ) -> Result<DocumentVersion, AgentEditError> {
+        self.apply_checked(editor, current, current_scope, |_, _, _| Ok(()))
+    }
+
+    fn apply_checked(
+        self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
+        check: impl FnOnce(&Jueony, DocumentVersion, &[ReplaceText<'_>]) -> Result<(), AgentEditError>,
     ) -> Result<DocumentVersion, AgentEditError> {
         let AgentToolReview { scope, edits } = self.0;
         if !Arc::ptr_eq(&scope.editor, &editor.review_identity()) || current.document != scope.version.document {
@@ -287,13 +299,60 @@ impl ApprovedAgentTools {
         for edit in &edits {
             edit.capture.validate_context(editor, current)?;
         }
-        let requests = edits.iter().map(|edit| ReplaceText {
+        let requests: Vec<_> = edits.iter().filter(|edit| edit.capture.before != edit.replacement).map(|edit| ReplaceText {
             version: current,
             range: edit.capture.range.clone(),
             replacement: &edit.replacement,
         }).collect();
+        if requests.is_empty() {
+            return Ok(current);
+        }
+        check(editor, current, &requests)?;
         editor.replace_text_batch(current, requests).map_err(document_error)
     }
+}
+
+fn preflight_copy(
+    editor: &Jueony, current: DocumentVersion, requests: &[ReplaceText<'_>], format: DocumentFormat,
+    save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+) -> Result<(), AgentEditError> {
+    let shadow = editor.encode_document(current, format).map_err(|_| AgentEditError::PreflightSave)?;
+    let mut copy = open();
+    let version = copy.open_document(&shadow).map_err(|_| AgentEditError::PreflightReadback)?;
+    verify_copy(editor, current, &copy, version)?;
+    let copied_requests = requests.iter().map(|request| ReplaceText {
+        version, range: request.range.clone(), replacement: request.replacement,
+    }).collect();
+    let edited = copy.replace_text_batch(version, copied_requests).map_err(document_error)?;
+    let scratch = tempfile::tempdir().map_err(|_| AgentEditError::PreflightSave)?;
+    let target = scratch.path().join(match format {
+        DocumentFormat::Hwp => "review.hwp",
+        DocumentFormat::Hwpx => "review.hwpx",
+    });
+    save(&mut copy, edited, target.clone())?;
+    let mut reopened = open();
+    let reopened_version = reopened.open_file(target).map_err(|_| AgentEditError::PreflightReadback)?;
+    verify_copy(&copy, edited, &reopened, reopened_version)
+}
+
+fn verify_copy(
+    before: &Jueony, version: DocumentVersion, after: &Jueony, reopened: DocumentVersion,
+) -> Result<(), AgentEditError> {
+    let read_error = |_| AgentEditError::PreflightReadback;
+    let count = before.page_layout(version, 0..0).map_err(read_error)?.total_pages;
+    if after.page_layout(reopened, 0..0).map_err(read_error)?.total_pages != count {
+        return Err(AgentEditError::PreflightReadback);
+    }
+    // Bound memory even when a reviewed paragraph belongs to a long document.
+    for page in 0..count {
+        let pages = page..page + 1;
+        if before.page_layout(version, pages.clone()).map_err(read_error)?
+            != after.page_layout(reopened, pages).map_err(read_error)?
+        {
+            return Err(AgentEditError::PreflightReadback);
+        }
+    }
+    Ok(())
 }
 
 const MAX_TOOL_ROUNDS: usize = 32;
@@ -476,9 +535,15 @@ impl WindowAgentReview {
 
     pub(crate) fn apply(
         mut self, editor: &mut Jueony, version: DocumentVersion, selection: Option<TextRange>,
+        format: DocumentFormat,
     ) -> Result<EditReceipt, AgentToolPortError> {
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
-        let version = self.port.apply_confirmed(&self.round, editor, version, scope)?;
+        let approval = self.port.take_confirmation(&self.round)?;
+        let version = approval.apply_checked(editor, version, scope, |editor, version, requests| {
+            preflight_copy(editor, version, requests, format, |copy, edited, path| {
+                copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+            })
+        }).map_err(AgentToolPortError::Edit)?;
         let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
         Ok(EditReceipt { version, caret })
     }
@@ -620,15 +685,20 @@ impl AgentToolPort {
     }
 
     /// Dispatch from the shell with the live editor state after the confirmation event.
+    #[cfg(test)]
     pub(crate) fn apply_confirmed(
         &mut self, round: &AgentToolRound, editor: &mut Jueony,
         current: DocumentVersion, current_scope: &[TextRange],
     ) -> Result<DocumentVersion, AgentToolPortError> {
+        self.take_confirmation(round)?.apply(editor, current, current_scope).map_err(AgentToolPortError::Edit)
+    }
+
+    fn take_confirmation(&mut self, round: &AgentToolRound) -> Result<ApprovedAgentTools, AgentToolPortError> {
         if !matches!(self.state(round)?, ToolRoundState::Confirmed(_)) {
             return Err(AgentToolPortError::StaleRound);
         }
         let Some((_, ToolRoundState::Confirmed(approval))) = self.pending.take() else { unreachable!() };
-        approval.apply(editor, current, current_scope).map_err(AgentToolPortError::Edit)
+        Ok(approval)
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -1067,6 +1137,65 @@ mod tests {
             AgentReplaceRequest { slot: 1, replacement: "검토한 도구 출력".into() },
             AgentReplaceRequest { slot: 0, replacement: "첫 편집".into() },
         ])
+    }
+
+    #[test]
+    fn checked_approval_preserves_workspace_and_undo_on_copy_failure_in_both_formats() {
+        use std::fs;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let original = scratch.path().join(format!("source.{extension}"));
+            let active = scratch.path().join(format!("work.{extension}"));
+            let (mut seed, seed_version) = reopened_fixture(format, BODY_TEXT);
+            let with_table = seed.insert_table(seed_version, TextPosition {
+                paragraph: NEIGHBOR, byte: NEIGHBOR_TEXT.len(),
+            }, 2, 2).unwrap();
+            let bytes = seed.encode_document(with_table, format).unwrap();
+            fs::write(&original, &bytes).unwrap();
+            fs::write(&active, &bytes).unwrap();
+            let permissions = fs::metadata(&original).unwrap().permissions();
+            let mut readonly = permissions.clone();
+            readonly.set_readonly(true);
+            fs::set_permissions(&original, readonly).unwrap();
+
+            let mut editor = open();
+            let version = editor.open_file(active.clone()).unwrap();
+            let ranges = [selection(BODY_TEXT), range(BODY, BODY_TEXT.len()..BODY_TEXT.len())];
+            let before = editor.page_layout(version, 0..1).unwrap();
+            assert!(!before.pages[0].tables.is_empty());
+            let binding = editor.view_source(version).unwrap();
+            for expected in [AgentEditError::PreflightSave, AgentEditError::PreflightReadback] {
+                let approved = batch(&editor, version, &ranges).unwrap().approve();
+                assert_eq!(approved.apply_checked(&mut editor, version, &ranges, |editor, version, requests| {
+                    preflight_copy(editor, version, requests, format, |copy, edited, target| {
+                        fs::write(&target, b"synthetic occupied or damaged target").unwrap();
+                        if expected == AgentEditError::PreflightSave {
+                            assert_eq!(copy.save_new_file(edited, target), Err(jueony_editor_native::FileError::TargetExists));
+                            return Err(AgentEditError::PreflightSave);
+                        }
+                        Ok(())
+                    })
+                }), Err(expected));
+                assert_eq!(editor.view_source(version).unwrap(), binding);
+                assert_eq!(editor.page_layout(version, 0..1).unwrap(), before);
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            }
+            let selected = selection(BODY_TEXT);
+            let mut review = WindowAgentReview::capture(&editor, version, selected.clone(), None).unwrap();
+            review.receive(vec![tool_call("approved_copy", 0, "첫 편집")]).unwrap();
+            review.confirm().unwrap();
+            let updated = review.apply(&mut editor, version, Some(selected), format).unwrap().version;
+            assert_eq!(updated.revision, version.revision + 1);
+            assert_eq!(editor.paragraph(updated, BODY).unwrap(), BODY_TEXT.replace(SELECTED, "첫 편집"));
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.page_layout(undone, 0..1).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(fs::read(active).unwrap(), bytes);
+            assert_eq!(fs::read(&original).unwrap(), bytes);
+            assert!(fs::metadata(&original).unwrap().permissions().readonly());
+            fs::set_permissions(original, permissions).unwrap();
+        }
     }
 
     #[test]

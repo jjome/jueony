@@ -28,33 +28,10 @@ impl EngineDocument {
     ) -> Result<(), TableStructureError> {
         use TableStructureError::{TableNotFound, UnsupportedContent, UpdateFailed};
 
-        let parent = address.parent;
-        let outer = body_table(&self.core, parent.table).ok_or(TableNotFound)?;
-        let (parent_index, cell) = unmerged_cell(outer, parent.row, parent.column).map_err(|_| UnsupportedContent)?;
-        let Some(Control::Table(table)) = cell.paragraphs.get(parent.paragraph)
-            .and_then(|paragraph| paragraph.controls.get(address.control))
-        else {
-            return Err(TableNotFound);
-        };
-        if !(1..=50).contains(&table.row_count) || !(1..=20).contains(&table.col_count) {
-            return Err(UnsupportedContent);
-        }
-        let primary = table.cells.iter().find(|cell| cell.row == row && cell.col == column)
-            .ok_or(UnsupportedContent)?;
-        if primary.row_span != 1 {
-            return Err(UnsupportedContent);
-        }
-        let end = end_column.or_else(|| column.checked_add(primary.col_span)?.checked_sub(1))
-            .filter(|last| column < *last && *last < table.col_count)
-            .ok_or(UnsupportedContent)?;
-        let mut expected_table = table.clone();
-        match end_column {
-            Some(last) => expected_table.merge_cells(row, column, row, last),
-            None => expected_table.split_cell(row, column),
-        }.map_err(|_| UnsupportedContent)?;
+        let (parent_index, end, mut expected_table) = self.plan_nested_span(address, row, column, end_column)?;
         clear_reflow_state(&mut expected_table, (row, column), (row, end));
         let expected_table = record_digest(&expected_table);
-
+        let parent = address.parent;
         let path = [(parent.table.control, parent_index, parent.paragraph), (address.control, 0, 0)];
         let anchor = parent.table.anchor;
         let document = self.core.document();
@@ -87,6 +64,43 @@ impl EngineDocument {
             EditDocumentError::RecoveryFailed => TableStructureError::RecoveryFailed,
             _ => UpdateFailed,
         })
+    }
+
+    pub(crate) fn can_edit_nested_table_span(
+        &self, address: NestedTableAddress, row: u16, column: u16, end_column: Option<u16>,
+    ) -> bool {
+        self.plan_nested_span(address, row, column, end_column).is_ok()
+    }
+
+    fn plan_nested_span(
+        &self, address: NestedTableAddress, row: u16, column: u16, end_column: Option<u16>,
+    ) -> Result<(usize, u16, Box<Table>), TableStructureError> {
+        use TableStructureError::{TableNotFound, UnsupportedContent};
+        let parent = address.parent;
+        let outer = body_table(&self.core, parent.table).ok_or(TableNotFound)?;
+        let (parent_index, cell) = unmerged_cell(outer, parent.row, parent.column).map_err(|_| UnsupportedContent)?;
+        let Some(Control::Table(table)) = cell.paragraphs.get(parent.paragraph)
+            .and_then(|paragraph| paragraph.controls.get(address.control))
+        else {
+            return Err(TableNotFound);
+        };
+        if !(1..=50).contains(&table.row_count) || !(1..=20).contains(&table.col_count) {
+            return Err(UnsupportedContent);
+        }
+        let primary = table.cells.iter().find(|cell| cell.row == row && cell.col == column)
+            .ok_or(UnsupportedContent)?;
+        if primary.row_span != 1 {
+            return Err(UnsupportedContent);
+        }
+        let end = end_column.or_else(|| column.checked_add(primary.col_span)?.checked_sub(1))
+            .filter(|last| column < *last && *last < table.col_count)
+            .ok_or(UnsupportedContent)?;
+        let mut expected_table = table.clone();
+        match end_column {
+            Some(last) => expected_table.merge_cells(row, column, row, last),
+            None => expected_table.split_cell(row, column),
+        }.map_err(|_| UnsupportedContent)?;
+        Ok((parent_index, end, expected_table))
     }
 }
 

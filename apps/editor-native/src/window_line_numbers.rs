@@ -1,0 +1,137 @@
+use super::*;
+use jueony_editor_native::{LineNumberRestart, SectionLineNumbers};
+
+impl WindowState {
+    pub(super) fn change_section_line_numbers(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_section_line_numbers();
+        let Ok(captured) = captured else {
+            return self.set_notice(hwnd, "HWPX의 가로쓰기 한 단 일반 본문에서 줄 번호를 설정하세요.");
+        };
+        let current = captured.2;
+        let value = format!("{}, {}, {}, {}, {}", u8::from(current.enabled), current.restart as u8,
+            current.start, current.interval, current.distance);
+        let input = match crate::story_dialog::edit_single_line(
+            hwnd, "본문 줄 번호 (HWPX)", "표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 표시 주기, 거리(HWPUNIT)", &value,
+        ) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "줄 번호 설정 창을 열 수 없습니다."),
+        };
+        let Some(settings) = parse_settings(&input) else {
+            return self.set_notice(hwnd, "표시, 다시 시작 방식, 시작 번호, 표시 주기, 거리를 쉼표로 구분해 입력하세요.");
+        };
+        let applied = self.preview.borrow_mut().apply_section_line_numbers(captured, settings);
+        match applied {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 구역에 적용할 수 없습니다. 시작 번호와 표시 주기는 1 이상, 거리는 왼쪽 여백 미만으로 지정하세요."),
+        }
+    }
+}
+
+fn parse_settings(input: &str) -> Option<SectionLineNumbers> {
+    let mut values = input.split(',').map(str::trim);
+    let enabled = match values.next()? { "0" => false, "1" => true, _ => return None };
+    let restart = match values.next()? {
+        "1" => LineNumberRestart::Page,
+        "2" => LineNumberRestart::Section,
+        _ => return None,
+    };
+    let start = values.next()?.parse().ok()?;
+    let interval = values.next()?.parse().ok()?;
+    let distance = values.next()?.parse().ok()?;
+    (values.next().is_none() && start != 0 && interval != 0 && distance <= 14173)
+        .then_some(SectionLineNumbers { enabled, restart, start, interval, distance })
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use super::super::window_tabs_test::on_test_desktop;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_ENABLEDPOPUP, GetWindow, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW,
+    };
+
+    #[test]
+    fn native_line_number_menu_cancels_rejects_and_saves_to_hwpx() {
+        on_test_desktop("SectionLineNumbers", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(exercise);
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    fn exercise() {
+        let window = Window::create().unwrap();
+        let fixture = include_bytes!("../tests/fixtures/section-default-tabs.hwpx");
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("source.hwpx");
+        std::fs::write(&path, fixture).unwrap();
+        {
+            let mut preview = window.state.preview.borrow_mut();
+            preview.open_file(path.clone()).unwrap();
+            window.state.sync_active_tsf(&mut preview);
+        }
+        let captured = window.state.preview.borrow().current_section_line_numbers().unwrap();
+        let answer = |input| answer_dialog(window.hwnd, input);
+        answer(None);
+        assert_eq!(window.state.preview.borrow().current_section_line_numbers(), Ok(captured));
+        answer(Some("1, 2, 7, 0, 500"));
+        assert_eq!(window.state.preview.borrow().current_section_line_numbers(), Ok(captured));
+        answer(Some("1, 2, 7, 1, 500"));
+        let actual = window.state.preview.borrow().current_section_line_numbers().unwrap();
+        assert_eq!(actual.0.revision, captured.0.revision + 1);
+        assert_eq!(actual.1, captured.1);
+        assert_eq!(actual.2.start, 7);
+        let output = scratch.path().join("updated.hwpx");
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_line_numbers(reopened, actual.1), Ok(actual.2));
+        assert_eq!(std::fs::read(path).unwrap(), fixture);
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+        assert_eq!(window.state.preview.borrow().current_section_line_numbers().unwrap().2, captured.2);
+    }
+
+    fn answer_dialog(owner: HWND, input: Option<&'static str>) {
+        thread_local! {
+            static RESPONSE: Cell<Option<Option<&'static str>>> = const { Cell::new(None) };
+        }
+
+        unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if dialog == owner {
+                return;
+            }
+            RESPONSE.with(|response| {
+                let Some(input) = response.take() else { return };
+                let button = input.map(|input| {
+                    let text: Vec<_> = input.encode_utf16().chain([0]).collect();
+                    unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(text.as_ptr())) }
+                        .map_or(IDCANCEL, |_| IDOK)
+                }).unwrap_or(IDCANCEL);
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+                }
+            });
+        }
+
+        RESPONSE.set(Some(input));
+        assert_ne!(unsafe { SetTimer(Some(owner), 0x358, 30, Some(respond)) }, 0);
+        unsafe {
+            SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::SectionLineNumbers as usize)), None);
+            let _ = KillTimer(Some(owner), 0x358);
+        }
+        assert!(RESPONSE.take().is_none());
+    }
+}

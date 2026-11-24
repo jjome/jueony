@@ -14,6 +14,8 @@ pub struct ParagraphTabs {
     pub auto_right: bool,
 }
 
+pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
+
 mod rhwp;
 
 pub use rhwp::table_projection::{
@@ -1313,6 +1315,13 @@ impl Document {
         self.inner.nested_tables_in_cell(parent)
     }
 
+    /// Check whether the nested table model supports the requested span change.
+    pub fn can_edit_nested_table_span(
+        &self, table: NestedTableAddress, row: u16, column: u16, last_column: Option<u16>,
+    ) -> bool {
+        self.inner.can_edit_nested_table_span(table, row, column, last_column)
+    }
+
     /// Merge adjacent columns of a single row of a nested table.
     pub fn merge_nested_table_cells(
         &mut self, table: NestedTableAddress, row: u16, column: u16, last_column: u16,
@@ -1539,6 +1548,12 @@ impl Document {
         self.inner.view_cell(root, owners, row, column).is_some()
     }
 
+    /// Identifies a canonical horizontal merge for structural selection.
+    pub fn has_horizontal_cell_span_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column)
+            .is_some_and(|cell| cell.row_span == 1 && cell.col_span > 1)
+    }
+
     /// Reads a plain cell paragraph for caret validation without editing the document.
     pub fn cell_paragraph_text_at(
         &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
@@ -1740,8 +1755,16 @@ impl Document {
         self.inner.section_page_setup(section)
     }
 
+    pub fn section_line_numbers(&self, section: usize) -> Result<SectionLineNumbers, PageSetupError> {
+        self.inner.section_line_numbers(section)
+    }
+
     pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
         self.inner.section_default_tab_spacing(section)
+    }
+
+    pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
+        self.inner.set_section_line_numbers(section, settings)
     }
 
     pub fn set_section_default_tab_spacing(

@@ -132,6 +132,7 @@ pub(crate) enum MenuCommand {
     PreviousFootnote = 1563,
     NextFootnote = 1564,
     AddFootnote = 1565,
+    SectionLineNumbers = 1566,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -167,6 +168,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
@@ -441,6 +443,8 @@ mod tests {
             (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),
             (1559, MenuCommand::DeleteBodyMemo),
+            (1565, MenuCommand::AddFootnote),
+            (1566, MenuCommand::SectionLineNumbers),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

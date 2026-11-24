@@ -452,6 +452,8 @@ pub(crate) trait DocumentEngine {
     fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
 
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
+    fn can_edit_nested_table_span(&self, document: &Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool;
+    fn edit_nested_table_span(&self, document: &mut Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> Result<(), DocumentError>;
 
     /// Apply one table-span transaction. Errors preserve the document.
     fn edit_table_span(
@@ -515,7 +517,13 @@ pub(crate) trait DocumentEngine {
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
+    fn section_line_numbers(&self, document: &Self::Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError>;
+
     fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_line_numbers(
+        &self, document: &mut Self::Document, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<bool, DocumentError>;
 
     fn set_section_default_tab_spacing(
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,

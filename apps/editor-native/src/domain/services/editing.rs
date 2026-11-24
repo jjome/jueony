@@ -833,6 +833,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.can_edit_table_span(&document.document, table, edit)
     }
 
+    pub(crate) fn can_edit_nested_table_span(
+        &self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.engine.can_edit_nested_table_span(&document.document, path, edit)
+    }
+
+    pub(crate) fn edit_nested_table_span(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.edit_nested_table_span(document, path, edit))?;
+        Ok(version)
+    }
+
     pub(crate) fn edit_table_span(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         table: TableAddress, edit: crate::model::TableSpanEdit,
@@ -984,6 +1001,24 @@ impl<E: DocumentEngine> Editing<E> {
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError> {
         self.engine.layout(&document.document, pages)
+    }
+
+    pub(crate) fn section_line_numbers(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.engine.section_line_numbers(&document.document, section)
+    }
+
+    pub(crate) fn set_section_line_numbers(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_line_numbers(document, section, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn section_default_tab_spacing(
@@ -1241,6 +1276,14 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_line_numbers(&self, _: &String, _: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_line_numbers(&self, _: &mut String, _: usize, _: crate::SectionLineNumbers) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -1448,6 +1491,10 @@ mod tests {
         }
 
         fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
+        fn can_edit_nested_table_span(&self, _: &String, _: &crate::view_preferences::CellTablePath, _: crate::model::TableSpanEdit) -> bool { false }
+        fn edit_nested_table_span(&self, _: &mut String, _: &crate::view_preferences::CellTablePath, _: crate::model::TableSpanEdit) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
 
         fn edit_table_span(
             &self, _: &mut String, _: TableAddress, _: crate::model::TableSpanEdit,

@@ -125,7 +125,7 @@ use crate::{
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
-    macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
+    macro_dialog::{MacroDialogInput, read_basic_draft_variables, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
         ApprovedModelRequest, confirm_cell_macro_edit, confirm_form_copy, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
@@ -185,6 +185,8 @@ enum FileCommand {
     SaveNew,
     PageSetup,
     AllSectionsPageSetup,
+    SectionLineNumbers,
+
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
@@ -634,6 +636,8 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
+            MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
+
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
@@ -1906,6 +1910,8 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
+            FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
+
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
@@ -2604,6 +2610,35 @@ impl WindowState {
                         return Ok(Some("구역을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
+                }
+                MacroLibraryAction::BasicDraft(kind) => {
+                    use jueony_editor_native::{DocumentFormat, business_form::BasicDraft};
+                    let Some(input) = read_basic_draft_variables(hwnd, kind)?
+                        else { return Ok(None) };
+                    let review = kind.preview(&input.variables)
+                        .map_err(|error| match error {
+                            jueony_editor_native::macro_replay::ReplayError::InvalidVariable(name) =>
+                                format!("필수 변수 {name}의 값을 확인하세요."),
+                            _ => "기본 초안을 준비할 수 없습니다.".into(),
+                        })?;
+                    let text = review.paragraph(jueony_editor_native::Paragraph { section: 0, index: 1 })
+                        .map_err(|_| "기본 초안 본문을 읽을 수 없습니다.")?;
+                    let rendered = format!("{}\n{text}", BasicDraft::NOTICE);
+                    if !confirm_form_copy(hwnd, "", &rendered)? {
+                        return Ok(None);
+                    }
+                    let Some(output) = file_dialog::save_new_document(hwnd, DocumentFormat::Hwpx)
+                        .map_err(|error| error.to_string())? else { return Ok(None) };
+                    if !output.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("hwpx")) {
+                        return Ok(Some("기본 초안은 HWPX 파일로 저장하세요."));
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let saved = review.approve().save_new_file(output).map_err(file_error_message)?;
+                    if !self.create_document_tab(hwnd, Some(saved.path)) {
+                        return Ok(Some("기본 초안을 저장했습니다. 새 탭에서 열지 못했습니다."));
+                    }
+                    self.record_recent_document(hwnd);
+                    Ok(Some("기본 초안을 저장했습니다."))
                 }
                 MacroLibraryAction::CopyForm(index) => {
                     use jueony_editor_native::{business_form::BusinessForm, macro_replay::{DocumentMacro, VariableType}};
@@ -4340,6 +4375,9 @@ mod tests {
         }
     }
 }
+
+#[path = "window_line_numbers.rs"]
+mod window_line_numbers;
 
 #[path = "window_page_setup_scope.rs"]
 mod window_page_setup_scope;

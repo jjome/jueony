@@ -258,9 +258,14 @@ fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
 
 #[test]
 fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
-    use crate::window::window_body_font::tests::operate_popup;
+    use crate::window::window_body_font::tests::{operate_popup, operate_popup_with};
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment,
         ParagraphNumbering, ReplaceText, TextPosition, TextRange};
+
+    fn move_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
 
     on_test_desktop("CharacterBullet", |_| {
         let window = Window::create().unwrap();
@@ -293,18 +298,34 @@ fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
             let bytes = editor.encode_document(prepared, format).unwrap();
             std::fs::write(&input, &bytes).unwrap();
             let source = editor.open_document(&bytes).unwrap();
-            let bullet = editor.paragraph_bullet_declarations(source).unwrap()[0].0;
+            let declarations = editor.paragraph_bullet_declarations(source).unwrap();
+            let bullet = declarations[0].0;
+            let number_count = editor.paragraph_numbering_definition_count(source).unwrap();
+            assert_eq!(editor.set_paragraph_bullet(source, first, Some(0)), Err(DocumentError::InvalidRange));
             state.open_document_path(hwnd, input.clone());
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = revision();
+            for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+            shortcut(state, hwnd, VK_RIGHT.0, false, true);
+            assert!(state.preview.borrow().has_body_span());
+            command(hwnd, MenuCommand::ParagraphBullet);
+            assert_eq!(revision(), before);
+            assert!(state.preview.borrow().has_body_span());
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            for _ in 0..3 { shortcut(state, hwnd, VK_LEFT.0, false, false); }
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             shortcut(state, hwnd, VK_LEFT.0, false, true);
             let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
             let selected = selection();
             assert_eq!((selected.start, selected.end), (1, 3));
-            let revision = || state.preview.borrow().page_with_version().unwrap().0;
-            let before = revision();
             operate_popup(hwnd, MenuCommand::ParagraphBullet, None);
             assert_eq!(revision(), before);
+            operate_popup_with(hwnd, MenuCommand::ParagraphBullet, Some(b'2'), Some(move_selection));
+            assert_eq!(revision(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            assert_eq!(selection(), selected);
             operate_popup(hwnd, MenuCommand::ParagraphBullet, Some(b'2'));
             let applied = revision();
             assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
@@ -317,6 +338,9 @@ fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
                 let reopened = editor.open_file(out).unwrap();
                 assert_eq!(editor.paragraph_bullet(reopened, first), Ok(expected));
                 assert_eq!(editor.paragraph_numbering(reopened, next), Ok(number));
+                assert_eq!(editor.paragraph_bullet_declarations(reopened), Ok(declarations.clone()));
+                assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(number_count));
+                assert_eq!(editor.paragraph(reopened, next), Ok("기존 번호"));
                 assert_eq!(editor.paragraph_style(reopened, first), Ok(style));
                 assert_eq!(editor.paragraph_style(reopened, next), Ok(next_style));
                 assert_eq!(editor.paragraph_alignment(reopened, first), Ok(ParagraphAlignment::Center));
@@ -331,6 +355,12 @@ fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
             verify(&mut editor, "undo-clear", Some(bullet));
             command(hwnd, MenuCommand::Undo);
             verify(&mut editor, "undo-apply", None);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo-apply", Some(bullet));
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo-clear", None);
+            operate_popup(hwnd, MenuCommand::ParagraphBullet, Some(b'2'));
+            verify(&mut editor, "reapplied", Some(bullet));
             assert!(std::fs::read(input).unwrap() == bytes);
         }
     });

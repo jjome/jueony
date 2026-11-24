@@ -687,4 +687,89 @@ mod tests {
         assert_eq!(sources.read(&original[0]).unwrap().0, "first.hwp");
         assert_eq!(sources.read(&original[1]).unwrap().0, "second.hwpx");
     }
+
+    #[test]
+    fn linked_read_only_profile_revalidates_after_repeated_searches_and_process_restart() {
+        use std::{fs, os::windows::fs::OpenOptionsExt, process::Command};
+
+        const PROFILE: &str = "JUEONY_N035_SYNTHETIC_READ_ONLY_RESTART";
+        let paths = ["changed.hwp", "neighbor.hwpx"]
+            .map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
+            assert!(paths.contains(path), "read outside the selection");
+            store.read_linked_original_snapshot(workspace, folder, path)
+        };
+        if let Some(profile) = std::env::var_os(PROFILE) {
+            let mut store = WorkspaceStore::open(Path::new(&profile)).unwrap();
+            let state = store.state();
+            let workspace = state.active_workspace().unwrap();
+            let scope = state.workspace(workspace).unwrap();
+            assert_eq!(scope.name(), "합성 업무 태그");
+            let [folder] = scope.linked_folders() else { panic!("one folder") };
+            let mut sources = NativeSources::new(&store, workspace, state.revision(), folder.id(), paths.to_vec()).unwrap();
+            let current = sources.search(&mut store, &reader, "재시작 이후", false).unwrap().citations;
+            assert_eq!(current.len(), 1);
+            assert_eq!(sources.read(&current[0]).unwrap().0, "changed.hwp");
+            assert!(sources.search(&mut store, &reader, "처음 원문", false).unwrap().citations.is_empty());
+            assert!(sources.search(&mut store, &reader, "이웃 표식", false).unwrap().citations.is_empty());
+            println!("restarted profile: only current source visible");
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let linked = scratch.path().join("linked");
+        fs::create_dir(&profile).unwrap();
+        fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무 태그" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let revision = store.state().revision();
+        let changed = linked.join("changed.hwp");
+        let neighbor = linked.join("neighbor.hwpx");
+        write(&changed, "공통 처음 원문");
+        write(&neighbor, "공통 이웃 표식");
+        let snapshot_path = profile.join("workspaces.json");
+        let before = fs::read(&snapshot_path).unwrap();
+        let snapshot_guard = fs::OpenOptions::new().read(true).share_mode(1).open(&snapshot_path).unwrap();
+        let _write_lock_guard = fs::OpenOptions::new().read(true).share_mode(1).open(profile.join("workspaces.lock")).unwrap();
+        assert!(fs::OpenOptions::new().write(true).open(&snapshot_path).is_err());
+        assert!(store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "쓰면 안 됨" }).is_err());
+
+        let mut sources = NativeSources::new(&store, workspace, revision, folder, paths.to_vec()).unwrap();
+        let initial = sources.search(&mut store, &reader, "공통", false).unwrap().citations;
+        assert_eq!(initial.len(), 2);
+        for _ in 0..32 {
+            assert_eq!(sources.search(&mut store, &reader, "공통", false).unwrap().citations, initial);
+        }
+        write(&changed, "공통 바뀐 원문");
+        let modified = sources.search(&mut store, &reader, "공통", false).unwrap().citations;
+        assert_ne!(modified[0], initial[0]);
+        assert_eq!(modified[1], initial[1]);
+        assert!(sources.read(&initial[0]).is_err());
+        let parked = changed.with_extension("parked");
+        fs::rename(&changed, &parked).unwrap();
+        fs::copy(&parked, &changed).unwrap();
+        let replaced = sources.search(&mut store, &reader, "공통", false).unwrap().citations;
+        assert_ne!(replaced[0], modified[0]);
+        assert_eq!(replaced[1], initial[1]);
+        assert!(sources.read(&modified[0]).is_err());
+        assert_eq!(sources.read(&replaced[1]).unwrap().0, "neighbor.hwpx");
+        assert_eq!(store.state().revision(), revision);
+
+        drop(sources);
+        drop(store);
+        write(&changed, "공통 재시작 이후");
+        fs::remove_file(&neighbor).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("linked_read_only_profile_revalidates_after_repeated_searches_and_process_restart")
+            .args(["--nocapture", "--test-threads=1"]).env(PROFILE, &profile).output().unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("restarted profile: only current source visible"));
+        assert_eq!(fs::read(&snapshot_path).unwrap(), before);
+        drop(snapshot_guard);
+        println!("32 repeated searches; profile writes blocked; child process revalidated modified and deleted sources");
+    }
 }

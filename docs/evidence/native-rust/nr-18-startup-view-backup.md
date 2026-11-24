@@ -11,3 +11,7 @@ Windows의 `ViewPreferencesStore::export_startup_view`는 UTF-8 JSON 바이트�
 지원 범위는 시작 보기의 쪽 맞춤, 실제 크기 및 숫자 배율이다. 업무·채팅, 문서별 보기, 다른 환경 설정과 구형 WebView 업무 내보내기는 별도 데이터다.
 
 Windows 검사 명령은 `cargo test --offline --locked --lib view_preferences::tests`다. 합성 업무와 문서별 배율을 가진 대상에 백업을 재가져오고 소스·업무·문서별 설정 바이트를 비교한다.
+
+편집기의 **보기 → 시작 보기 백업 / 시작 보기 가져오기**에서 JSON 파일을 선택한다. 백업은 새 파일 이름만 사용하며 디스크에 기록한 임시 파일을 게시한다. 가져오기는 저장된 시작 보기를 갱신한다. 현재 열린 문서의 보기와 문서별 보기 스냅샷은 유지한다.
+
+`native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files`는 메뉴 명령에서 실제 Win32 파일 선택기를 열고 합성 경로를 입력한다. 백업·가져오기와 취소, 기존 대상 및 손상된 입력의 보존을 검증한다. 로그는 `build/rhwp-wrap/nr18-g034-menu.log`에 있다.

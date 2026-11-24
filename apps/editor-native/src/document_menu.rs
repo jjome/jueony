@@ -114,6 +114,8 @@ pub(crate) enum MenuCommand {
     ParagraphStyleImport = 1521,
     EditTextBox = 1522,
     AuditCells = 1523,
+    ExportStartupView = 1527,
+    ImportStartupView = 1528,
     RenameBodyBookmark = 1554,
     DeleteBodyBookmark = 1555,
     AddBodyBookmark = 1556,
@@ -232,6 +234,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
+        (MenuCommand::ExportStartupView, w!("시작 보기 백업")),
+        (MenuCommand::ImportStartupView, w!("시작 보기 가져오기")),
     ]),
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),

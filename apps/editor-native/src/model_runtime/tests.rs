@@ -555,6 +555,26 @@ fn advertised_large_response_that_stalls_before_the_limit_times_out() {
     assert_released();
 }
 
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn unsupported_hyperclova_models_never_dispatch_body_tools() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let server = listener();
+    server.set_nonblocking(true).unwrap();
+    let adapter = HyperClovaChatCompletions::loopback(server.local_addr().unwrap().port());
+    for model in ["HCX-007", "HCX-DASH-002"] {
+        let selection = ModelSelection::hyperclova(model.into()).unwrap();
+        let approval = NetworkConsent::from_user_approval(&selection);
+        let request = GenerationRequest {
+            selection: &selection, prompt: "합성 도구 요청", consent: Some(&approval),
+        };
+        let result = adapter.generate_body_tools(request, &key(), &Cancellation::default(), TIMEOUT);
+        assert_eq!(result.unwrap_err(), ModelFailure::InvalidModel, "{model}");
+        assert!(matches!(server.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    }
+    assert_released();
+}
+
 fn selected(name: &str) -> ModelSelection {
     ModelSelection::openai(name.to_owned()).unwrap()
 }

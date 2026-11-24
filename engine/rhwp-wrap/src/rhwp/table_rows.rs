@@ -110,6 +110,58 @@ impl EngineDocument {
         Ok((rows, columns))
     }
 
+    fn insert_exact_vertical_row(
+        &mut self, address: TableAddress, index: u16, table: &Table,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        use TableStructureError::{RecoveryFailed, UnsupportedContent, UpdateFailed};
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+            || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
+            || table.common.height > i32::MAX as u32 / 2
+        {
+            return Err(UnsupportedContent);
+        }
+
+        let [merged, upper, lower] = table.cells.as_slice() else { return Err(UnsupportedContent) };
+        let height = merged.height.checked_add(lower.height)
+            .filter(|&height| height <= i32::MAX as u32 / 2)
+            .ok_or(UnsupportedContent)?;
+        if !self.exact_vertical_delete(address, index, table).map_err(|_| UpdateFailed)? {
+            return Err(UnsupportedContent);
+        }
+        let mut expected = table.clone();
+        expected.insert_row(1, false).map_err(|_| UnsupportedContent)?;
+
+        let mut spanned = merged.clone();
+        spanned.row_span = 3;
+        spanned.height = height;
+        let mut shifted = lower.clone();
+        shifted.row = 2;
+        let new = Cell::new_from_template(1, 1, lower.width, lower.height, lower);
+        let cells = [spanned, upper.clone(), new, shifted];
+        if expected.row_count != 3 || expected.col_count != 2
+            || expected.row_sizes != [2, 1, 1] || expected.common.height != height
+            || expected.get_raw_row_heights() != [upper.height, lower.height, lower.height]
+            || table_metadata(&expected) != table_metadata(table)
+            || expected.cells.len() != cells.len()
+            || expected.cells.iter().zip(&cells).any(|(actual, wanted)| record_digest(actual) != record_digest(wanted))
+        {
+            return Err(UnsupportedContent);
+        }
+        self.apply_table_geometry(address, expected, |_| false, |core| {
+            core.insert_table_row_native(address.anchor.section, address.anchor.paragraph, address.control, 1, false)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            if !complete_grid_on_one_page(core, address, 3, 2, &[(0, 0), (0, 1), (1, 1), (2, 1)])? {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::UnsupportedContent => UnsupportedContent,
+            EditDocumentError::RecoveryFailed => RecoveryFailed,
+            _ => UpdateFailed,
+        })?;
+        Ok(AppliedTableRowInsertion { table: address, inserted_row: 1, rows: 3, columns: 2 })
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         address: TableAddress,
@@ -122,8 +174,12 @@ impl EngineDocument {
         }
         let rows = table.row_count.checked_add(1).ok_or(TableStructureError::UnsupportedContent)?;
         let columns = table.col_count;
-        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table) {
+        if !simple_table_anchor(&self.core, address) {
             return Err(TableStructureError::UnsupportedContent);
+        }
+        if !supports_simple_table(table) {
+            let table = table.clone();
+            return self.insert_exact_vertical_row(address, index, &table);
         }
         if !complete_table_on_one_page(&self.core, address, table.row_count, columns)
             .map_err(|_| TableStructureError::UpdateFailed)?
@@ -412,7 +468,7 @@ mod tests {
         }
     }
 
-    fn check_exact_vertical_delete(format: DocumentFormat) {
+    fn vertical_fixture() -> EngineDocument {
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
         let address = create_table(&mut sample);
         sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 1, 0).unwrap();
@@ -429,6 +485,11 @@ mod tests {
         for cell in &mut table.cells {
             cell.height = if cell.row_span == 2 { 4800 } else if cell.row == 0 { 2000 } else { 2800 };
         }
+        sample
+    }
+
+    fn check_exact_vertical_delete(format: DocumentFormat) {
+        let sample = vertical_fixture();
         let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
         let address = document.tables_in_paragraph(FIRST).unwrap()[0];
         let before = body_table(&document.core, address).unwrap().clone();
@@ -480,6 +541,77 @@ mod tests {
         assert_eq!(document.encode(format).unwrap(), original);
         document.restore_checkpoint(&redo).unwrap();
         assert_eq!(document.encode(format).unwrap(), bytes);
+    }
+
+    #[test]
+    fn exact_vertical_insert_round_trips_hwpx_and_restores_one_checkpoint() {
+        let sample = vertical_fixture();
+        let format = DocumentFormat::Hwpx;
+        let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+        let initial = document.encode(format).unwrap();
+        let before = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        let undo = document.checkpoint().unwrap();
+        for edge in [0, 2] {
+            assert_eq!(document.insert_table_row(address, edge), Err(TableStructureError::UnsupportedContent));
+        }
+        assert_eq!(document.encode(format).unwrap(), initial);
+        let applied = document.insert_table_row(address, 1).unwrap();
+        assert_eq!((applied.inserted_row, applied.rows, applied.columns), (1, 3, 2));
+        let bytes = document.encode(format).unwrap();
+        let reopened = EngineDocument::open(&bytes).unwrap();
+        let table = body_table(&reopened.core, address).unwrap();
+        assert_eq!(table.common.height, 7600);
+        assert_eq!(table.cells[0].row_span, 3);
+        assert_eq!(table.cells[0].height, 7600);
+        assert_eq!(table.get_raw_row_heights(), [2000, 2800, 2800]);
+        assert_eq!(table.cells[0].paragraphs[0].text, "병합🙂");
+        for (row, column, expected) in [(0, 1, "위🦀"), (1, 1, ""), (2, 1, "아래🗑")] {
+            assert_eq!(reopened.cell_paragraph_text(CellParagraph {
+                table: address, row, column, paragraph: 0,
+            }).unwrap(), expected);
+        }
+        let saved = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        assert_eq!(saved, document.layout(PageRange(0..1)).unwrap().pages.remove(0));
+        let (before, after) = (before.tables[0], saved.tables[0]);
+        assert_eq!((before.x, before.y, before.width), (after.x, after.y, after.width));
+        assert!((after.height - 7600.0 * 96.0 / 7200.0).abs() < 0.02);
+        assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), bytes);
+        let redo = document.checkpoint().unwrap();
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), initial);
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), bytes);
+
+        let mut hwp = EngineDocument::open(&sample.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let hwp_bytes = hwp.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(hwp.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+        assert_eq!(hwp.encode(DocumentFormat::Hwp).unwrap(), hwp_bytes);
+    }
+
+    #[test]
+    fn exact_vertical_insert_rejects_nested_controls_and_oversized_tables() {
+        for oversized in [false, true] {
+            let mut sample = vertical_fixture();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            let section = &mut sample.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+            if oversized {
+                table.cells[2].height = i32::MAX as u32 / 2;
+                table.cells[0].height = table.cells[1].height + table.cells[2].height;
+                table.common.height = table.cells[0].height;
+            } else {
+                let nested = table.clone();
+                table.cells[2].paragraphs[0].controls.push(Control::Table(nested));
+            }
+            let format = DocumentFormat::Hwpx;
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let original = document.encode(format).unwrap();
+            assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
     }
 
     #[test]

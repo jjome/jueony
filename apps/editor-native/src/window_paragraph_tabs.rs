@@ -13,30 +13,31 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
-    pub(super) fn change_paragraph_solid_background(&self, hwnd: HWND) {
+    pub(super) fn change_paragraph_decoration(&self, hwnd: HWND, border: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let target = self.preview.borrow().paragraph_background_target();
+        let target = self.preview.borrow().paragraph_decoration_target(border);
         let Ok((paragraph, color)) = target else {
-            return self.set_notice(hwnd, "테두리와 복합 배경이 없는 일반 본문 문단을 확인하세요.");
+            return self.set_notice(hwnd, "복합 테두리·배경이 없는 일반 본문 문단을 확인하세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let initial = color.map_or_else(String::new, |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
         self.file_prompt.set(true);
-        let edited = crate::story_dialog::edit_single_line(hwnd, "문단 단색 배경", "색상 (#RRGGBB)", &initial);
+        let title = if border { "문단 실선 테두리" } else { "문단 단색 배경" };
+        let edited = crate::story_dialog::edit_single_line(hwnd, title, "색상 (#RRGGBB)", &initial);
         self.file_prompt.set(false);
         let input = match edited {
             Ok(Some(input)) => input,
             Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "문단 배경 창을 열 수 없습니다."),
+            Err(_) => return self.set_notice(hwnd, "문단 서식 창을 열 수 없습니다."),
         };
         let Ok(Some(color)) = super::parse_solid_background(&input) else {
             return self.set_notice(hwnd, "색상을 #RRGGBB 형식으로 입력하세요.");
         };
         self.run_formatting_edit(hwnd, scope, |preview| {
-            if preview.set_paragraph_solid_background(paragraph, color).is_err() {
-                preview.show_notice("현재 문단에 단색 배경을 적용할 수 없습니다.");
+            if preview.set_paragraph_decoration(paragraph, color, border).is_err() {
+                preview.show_notice("현재 문단에 서식을 적용할 수 없습니다.");
             }
         });
     }

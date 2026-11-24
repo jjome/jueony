@@ -281,6 +281,21 @@ impl<E: DocumentEngine> Editing<E> {
         })
     }
 
+    pub(crate) fn paragraph_solid_border(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.engine.paragraph_solid_border(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_solid_border(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_solid_border(doc, paragraph, color).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_solid_background(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<[u8; 3]>, DocumentError> {

@@ -257,6 +257,108 @@ fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
 }
 
 #[test]
+fn native_paragraph_solid_border_preserves_fill_and_direct2d_pixels() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition};
+
+    fn change_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("ParagraphSolidBorder", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let next = Paragraph { index: 1, ..first };
+        let at = TextPosition { paragraph: first, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let source = editor.paste_body(blank, at, at, "한🙂A\n이웃 문단").unwrap().version;
+        let fill = [248, 226, 139];
+        let stroke = [28, 66, 136];
+        let source = editor.set_paragraph_solid_background(source, first, fill).unwrap();
+        let marker = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
+        let submit = |value, callback| drive_single_line_dialog(
+            &window, MenuCommand::ParagraphSolidBorder, "문단 실선 테두리", value, callback,
+        );
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("border-source.{ext}"));
+            let original = editor.encode_document(source, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            let baseline = editor.open_document(&original).unwrap();
+            let fonts = editor.body_font_ids_at(baseline, at).unwrap();
+            let styles = [editor.paragraph_style(baseline, first).unwrap(), editor.paragraph_style(baseline, next).unwrap()];
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..2 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = revision();
+            submit(None, None);
+            assert_eq!(revision(), before);
+            submit(Some("#1C4288"), Some(change_selection));
+            assert_eq!(revision(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some("#1C4288"), None);
+            assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+
+            let (bounds, rendered_color, _) = state.preview.borrow().page().unwrap().paragraph_borders[0];
+            assert_eq!(rendered_color, stroke);
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+            let scale = f64::from(dpi(hwnd)) / 96.0;
+            let px = |x: f64| ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as i32;
+            let py = |y: f64| ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as i32
+                + state.tab_height.get() as i32;
+            let y = py(bounds.y + bounds.height * 0.5);
+            let x = px(bounds.x + bounds.width * 0.8);
+            let left = px(bounds.x);
+            let mut points: Vec<_> = (-2..=2).map(|offset| (left + offset, y)).collect();
+            points.push((x, y));
+            state.renderer.borrow_mut().sample_window_pixels(points);
+            let pixels = |has_stroke| {
+                window.draw_initial_frame().unwrap();
+                let render = state.renderer.borrow();
+                let pixels = render.sampled_window_pixels();
+                assert_eq!(pixels.len(), 6);
+                // Stroke edge pixels can be antialiased at the current window zoom.
+                let near_stroke = |pixel: u32| pixel.to_le_bytes()[..3].iter().zip(stroke)
+                    .map(|(&actual, expected)| u16::from(actual.abs_diff(expected))).sum::<u16>() < 52;
+                assert_eq!(pixels[..5].iter().copied().any(near_stroke), has_stroke, "{ext}: {pixels:?}");
+                assert_eq!(pixels[5] & 0xffffff, marker(fill), "{ext}: {pixels:?}");
+            };
+            pixels(true);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected| {
+                let path = scratch.path().join(format!("border-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let saved = editor.open_file(path.clone()).unwrap();
+                assert_eq!(editor.paragraph_solid_border(saved, first), Ok(expected));
+                assert_eq!(editor.paragraph_solid_background(saved, first), Ok(Some(fill)));
+                assert_eq!(editor.paragraph_solid_border(saved, next), Ok(None));
+                assert_eq!(editor.body_font_ids_at(saved, at), Ok(fonts));
+                assert_eq!(editor.paragraph_style(saved, first), Ok(styles[0]));
+                assert_eq!(editor.paragraph_style(saved, next), Ok(styles[1]));
+                path
+            };
+            let applied = verify(&mut editor, "applied", Some(stroke));
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None);
+            pixels(false);
+            state.open_document_path(hwnd, applied);
+            pixels(true);
+            assert!(std::fs::read(input).unwrap() == original);
+        }
+    });
+}
+
+#[test]
 fn native_paragraph_solid_fill_preserves_selection_and_neighbor_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, TextPosition};
 

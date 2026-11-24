@@ -17,3 +17,16 @@
 16개 논리 문서, 21개 실제 파일, 질문 22개를 유지했다. 코퍼스와 판본 검증 3개가 통과했다. 정답 가능 질문의 Top 1은 정확 문자열 0/18, 질문 검색 10/18이었다. 질문 검색에서 기대 문서가 나온 경우는 15/18, 기대 근거가 모두 나온 경우는 11/18이었다. 최신본 질문의 Top 1은 1/4이고 무답 질문의 발췌 반환은 1/4였다. 해당 오탐은 현재 업무의 자료였다. 서로 다른 업무·채팅의 선택 세션 재사용은 거절됐으며, 검색 결과가 전송 승인을 대신하지 않는다.
 
 로그는 작업 트리의 무시 경로 `build/rhwp-wrap/four-way/`에 있다. 재현 스크립트는 `build-final.ps1`, `run-win32.ps1`이며, 결과는 `win32-status.log`, 필터별 로그, `n033-corpus.log`에 기록됐다. 실제 계정·키·외부 전송, 물리 IME와 한컴 한글 직접 비교는 미실행이다.
+
+## 일반 릴리스와 전체 오프라인 Cargo
+
+기본 기능 Windows GNU 릴리스 빌드는 종료 코드 0이었다. 전체 앱 테스트의 첫 시도는 별도 PDF 통합 테스트 실행 파일이 공용 승인 모듈을 등록하지 않아 컴파일에 실패했다. `5469218a`에서 테스트 모듈 등록을 추가한 뒤 편집기 전체를 다시 실행해 **409 통과, 0 실패, 27 기본 무시**를 확인했다. 엔진 래퍼 전체는 **127 통과, 0 실패, 0 무시**였다.
+
+```powershell
+$common = '--release','--locked','--offline','--jobs','3','--target','x86_64-pc-windows-gnu','--target-dir','build/rhwp-wrap/four-way/cargo-target'
+cargo build @common --manifest-path apps/editor-native/Cargo.toml
+cargo test @common --manifest-path apps/editor-native/Cargo.toml -- --test-threads=1
+cargo test @common --manifest-path engine/rhwp-wrap/Cargo.toml -- --test-threads=1
+```
+
+분리된 Cargo 홈·타깃·임시 프로필을 사용했다. 로그는 `cargo-release.log`, `cargo-full.log`(첫 실행), `cargo-full-final.log`, `cargo-wrapper.log`, `cargo-status.log`다. 독립 PDF GUI 테스트는 기본 무시 상태로 유지했고, 앱의 실제 PDF 승인 모달은 격리 Win32 표적 검사에서 실행했다.

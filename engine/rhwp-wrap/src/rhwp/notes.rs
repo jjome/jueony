@@ -231,6 +231,154 @@ mod tests {
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
 
     #[test]
+    fn g039_changes_the_live_footnote_style_without_touching_other_owners() {
+        use ::rhwp::{
+            model::{paragraph::CharShapeRef, raw_provenance::record_digest, style::Alignment},
+            wasm_api::HwpDocument,
+        };
+        use crate::{CellParagraph, CellTextRange, DocumentEdit};
+
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let second = BodyParagraph { paragraph: 1, ..first };
+        let table_owner = BodyParagraph { paragraph: 2, ..first };
+        let core = &mut fixture.inner.core;
+        core.insert_text_native(0, 0, 0, "앞😀본문").unwrap();
+        core.split_paragraph_native(0, 0, 5, None).unwrap();
+        core.insert_text_native(0, 1, 0, "이웃 본문").unwrap();
+        core.split_paragraph_native(0, 1, 5, None).unwrap();
+        let target_at = TextPosition { paragraph: first, byte: "앞😀".len() };
+        let sibling_at = TextPosition { paragraph: second, byte: "이웃".len() };
+        let target = fixture.add_body_note(target_at, BodyNoteKind::Footnote).unwrap();
+        let sibling = fixture.add_body_note(sibling_at, BodyNoteKind::Footnote).unwrap();
+        let core = &mut fixture.inner.core;
+        for (note, text) in [(target, "대상 메모😀"), (sibling, "이웃 메모")] {
+            core.insert_text_in_footnote_native(0, note.anchor.paragraph, note.control, 0, 2, text).unwrap();
+        }
+        let style = note_paragraph(core, target).unwrap().style_id;
+        let other_style = fixture.create_paragraph_style(style, "G039 다른 소유 스타일").unwrap();
+        fixture.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: table_owner, byte: 0 },
+            rows: 1, columns: 1,
+        }).unwrap();
+        let table = fixture.tables_in_paragraph(table_owner).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        fixture.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "보호 셀").unwrap();
+
+        let core = &mut fixture.inner.core;
+        core.set_cell_properties_native(0, table_owner.paragraph, table.control, 0, r#"{"cellProtect":true}"#).unwrap();
+        let model = core.document_mut();
+        let definition = &model.doc_info.styles[usize::from(style)];
+        let old_char = u32::from(definition.char_shape_id);
+        let old_para = definition.para_shape_id;
+        let direct_char = model.doc_info.char_shapes.iter().enumerate()
+            .find(|(id, _)| *id as u32 != old_char).unwrap().0 as u32;
+        let section = &mut model.sections[0];
+        let mut edited = take_note_paragraph(section, target).unwrap();
+        edited.para_shape_id = old_para;
+        let final_offset = *edited.char_offsets.last().unwrap();
+        edited.char_shapes = vec![
+            CharShapeRef { start_pos: 0, char_shape_id: old_char },
+            CharShapeRef { start_pos: final_offset, char_shape_id: direct_char },
+        ];
+        let Control::Footnote(note) = &mut section.paragraphs[first.paragraph].controls[target.control] else { unreachable!() };
+        note.paragraphs[0] = edited;
+        let Control::Footnote(note) = &mut section.paragraphs[second.paragraph].controls[sibling.control] else { unreachable!() };
+        note.paragraphs[0].style_id = other_style;
+        note.paragraphs[0].para_shape_id = old_para;
+        note.paragraphs[0].char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: old_char }];
+        let Control::Table(model_table) = &mut section.paragraphs[table_owner.paragraph].controls[table.control] else { unreachable!() };
+        let paragraph = &mut model_table.cells[0].paragraphs[0];
+        paragraph.style_id = other_style;
+        paragraph.para_shape_id = old_para;
+        paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: old_char }];
+        section.raw_stream = None;
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let original = fixture.encode(format).unwrap();
+            let source = open_document(&original).unwrap();
+            let input = source.inner.core.document();
+            let original_shapes = &input.doc_info;
+            let old_char_count = original_shapes.char_shapes.len();
+            let old_para_count = original_shapes.para_shapes.len();
+            let size = original_shapes.char_shapes[old_char as usize].base_size + 100;
+            let font_ids = original_shapes.char_shapes[old_char as usize].font_ids;
+            let inherited = note_paragraph(&source.inner.core, target).unwrap();
+            assert_eq!(inherited.para_shape_id, old_para, "{format:?} inherited source");
+            assert_eq!(character_shapes(inherited).unwrap()[0], old_char, "{format:?} inherited source");
+            let sibling_model = note_paragraph(&source.inner.core, sibling).unwrap();
+            let sibling_shapes = (sibling_model.style_id, sibling_model.para_shape_id, character_shapes(sibling_model));
+            assert_eq!((sibling_shapes.0, sibling_shapes.1), (other_style, old_para));
+            assert!(sibling_shapes.2.as_ref().unwrap().iter().all(|&id| id == old_char));
+            let cell_model = super::super::resolve_cell_paragraph(&source.inner.core, cell).unwrap();
+            assert!(cell_model.cell.cell_protect());
+            assert_eq!(cell_model.paragraph.style_id, other_style);
+            assert_eq!(cell_model.paragraph.para_shape_id, old_para);
+            assert_eq!(cell_model.paragraph.char_shapes[0].char_shape_id, old_char);
+            let cell_shapes = character_shapes(cell_model.paragraph);
+
+            let mut engine = HwpDocument::new(&original).unwrap();
+            assert!(engine.update_style_shapes(u32::from(style), &format!(r#"{{"fontSize":{size}}}"#), r#"{"alignment":"center"}"#));
+            let bytes = match format {
+                DocumentFormat::Hwp => engine.export_hwp().unwrap(),
+                DocumentFormat::Hwpx => engine.export_hwpx().unwrap(),
+            };
+            let parsed = open_document(&bytes).unwrap();
+            let mut saved = open_document(&parsed.encode(format).unwrap()).unwrap();
+            let model = saved.inner.core.document();
+            let resources = &model.doc_info;
+            let changed = &resources.styles[usize::from(style)];
+            let paragraph = note_paragraph(&saved.inner.core, target).unwrap();
+            assert_eq!(paragraph.style_id, style);
+            assert_eq!(paragraph.para_shape_id, changed.para_shape_id, "{format:?} propagation");
+            assert_eq!(resources.para_shapes[usize::from(changed.para_shape_id)].alignment, Alignment::Center);
+            assert_eq!(resources.char_shapes[usize::from(changed.char_shape_id)].base_size, size);
+            assert_eq!(resources.char_shapes[usize::from(changed.char_shape_id)].font_ids, font_ids);
+            let runs = character_shapes(paragraph).unwrap();
+            assert_eq!((runs[0], *runs.last().unwrap()), (u32::from(changed.char_shape_id), direct_char));
+
+            assert_eq!(resources.char_shapes.len(), old_char_count + 1);
+            assert_eq!(resources.para_shapes.len(), old_para_count + 1);
+            assert_eq!(record_digest(&&resources.char_shapes[..old_char_count]), record_digest(&original_shapes.char_shapes));
+            assert_eq!(record_digest(&&resources.para_shapes[..old_para_count]), record_digest(&original_shapes.para_shapes));
+            assert_eq!(record_digest(&resources.font_faces), record_digest(&original_shapes.font_faces));
+            for (index, definition) in resources.styles.iter().enumerate().filter(|(id, _)| *id != usize::from(style)) {
+                assert_eq!(record_digest(definition), record_digest(&original_shapes.styles[index]));
+            }
+            let other = note_paragraph(&saved.inner.core, sibling).unwrap();
+            assert_eq!((other.style_id, other.para_shape_id, character_shapes(other)), sibling_shapes);
+            let protected = super::super::resolve_cell_paragraph(&saved.inner.core, cell).unwrap();
+            assert!(protected.cell.cell_protect());
+            assert_eq!(character_shapes(protected.paragraph), cell_shapes);
+
+            assert_eq!(saved.body_notes(first).unwrap(), [target]);
+            assert_eq!(saved.body_notes(second).unwrap(), [sibling]);
+            assert!(saved.body_note_view_text(target).unwrap().ends_with("대상 메모😀"));
+            assert!(saved.body_note_view_text(sibling).unwrap().ends_with("이웃 메모"));
+            assert_eq!(saved.body_note_return_position(target), Ok(target_at));
+            assert_eq!(saved.body_note_return_position(sibling), Ok(sibling_at));
+            assert_eq!(saved.paragraph_text(first), Ok("앞😀본문"));
+            assert_eq!(saved.paragraph_text(second), Ok("이웃 본문"));
+            assert_eq!(saved.cell_paragraph_text(cell), Ok("보호 셀"));
+            let before_failure = saved.encode(format).unwrap();
+            assert_eq!(saved.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "거절"),
+                Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(saved.encode(format).unwrap(), before_failure);
+            let selection = saved.body_note_view_text(target).unwrap().find("대상").unwrap();
+            let checkpoint = saved.checkpoint().unwrap();
+            let receipt = saved.replace_body_note_text(target, selection..selection + "대상".len(), "선택").unwrap();
+            assert!(receipt.changed);
+            assert_eq!(receipt.return_to, target_at);
+            assert!(saved.body_note_view_text(target).unwrap().ends_with("선택 메모😀"));
+            assert!(saved.body_note_view_text(sibling).unwrap().ends_with("이웃 메모"));
+            assert_eq!(saved.cell_paragraph_text(cell), Ok("보호 셀"));
+            saved.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(saved.encode(format).unwrap(), before_failure);
+            assert_eq!(fixture.encode(format).unwrap(), original);
+        }
+    }
+
+    #[test]
     fn navigates_same_kind_across_pages_after_reopening() {
         let mut fixture = new_document(NewDocument::default()).unwrap();
         let core = &mut fixture.inner.core;

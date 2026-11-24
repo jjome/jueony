@@ -76,6 +76,13 @@ impl ChatRecording {
         &self.destination
     }
 
+    pub(crate) fn is_active_destination(&self) -> Result<bool, WorkspaceStoreError> {
+        let store = WorkspaceStore::open(&self.directory)?;
+        let state = store.state();
+        Ok(state.active_workspace() == Some(self.workspace)
+            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread))
+    }
+
     /// Call only after the user confirms the displayed chat destination.
     pub(crate) fn save(self, response: &str) -> Result<(), WorkspaceStoreError> {
         let mut store = WorkspaceStore::open(&self.directory)?;

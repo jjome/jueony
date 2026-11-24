@@ -545,6 +545,7 @@ fn native_response_history_requires_separate_save_confirmation() {
             } else {
                 switch_workspace_selection(owner, 300, 306, 1);
             }
+            let focus = unsafe { GetFocus() };
             let before = std::fs::read(scratch.path().join("workspaces.json")).unwrap();
             release.send(()).unwrap();
             wait_for_worker(state);
@@ -556,8 +557,10 @@ fn native_response_history_requires_separate_save_confirmation() {
                 SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
                 let _ = KillTimer(Some(owner), timer);
             }
-            assert!(SAVE.take().is_none() && RESPONSE_SEEN.get());
-            assert_eq!(state.preview.borrow().notice(), Some("업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요."));
+            assert!(SAVE.take().is_some() && !RESPONSE_SEEN.get());
+            assert!(owned_popup(owner).is_none());
+            assert_eq!(unsafe { GetFocus() }, focus);
+            assert_eq!(state.preview.borrow().notice(), Some("요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."));
             assert!(!state.model_session.has_request());
             assert_eq!(std::fs::read(scratch.path().join("workspaces.json")).unwrap(), before);
             history.refresh().unwrap();

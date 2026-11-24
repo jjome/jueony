@@ -1,3 +1,4 @@
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
@@ -495,6 +496,41 @@ impl<E: DocumentEngine> Editing<E> {
                 .map(|(caret_byte, return_to, changed)| ((caret_byte, return_to), changed))
         })?;
         Ok(crate::note_editing::BodyNoteEditReceipt { version, caret_byte, return_to })
+    }
+
+    pub(crate) fn body_bookmarks(&self, document: &EngineDocument<E>) -> Result<Vec<BodyBookmark>, DocumentError> {
+        self.engine.body_bookmarks(&document.document)
+    }
+
+    pub(crate) fn add_body_bookmark(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, name: &str,
+    ) -> Result<BodyBookmarkReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| engine.add_body_bookmark(document, at, name))?;
+        Ok(BodyBookmarkReceipt { version, address })
+    }
+
+    pub(crate) fn rename_body_bookmark(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyBookmarkAddress, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.rename_body_bookmark(document, address, name).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn delete_body_bookmark(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyBookmarkAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_body_bookmark(document, address))
+            .map(|(version, ())| version)
     }
 
     pub(crate) fn header_footers(

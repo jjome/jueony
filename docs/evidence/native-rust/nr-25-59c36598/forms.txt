@@ -1,0 +1,15 @@
+hwp form variable dialog opened.
+hwp form approval dialog opened.
+hwp form Shell save dialog opened.
+hwp Shell save pre-command: filename helper returned success; foreground=True; command=1.
+Window capture: hwp-save-before-command.png
+hwp form original hash preserved.
+PASS hwp approved copy reopened with both replacements and original preserved.
+hwpx form variable dialog opened.
+hwpx form approval dialog opened.
+hwpx form Shell save dialog opened.
+hwpx Shell save pre-command: filename helper returned success; foreground=True; command=1.
+Window capture: hwpx-save-before-command.png
+hwpx form original hash preserved.
+PASS hwpx approved copy reopened with both replacements and original preserved.
+PASS source and installed package hashes preserved.

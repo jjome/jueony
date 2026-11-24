@@ -8,6 +8,35 @@ const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
 
 impl WindowState {
+    pub(super) fn run_split_table_at_row(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let target = self.preview.borrow().table_row_split_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "나눌 HWPX 표의 둘째 행 셀을 선택하세요.");
+        };
+        self.file_prompt.set(true);
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("선택한 행 위에서 표를 두 개로 나눌까요?"),
+                w!("표 나누기"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        self.file_prompt.set(false);
+        if answer != IDYES {
+            return;
+        }
+        if tab != self.active_document_tab() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "표를 선택했을 때의 대상이 변경되었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.split_selected_table_at_row(target) {
+            Ok(()) => (),
+            Err(DocumentError::StaleVersion) => preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다."),
+            Err(_) => preview.show_notice("선택한 표는 이 위치에서 나눌 수 없습니다."),
+        });
+    }
+
     pub(super) fn run_body_cell_subdivision(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -377,6 +406,82 @@ mod tests {
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn native_a048_menu_confirms_cancels_and_reopens() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, GW_OWNER, IDNO, IDYES, KillTimer, SetTimer};
+        unsafe extern "system" fn confirmation(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+                return;
+            }
+            let button = if timer == 4801 { IDNO } else { IDYES };
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+            }
+        }
+
+        on_test_desktop("A048TableSplit", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join("source.hwpx");
+            let bytes = include_bytes!("../tests/fixtures/a048-exact-split.hwpx");
+            std::fs::write(&input, bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let menu = MenuCommand::SplitTableAtRow;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let original = version();
+            click_table_cell(&window, 0, 1, false);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            command(hwnd, menu);
+            assert_eq!(version(), original);
+            click_table_cell(&window, 1, 1, false);
+            let moved = state.preview.borrow().table_row_split_target().unwrap();
+            click_table_cell(&window, 1, 0, false);
+            assert_eq!(state.preview.borrow_mut().split_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
+            assert!(edit_menu_enabled(hwnd, menu));
+            unsafe { assert_ne!(SetTimer(Some(hwnd), 4801, 15, Some(confirmation)), 0); }
+            command(hwnd, menu);
+            assert_eq!(version(), original);
+            unsafe { assert_ne!(SetTimer(Some(hwnd), 4802, 15, Some(confirmation)), 0); }
+            command(hwnd, menu);
+            assert_eq!(version().revision, original.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            let output = scratch.path().join("split.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(output).unwrap();
+            let rear = reader.tables(saved, Paragraph { section: 0, index: 2 }).unwrap()[0];
+            assert_eq!(reader.cell_paragraph(saved, CellParagraph {
+                table: rear, row: 0, column: 0, paragraph: 0,
+            }), Ok("뒤🦀"));
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
+            assert_eq!(std::fs::read(input).unwrap(), bytes.as_slice());
+
+            for (ext, source) in [
+                ("hwp", include_bytes!("../tests/fixtures/g098-vertical-row.hwp").as_slice()),
+                ("hwpx", include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").as_slice()),
+            ] {
+                let outside = scratch.path().join(format!("unsupported.{ext}"));
+                std::fs::write(&outside, source).unwrap();
+                state.open_document_path(hwnd, outside.clone());
+                click_table_cell(&window, 1, 1, false);
+                let unchanged = version();
+                assert!(!edit_menu_enabled(hwnd, menu));
+                command(hwnd, menu);
+                assert_eq!(version(), unchanged);
+                assert_eq!(std::fs::read(outside).unwrap(), source);
+            }
+        });
     }
 
     #[test]

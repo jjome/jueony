@@ -205,6 +205,12 @@ pub(crate) fn confirm_table_row_break_macro(
     confirm_text_change(owner, "표 행 나눔 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_png_resize_macro(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "PNG 크기 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

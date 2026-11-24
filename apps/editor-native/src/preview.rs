@@ -140,6 +140,7 @@ pub(crate) struct HeaderFooterSelection {
     original: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PictureResize {
     version: DocumentVersion,
     owner: BodyObjectAddress,
@@ -970,6 +971,41 @@ impl Preview {
         Ok(PictureResize { version: self.version, owner, size })
     }
 
+    pub(crate) fn preview_png_resize_macro(
+        &self, capture: PictureResize,
+        size: Result<(PageLength, PageLength), &DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::InlinePngResizeProposal, ReplayError> {
+        if self.picture_resize_for_edit().ok() != Some(capture) {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        match size {
+            Ok(size) => jueony_editor_native::macro_replay::InlinePngResizeProposal::preview(
+                &self.editor, capture.version, capture.owner, size,
+            ),
+            Err(recording) => recording.preview_recorded_inline_png_resize(&self.editor, capture.version, capture.owner),
+        }
+    }
+
+    pub(crate) fn apply_png_resize_macro(
+        &mut self, capture: PictureResize,
+        approved: jueony_editor_native::macro_replay::ApprovedInlinePngResize,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.picture_resize_for_edit().ok() != Some(capture) {
+            return Err(ReplayError::ChangedInlinePng);
+        }
+        let updated = if let Some(publish) = publish {
+            match approved.record(&mut self.editor, capture.version, publish)? {
+                Ok(updated) => updated,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, capture.version)?
+        };
+        self.refresh_picture_resize(updated);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn picture_selection_bounds(&self) -> Option<jueony_editor_native::PageRect> {
         let (version, page, owner) = self.picture_focus?;
         let displayed = self.page()?;
@@ -1045,11 +1081,16 @@ impl Preview {
         if updated == capture.version {
             return Ok(false);
         }
+        self.refresh_picture_resize(updated);
+        Ok(true)
+    }
+
+    fn refresh_picture_resize(&mut self, updated: DocumentVersion) {
         self.refresh_story_page(updated);
         if let Some((_, page, owner)) = self.picture_focus {
             self.picture_focus = Some((updated, page, owner));
         }
-        Ok(true)
+
     }
 
     pub(crate) fn story_view_owner(&self) -> Arc<()> {

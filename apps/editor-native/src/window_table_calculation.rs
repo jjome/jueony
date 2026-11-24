@@ -93,6 +93,8 @@ mod tests {
         Format { precision: TablePrecision, grouped: bool, expected: &'static str },
         FormulaApply,
         FormulaCancel,
+        CalculationOverflow,
+        FormulaOverflow,
     }
 
     struct Driver {
@@ -348,7 +350,7 @@ mod tests {
                 preview.restore_history(false);
                 assert_eq!(preview.page_with_version().unwrap().0, original);
             }
-            Mode::FormulaApply | Mode::FormulaCancel => unreachable!("formula scenarios dispatch the editor menu"),
+            _ => unreachable!("only calculation approval scenarios use this fixture"),
         }
         let output = folder.path().join(format!("result.{extension}"));
         preview.save_new_file(output.clone()).unwrap();
@@ -363,6 +365,51 @@ mod tests {
         assert_eq!(editor.cell_paragraph(reopened, cell(2)).unwrap(), "");
         let layout = editor.page_layout(reopened, 0..1).unwrap();
         assert!(layout.pages[0].text.iter().any(|run| run.text == expected));
+    }
+
+    #[test]
+    #[ignore = "requires permission to create an inactive Win32 desktop"]
+    fn native_table_overflow_keeps_calculation_and_formula_dialogs_open() {
+        on_test_desktop("TableOverflow", |_| {
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(owner).unwrap();
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            for extension in ["hwp", "hwpx"] {
+                let path = scratch.path().join(format!("overflow.{extension}"));
+                let mut fixture = Preview::new().unwrap();
+                fixture.insert_table(fixture.body_insertion().unwrap(), TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+                fixture.save_new_file(path.clone()).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                state.open_document_path(owner, path.clone());
+                click_table_cell(&window, 0, 2, false);
+                let before = state.preview.borrow().page_with_version().unwrap().0;
+                for (mode, command) in [
+                    (Mode::CalculationOverflow, MenuCommand::CalculateTableCell),
+                    (Mode::FormulaOverflow, MenuCommand::FillTableFormulas),
+                ] {
+                    if matches!(mode, Mode::FormulaOverflow) {
+                        shortcut(state, owner, VK_F5.0, false, false);
+                        shortcut(state, owner, VK_DOWN.0, false, false);
+                        assert!(state.preview.borrow().formula_fill_target().is_some());
+                    }
+                    DRIVER.with(|driver| driver.replace(Some(Driver {
+                        preview: &state.preview, mode, cancel: false, attempts: 0, observed: false,
+                    })));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+                    let _ = unsafe { KillTimer(Some(owner), 223) };
+                    assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                    let mut preview = state.preview.borrow_mut();
+                    preview.restore_history(false);
+                    assert_eq!(preview.page_with_version().unwrap().0, before);
+                    assert!(std::fs::read(&path).unwrap() == bytes);
+                }
+            }
+        });
     }
 
     unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -398,6 +445,24 @@ mod tests {
         let (mode, cancel) = DRIVER.with(|driver| {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
+        if matches!(mode, Some(Mode::CalculationOverflow | Mode::FormulaOverflow)) {
+            let (expression, error) = match mode {
+                Some(Mode::CalculationOverflow) => (w!("=SUM(A1:A3)"), "수식과 참조 셀을 확인하세요."),
+                _ => (w!("=A2"), "수식 또는 표 범위 밖의 참조를 확인하세요."),
+            };
+            let observed = set(expression) && {
+                press(dialog::PREVIEW.into());
+                let failed = label().is_some_and(|text| text == error);
+                press(IDOK.0 as usize);
+                failed && label().is_some_and(|text| text.contains("먼저 미리 보세요"))
+                    && !unsafe { IsWindowEnabled(owner) }.as_bool()
+            };
+            DRIVER.with(|driver| {
+                if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
+            });
+            press(IDCANCEL.0 as usize);
+            return;
+        }
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
             Some(Mode::Format { expected, .. }) => (w!("=1234.46"), expected),

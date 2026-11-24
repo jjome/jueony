@@ -38,6 +38,10 @@ pub struct BodyPageRemovalPreview {
 
 impl BodyPageRemovalPreview {
     pub fn page(&self) -> u32 { self.plan.page() }
+    pub fn paragraph(&self) -> crate::Paragraph {
+        let paragraph = self.plan.paragraph();
+        crate::Paragraph { section: paragraph.section, index: paragraph.paragraph }
+    }
     pub fn text(&self) -> &str { self.plan.text() }
 }
 

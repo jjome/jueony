@@ -199,6 +199,7 @@ enum FileCommand {
     AllSectionsPageSetup,
     SectionRangePageSetup,
     RemoveEmptySection,
+    RemoveBodyPage,
     SectionPngBackground,
     SectionLineNumbers,
     SectionPageBorderPolicy,
@@ -687,6 +688,7 @@ impl WindowState {
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
             MenuCommand::RemoveEmptySection => self.run_file_command(hwnd, FileCommand::RemoveEmptySection),
             MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
@@ -2091,6 +2093,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
+            FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),
             FileCommand::RemoveEmptySection => self.remove_empty_section(hwnd),
             FileCommand::SectionRangePageSetup => self.change_section_range_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
@@ -4867,3 +4870,6 @@ mod window_page_background_png;
 
 #[path = "window_remove_empty_section.rs"]
 mod window_remove_empty_section;
+
+#[path = "window_remove_body_page.rs"]
+mod window_remove_body_page;

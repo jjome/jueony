@@ -1296,6 +1296,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn capture_body_page_removal(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageRemovalPreview), DocumentError> {
+        let target = self.body_insertion()?;
+        let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        let plan = self.editor.preview_body_page_removal(target.0, page)?;
+        if plan.paragraph() != target.1.paragraph || self.editor.caret_rect(target.0, target.1)?.page_index != page
+            || plan.text().encode_utf16().count() > 512
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((target, plan))
+    }
+
+    pub(crate) fn apply_body_page_removal(
+        &mut self, target: (DocumentVersion, TextPosition), plan: jueony_editor_native::BodyPageRemovalPreview,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target || self.page().map(|page| page.index) != Some(plan.page()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.remove_body_page(target.0, plan.page(), plan)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn empty_section_at_caret(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         let (version, caret) = self.body_insertion()?;
         if !self.editor.can_remove_empty_section(version, caret) {

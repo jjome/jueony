@@ -164,6 +164,7 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
+    SectionSolidBackground,
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -583,6 +584,7 @@ impl WindowState {
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
+            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
@@ -1781,6 +1783,7 @@ impl WindowState {
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
+            FileCommand::SectionSolidBackground => self.change_section_solid_background(hwnd),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -2282,6 +2285,37 @@ impl WindowState {
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        }
+    }
+
+    fn change_section_solid_background(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_solid_background();
+        let Ok((target, color)) = captured else {
+            return self.set_notice(hwnd, "현재 구역의 단색 배경을 읽을 수 없습니다.");
+        };
+        let initial = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+        let input = match crate::story_dialog::edit_single_line(
+            hwnd, "구역 단색 배경", "색상 #RRGGBB (비우면 지우기)", &initial,
+        ) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "배경 설정 창을 열 수 없습니다."),
+        };
+        let color = if input.trim().is_empty() {
+            None
+        } else {
+            let Some(hex) = input.trim().strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) else {
+                return self.set_notice(hwnd, "색상을 #RRGGBB 형식으로 입력하세요.");
+            };
+            let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
+            Some([r, g, b])
+        };
+        let result = self.preview.borrow_mut().apply_solid_background(target, color);
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역의 단색 배경을 바꿀 수 없습니다.");
         } else {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
@@ -2925,6 +2959,10 @@ fn parse_section_columns(value: &str) -> Option<(u8, jueony_editor_native::PageL
 #[path = "window_master_page_test.rs"]
 #[cfg(feature = "native-isolated-desktop-tests")]
 mod window_master_page_test;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_solid_background_test.rs"]
+mod window_solid_background_test;
 
 #[cfg(test)]
 mod tests {

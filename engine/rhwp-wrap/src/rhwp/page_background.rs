@@ -49,7 +49,12 @@ impl EngineDocument {
             }
         });
         let owner = owners.next().ok_or(unsupported)?;
-        if owners.next().is_some() || record_digest(owner.as_ref()) != record_digest(&original.section_def) {
+        // HWPX resolves external master references after parsing the section control.
+        let mut previous_owner = owner.as_ref().clone();
+        let mut previous_definition = original.section_def.clone();
+        previous_owner.master_pages.clear();
+        previous_definition.master_pages.clear();
+        if owners.next().is_some() || record_digest(&previous_owner) != record_digest(&previous_definition) {
             return Err(unsupported);
         }
         **owner = expected.section_def.clone();
@@ -158,7 +163,10 @@ mod tests {
             let mut reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_solid_background(0), Ok(color));
             assert_eq!(reopened.section_solid_background(1), Ok(neighbor_color));
-            assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), layout);
+            let mut projected = reopened.layout(PageRange(0..2)).unwrap();
+            assert_eq!(projected.pages[0].solid_background.unwrap().1, color.unwrap());
+            projected.pages[0].solid_background = layout.pages[0].solid_background;
+            assert_eq!(projected, layout);
             assert_eq!(reopened.inner.core.render_page_svg_native(1).unwrap(), svg);
             assert!(reopened.inner.core.render_page_svg_native(0).unwrap().to_ascii_lowercase().contains("#cfe5fa"), "{format:?}");
             assert_eq!(reopened.set_section_solid_background(0, None), Ok(true));

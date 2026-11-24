@@ -409,6 +409,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, text: Option<&str>,
     ) -> Result<bool, DocumentError>;
 
+    fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
+
+    fn set_section_solid_background(
+        &self, document: &mut Self::Document, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

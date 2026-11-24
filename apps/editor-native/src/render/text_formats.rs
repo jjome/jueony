@@ -282,7 +282,7 @@ mod tests {
             }
         }).collect();
         DocumentPage {
-            index: 0,
+            index: 0, solid_background: None,
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },
             text, tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(),
         }

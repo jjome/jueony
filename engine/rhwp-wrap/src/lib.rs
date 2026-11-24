@@ -433,6 +433,7 @@ pub struct CaretRect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     pub index: u32,
+    pub solid_background: Option<(Rect, [u8; 3])>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,

@@ -573,6 +573,14 @@ impl EngineDocument {
         let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
+            solid_background: tree.root.children.iter().find_map(|node| {
+                let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
+                if background.gradient.is_some() || background.image.is_some() {
+                    return None;
+                }
+                let [r, g, b, _] = background.background_color?.to_le_bytes();
+                Some((page_rect(node.bbox), [r, g, b]))
+            }),
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             pictures: Vec::new(),
         };

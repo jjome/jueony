@@ -35,7 +35,7 @@ pub struct LinkedFolder {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct LinkedFileIdentity {
+pub struct LinkedFileIdentity {
     volume: u64,
     file: [u8; 16],
 }

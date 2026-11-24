@@ -3,7 +3,7 @@ use std::ops::Range;
 use super::*;
 use crate::{
     model_runtime::ModelReferenceData, reference_transfer::MAX_EXCERPT_BYTES,
-    workspaces::{FolderId, FolderRelativePath, LinkedFileSnapshot},
+    workspaces::{FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFileSnapshot},
 };
 
 #[path = "excel_workbook.rs"]
@@ -16,7 +16,7 @@ const MAX_MATCHES: usize = 64;
 pub struct ExcelReference {
     scope: TemporaryReferences,
     source: Source,
-    linked: Option<(FolderId, FolderRelativePath)>,
+    linked: Option<(FolderId, FolderRelativePath, LinkedFileIdentity)>,
     label: String,
     sheets: BTreeMap<String, Sheet>,
 }
@@ -95,13 +95,13 @@ impl ExcelReference {
         store: &mut WorkspaceStore, folder: FolderId, path: &FolderRelativePath,
     ) -> Result<Self, TemporaryReferenceError> {
         let scope = TemporaryReferences::new(store)?;
-        let bytes = store.read_linked_document(scope.workspace, folder, path)
+        let (bytes, identity) = store.read_linked_original_snapshot(scope.workspace, folder, path)
             .map_err(TemporaryReferenceError::LinkedRead)?;
-        Self::from_source(scope, path.as_path(), &bytes, Some((folder, path.clone())))
+        Self::from_source(scope, path.as_path(), &bytes, Some((folder, path.clone(), identity)))
     }
 
     fn from_source(
-        scope: TemporaryReferences, path: &Path, bytes: &[u8], linked: Option<(FolderId, FolderRelativePath)>,
+        scope: TemporaryReferences, path: &Path, bytes: &[u8], linked: Option<(FolderId, FolderRelativePath, LinkedFileIdentity)>,
     ) -> Result<Self, TemporaryReferenceError> {
         let label = path.file_name().and_then(|name| name.to_str())
             .filter(|name| name.len() <= 512 && !name.chars().any(char::is_control))
@@ -190,10 +190,10 @@ impl ExcelReference {
     ) -> Result<ExcelOriginal, String> {
         let scope = self.scope.checked_index(store).map_err(|error| error.to_string())?.identity();
         self.excerpt(scope, citation).map_err(|error| error.to_string())?;
-        let (folder, path) = self.linked.as_ref().ok_or("연결된 XLSX 원본만 확인할 수 있습니다.")?;
+        let (folder, path, identity) = self.linked.as_ref().ok_or("연결된 XLSX 원본만 확인할 수 있습니다.")?;
         let revision = store.state().revision();
         let (file, bytes) = LinkedFileSnapshot::bind(
-            store, self.scope.workspace, revision, *folder, path.clone(), self.source.fingerprint,
+            store, self.scope.workspace, revision, *folder, path.clone(), self.source.fingerprint, Some(*identity),
         ).map_err(|error| error.to_string())?;
         workbook::check_original_package(&bytes)?;
         let text = self.sheets[&citation.sheet][&citation.cell].clone();
@@ -241,9 +241,12 @@ impl ExcelReference {
     }
 
     fn verified_bytes(&self, store: &WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
-        let Some((folder, path)) = &self.linked else { return verified_source(&self.source) };
-        let bytes = store.read_linked_document(self.scope.workspace, *folder, path)
+        let Some((folder, path, expected_identity)) = &self.linked else { return verified_source(&self.source) };
+        let (bytes, identity) = store.read_linked_original_snapshot(self.scope.workspace, *folder, path)
             .map_err(TemporaryReferenceError::LinkedRead)?;
+        if identity != *expected_identity {
+            return Err(TemporaryReferenceError::SourceChanged);
+        }
         check_fingerprint(&self.source, &bytes)?;
         Ok(bytes)
     }

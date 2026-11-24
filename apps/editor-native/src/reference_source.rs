@@ -13,7 +13,7 @@ pub(crate) fn select(
     owner: HWND, directory: &Path, pdf_tool: Option<&Path>,
 ) -> Result<Option<ReferenceSource>, Box<dyn Error>> {
     with_selection(directory, pdf_tool, |store, pdf| {
-        Ok(select_workspace_citation(owner, store, pdf, WorkspaceStore::read_linked_document,
+        Ok(select_workspace_citation(owner, store, pdf, WorkspaceStore::read_linked_original_snapshot,
             |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()))?)
     })
 }

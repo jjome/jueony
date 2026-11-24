@@ -2,7 +2,7 @@ use super::*;
 use jueony_editor_native::reference_index::{ReferenceId, ReferenceIndex, ReferenceMatches};
 
 type Reader<'a> = dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
-    -> Result<Vec<u8>, LinkedFolderError> + 'a;
+    -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + 'a;
 
 pub(super) struct NativeSources {
     index: ReferenceIndex,
@@ -16,6 +16,7 @@ pub(super) struct NativeSources {
 struct Source {
     path: FolderRelativePath,
     digest: Option<[u8; 32]>,
+    identity: Option<LinkedFileIdentity>,
     reference: Option<ReferenceId>,
 }
 
@@ -27,7 +28,7 @@ impl NativeSources {
         if paths.len() > 64 {
             return Err(ReferenceError::LimitReached);
         }
-        let slots = paths.into_iter().map(|path| Source { path, digest: None, reference: None }).collect();
+        let slots = paths.into_iter().map(|path| Source { path, digest: None, identity: None, reference: None }).collect();
         Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots })
     }
 
@@ -51,17 +52,19 @@ impl NativeSources {
         }
         for position in 0..self.slots.len() {
             self.check_scope(store)?;
-            let bytes = reader(store, self.workspace, self.folder, &self.slots[position].path).ok();
+            let snapshot = reader(store, self.workspace, self.folder, &self.slots[position].path).ok();
             self.check_scope(store)?;
             let source = &mut self.slots[position];
-            let digest = bytes.as_ref().map(|bytes| Sha256::digest(bytes).into());
-            if digest == source.digest {
+            let digest = snapshot.as_ref().map(|(bytes, _)| Sha256::digest(bytes).into());
+            let identity = snapshot.as_ref().map(|(_, identity)| *identity);
+            if (digest, identity) == (source.digest, source.identity) {
                 continue;
             }
 
             source.digest = digest;
-            // Decode only a newly observed SHA. An unreadable or damaged source loses its old citation.
-            let decoded = bytes.as_deref().and_then(|bytes| {
+            source.identity = identity;
+            // Decode only a newly observed file identity or SHA. An unreadable or damaged source loses its old citation.
+            let decoded = snapshot.as_ref().and_then(|(bytes, _)| {
                 let expected = path_format(source.path.as_path())?;
                 if bytes_format(bytes) != Some(expected) {
                     return None;
@@ -113,9 +116,10 @@ impl NativeSources {
         self.check_scope(store)?;
         let (_, excerpt) = self.read(citation)?;
         let source = self.source(citation)?;
-        let bytes = reader(store, self.workspace, self.folder, &source.path).map_err(|error| error.to_string())?;
+        let (bytes, identity) = reader(store, self.workspace, self.folder, &source.path).map_err(|error| error.to_string())?;
+        self.check_scope(store)?;
         let digest: [u8; 32] = Sha256::digest(bytes).into();
-        if source.digest != Some(digest) {
+        if (source.digest, source.identity) != (Some(digest), Some(identity)) {
             return Err(ReferenceError::StaleCitation.to_string());
         }
         Ok(excerpt.to_owned())
@@ -128,8 +132,9 @@ impl NativeSources {
         self.read(citation)?;
         let source = self.source(citation)?;
         let digest = source.digest.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
-        jueony_editor_native::workspaces::LinkedOriginal::bind(
-            store, self.workspace, self.revision, self.folder, source.path.clone(), digest, citation.location(),
+        let identity = source.identity.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        jueony_editor_native::workspaces::LinkedOriginal::bind_identified(
+            store, self.workspace, self.revision, self.folder, source.path.clone(), digest, identity, citation.location(),
         ).map_err(|error| error.to_string())
     }
 
@@ -187,7 +192,7 @@ mod tests {
         let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
             assert!(path == &chosen || path == &missing);
             reads.borrow_mut().push((owner, root, path.clone()));
-            store.read_linked_document(owner, root, path)
+            store.read_linked_original_snapshot(owner, root, path)
         };
         let mut sources = NativeSources::new(
             &store, workspace, store.state().revision(), folder, vec![chosen.clone(), missing.clone()],
@@ -276,7 +281,7 @@ mod tests {
             ).unwrap();
             let reader = |store: &WorkspaceStore, workspace, folder, requested: &FolderRelativePath| {
                 assert_eq!(requested, &path);
-                store.read_linked_document(workspace, folder, requested)
+                store.read_linked_original_snapshot(workspace, folder, requested)
             };
 
             let number = "47,500";
@@ -338,7 +343,7 @@ mod tests {
         let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
             assert!(paths.contains(path));
             reads.set(reads.get() + 1);
-            store.read_linked_document(workspace, folder, path)
+            store.read_linked_original_snapshot(workspace, folder, path)
         };
 
         let initial = sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations;
@@ -417,7 +422,7 @@ mod tests {
             assert_eq!((owner, root), (workspace, folder));
             assert!(selected.contains(path));
             reads.set(reads.get() + 1);
-            store.read_linked_document(owner, root, path)
+            store.read_linked_original_snapshot(owner, root, path)
         };
         let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, selected.to_vec()).unwrap();
         let original = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
@@ -431,7 +436,7 @@ mod tests {
         assert!(sources.search(&mut store, &reader, "이전", false).unwrap().citations.is_empty());
 
         let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&first).unwrap();
-        assert!(matches!(store.read_linked_document(workspace, folder, &selected[0]),
+        assert!(matches!(store.read_linked_original_snapshot(workspace, folder, &selected[0]),
             Err(LinkedFolderError::Io(error)) if error.raw_os_error() == Some(32)));
         assert!(sources.preview(&mut store, &reader, &updated[0]).is_err());
         let locked = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
@@ -510,7 +515,7 @@ mod tests {
         let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
             assert!(selected.contains(path));
             reads.set(reads.get() + 1);
-            store.read_linked_document(workspace, folder, path)
+            store.read_linked_original_snapshot(workspace, folder, path)
         };
         let mut session = NativeSources::new(&store, workspace, store.state().revision(), folder, selected.to_vec()).unwrap();
         assert!(session.search(&mut foreign, &reader, "합성 근거", false).is_err());
@@ -585,7 +590,7 @@ mod tests {
         let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
             assert_eq!((owner, root), (workspace, folder));
             assert!(paths.contains(path));
-            store.read_linked_document(owner, root, path)
+            store.read_linked_original_snapshot(owner, root, path)
         };
 
         let old = {
@@ -640,7 +645,7 @@ mod tests {
         let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, paths.to_vec()).unwrap();
         let opened = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
             assert!(paths.contains(path));
-            store.read_linked_document(owner, root, path)
+            store.read_linked_original_snapshot(owner, root, path)
         };
         let original = sources.search(&mut store, &opened, "합성 근거", false).unwrap().citations;
         assert_eq!(original.len(), 2);

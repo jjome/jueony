@@ -51,6 +51,7 @@ const OPEN_FOLDER: u16 = 106;
 const QUERY: u16 = 107;
 const SEARCH: u16 = 108;
 const SEARCH_QUESTION: u16 = 115;
+const REFRESH: u16 = 116;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
@@ -153,13 +154,13 @@ pub(crate) fn select_workspace_citation(
             let row = format!("{} · {}", visible_text(label), citation_location(&citation));
             Ok((row, SearchCitation::Native(citation)))
         }).collect::<Result<Vec<_>, String>>()?;
-        Ok((rows, matches.has_more))
+        Ok((rows, matches.has_more, sources.unavailable_count()))
     };
     let preview = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => sources.borrow().preview(&mut store.borrow_mut(), &load_file, citation),
         _ => Err(WrongFormat.to_string()),
     };
-    let citation = match search_citation(owner, count, true, &find, &preview)? {
+    let citation = match search_citation(owner, count, true, true, &find, &preview)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
@@ -191,14 +192,14 @@ fn select_temporary(
             let row = format!("{} · {}", visible_text(label), citation_location(&citation));
             (row, SearchCitation::Native(citation))
         }).collect();
-        Ok((rows, matches.has_more))
+        Ok((rows, matches.has_more, 0))
     };
     let preview = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => references.read_citation(&mut store.borrow_mut(), citation)
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, true, &find, &preview)? {
+    match search_citation(owner, 1, true, false, &find, &preview)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -206,14 +207,14 @@ fn select_temporary(
 }
 
 fn search_citation(
-    owner: HWND, count: usize, questions: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
+    owner: HWND, count: usize, questions: bool, refresh: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let search = DialogState::new(Stage::Search(Search {
-        count, questions, find, preview, results: RefCell::new(None), selected: RefCell::new(None),
+        count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
         insufficient: Cell::new(false),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
-        .filter(|control| questions || control.0 != SEARCH_QUESTION).collect();
+        .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)).collect();
     if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &controls)? {
         return Ok(None);
     }
@@ -438,12 +439,14 @@ impl SearchCitation {
     }
 }
 
-type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;
+type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool, usize), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 
 struct Search<'a> {
     count: usize,
     questions: bool,
+    refresh: bool,
+    last_mode: Cell<Option<bool>>,
     find: &'a SearchQuery<'a>,
     preview: &'a SearchPreview<'a>,
     results: RefCell<Option<SearchResults>>,
@@ -458,7 +461,8 @@ struct SearchResults {
 
 impl Search<'_> {
     fn initialize(&self, window: HWND) -> windows::core::Result<()> {
-        set_text(window, SOURCE, &format!("{}개 파일", self.count))?;
+        set_text(window, SOURCE, &format!("선택한 파일 {}개", self.count))?;
+        if self.refresh { set_buttons(window, [(REFRESH, false)])?; }
         send(window, QUERY, EM_SETLIMITTEXT, Some(WPARAM(MAX_QUERY_BYTES)), None)?;
         set_buttons(window, [(CHOOSE, false)])
     }
@@ -475,10 +479,14 @@ impl Search<'_> {
         let Some(query) = read_query(window)? else {
             return set_text(window, STATUS, "검색어를 UTF-8 4 KiB 이하로 입력하세요.");
         };
+        if self.refresh {
+            self.last_mode.set(Some(question));
+            set_buttons(window, [(REFRESH, true)])?;
+        }
         match (self.find)(&query, question) {
-            Ok((results, has_more)) => {
+            Ok((results, has_more, unavailable)) => {
                 let count = results.len();
-                let status = if count == 0 {
+                let mut status = if count == 0 {
                     "자료 부족 · 선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
                 } else if results.first().is_some_and(|(_, first)| {
                     results.iter().skip(1).any(|(_, hit)| !first.same_source(hit))
@@ -493,6 +501,9 @@ impl Search<'_> {
                 } else {
                     format!("검색 결과 {count}개")
                 };
+                if unavailable > 0 {
+                    status = format!("자료 {unavailable}개 읽기 불가 · {status}");
+                }
                 let (rows, citations): (Vec<_>, Vec<_>) = results.into_iter().unzip();
                 set_rows(window, MATCHES, rows.into_iter())?;
                 self.results.replace(Some(SearchResults { query, citations }));
@@ -509,8 +520,14 @@ impl Search<'_> {
             return Ok(true);
         }
         if id == QUERY && notification == EN_CHANGE {
+            self.last_mode.set(None);
+            if self.refresh { set_buttons(window, [(REFRESH, false)])?; }
             self.reset(window)?;
             set_text(window, STATUS, "문자열 또는 질문을 입력한 뒤 검색하세요.")?;
+        } else if self.refresh && id == REFRESH && notification == 0 {
+            if let Some(question) = self.last_mode.get() {
+                self.find(window, question)?;
+            }
         } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
             self.find(window, id == SEARCH_QUESTION)?;
         } else if (id == MATCHES && notification == LBN_SELCHANGE) || (id == CHOOSE && notification == 0) {
@@ -797,7 +814,7 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 14] = [
+const SEARCH_CONTROLS: [Control; 15] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
@@ -811,6 +828,7 @@ const SEARCH_CONTROLS: [Control; 14] = [
     (EXCERPT, EDIT, [12, 198, 374, 51], TEXT_BOX, ""),
     (STATUS, STATIC, [12, 254, 372, 13], 0, ""),
     (INSUFFICIENT, BUTTON, [12, 269, 86, 16], TABS, "근거 부족"),
+    (REFRESH, BUTTON, [106, 269, 106, 16], TABS, "선택 파일 새로고침"),
     (CHOOSE, BUTTON, [220, 269, 86, 16], TABS, "이 인용문 선택"),
 ];
 

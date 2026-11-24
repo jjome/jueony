@@ -228,12 +228,13 @@ pub(super) fn select(
     let sources = RefCell::new(sources);
     let store = RefCell::new(store);
     let find = |query: &str, _| sources.borrow_mut().search(&mut store.borrow_mut(), query, folder, extractor, revision)
+        .map(|(rows, more)| (rows, more, 0))
         .map_err(|error| error.to_string());
     let preview = |hit: &SearchCitation| match hit {
         SearchCitation::Office(hit) => sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, count, false, &find, &preview)? {
+    match search_citation(owner, count, false, false, &find, &preview)? {
         Some(SearchCitation::Office(hit)) => sources.into_inner().selected(hit).map(Some).map_err(Temporary),
         Some(_) => Err(WrongFormat),
         None => Ok(None),

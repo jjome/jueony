@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::preview::CalculationFormat;
 use jueony_editor_native::TablePrecision;
@@ -21,6 +21,8 @@ pub(super) const PREVIEW: u16 = 612;
 pub(super) const INTEGER: u16 = 613;
 pub(super) const ONE_DECIMAL: u16 = 614;
 const TWO_DECIMALS: u16 = 615;
+pub(super) const REFRESH_STORED: u16 = 617;
+pub(super) const STORED_SUMMARY: u16 = 618;
 pub(super) const GROUP_THOUSANDS: u16 = 616;
 const APPLY: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -46,15 +48,16 @@ pub(super) fn approve_calculation(
     owner: HWND, evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
     initial_formula: Option<&str>,
+    refresh: Option<(&str, &Cell<bool>)>,
 ) -> Result<Option<CalculationApproval>> {
-    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate, compare, initial_formula)
+    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate, compare, initial_formula, refresh)
 }
 
 pub(super) fn approve_formula_fill(
     owner: HWND, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
 ) -> Result<Option<CalculationApproval>> {
     approve_formula(owner, "수식 채우기", "첫 셀의 수식 입력   예: =A1+$A$1", "적용할 수식", false,
-        &|formula, _| evaluate(formula), None, None)
+        &|formula, _| evaluate(formula), None, None, None)
 }
 
 fn approve_formula(
@@ -63,6 +66,7 @@ fn approve_formula(
     evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
     initial_formula: Option<&str>,
+    refresh: Option<(&str, &Cell<bool>)>,
 ) -> Result<Option<CalculationApproval>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -71,7 +75,7 @@ fn approve_formula(
         return Err(Error::from_hresult(HRESULT::from_win32(1400)));
     }
     let state = DialogState { result_label, evaluate, format_options, compare, initial_formula, preview: RefCell::new(None) };
-    let template = native_template(title, label, format_options);
+    let template = native_template(title, label, format_options, refresh.map(|(summary, _)| summary));
     let instance = unsafe { GetModuleHandleW(None)? };
     let answer = unsafe {
         DialogBoxIndirectParamW(Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(),
@@ -80,6 +84,10 @@ fn approve_formula(
     match answer {
         n if n == APPLY as isize => Ok(state.preview.into_inner()),
         n if n == CANCEL as isize => Ok(None),
+        n if n == REFRESH_STORED as isize && refresh.is_some() => {
+            if let Some((_, approved)) = refresh { approved.set(true); }
+            Ok(None)
+        }
         _ => Err(Error::from_thread()),
     }
 }
@@ -102,6 +110,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message == WM_CLOSE || message == WM_COMMAND && word.0 == usize::from(CANCEL) {
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message == WM_COMMAND && word.0 == usize::from(REFRESH_STORED)
+        && unsafe { GetDlgItem(Some(window), REFRESH_STORED.into()) }.is_ok()
+    {
+        let _ = unsafe { EndDialog(window, REFRESH_STORED as isize) };
         return 1;
     }
     if message != WM_COMMAND || !matches!(word.0 as u16, PREVIEW | APPLY) || word.0 > usize::from(u16::MAX) {
@@ -171,7 +185,7 @@ fn set_result(window: HWND, text: &str) -> bool {
     unsafe { SetDlgItemTextW(window, RESULT.into(), PCWSTR(wide.as_ptr())) }.is_ok()
 }
 
-fn native_template(title: &str, label: &str, format_options: bool) -> Vec<u32> {
+fn native_template(title: &str, label: &str, format_options: bool, refresh: Option<&str>) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
@@ -194,8 +208,15 @@ fn native_template(title: &str, label: &str, format_options: bool) -> Vec<u32> {
         (APPLY, BUTTON, [160, 75 + offset, 62, 16], WS_TABSTOP.0, "적용"),
         (CANCEL, BUTTON, [230, 75 + offset, 62, 16], WS_TABSTOP.0, "취소"),
     ]);
+    if let Some(summary) = refresh {
+        fields.extend([
+            (STORED_SUMMARY, STATIC, [10, 99 + offset, 282, 28], 0, summary),
+            (REFRESH_STORED, BUTTON, [160, 132 + offset, 132, 17], WS_TABSTOP.0, "왼쪽 저장 수식 결과 갱신"),
+        ]);
+    }
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, 100 + offset, 0, 0];
+    let height = if refresh.is_some() { 158 } else { 100 };
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height + offset, 0, 0];
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {

@@ -22,6 +22,26 @@ pub(crate) struct CalculationTarget {
 }
 
 impl Preview {
+    pub(crate) fn adjacent_sum_refresh(
+        &self, target: CalculationTarget,
+    ) -> Option<(CellParagraph, jueony_editor_native::StoredSumApproval)> {
+        if self.calculation_target() != Some(target) { return None; }
+        let selection = target.focus.caret.paragraph;
+        let source = CellParagraph { column: selection.column.checked_sub(1)?, ..selection };
+        let approval = self.editor.preview_stored_sum_refresh(target.version, source).ok()?;
+        Some((source, approval))
+    }
+
+    pub(crate) fn apply_adjacent_sum_refresh(
+        &mut self, target: CalculationTarget, approval: jueony_editor_native::StoredSumApproval,
+    ) -> Result<bool, DocumentError> {
+        if self.calculation_target() != Some(target) { return Err(DocumentError::StaleVersion); }
+        let version = self.editor.apply_stored_sum_refresh(target.version, approval)?;
+        if version == target.version { return Ok(false); }
+        let caret = TextPosition { paragraph: target.focus.caret.paragraph.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(true)
+    }
     pub(crate) fn adjacent_stored_sum(&self, target: CalculationTarget) -> Option<String> {
         if self.calculation_target() != Some(target) { return None; }
         self.editor.adjacent_stored_sum(target.version, target.focus.caret.paragraph)

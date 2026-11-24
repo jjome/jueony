@@ -1,5 +1,8 @@
 use jueony_editor_native::view_preferences::{DocumentViewState, VersionedViewPreferences, ViewPreferencesStore};
-use jueony_editor_native::DocumentFormat;
+use jueony_editor_native::{DocumentFormat, DocumentVersion};
+use jueony_editor_native::note_editing::BodyNoteAddress;
+use jueony_editor_native::view_preferences::{CellDocumentFingerprint, footnote_view::FootnoteViewSnapshot};
+use std::sync::Arc;
 
 use super::*;
 
@@ -14,6 +17,13 @@ pub(super) struct DocumentViewBinding {
 pub(super) enum FileSaveOutcome {
     Unchanged,
     Written,
+}
+
+pub(super) struct OpenFootnoteView {
+    owner: Arc<()>,
+    fingerprint: CellDocumentFingerprint,
+    snapshot: FootnoteViewSnapshot,
+    pub(super) range: Option<(usize, usize)>,
 }
 
 pub(super) struct DocumentFileSession<'a> {
@@ -33,6 +43,32 @@ impl WindowState {
             profile: &self.view_profile,
             binding: &self.document_view,
         }
+    }
+
+    pub(super) fn open_footnote_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenFootnoteView> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let preview = self.preview.borrow();
+        let fingerprint = binding.story_fingerprint(&preview)?;
+        preview.capture_footnote_view(fingerprint, version, address, (0, 0))?;
+        let snapshot = binding.store.load_footnote_view().ok()?;
+        let range = snapshot.value().and_then(|stored| preview.restore_footnote_view(stored, fingerprint, version, address));
+        Some(OpenFootnoteView { owner: preview.footnote_view_owner(), fingerprint, snapshot, range })
+    }
+
+    pub(super) fn persist_footnote_view(
+        &self, opened: OpenFootnoteView, version: DocumentVersion, address: BodyNoteAddress, range: (usize, usize),
+    ) {
+        let binding = self.document_view.borrow();
+        let Some(binding) = binding.as_ref() else { return };
+        let preview = self.preview.borrow();
+        if !Arc::ptr_eq(&opened.owner, &preview.footnote_view_owner())
+            || binding.story_fingerprint(&preview) != Some(opened.fingerprint)
+        {
+            return;
+        }
+        let Some(selection) = preview.capture_footnote_view(opened.fingerprint, version, address, range) else { return };
+        let _ = binding.store.save_footnote_view(&opened.snapshot, selection);
     }
 
     pub(super) fn restored_story_selection(

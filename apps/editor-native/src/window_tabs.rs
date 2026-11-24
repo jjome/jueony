@@ -35,7 +35,7 @@ impl WindowState {
     }
 
     pub(super) fn resize_document_tabs(&self, hwnd: HWND) {
-        let Some(size) = client_size(hwnd) else { return };
+        let Some(size) = self.document_client_size(hwnd) else { return };
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         if let Some(tabs) = session.as_mut() {
             if let Ok(height) = tabs.strip.resize(size.width, dpi(hwnd)) {

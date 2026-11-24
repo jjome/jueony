@@ -601,6 +601,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
+    pub(crate) fn footnote_view_text<'a>(
+        &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.footnote_view_text(&document.document, address)
+    }
+
     pub(crate) fn add_body_note(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
     ) -> Result<BodyNoteCreationReceipt, DocumentError> {

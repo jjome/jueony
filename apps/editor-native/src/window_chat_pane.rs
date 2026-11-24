@@ -1,0 +1,535 @@
+use std::io::Write;
+
+use windows::{
+    Win32::{
+        Foundation::{LRESULT, POINT},
+        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::ClientToScreen},
+        UI::{
+            Input::KeyboardAndMouse::{
+                GetCapture, ReleaseCapture, SetCapture, VK_END, VK_ESCAPE, VK_F6, VK_HOME,
+                VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB,
+            },
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetParent,
+                GetWindowTextLengthW, IDC_SIZEWE, LoadCursorW, MA_NOACTIVATEANDEAT,
+                SB_BOTTOM, SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetCursor, WM_CANCELMODE,
+                WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_NCDESTROY,
+                WM_MOUSEACTIVATE, WM_SETCURSOR, WM_VSCROLL, WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VSCROLL,
+            },
+        },
+    },
+    core::{PCWSTR, w},
+};
+
+use super::*;
+
+const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
+const DEFAULT_WIDTH: i32 = 360;
+const MIN_WIDTH: i32 = 200;
+const MAX_WIDTH: i32 = 720;
+const MIN_DOCUMENT: i32 = 320;
+const HANDLE_WIDTH: i32 = 28;
+
+#[derive(Clone, Copy)]
+struct Controls {
+    splitter: HWND,
+    transcript: HWND,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    start: i32,
+    width: i32,
+    saved: i32,
+}
+
+pub(super) struct ChatPane {
+    controls: Cell<Option<Controls>>,
+    width: Cell<i32>,
+    drag: Cell<Option<Drag>>,
+}
+
+impl Default for ChatPane {
+    fn default() -> Self {
+        Self { controls: Cell::new(None), width: Cell::new(DEFAULT_WIDTH), drag: Cell::new(None) }
+    }
+}
+
+impl WindowState {
+    pub(super) fn document_client_size(&self, owner: HWND) -> Option<D2D_SIZE_U> {
+        let mut size = client_size(owner)?;
+        if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
+            size.width -= (width + handle) as u32;
+        }
+        Some(size)
+    }
+
+    pub(super) fn layout_chat_pane(&self, owner: HWND) {
+        self.resize_document_tabs(owner);
+        if let (Some(size), Some(controls)) = (client_size(owner), self.chat_pane.controls.get()) {
+            if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
+                let left = size.width as i32 - width - handle;
+                let height = size.height as i32;
+                for (window, x, control_width) in [
+                    (controls.splitter, left, handle),
+                    (controls.transcript, left + handle, width),
+                ] {
+                    unsafe {
+                        let _ = SetWindowPos(window, None, x, 0, control_width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+                        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+                    }
+                }
+            } else {
+                self.return_focus_from_chat(owner, controls);
+                for window in [controls.splitter, controls.transcript] {
+                    unsafe { let _ = ShowWindow(window, SW_HIDE); }
+                }
+            }
+        }
+        invalidate(owner);
+    }
+
+    pub(super) fn toggle_chat_pane(&self, owner: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        if self.chat_pane.controls.get().is_some() {
+            self.close_chat_pane(owner);
+            return;
+        }
+        if !self.drain_tsf(owner, false) || self.tsf_is_composing() {
+            return;
+        }
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let session = WorkspaceSession::existing(workspace_session_fixture())?;
+            let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
+                .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
+            let chat = workspace.threads().iter().find(|chat| chat.id() == thread)
+                .ok_or("선택한 업무에서 해당 채팅을 찾을 수 없습니다.")?;
+            let (transcript, _) = crate::workspace_chat_view::recent_transcript(chat.messages());
+            let mut text: Vec<_> = format!("{} · {}\r\n\r\n", workspace.name(), chat.title()).encode_utf16().collect();
+            text.extend(transcript);
+            let width = self.view_profile.borrow().as_ref().and_then(|profile| {
+                let path = profile.existing().ok().flatten()?.join(WIDTH_FILE);
+                let bytes = std::fs::read(path).ok()?;
+                std::str::from_utf8(&bytes).ok()?.trim().parse::<i32>().ok()
+            });
+            self.chat_pane.width.set(width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, MAX_WIDTH));
+            let controls = Controls::create(owner, self, &text)?;
+            self.chat_pane.controls.set(Some(controls));
+            self.layout_chat_pane(owner);
+            unsafe { SendMessageW(controls.transcript, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None); }
+            if !self.focus_chat_splitter(owner) {
+                self.set_notice(owner, "문서 옆 채팅 기록을 보려면 창을 넓히세요.");
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.set_notice(owner, error.to_string());
+        }
+    }
+
+    pub(super) fn close_chat_pane(&self, owner: HWND) {
+        if let Some(controls) = self.chat_pane.controls.take() {
+            self.finish_chat_drag(owner, false);
+            self.return_focus_from_chat(owner, controls);
+            unsafe {
+                let _ = DestroyWindow(controls.splitter);
+                let _ = DestroyWindow(controls.transcript);
+            }
+            self.layout_chat_pane(owner);
+        }
+    }
+
+    fn return_focus_from_chat(&self, owner: HWND, controls: Controls) {
+        let focus = unsafe { GetFocus() };
+        if focus == controls.splitter || focus == controls.transcript {
+            let _ = unsafe { SetFocus(Some(owner)) };
+        }
+    }
+
+    pub(super) fn focus_chat_splitter(&self, owner: HWND) -> bool {
+        let Some(controls) = self.chat_pane.controls.get() else { return false };
+        if self.file_prompt.get() || self.tsf_is_composing()
+            || client_size(owner).and_then(|size| self.chat_pane.extent(size.width, dpi(owner))).is_none()
+        {
+            return false;
+        }
+        self.cancel_text_drag(owner);
+        let _ = unsafe { SetFocus(Some(controls.splitter)) };
+        true
+    }
+
+    fn change_chat_width(&self, owner: HWND, width: i32) {
+        self.chat_pane.width.set(width.clamp(MIN_WIDTH, MAX_WIDTH));
+        self.layout_chat_pane(owner);
+    }
+
+    fn save_chat_width(&self, owner: HWND) {
+        let Some(profile) = self.view_profile.borrow().clone() else { return };
+        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let dir = profile.ensure()?;
+            let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
+            writeln!(temporary, "{}", self.chat_pane.width.get())?;
+            temporary.as_file().sync_all()?;
+            temporary.persist(dir.join(WIDTH_FILE))?;
+            Ok(())
+        };
+        if save().is_err() {
+            self.set_notice(owner, "채팅 영역 너비를 저장할 수 없습니다.");
+        }
+    }
+
+    fn finish_chat_drag(&self, owner: HWND, commit: bool) {
+        let Some(drag) = self.chat_pane.drag.take() else { return };
+        if commit {
+            self.save_chat_width(owner);
+        } else {
+            self.change_chat_width(owner, drag.saved);
+        }
+    }
+}
+
+impl ChatPane {
+    fn limits(&self, width: u32, dpi: u32) -> Option<i32> {
+        self.controls.get()?;
+        let available = unscale(width as i32, dpi) - MIN_DOCUMENT - HANDLE_WIDTH;
+        (available >= MIN_WIDTH).then_some(available.min(MAX_WIDTH))
+    }
+
+    fn extent(&self, width: u32, dpi: u32) -> Option<(i32, i32)> {
+        let limit = self.limits(width, dpi)?;
+        Some((scale(self.width.get().min(limit), dpi), scale(HANDLE_WIDTH, dpi)))
+    }
+}
+
+fn scale(dip: i32, dpi: u32) -> i32 {
+    (dip * dpi as i32 + 48) / 96
+}
+
+fn unscale(pixels: i32, dpi: u32) -> i32 {
+    pixels * 96 / dpi as i32
+}
+
+impl Controls {
+    fn create(owner: HWND, state: &WindowState, transcript: &[u16]) -> Result<Self> {
+        let make = |class: PCWSTR, label: PCWSTR, style| unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), class, label,
+                style | WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, Some(owner), None, None, None)
+        };
+        let splitter = make(w!("BUTTON"), w!("↔"), Default::default())?;
+        let edit = make(w!("EDIT"), PCWSTR(transcript.as_ptr()),
+            WS_BORDER | WS_VSCROLL | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32));
+        let edit = match edit {
+            Ok(edit) => edit,
+            Err(error) => {
+                unsafe { let _ = DestroyWindow(splitter); }
+                return Err(error);
+            }
+        };
+        if unsafe { GetWindowTextLengthW(edit) } as usize != transcript.len() - 1 {
+            unsafe {
+                let _ = DestroyWindow(edit);
+                let _ = DestroyWindow(splitter);
+            }
+            return Err(Error::new(windows::Win32::Foundation::E_FAIL, "채팅 기록을 화면에 표시할 수 없습니다."));
+        }
+        for child in [splitter, edit] {
+            if !unsafe { SetWindowSubclass(child, Some(pane_proc), 1, state as *const WindowState as usize) }.as_bool() {
+                unsafe {
+                    let _ = DestroyWindow(edit);
+                    let _ = DestroyWindow(splitter);
+                }
+                return Err(Error::from_thread());
+            }
+        }
+        Ok(Self { splitter, transcript: edit })
+    }
+}
+
+unsafe extern "system" fn pane_proc(
+    child: HWND, message: u32, word: WPARAM, parameter: LPARAM, id: usize, data: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        unsafe { let _ = RemoveWindowSubclass(child, Some(pane_proc), id); }
+        return unsafe { DefSubclassProc(child, message, word, parameter) };
+    }
+    // Both children are owned by the Window whose state stays alive through their destruction.
+    let state = unsafe { &*(data as *const WindowState) };
+    if let (Ok(owner), Some(controls)) = (unsafe { GetParent(child) }, state.chat_pane.controls.get()) {
+        if message == WM_MOUSEACTIVATE && (state.file_prompt.get() || state.tsf_is_composing()) {
+            return LRESULT(MA_NOACTIVATEANDEAT as isize);
+        }
+        if message == WM_LBUTTONDOWN && (state.file_prompt.get() || state.tsf_is_composing()) {
+            return LRESULT(0);
+        }
+        if child == controls.splitter && splitter_message(state, owner, child, message, word, parameter) {
+            return LRESULT(1);
+        }
+        let key = word.0 as u16;
+        if message == WM_KEYDOWN && key == VK_TAB.0 && pressed(VK_CONTROL.0) {
+            unsafe {
+                let _ = SetFocus(Some(owner));
+                SendMessageW(owner, message, Some(word), Some(parameter));
+            }
+            return LRESULT(1);
+        }
+        if message == WM_KEYDOWN && (key == VK_F6.0 || key == VK_ESCAPE.0 || key == VK_TAB.0) {
+            let target = if child == controls.splitter && key == VK_TAB.0 {
+                controls.transcript
+            } else if child == controls.transcript && key != VK_ESCAPE.0 {
+                controls.splitter
+            } else {
+                owner
+            };
+            let _ = unsafe { SetFocus(Some(target)) };
+            return LRESULT(1);
+        }
+    }
+    unsafe { DefSubclassProc(child, message, word, parameter) }
+}
+
+fn splitter_message(
+    state: &WindowState, owner: HWND, child: HWND, message: u32, word: WPARAM, parameter: LPARAM,
+) -> bool {
+    let pane = &state.chat_pane;
+    let scale_dpi = dpi(owner);
+    let limits = || client_size(owner).and_then(|size| pane.limits(size.width, scale_dpi));
+    let screen_x = || {
+        let mut point = POINT { x: parameter.0 as i16 as i32, y: 0 };
+        unsafe { ClientToScreen(child, &mut point) }.as_bool().then_some(point.x)
+    };
+    match message {
+        WM_SETCURSOR => {
+            if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_SIZEWE) } {
+                unsafe { SetCursor(Some(cursor)); }
+            }
+            true
+        }
+        WM_LBUTTONDOWN => {
+            if let (Some(limit), Some(start)) = (limits(), screen_x()) {
+                let _ = unsafe { SetFocus(Some(child)) };
+                let saved = pane.width.get();
+                pane.drag.set(Some(Drag { start, width: saved.min(limit), saved }));
+                unsafe { SetCapture(child); }
+            }
+            true
+        }
+        WM_MOUSEMOVE | WM_LBUTTONUP if pane.drag.get().is_some() => {
+            if let (Some(drag), Some(x), Some(limit)) = (pane.drag.get(), screen_x(), limits()) {
+                if x != drag.start {
+                    state.change_chat_width(owner, (drag.width + unscale(drag.start - x, scale_dpi)).min(limit));
+                } else {
+                    state.change_chat_width(owner, drag.saved);
+                }
+            }
+            if message == WM_LBUTTONUP {
+                state.finish_chat_drag(owner, true);
+                let _ = unsafe { ReleaseCapture() };
+            }
+            true
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            state.finish_chat_drag(owner, false);
+            if message == WM_CANCELMODE && unsafe { GetCapture() } == child {
+                let _ = unsafe { ReleaseCapture() };
+            }
+            true
+        }
+        WM_LBUTTONDBLCLK => {
+            state.change_chat_width(owner, DEFAULT_WIDTH);
+            state.save_chat_width(owner);
+            true
+        }
+        WM_KEYDOWN => {
+            let key = word.0 as u16;
+            if key == VK_ESCAPE.0 && pane.drag.get().is_some() {
+                state.finish_chat_drag(owner, false);
+                let _ = unsafe { ReleaseCapture() };
+                return true;
+            }
+            let Some(limit) = limits() else { return false };
+            let current = pane.width.get().min(limit);
+            let step = if pressed(VK_SHIFT.0) { 40 } else { 10 };
+            let width = match key {
+                key if key == VK_LEFT.0 => (current + step).min(limit),
+                key if key == VK_RIGHT.0 => current - step,
+                key if key == VK_HOME.0 => MIN_WIDTH,
+                key if key == VK_END.0 => limit,
+                key if key == VK_RETURN.0 => DEFAULT_WIDTH,
+                _ => return false,
+            };
+            state.change_chat_width(owner, width);
+            state.save_chat_width(owner);
+            true
+        }
+        WM_CHAR => true,
+        _ => false,
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowTextW, IsWindowVisible};
+
+    const PROFILE: &str = "JUEONY_G013_RESTART_PROFILE";
+    const CASE: &str = "native_chat_pane_width_keyboard_mouse_and_restart";
+    const RESTART: &str = "native_chat_pane_width_restart_probe";
+
+    fn key(window: HWND, key: u16) {
+        unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(key.into())), Some(LPARAM(1))); }
+    }
+
+    fn menu(owner: HWND) {
+        unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::WorkspaceChatPane as usize)), None); }
+    }
+
+    fn resize(owner: HWND, width: i32) {
+        let dpi = dpi(owner);
+        unsafe {
+            SetWindowPos(owner, None, 0, 0, scale(width, dpi), scale(740, dpi), SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+        }
+    }
+
+    #[test]
+    fn native_chat_pane_width_keyboard_mouse_and_restart() {
+        window_tabs_test::on_worker_desktop(CASE, || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+            let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&workspaces).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "격리 너비 검수" }).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
+            state.enable_document_tabs(owner).unwrap();
+            resize(owner, 1050);
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetActiveWindow(owner);
+                let _ = SetFocus(Some(owner));
+            }
+            let version = state.preview.borrow().page_with_version().unwrap().0;
+            let tab = state.active_document_tab();
+            assert!(state.create_document_tab(owner, None));
+            let other_tab = state.active_document_tab();
+            assert_ne!(tab, other_tab);
+            window_tabs_test::shortcut(state, owner, VK_TAB.0, true, false);
+            assert_eq!(state.active_document_tab(), tab);
+            let full = client_size(owner).unwrap().width;
+
+            menu(owner);
+            let controls = state.chat_pane.controls.get().unwrap();
+            assert_eq!(unsafe { GetFocus() }, controls.splitter);
+            let mut transcript = [0; 128];
+            let length = unsafe { GetWindowTextW(controls.transcript, &mut transcript) };
+            assert!(String::from_utf16_lossy(&transcript[..length as usize]).contains("격리 너비 검수"));
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(controls.transcript, &mut rect).unwrap(); }
+            assert_eq!(rect.right - rect.left, scale(DEFAULT_WIDTH, dpi(owner)));
+            assert!(state.document_client_size(owner).unwrap().width < full);
+            window.draw_initial_frame().unwrap();
+            key(controls.splitter, VK_LEFT.0);
+            assert_eq!(state.chat_pane.width.get(), DEFAULT_WIDTH + 10);
+            key(controls.splitter, VK_HOME.0);
+            assert_eq!(state.chat_pane.width.get(), MIN_WIDTH);
+            key(controls.splitter, VK_END.0);
+            assert!(state.chat_pane.width.get() > DEFAULT_WIDTH);
+            key(controls.splitter, VK_RETURN.0);
+            assert_eq!(state.chat_pane.width.get(), DEFAULT_WIDTH);
+
+            let drag = |message, x: i16| unsafe {
+                SendMessageW(controls.splitter, message, Some(WPARAM(1)), Some(LPARAM(x as u16 as isize)));
+            };
+            let delta = scale(70, dpi(owner)) as i16;
+            drag(WM_LBUTTONDOWN, 12);
+            assert_eq!(unsafe { GetCapture() }, controls.splitter);
+            drag(WM_MOUSEMOVE, 12 - delta);
+            assert!(state.chat_pane.width.get() > DEFAULT_WIDTH);
+            key(controls.splitter, VK_ESCAPE.0);
+            assert_eq!(state.chat_pane.width.get(), DEFAULT_WIDTH);
+            drag(WM_LBUTTONDOWN, 12);
+            drag(WM_MOUSEMOVE, 12 - delta);
+            drag(WM_LBUTTONUP, 12);
+            let desired = state.chat_pane.width.get();
+            assert!(desired > DEFAULT_WIDTH);
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap().existing().unwrap().unwrap();
+            assert_eq!(std::fs::read_to_string(profile.join(WIDTH_FILE)).unwrap().trim(), desired.to_string());
+
+            resize(owner, 430);
+            assert!(!unsafe { IsWindowVisible(controls.splitter).as_bool() });
+            assert_eq!(state.document_client_size(owner).unwrap().width, client_size(owner).unwrap().width);
+            resize(owner, 1050);
+            assert!(unsafe { IsWindowVisible(controls.splitter).as_bool() });
+            assert_eq!(state.chat_pane.width.get(), desired);
+            assert_eq!(unsafe { GetFocus() }, owner);
+            key(owner, VK_F6.0);
+            assert_eq!(unsafe { GetFocus() }, controls.splitter);
+            let mut keyboard = [0; 256];
+            unsafe {
+                GetKeyboardState(&mut keyboard).unwrap();
+                let mut control = keyboard;
+                control[VK_CONTROL.0 as usize] = 0x80;
+                SetKeyboardState(&control).unwrap();
+                key(controls.splitter, VK_TAB.0);
+                SetKeyboardState(&keyboard).unwrap();
+            }
+            assert_eq!(state.active_document_tab(), other_tab);
+            window_tabs_test::shortcut(state, owner, VK_TAB.0, true, true);
+            assert_eq!(state.active_document_tab(), tab);
+            key(owner, VK_F6.0);
+            key(controls.splitter, VK_TAB.0);
+            assert_eq!(unsafe { GetFocus() }, controls.transcript);
+            key(controls.transcript, VK_ESCAPE.0);
+            assert_eq!(unsafe { GetFocus() }, owner);
+            state.file_prompt.set(true);
+            key(owner, VK_F6.0);
+            assert_eq!(unsafe { GetFocus() }, owner);
+            state.file_prompt.set(false);
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            menu(owner);
+            assert!(state.chat_pane.controls.get().is_none());
+            drop(window);
+
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([RESTART, "--test-threads=1", "--nocapture"])
+                .env(PROFILE, scratch.path())
+                .env("JUEONY_G013_RESTART_WIDTH", desired.to_string())
+                .output().unwrap();
+            let output = String::from_utf8_lossy(&child.stdout);
+            assert!(child.status.success() && output.contains("1 passed"),
+                "{output} {}", String::from_utf8_lossy(&child.stderr));
+        });
+    }
+
+    #[test]
+    fn native_chat_pane_width_restart_probe() {
+        if std::env::var_os(PROFILE).is_none() {
+            return;
+        }
+        window_tabs_test::on_worker_desktop(RESTART, || {
+            let root = PathBuf::from(std::env::var_os(PROFILE).unwrap());
+            let desired: i32 = std::env::var("JUEONY_G013_RESTART_WIDTH").unwrap().parse().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(root));
+            let window = Window::create().unwrap();
+            window.state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
+            resize(window.hwnd, 1050);
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+            menu(window.hwnd);
+            let controls = window.state.chat_pane.controls.get().unwrap();
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(controls.transcript, &mut rect).unwrap(); }
+            assert_eq!(rect.right - rect.left, scale(desired, dpi(window.hwnd)));
+            unsafe { SendMessageW(controls.splitter, WM_LBUTTONDBLCLK, Some(WPARAM(1)), Some(LPARAM(12))); }
+            assert_eq!(window.state.chat_pane.width.get(), DEFAULT_WIDTH);
+        });
+    }
+}

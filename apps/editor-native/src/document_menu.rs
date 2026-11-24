@@ -152,6 +152,7 @@ pub(crate) enum MenuCommand {
     TableDefaultPadding = 1583,
     CenterHeader = 1584,
     CenterFooter = 1585,
+    WorkspaceChatPane = 1586,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -308,6 +309,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
+        (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
     ]),
@@ -502,6 +504,7 @@ mod tests {
             (1583, MenuCommand::TableDefaultPadding),
             (1584, MenuCommand::CenterHeader),
             (1585, MenuCommand::CenterFooter),
+            (1586, MenuCommand::WorkspaceChatPane),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

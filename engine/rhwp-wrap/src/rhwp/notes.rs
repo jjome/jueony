@@ -60,6 +60,21 @@ impl EngineDocument {
         Ok(&note_paragraph(&self.core, address)?.text)
     }
 
+    pub(crate) fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        if address.kind != BodyNoteKind::Footnote || self.body_notes(address.anchor)?.as_slice() != [address] {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        let paragraph = note_paragraph(&self.core, address)?;
+        if !supports_body_caret(body(&self.core, address.anchor)?)
+            || has_unmapped_annotations(paragraph)
+            || paragraph.text.chars().any(char::is_control)
+            || !paragraph.controls.iter().all(|control| matches!(control, Control::AutoNumber(_)))
+        {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        Ok(&paragraph.text)
+    }
+
     pub(crate) fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
         note_paragraph(&self.core, address)?;
         let owner = body(&self.core, address.anchor)?;

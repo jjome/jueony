@@ -48,6 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_tabs.rs"]
 mod window_tabs;
+#[path = "window_chat_pane.rs"]
+mod window_chat_pane;
 use window_tabs::WindowTabs;
 #[path = "document_tab_session.rs"]
 mod document_tab_session;
@@ -331,6 +333,7 @@ struct WindowState {
     startup_view: Cell<View>,
     tabs: RefCell<Option<WindowTabs>>,
     tab_height: Cell<u32>,
+    chat_pane: window_chat_pane::ChatPane,
     view_profile: RefCell<Option<ProfileDirectory>>,
     document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
@@ -445,6 +448,7 @@ impl Window {
             startup_view: Cell::new(View::fit()),
             tabs: RefCell::new(None),
             tab_height: Cell::new(0),
+            chat_pane: window_chat_pane::ChatPane::default(),
             view_profile: RefCell::new(None),
             document_view: RefCell::new(None),
             first_frame: Cell::new(false),
@@ -558,8 +562,7 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
-            state.resize_document_tabs(hwnd);
-            invalidate(hwnd);
+            state.layout_chat_pane(hwnd);
         }
         WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
@@ -591,8 +594,7 @@ unsafe extern "system" fn window_proc(
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
-            state.resize_document_tabs(hwnd);
-            invalidate(hwnd);
+            state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
@@ -775,6 +777,7 @@ impl WindowState {
             MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
+            MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
@@ -794,6 +797,7 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
+            self.close_chat_pane(hwnd);
             let result = WorkspaceSession::for_management(workspace_session_fixture())
                 .and_then(|session| session.manage(|store| show_workspace_dialog(hwnd, store)));
             match result {
@@ -1413,7 +1417,7 @@ impl WindowState {
     fn paint(&self, hwnd: HWND) {
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
-        if let Some(size) = client_size(hwnd) {
+        if let (Some(surface), Some(size)) = (client_size(hwnd), self.document_client_size(hwnd)) {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
@@ -1466,7 +1470,7 @@ impl WindowState {
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                 };
-                match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
+                match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
@@ -1559,7 +1563,7 @@ impl WindowState {
         {
             return None;
         }
-        let size = client_size(hwnd)?;
+        let size = self.document_client_size(hwnd)?;
         let mut preview = self.preview.try_borrow_mut().ok()?;
         let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
             .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
@@ -1594,6 +1598,11 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
+            && self.focus_chat_splitter(hwnd)
+        {
+            return true;
+        }
         if key == VK_F3.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, Preview::expand_block_selection);
@@ -2315,15 +2324,20 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        let edited = crate::story_dialog::edit_single_line(
+        let opened = self.open_footnote_view(version, address);
+        let edited = crate::story_dialog::edit_note_text(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+            opened.as_ref().map(|view| view.range),
         );
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        let edited = match edited {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
+        let (edited, range) = match edited {
+            Ok(result) => result,
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
+        if let (Some(opened), Some(range)) = (opened, range) {
+            self.persist_footnote_view(opened, version, address, range);
+        }
+        let Some(edited) = edited else { return };
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
         match result {
             Ok(true) => {

@@ -404,6 +404,10 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn footnote_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
+        self.editing.footnote_view_text(self.current_document(version)?, address)
+    }
+
     pub(crate) fn add_body_note(
         &mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
     ) -> Result<BodyNoteCreationReceipt, DocumentError> {

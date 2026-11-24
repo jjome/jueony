@@ -1267,6 +1267,14 @@ impl Document {
         self.inner.set_body_paragraph_style(paragraph, style)
     }
 
+    pub fn check_body_format_source(&self, source: TextPosition) -> Result<(), EditDocumentError> {
+        self.inner.check_body_format_source(source)
+    }
+
+    pub fn copy_body_format(&mut self, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, EditDocumentError> {
+        self.inner.copy_body_format(source, start, end)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }
@@ -1409,6 +1417,18 @@ impl Document {
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
         self.inner.calculate_table_cell(target, formula, format)
+    }
+
+    pub fn table_cell_size(
+        &self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(PageLength, PageLength), EditDocumentError> {
+        self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn set_table_cell_size(
+        &mut self, table: TableAddress, cell: (u16, u16), size: (PageLength, PageLength),
+    ) -> Result<(), EditDocumentError> {
+        self.inner.set_table_cell_size(table, cell, size)
     }
 
     pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {

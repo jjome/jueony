@@ -323,6 +323,14 @@ pub(crate) trait DocumentEngine {
         at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn check_body_format_source(&self, _: &Self::Document, _: TextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn copy_body_format(&self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: TextPosition) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,
@@ -458,6 +466,18 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_cell_size(
+        &self, _document: &Self::Document, _cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_cell_size(
+        &self, _document: &mut Self::Document, _cell: CellParagraph, _size: (PageLength, PageLength),
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_pagination(&self, document: &Self::Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError>;
     fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
 
@@ -553,8 +573,14 @@ pub(crate) trait DocumentEngine {
 
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
 
+    fn section_master_position(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
     fn set_section_master_line(
         &self, document: &mut Self::Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_section_master_position(
+        &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;

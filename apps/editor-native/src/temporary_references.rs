@@ -196,10 +196,25 @@ impl TemporaryReferences {
     pub fn find(
         &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId], query: &str,
     ) -> Result<ReferenceMatches, TemporaryReferenceError> {
+        self.search_selected(store, selected, |index, workspace, selected|
+            index.find(workspace, selected, query))
+    }
+
+    pub fn find_question(
+        &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId], question: &str,
+    ) -> Result<ReferenceMatches, TemporaryReferenceError> {
+        self.search_selected(store, selected, |index, workspace, selected|
+            index.find_question(workspace, selected, question))
+    }
+
+    fn search_selected(
+        &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId],
+        search: impl FnOnce(&ReferenceIndex, WorkspaceId, &[ReferenceId]) -> Result<ReferenceMatches, ReferenceError>,
+    ) -> Result<ReferenceMatches, TemporaryReferenceError> {
         let index = self.checked_index(store)?;
         let selected = selected.iter().map(|id| checked_reference(index, *id))
             .collect::<Result<Vec<_>, _>>()?;
-        let matches = index.find(self.workspace, &selected, query).map_err(TemporaryReferenceError::Index)?;
+        let matches = search(index, self.workspace, &selected).map_err(TemporaryReferenceError::Index)?;
         self.verify_sources(selected.into_iter())?;
         Ok(matches)
     }

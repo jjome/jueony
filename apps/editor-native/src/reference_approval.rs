@@ -1,0 +1,141 @@
+use std::error::Error;
+
+use jueony_editor_native::{
+    model_runtime::{ModelReferenceData, ModelSelection},
+    reference_index::{Citation, ReferenceIndex},
+    reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
+    temporary_references::{
+        ApprovedTemporaryReferences, ExcelCitation, ExcelReference, MixedReferenceCitation,
+        TemporaryReferenceReview, TemporaryReferences, WordCitation, WordReference,
+    },
+    workspaces::{FolderId, FolderRelativePath, WorkspaceId, WorkspaceStore},
+};
+use sha2::{Digest, Sha256};
+
+pub(crate) struct SelectedWorkspaceCitation {
+    pub(crate) workspace: WorkspaceId,
+    pub(crate) workspace_revision: u64,
+    pub(crate) folder: FolderId,
+    pub(crate) relative_path: FolderRelativePath,
+    pub(crate) source_sha256: [u8; 32],
+    pub(crate) index: ReferenceIndex,
+    pub(crate) citation: Citation,
+}
+
+pub(crate) enum SelectedReference {
+    Native(SelectedWorkspaceCitation),
+    Temporary { references: TemporaryReferences, citation: Citation, revision: u64 },
+    Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
+    Excel { reference: ExcelReference, citation: ExcelCitation },
+    Word { reference: WordReference, citation: WordCitation },
+}
+
+pub(crate) fn review_native<E: Error + 'static>(
+    store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
+    confirm: impl FnOnce(ReferenceTransferReview) -> Result<Option<ApprovedReferenceTransfer>, E>,
+) -> Result<Option<ModelReferenceData>, Box<dyn Error>> {
+    let review = ReferenceTransferReview::capture(
+        &source.index, source.workspace, model, std::slice::from_ref(&source.citation),
+    )?;
+    let Some(approved) = confirm(review)? else { return Ok(None) };
+    check_reference_source(store, source)?;
+    let data = approved.into_data(&source.index, store.state().active_workspace(), model)?;
+    Ok(Some(ModelReferenceData::from_approved(data)))
+}
+
+pub(crate) fn review_temporary<E: Error + 'static>(
+    store: &mut WorkspaceStore, model: &ModelSelection, references: &TemporaryReferences,
+    citation: &Citation, revision: u64,
+    confirm: impl FnOnce(TemporaryReferenceReview) -> Result<Option<ApprovedTemporaryReferences>, E>,
+) -> Result<Option<ModelReferenceData>, Box<dyn Error>> {
+    store.refresh()?;
+    if store.state().revision() != revision {
+        return Err("참고 파일을 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+    }
+    let review = references.capture_review(store, model, std::slice::from_ref(citation))?;
+    let Some(approved) = confirm(review)? else { return Ok(None) };
+    store.refresh()?;
+    if store.state().revision() != revision {
+        return Err("검토하는 동안 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+    }
+    let data = references.consume_approval(store, model, approved)?;
+    Ok(Some(ModelReferenceData::from_approved(data)))
+}
+
+fn check_reference_source(
+    store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    store.refresh()?;
+    let state = store.state();
+    if state.active_workspace() != Some(source.workspace) || state.revision() != source.workspace_revision {
+        return Err("참고 자료를 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+    }
+    let bytes = store.read_linked_document(source.workspace, source.folder, &source.relative_path)?;
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    if digest != source.source_sha256 {
+        return Err("검토하는 동안 참고 문서가 바뀌었습니다. 인용문을 다시 선택하세요.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_workspace_source_is_rechecked_for_external_changes() {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+        use jueony_editor_native::reference_index::ReferenceIndex;
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let root = scratch.path().join("linked");
+        std::fs::create_dir(&profile).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "품질 검증" }).unwrap() else {
+            panic!("create workspace");
+        };
+        let folder = store.attach_folder(workspace, &root).unwrap();
+        let name = "공식 자료 📝.HWPX";
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "확인할 근거 일부만",
+        }).unwrap();
+        let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(root.join(name), &bytes).unwrap();
+        let mut index = ReferenceIndex::new(workspace).unwrap();
+        let document = index.attach(workspace, name.into(), &editor, version).unwrap();
+        let citation = index.find(workspace, &[document], "근거").unwrap().citations.pop().unwrap();
+        let source = SelectedWorkspaceCitation {
+            workspace, workspace_revision: store.state().revision(), folder,
+            relative_path: FolderRelativePath::parse(std::path::Path::new(name)).unwrap(),
+            source_sha256: Sha256::digest(&bytes).into(), index, citation,
+        };
+        let model = ModelSelection::openai("synthetic-reference".into()).unwrap();
+        let cancelled = review_native::<std::io::Error>(&mut store, &source, &model, |_| Ok(None)).unwrap();
+        assert!(cancelled.is_none());
+        let accepted = review_native::<std::io::Error>(&mut store, &source, &model, |review| {
+            Ok(Some(review.approve()))
+        }).unwrap();
+        assert!(accepted.is_some());
+        let error = review_native(&mut store, &source, &model, |review| {
+            std::fs::write(root.join(name), b"another process replaced the file")?;
+            Ok::<_, std::io::Error>(Some(review.approve()))
+        }).err().expect("changed reference must be rejected");
+        assert!(error.to_string().contains("참고 문서"));
+        std::fs::write(root.join(name), &bytes).unwrap();
+
+        let mut another_process_state = WorkspaceStore::open(&profile).unwrap();
+        let error = review_native(&mut store, &source, &model, |review| {
+            another_process_state.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+            Ok::<_, std::io::Error>(Some(review.approve()))
+        }).err().expect("changed workspace must be rejected");
+        assert!(error.to_string().contains("업무 상태"));
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
+    }
+}

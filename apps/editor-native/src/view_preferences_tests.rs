@@ -28,8 +28,10 @@ fn startup_backup_round_trip_preserves_workspace_document_and_failed_imports() {
     let opening = fs::read(&view.target).unwrap();
     assert!(matches!(view.import_startup_view(&stale, &portable), Err(ViewPreferencesError::Conflict)));
     assert!(matches!(view.import_startup_view(&current, b"{"), Err(ViewPreferencesError::CorruptSnapshot)));
-    let future = br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#;
+    let future = br#"{"format":"jueony-startup-view","version":2,"panes":["navigator"],"view":{"mode":"spread"}}"#;
     assert!(matches!(view.import_startup_view(&current, future), Err(ViewPreferencesError::UnsupportedSchema(2))));
+    let invalid_v1 = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"panes":[]}"#;
+    assert!(matches!(view.import_startup_view(&current, invalid_v1), Err(ViewPreferencesError::CorruptSnapshot)));
     assert_eq!(fs::read(&view.target).unwrap(), opening);
 
     let workspace_file = target.path().join("workspaces.json");

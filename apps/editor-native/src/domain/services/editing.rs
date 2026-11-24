@@ -437,6 +437,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn check_body_format_source(&self, doc: &EngineDocument<E>, source: TextPosition) -> Result<(), DocumentError> {
+        self.engine.check_body_format_source(&doc.document, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format(doc, source, start, end)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,
@@ -826,6 +843,26 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
+    pub(crate) fn table_cell_size(
+        &self, document: &EngineDocument<E>, cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.table_cell_size(&document.document, cell)
+    }
+
+    pub(crate) fn set_table_cell_size(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        cell: CellParagraph, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_cell_size(document, cell)? == size {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_cell_size(document, cell, size))?;
+        Ok(version)
+    }
+
     pub(crate) fn table_pagination(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.engine.table_pagination(&document.document, table)
     }
@@ -1104,6 +1141,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_master_line(&document.document, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_master_position(&document.document, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1112,6 +1155,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_master_line(document, section, text)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_master_position(document, section, position)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1347,7 +1402,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_master_position(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_master_position(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

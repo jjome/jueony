@@ -260,4 +260,34 @@ mod tests {
             assert_eq!(reopened.section_solid_background(0), Ok(None));
         }
     }
+
+    #[test]
+    fn solid_recording_port_refuses_gradient_and_image_without_changing_bytes() {
+        use ::rhwp::model::style::{FillType, GradientFill, ImageFill};
+        for fill_type in [FillType::Gradient, FillType::Image] {
+            let mut source = new_document(NewDocument::default()).unwrap();
+            source.set_section_solid_background(0, Some([1, 2, 3])).unwrap();
+            let model = source.inner.core.document_mut();
+            let id = model.sections[0].section_def.page_border_fill.border_fill_id;
+            let fill = &mut model.doc_info.border_fills[usize::from(id) - 1].fill;
+            fill.fill_type = fill_type;
+            fill.solid = None;
+            if fill_type == FillType::Gradient {
+                fill.gradient = Some(GradientFill {
+                    gradient_type: 1, colors: vec![0x000000, 0xffffff], ..Default::default()
+                });
+            } else {
+                fill.image = Some(ImageFill { bin_data_id: 1, ..Default::default() });
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let fixture = source.encode(format).unwrap();
+                let mut reopened = open_document(&fixture).unwrap();
+                let before = reopened.encode(format).unwrap();
+                assert_eq!(reopened.section_solid_background(0), Err(PageSetupError::UnsupportedContent), "{fill_type:?} {format:?}");
+                assert_eq!(reopened.set_section_solid_background(0, Some([3, 2, 1])),
+                    Err(PageSetupError::UnsupportedContent), "{fill_type:?} {format:?}");
+                assert_eq!(reopened.encode(format).unwrap(), before);
+            }
+        }
+    }
 }

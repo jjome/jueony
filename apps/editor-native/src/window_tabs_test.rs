@@ -504,6 +504,109 @@ fn native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_file
     });
 }
 
+const VIEW_RESTART_PROFILE: &str = "JUEONY_G111_SYNTHETIC_PROFILE";
+const VIEW_RESTART_PROBE: &str = "window::window_tabs_test::startup_view_modes_restart_probe";
+
+#[test]
+fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
+    on_worker_desktop("startup_view_modes_preserve_open_tabs_and_restart_after_backup", || {
+        use crate::file_dialog::VIEW_BACKUP_REQUEST;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        WorkspaceStore::open(&workspaces).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "시작 보기 검사" }).unwrap();
+        let first = scratch.path().join("first.hwp");
+        let second = scratch.path().join("second.hwpx");
+        let first_bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwp");
+        let second_bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwpx");
+        std::fs::write(&first, first_bytes).unwrap();
+        std::fs::write(&second, second_bytes).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile.clone());
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        state.open_document_path(hwnd, first.clone());
+        command(hwnd, MenuCommand::FitPage);
+        command(hwnd, MenuCommand::SaveStartupView);
+        let backup = scratch.path().join("fit.json");
+        let transfer = |menu, path: &std::path::Path| {
+            VIEW_BACKUP_REQUEST.set(Some((path.to_path_buf(), false)));
+            command(hwnd, menu);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        transfer(MenuCommand::ExportStartupView, &backup);
+        let backup_bytes = std::fs::read(&backup).unwrap();
+
+        assert!(state.create_document_tab(hwnd, Some(second.clone())));
+        command(hwnd, MenuCommand::ActualSize);
+        command(hwnd, MenuCommand::SaveStartupView);
+        let second_version = state.preview.borrow().page_with_version().unwrap().0;
+        let future = scratch.path().join("future.json");
+        let future_bytes = br#"{"format":"jueony-startup-view","version":9,"view":{"mode":"spread"},"panes":["navigator"]}"#;
+        std::fs::write(&future, future_bytes).unwrap();
+        transfer(MenuCommand::ImportStartupView, &future);
+        assert_eq!(state.startup_view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(std::fs::read(&future).unwrap(), future_bytes);
+        transfer(MenuCommand::ImportStartupView, &backup);
+        assert_eq!(state.startup_view.get().preference(), ViewPreferences::FitPage);
+        assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, second_version);
+        shortcut(state, hwnd, VK_TAB.0, true, true);
+        assert_eq!(state.preview.borrow().file_path(), Some(first.as_path()));
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        shortcut(state, hwnd, VK_TAB.0, true, false);
+        assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
+        assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+        unsafe { SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0))) };
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        drop(window);
+
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", VIEW_RESTART_PROBE, "--nocapture"])
+            .env(VIEW_RESTART_PROFILE, scratch.path())
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&child.stderr));
+        assert_eq!(std::fs::read(backup).unwrap(), backup_bytes);
+        assert_eq!(std::fs::read(first).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(second).unwrap(), second_bytes);
+    });
+}
+
+#[test]
+fn startup_view_modes_restart_probe() {
+    if std::env::var_os(VIEW_RESTART_PROFILE).is_none() {
+        return;
+    }
+    on_worker_desktop(VIEW_RESTART_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(VIEW_RESTART_PROFILE).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        state.open_document_path(hwnd, root.join("first.hwp"));
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        assert!(state.view.get().page(400.0, 400.0, state.preview.borrow().sheet()).zoom < 1.0);
+        assert!(state.create_document_tab(hwnd, Some(root.join("second.hwpx"))));
+        assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(state.view.get().page(400.0, 400.0, state.preview.borrow().sheet()).zoom, 1.0);
+        assert!(state.create_document_tab(hwnd, None));
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+    });
+}
+
 #[test]
 fn native_story_range_and_body_return_restore_in_both_formats() {
     use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};

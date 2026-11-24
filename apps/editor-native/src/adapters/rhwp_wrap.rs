@@ -432,6 +432,12 @@ fn nested_span_request(
     Some((address, row, column, last_column))
 }
 
+fn read_positionable_master(document: &Document, section: usize) -> Result<rhwp_wrap::MasterPageText, DocumentError> {
+    document.section_master_text(section).map_err(page_setup_error)?
+        .filter(|master| !master.text.is_empty() && !master.text.chars().any(char::is_control))
+        .ok_or(DocumentError::Unsupported)
+}
+
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
@@ -710,6 +716,22 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_cell_size(
+        &self, document: &Document, cell: CellParagraph,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        document.table_cell_size(engine_table(cell.table), (cell.row, cell.column))
+            .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn set_table_cell_size(
+        &self, document: &mut Document, cell: CellParagraph, size: (PageLength, PageLength),
+    ) -> Result<(), DocumentError> {
+        let (width, height) = size;
+        document.set_table_cell_size(
+            engine_table(cell.table), (cell.row, cell.column), (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0)),
+        ).map_err(edit_error)
+    }
+
     fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         document.table_pagination(engine_table(table)).map_err(table_structure_error)
     }
@@ -849,6 +871,21 @@ impl DocumentEngine for RhwpWrap {
             })
         });
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
+    }
+
+    fn section_master_position(
+        &self, document: &Document, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        let master = read_positionable_master(document, section)?;
+        Ok(crate::PageLength(master.x.0))
+    }
+
+    fn set_section_master_position(
+        &self, document: &mut Document, section: usize, position: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        let mut master = read_positionable_master(document, section)?;
+        master.x = rhwp_wrap::PageLength(position.0);
+        document.set_section_master_text(section, Some(&master)).map_err(page_setup_error)
     }
 
     fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -1027,6 +1064,14 @@ impl DocumentEngine for RhwpWrap {
             byte: at.byte,
         };
         returned_caret(document.apply(DocumentEdit::SplitParagraph { at }).map_err(edit_error)?)
+    }
+
+    fn check_body_format_source(&self, doc: &Document, source: TextPosition) -> Result<(), DocumentError> {
+        doc.check_body_format_source(engine_position(source)).map_err(edit_error)
+    }
+
+    fn copy_body_format(&self, doc: &mut Document, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, DocumentError> {
+        doc.copy_body_format(engine_position(source), engine_position(start), engine_position(end)).map_err(edit_error)
     }
 
     fn join_paragraphs(

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use jueony_editor_native::view_preferences::{
     CellCoordinate, CellTablePath, DocumentContentFingerprint, NestedTableOwner,
 };
-use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
+use std::{fs, io::{Cursor, Read}, os::windows::fs::OpenOptionsExt, path::Path};
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
 const STRUCTURE_SHA256: &str = "09462f3323aa3c6651916240577f927fefcbc33b38697399dc30a7bf49893b7c";
@@ -164,6 +164,73 @@ fn reopen_structure(path: &Path) -> Vec<PageStructure> {
     let mut editor = open();
     let version = editor.open_file(path.to_owned()).unwrap();
     document_structure(&editor, version)
+}
+
+#[test]
+fn g073_outer_margins_survive_disk_round_trips_without_leaking_to_caption_or_cells() {
+    let fixture = include_bytes!("fixtures/g073-asymmetric-outer.hwpx");
+    let source_hash = format!("{:x}", Sha256::digest(fixture));
+    assert_eq!(source_hash, "4cf35b948425b1fe704b8c8414fddc4ecc6261e905da9a0ce038bce4ac02a1ef");
+    let mut seed = open();
+    let seed_version = seed.open_document(fixture).unwrap();
+    let source_structure = document_structure(&seed, seed_version);
+    let source_properties = outer_margin_properties(fixture);
+    assert_eq!(source_properties.0, [617, 823, 1029, 1237]);
+    assert_eq!(source_properties.1, [510, 510, 141, 141]);
+    assert_eq!(source_properties.2, vec![[510, 510, 141, 141]; 9]);
+    assert_eq!(source_properties.3, ["RIGHT", "8504", "850"]);
+
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("original.hwpx");
+        let working = scratch.path().join(format!("working.{extension}"));
+        fs::write(&original, fixture).unwrap();
+        let bytes = if format == DocumentFormat::Hwp {
+            seed.encode_document(seed_version, format).unwrap()
+        } else {
+            fixture.to_vec()
+        };
+        fs::write(&working, &bytes).unwrap();
+        let mut editor = open();
+        let mut version = editor.open_file(working.clone()).unwrap();
+        let expected = document_structure(&editor, version);
+        assert_eq!(expected, source_structure, "{format:?} input structure");
+        assert_eq!(expected.len(), 1);
+        assert_eq!(expected[0].tables.len(), 1);
+        assert_eq!(expected[0].cells.len(), 9);
+        assert!(expected[0].text.contains("업무 추진 일정"));
+        assert!(expected[0].text.contains("표 "));
+        for _ in 0..2 {
+            editor.save_document(version).unwrap();
+            let mut reopened = open();
+            version = reopened.open_file(working.clone()).unwrap();
+            assert_eq!(document_structure(&reopened, version), expected, "{format:?}");
+            let xml = reopened.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            assert_eq!(outer_margin_properties(&xml), source_properties, "{format:?}");
+            editor = reopened;
+        }
+        assert_eq!(fs::read(original).unwrap(), fixture);
+        eprintln!("{format:?}: source {source_hash}, disk {:x}, structure {:x}, properties {:x}",
+            Sha256::digest(fs::read(working).unwrap()),
+            Sha256::digest(serde_json::to_vec(&expected).unwrap()),
+            Sha256::digest(serde_json::to_vec(&source_properties).unwrap()));
+    }
+}
+
+fn outer_margin_properties(bytes: &[u8]) -> ([u32; 4], [u32; 4], Vec<[u32; 4]>, [String; 3]) {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
+    let section = roxmltree::Document::parse(&xml).unwrap();
+    let table = section.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
+    let child = |tag| table.children().find(|node| node.has_tag_name(tag)).unwrap();
+    let margins = |node: roxmltree::Node<'_, '_>| {
+        ["left", "right", "top", "bottom"].map(|name| node.attribute(name).unwrap().parse().unwrap())
+    };
+    let caption = child("caption");
+    let cells = table.descendants().filter(|node| node.has_tag_name("cellMargin")).map(margins).collect();
+    (margins(child("outMargin")), margins(child("inMargin")), cells,
+        ["side", "width", "gap"].map(|name| caption.attribute(name).unwrap().to_owned()))
 }
 
 #[test]

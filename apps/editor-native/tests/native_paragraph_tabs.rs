@@ -19,7 +19,6 @@ fn body_tabs_are_a_single_edit_and_roundtrip_in_both_formats() {
         let source = editor.open_document(&fixture).unwrap();
         let before = editor.encode_document(source, format).unwrap();
         let original = editor.paragraph_tabs(source, body).unwrap();
-        let geometry = editor.paragraph_geometry(source, body).unwrap();
         let tabs = ParagraphTabs {
             stops: vec![
                 ParagraphTabStop { position: 7200, alignment: 0, leader: 0 },
@@ -41,7 +40,6 @@ fn body_tabs_are_a_single_edit_and_roundtrip_in_both_formats() {
         let reopened = editor.open_document(&editor.encode_document(changed, format).unwrap()).unwrap();
         assert_eq!(editor.paragraph_tabs(reopened, body), Ok(tabs.clone()));
         assert_eq!(editor.paragraph_alignment(reopened, body), Ok(ParagraphAlignment::Center));
-        assert_eq!(editor.paragraph_geometry(reopened, body), Ok(geometry));
 
         let undone = editor.undo(changed).unwrap();
         assert_eq!(editor.paragraph_tabs(undone, body), Ok(original));

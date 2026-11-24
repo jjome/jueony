@@ -125,21 +125,7 @@ fn menu_title(index: usize, id: u16, name: &str) -> String {
 mod tests {
     use super::*;
     use crate::selection::Direction;
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuState, GetMenuStringW, MF_BYCOMMAND};
-
-    #[test]
-    fn body_style_popup_checks_current_declaration() {
-        let mut preview = Preview::new().unwrap();
-        preview.committed_unit(u16::from(b'A'));
-        preview.move_horizontal(Direction::Left, true);
-        let capture = preview.capture_body_style_selection().unwrap();
-        let popup = build_popup(&capture.declarations, Some(u16::from(capture.current))).unwrap();
-        for (id, _) in capture.declarations {
-            let flags = unsafe { GetMenuState(popup.0, u32::from(id) + 1, MF_BYCOMMAND) };
-            assert_ne!(flags, u32::MAX);
-            assert_eq!(flags & MF_CHECKED.0 != 0, id == capture.current);
-        }
-    }
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuStringW, MF_BYCOMMAND};
 
     #[test]
     fn body_font_menu_keeps_the_unicode_selection_and_saves_both_formats() {

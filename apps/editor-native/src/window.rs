@@ -58,6 +58,8 @@ use window_document_view::DocumentViewBinding;
 mod window_paragraph_tabs;
 #[path = "window_body_font.rs"]
 mod window_body_font;
+#[path = "window_table_calculation.rs"]
+mod window_table_calculation;
 #[path = "window_body_style.rs"]
 mod window_body_style;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -66,8 +68,6 @@ mod window_body_indent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_spacing_test.rs"]
 mod window_body_spacing_test;
-#[path = "window_table_calculation.rs"]
-mod window_table_calculation;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};

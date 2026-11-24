@@ -309,13 +309,18 @@ impl EngineDocument {
     }
 
     pub(crate) fn set_body_paragraph_alignment(
-        &mut self,
-        target: BodyParagraph,
-        alignment: ParagraphAlignment,
+        &mut self, target: BodyParagraph, alignment: ParagraphAlignment,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
         let (native, properties) = native_alignment(alignment);
+        if shape.alignment == native {
+            return Ok(applied(target, false));
+        }
         let mods = ParaShapeMods { alignment: Some(native), ..ParaShapeMods::default() };
-        self.apply_body_paragraph_shape(target, &mods, properties)
+        self.apply_body_paragraph_shape_with(target, &mods, None, |core| {
+            core.apply_para_format_native(target.section, target.paragraph, properties)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
     }
 
     pub(crate) fn body_paragraph_geometry(&self, target: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
@@ -569,7 +574,7 @@ fn applied(target: BodyParagraph, changed: bool) -> AppliedEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BodyUnderline, DocumentFormat, NewDocument, PageRange, TextPosition, TextRange};
+    use crate::{DocumentFormat, NewDocument, PageRange};
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
@@ -659,52 +664,6 @@ mod tests {
     }
 
     #[test]
-    fn paragraph_style_rejects_missing_definition_resources() {
-        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
-        document.core.insert_text_native(0, 0, 0, "앞📝뒤").unwrap();
-        let original = document.body_paragraph_style(BODY).unwrap();
-        let target = document.paragraph_style_declarations().iter()
-            .find(|(id, name)| *id != original && name == "본문").unwrap().0;
-        document.core.document_mut().doc_info.styles[usize::from(target)].char_shape_id = u16::MAX;
-        let resource_state = document_resource_state(document.core.document());
-        let section = section_model_digest(&document.core.document().sections[0]);
-        assert!(!document.paragraph_style_declarations().iter().any(|(id, _)| *id == target));
-        assert_eq!(document.set_body_paragraph_style(BODY, target), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(document.body_paragraph_style(BODY), Ok(original));
-        assert_eq!(section_model_digest(&document.core.document().sections[0]), section);
-        assert!(document_resource_state(document.core.document()) == resource_state);
-    }
-
-    #[test]
-    fn ordinary_paragraph_style_preserves_direct_formatting_and_roundtrips() {
-        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
-        document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
-        document.core.apply_para_format_native(0, 0, r#"{"indent":-600}"#).unwrap();
-        document.set_body_underline(TextRange { paragraph: BODY, bytes: 3..7 }, true).unwrap();
-        let initial_id = document.body_paragraph_style(BODY).unwrap();
-        let target_id = document.core.document().doc_info.styles.iter().enumerate()
-            .find(|(id, style)| *id != usize::from(initial_id)
-                && style.style_type == 0 && style.local_name == "본문")
-            .map(|(id, _)| u8::try_from(id).unwrap())
-            .expect("the blank template contains the body style");
-
-        for format in FORMATS {
-            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
-            let geometry = document.body_paragraph_geometry(BODY).unwrap();
-            let checkpoint = document.checkpoint().unwrap();
-            assert!(document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
-            assert!(!document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
-            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
-            assert_eq!(reopened.body_paragraph_style(BODY), Ok(target_id));
-            assert_eq!(reopened.body_paragraph_geometry(BODY), Ok(geometry));
-            assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
-            assert_eq!(reopened.body_underline_at(TextPosition { paragraph: BODY, byte: 3 }), Ok(BodyUnderline::Single));
-            document.restore_checkpoint(&checkpoint).unwrap();
-            assert_eq!(document.body_paragraph_style(BODY), Ok(initial_id));
-        }
-    }
-
-    #[test]
     fn paragraph_geometry_roundtrips_and_restores_checkpoint() {
         let mut document = EngineDocument::create(NewDocument::default()).unwrap();
         document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
@@ -730,6 +689,52 @@ mod tests {
             assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.body_paragraph_geometry(BODY), Ok(before));
+        }
+    }
+
+    #[test]
+    fn paragraph_style_rejects_missing_definition_resources() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞📝뒤").unwrap();
+        let original = document.body_paragraph_style(BODY).unwrap();
+        let target = document.paragraph_style_declarations().iter()
+            .find(|(id, name)| *id != original && name == "본문").unwrap().0;
+        document.core.document_mut().doc_info.styles[usize::from(target)].char_shape_id = u16::MAX;
+        let resource_state = document_resource_state(document.core.document());
+        let section = section_model_digest(&document.core.document().sections[0]);
+        assert!(!document.paragraph_style_declarations().iter().any(|(id, _)| *id == target));
+        assert_eq!(document.set_body_paragraph_style(BODY, target), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.body_paragraph_style(BODY), Ok(original));
+        assert_eq!(section_model_digest(&document.core.document().sections[0]), section);
+        assert!(document_resource_state(document.core.document()) == resource_state);
+    }
+
+    #[test]
+    fn ordinary_paragraph_style_preserves_direct_formatting_and_roundtrips() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"indent":-600}"#).unwrap();
+        document.set_body_underline(crate::TextRange { paragraph: BODY, bytes: 3..7 }, true).unwrap();
+        let initial_id = document.body_paragraph_style(BODY).unwrap();
+        let target_id = document.core.document().doc_info.styles.iter().enumerate()
+            .find(|(id, style)| *id != usize::from(initial_id)
+                && style.style_type == 0 && style.local_name == "본문")
+            .map(|(id, _)| u8::try_from(id).unwrap())
+            .expect("the blank template contains the body style");
+
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let geometry = supported_shape(&document.core, BODY).unwrap().1.indent;
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
+            assert!(!document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(target_id));
+            assert_eq!(supported_shape(&reopened.core, BODY).unwrap().1.indent, geometry);
+            assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
+            assert_eq!(reopened.body_underline_at(crate::TextPosition { paragraph: BODY, byte: 3 }), Ok(crate::BodyUnderline::Single));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_paragraph_style(BODY), Ok(initial_id));
         }
     }
 

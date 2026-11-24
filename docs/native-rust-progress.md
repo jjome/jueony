@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 14/246 · 부분 72 · 검증 12/246 · 부분 73 · Agent 1/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 19/246 · 부분 74 · 검증 12/246 · 부분 80 · Agent 5/121 · 부분 3
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -20,7 +20,7 @@
 | 기능 | 상위 범위 | 구현 | 검증 | Agent | 첫 미완료 담당 |
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 1/4 · 부분 3 | 1/4 · 부분 3 | — | [NR-18](#nr-18) |
-| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 1/21 · 부분 2 | 1/21 · 부분 2 | 1/20 · 부분 1 | [NR-20](#nr-20) |
+| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 5/21 · 부분 3 | 1/21 · 부분 7 | 5/20 · 부분 2 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 0/11 · 부분 4 | 0/11 · 부분 4 | 0/7 · 부분 1 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 0/7 · 부분 3 | 0/7 · 부분 3 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 0/26 · 부분 8 | 0/26 · 부분 8 | 0/6 | [NR-06](#nr-06) |
@@ -34,7 +34,7 @@
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 5/21 · 부분 4 | 5/21 · 부분 4 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 0/3 · 부분 3 | 0/3 · 부분 3 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 2/25 · 부분 15 | 2/25 · 부분 14 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 3/25 · 부분 16 | 2/25 · 부분 16 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -66,7 +66,7 @@
 
 **Win32 창·빈 A4 표시**
 
-첫 A4·포커스·UIA·창 크기·배율과 실제 HWND에서 모의 대상 손실 뒤 Direct2D 대상·PNG·본문·캐럿 복구 검증. 실제 다중 모니터와 장치 분리는 NR-16.
+첫 A4·포커스·UIA·창 크기·배율과 실제 HWND에서 모의 대상 손실 뒤 Direct2D 대상·PNG·본문·캐럿 복구 검증. 실제 다중 모니터와 장치 분리는 NR-16. `1099e1a6`으로 기본 앱과 분리된 Windows 검수 실행기를 통합했다. 격리 창의 두 형식 편집·포커스·렌더 대상 재생성 3건과 빈 테스트·기존 결과 폴더 거절을 확인했다. 실제 모니터 전환은 대기. [Windows 독립 검수](evidence/native-rust/nr-02-g003-windows-minimum.md)
 
 [Windows 창·A4·UI Automation](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [실제 Windows 렌더 대상 복구](../apps/editor-native/.dosa/render.md)
 
@@ -201,7 +201,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **파일 권한·원본 보호·복구**
 
-`c3b4fa7f`에 원본·복구본 보존과 형식 손실 오류 구분을 통합했다. 격리 Windows에서 HWP·HWPX 저장 잠금, 외부 변경, 강제 종료 후 시작 복구 및 다른 이름 저장을 검증했다. 두 형식의 다쪽 중첩 표·그림 구조 지문, 양방향 변환·복구 사본과 원본 해시를 확인했다. 사용자 오류 안내 `878cb189`, 더 복잡한 겹침 배치와 독립 한글 검수는 진행 중. 후보 `c54d2812`에서 변환 손실의 실제 Windows 안내와 원본·같은/기존 대상 보호, 복구 및 새 파일 저장을 검증했다. 통합 대기. `db4b869d`로 변환 손실 실제 경고와 같은 형식 새 이름 저장을 통합했다. `bd85a0bc`에는 첫 쪽 하단의 겹침 표 두 종류를 추가해 양형식 저장·복구·변환 보존과 손실 거절을 검증했다. `64155b8a`에 페이지에 걸쳐 행이 분할된 표 코퍼스를 통합했다. 양형식 저장·복구·양방향 변환의 행 소유·배치·텍스트 및 원본·기존 대상 해시가 일치했다. `20f92add`에 HWP·HWPX의 Windows 읽기 전용과 공유 잠금 회귀를 통합했다. 저장 거절, 원본 및 파일 속성 보호와 잠금 해제 후 재시도를 확인했다. `4faedbd4`에 실제 Windows 복구 폐기 실패의 HWP·HWPX 검수를 통합했다. 열린 두 탭, Undo 이력 및 합성 원본·복구를 확인했다. 후보 `f18057d6`에서 실제 앱의 두 쪽 복합 글꼴·중첩 표·PNG 사본 재열기와 읽기 전용 원본 저장 거절을 양형식에서 확인했다. `9583481c`에 복합 문서와 승인 사본의 원본 보호를 통합했다. 인계 기준에서 실제 Win32 4건과 CLI 11건이 통과하여 작업 08의 로컬 범위를 마감했다. 별도 계정 ACL·공유 잠금과 한글 조판은 최종 실환경 검수 대기.
+`c3b4fa7f`에 원본·복구본 보존과 형식 손실 오류 구분을 통합했다. 격리 Windows에서 HWP·HWPX 저장 잠금, 외부 변경, 강제 종료 후 시작 복구 및 다른 이름 저장을 검증했다. 두 형식의 다쪽 중첩 표·그림 구조 지문, 양방향 변환·복구 사본과 원본 해시를 확인했다. 사용자 오류 안내 `878cb189`, 더 복잡한 겹침 배치와 독립 한글 검수는 진행 중. 후보 `c54d2812`에서 변환 손실의 실제 Windows 안내와 원본·같은/기존 대상 보호, 복구 및 새 파일 저장을 검증했다. 통합 대기. `db4b869d`로 변환 손실 실제 경고와 같은 형식 새 이름 저장을 통합했다. `bd85a0bc`에는 첫 쪽 하단의 겹침 표 두 종류를 추가해 양형식 저장·복구·변환 보존과 손실 거절을 검증했다. `64155b8a`에 페이지에 걸쳐 행이 분할된 표 코퍼스를 통합했다. 양형식 저장·복구·양방향 변환의 행 소유·배치·텍스트 및 원본·기존 대상 해시가 일치했다. `20f92add`에 HWP·HWPX의 Windows 읽기 전용과 공유 잠금 회귀를 통합했다. 저장 거절, 원본 및 파일 속성 보호와 잠금 해제 후 재시도를 확인했다. `4faedbd4`에 실제 Windows 복구 폐기 실패의 HWP·HWPX 검수를 통합했다. 열린 두 탭, Undo 이력 및 합성 원본·복구를 확인했다. 후보 `f18057d6`에서 실제 앱의 두 쪽 복합 글꼴·중첩 표·PNG 사본 재열기와 읽기 전용 원본 저장 거절을 양형식에서 확인했다. `9583481c`에 복합 문서와 승인 사본의 원본 보호를 통합했다. 인계 기준에서 실제 Win32 4건과 CLI 11건이 통과하여 작업 08의 로컬 범위를 마감했다. 별도 계정 ACL·공유 잠금과 한글 조판은 최종 실환경 검수 대기. `740e7b97`로 시작 시 최근 유효 초안을 선택하고 손상 후보를 보존하게 했다. HWP/HWPX에서 공유 잠금 후 원본과 기존 초안 유지, 저장 재시도 및 강제 종료 복구를 검증했다. [복구 순서 검증](evidence/native-rust/nr-17-n044-recovery-order.md)
 
 [Windows 파일 보호와 복구](evidence/native-rust/nr-17-file-port-integration.md) · [양형식 변환·복구 회귀](evidence/native-rust/nr-17-storage-recovery-regressions.md)
 
@@ -237,7 +237,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **모델 제공자·인증·실계정 연결**
 
-네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. 작업 브랜치 `a6a6c362`의 네 제공자 WinHTTP 루프백 회귀 34건이 통과했다. 실계정과 외부 호출은 검증 대기. 작업 브랜치 `5690d482`에서 채팅별 모델 설정과 승인 이후 업무·제공자·모델 변경 거절, 손상 설정과 합성 키 비노출을 검증했다. 창·업무 저장소 연동 대기. 작업 브랜치 `d320e3f1`에서 채팅별 모델 설정을 업무 저장소에 연결하고 오래된 승인·다른 채팅 설정을 전송 직전에 거절했다. 저장소 13건과 모델 27건 통과. 외부 요청·실계정은 사용하지 않았다. 작업 브랜치 `641a2f4f`의 Win32 전송 대화상자에서 두 채팅의 모델 저장·전환·복원, 확인 중 모델 변경과 승인 무효화, 로컬 더미 작업자 실행을 검증했다. 도구 승인과 결합된 회귀와 실계정은 진행 중. `64033d63`으로 채팅별 모델 선택·저장·전환·복원과 전송 직전 재검사를 통합했다. 실제 Win32 메뉴에서 합성 제공자 작업자 실행과 확인 도중 모델 변경에 따른 요청 차단을 검증했다. 작업 브랜치 `d37fc0eb`에서 일반 OpenAI 요청의 WinHTTP 직렬화, 변경된 모델 승인 차단, 합성 응답과 취소를 로컬에서 검증했다. 후보 `46fa2ed6`에서 실제 Win32 본문 다듬기→OpenAI WinHTTP 로컬 합성 요청→도구 승인·취소·Undo를 검증했다. Windows 4건, 모델 런타임 43건 통과. `af6a8b3a`로 실제 Win32에서 OpenAI의 구조화 재작성 요청을 기존 선택과 연결했다. 로컬 WinHTTP에서 일반 요청, 선택한 모델 전달, 전송 취소를 검증했다. 공급자 실계정은 대기. 후보 `2950e21e`에서 Claude 일반·구조화 WinHTTP 요청, PDF·DOCX 자료 승인과 실제 Win32를 통과했다. 새 기준 통합과 실계정은 대기. `d79d6a0b`로 Claude 일반·도구 요청의 실제 Windows 메뉴와 합성 WinHTTP 응답을 통합했다. 기존 OpenAI와 모델·업무 저장 회귀 통과. 실계정은 대기. 후보 `8b1e235f`에서 실제 Win32 Gemini 일반·도구 및 OpenAI·Claude 회귀, 보이는 XLSX 저장 값의 인용을 합성 연결로 검증했다. 최신 기준·실계정 대기. `f34a0f3a`로 Gemini 일반·구조화 요청과 PDF·Word·Excel을 통합했다. 최신 격리 Win32에서 OpenAI·Claude·Gemini의 전송·승인·취소·Undo 및 채팅 전환 8건 통과. 후보 `fa6dfd07`에서 HCX-005·007·DASH 일반 응답, HCX-005 구조 도구와 네 공급자 및 혼합 인용 회귀 11건 통과. 새 `24905af8` 및 실계정은 대기. `2162ff69`로 네 공급자의 실제 Win32 합성 전송과 혼합 인용, 모델 전환 및 승인 취소·Undo를 통합했다. OpenAI 대용량과 정지 서버 오류를 분리해 루프백 16건 통과. 실제 계정·망은 검증 대기. 후보 `c1b1b91a`에서 네 공급자의 잘못된 미디어 차단, PDF·DOCX·XLSX 판본별 인용·근거 부족을 최신 Windows 13건으로 검증했다. 실계정 및 최종 통합은 대기. `f51f2a78`에 공급자 작업 채팅의 로컬 구현·합성 검증 마감과 실계정 검수의 모델·권한·망 조건을 기록했다. 네 공급자 실제 메뉴·합성 전송, 승인 및 혼합 인용은 검증했다. 실계정과 기관망은 최종 출시 검수에서 별도 대기.
+네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. 작업 브랜치 `a6a6c362`의 네 제공자 WinHTTP 루프백 회귀 34건이 통과했다. 실계정과 외부 호출은 검증 대기. 작업 브랜치 `5690d482`에서 채팅별 모델 설정과 승인 이후 업무·제공자·모델 변경 거절, 손상 설정과 합성 키 비노출을 검증했다. 창·업무 저장소 연동 대기. 작업 브랜치 `d320e3f1`에서 채팅별 모델 설정을 업무 저장소에 연결하고 오래된 승인·다른 채팅 설정을 전송 직전에 거절했다. 저장소 13건과 모델 27건 통과. 외부 요청·실계정은 사용하지 않았다. 작업 브랜치 `641a2f4f`의 Win32 전송 대화상자에서 두 채팅의 모델 저장·전환·복원, 확인 중 모델 변경과 승인 무효화, 로컬 더미 작업자 실행을 검증했다. 도구 승인과 결합된 회귀와 실계정은 진행 중. `64033d63`으로 채팅별 모델 선택·저장·전환·복원과 전송 직전 재검사를 통합했다. 실제 Win32 메뉴에서 합성 제공자 작업자 실행과 확인 도중 모델 변경에 따른 요청 차단을 검증했다. 작업 브랜치 `d37fc0eb`에서 일반 OpenAI 요청의 WinHTTP 직렬화, 변경된 모델 승인 차단, 합성 응답과 취소를 로컬에서 검증했다. 후보 `46fa2ed6`에서 실제 Win32 본문 다듬기→OpenAI WinHTTP 로컬 합성 요청→도구 승인·취소·Undo를 검증했다. Windows 4건, 모델 런타임 43건 통과. `af6a8b3a`로 실제 Win32에서 OpenAI의 구조화 재작성 요청을 기존 선택과 연결했다. 로컬 WinHTTP에서 일반 요청, 선택한 모델 전달, 전송 취소를 검증했다. 공급자 실계정은 대기. 후보 `2950e21e`에서 Claude 일반·구조화 WinHTTP 요청, PDF·DOCX 자료 승인과 실제 Win32를 통과했다. 새 기준 통합과 실계정은 대기. `d79d6a0b`로 Claude 일반·도구 요청의 실제 Windows 메뉴와 합성 WinHTTP 응답을 통합했다. 기존 OpenAI와 모델·업무 저장 회귀 통과. 실계정은 대기. 후보 `8b1e235f`에서 실제 Win32 Gemini 일반·도구 및 OpenAI·Claude 회귀, 보이는 XLSX 저장 값의 인용을 합성 연결로 검증했다. 최신 기준·실계정 대기. `f34a0f3a`로 Gemini 일반·구조화 요청과 PDF·Word·Excel을 통합했다. 최신 격리 Win32에서 OpenAI·Claude·Gemini의 전송·승인·취소·Undo 및 채팅 전환 8건 통과. 후보 `fa6dfd07`에서 HCX-005·007·DASH 일반 응답, HCX-005 구조 도구와 네 공급자 및 혼합 인용 회귀 11건 통과. 새 `24905af8` 및 실계정은 대기. `2162ff69`로 네 공급자의 실제 Win32 합성 전송과 혼합 인용, 모델 전환 및 승인 취소·Undo를 통합했다. OpenAI 대용량과 정지 서버 오류를 분리해 루프백 16건 통과. 실제 계정·망은 검증 대기. 후보 `c1b1b91a`에서 네 공급자의 잘못된 미디어 차단, PDF·DOCX·XLSX 판본별 인용·근거 부족을 최신 Windows 13건으로 검증했다. 실계정 및 최종 통합은 대기. `f51f2a78`에 공급자 작업 채팅의 로컬 구현·합성 검증 마감과 실계정 검수의 모델·권한·망 조건을 기록했다. 네 공급자 실제 메뉴·합성 전송, 승인 및 혼합 인용은 검증했다. 실계정과 기관망은 최종 출시 검수에서 별도 대기. `32b3a1b7`의 모의 WinHTTP 공급자 4종, 지원 외 HCX 모델의 도구 전송 차단, DPAPI 슬롯, Windows 메뉴·취소와 기관 전송 정책을 확인했다. 실제 계정·설치는 대기. [공급자별 판정](evidence/native-rust/nr-20-provider-boundaries-86798a66.md)
 
 [Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md)
 
@@ -310,13 +310,13 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G074](<features/02-agent-and-models.md#g074>) GPT Responses adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G075](<features/02-agent-and-models.md#g075>) Claude Messages adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G076](<features/02-agent-and-models.md#g076>) Gemini GenerateContent adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G077](<features/02-agent-and-models.md#g077>) HyperCLOVA v3 adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [G074](<features/02-agent-and-models.md#g074>) GPT Responses adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [공급자별 합성 WinHTTP 및 Windows 검증](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
+| [G075](<features/02-agent-and-models.md#g075>) Claude Messages adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [공급자별 합성 WinHTTP 및 Windows 검증](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
+| [G076](<features/02-agent-and-models.md#g076>) Gemini GenerateContent adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [공급자별 합성 WinHTTP 및 Windows 검증](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
+| [G077](<features/02-agent-and-models.md#g077>) HyperCLOVA v3 adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [공급자별 합성 WinHTTP 및 Windows 검증](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
 | [G078](<features/02-agent-and-models.md#g078>) 모델·제공자 선택을 실제 요청에 반영 | [NR-20](#nr-20) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [실제 편집기 네 공급자와 업무 채팅](evidence/native-rust/nr-20-hyperclova-mixed-citations.md) · [네 공급자 WinHTTP 루프백](evidence/native-rust/nr-20-provider-loopback.md) |
 | [G079](<features/02-agent-and-models.md#g079>) DPAPI 키 보관·교체·삭제·재시작 복원 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows DPAPI 키 저장·입력 창](evidence/native-rust/nr-20-openai-runtime.md) |
-| [G131](<features/02-agent-and-models.md#g131>) 모델 도구 지원 확인과 허용 주소 제어 | [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [G131](<features/02-agent-and-models.md#g131>) 모델 도구 지원 확인과 허용 주소 제어 | [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [도구 모델 제외와 기관 정책 경계](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
 | [N024](<features/02-agent-and-models.md#n024>) 브라우저 인증 링크 기반 계정 연결 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N025](<features/02-agent-and-models.md#n025>) GPT 실제 계정·모델 호출 검증 | [NR-20](#nr-20) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N026](<features/02-agent-and-models.md#n026>) Claude 실제 계정 회귀와 오류 검증 | [NR-20](#nr-20) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
@@ -630,14 +630,14 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [R00](<features/16-architecture-and-validation.md#r00>) 현재 동작과 데이터 기준 고정 | [NR-01](#nr-01) · [NR-09](#nr-09) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [R13](<features/16-architecture-and-validation.md#r13>) iframe와 빌드 패치 의존을 adapter로 격리 | [NR-01](#nr-01) · [NR-16](#nr-16) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G003](<features/16-architecture-and-validation.md#g003>) Windows 독립 검수 실행기·포트 분리 | [NR-02](#nr-02) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G003](<features/16-architecture-and-validation.md#g003>) Windows 독립 검수 실행기·포트 분리 | [NR-02](#nr-02) · [NR-25](#nr-25) | ☑ 완료 | ◐ 부분 | — | [Windows 독립 검수 실행과 격리 결과](evidence/native-rust/nr-02-g003-windows-minimum.md) |
 | [R03](<features/16-architecture-and-validation.md#r03>) Composition Root와 호환 진입점 준비 | [NR-02](#nr-02) · [NR-06](#nr-06) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R01](<features/16-architecture-and-validation.md#r01>) 모듈별 공개 계약과 상태 소유권 고정 | [NR-03](#nr-03) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R04](<features/16-architecture-and-validation.md#r04>) Document facade와 rhwp adapter 분리 | [NR-03](#nr-03) · [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [N042](<features/16-architecture-and-validation.md#n042>) 한글·Jueony 인쇄/PDF 조판 비교 | [NR-07](#nr-07) · [NR-08](#nr-08) · [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [HWP/HWPX PDF 치수·텍스트 독립 검수](evidence/native-rust/nr-07-cli-pdf-poppler.md) |
 | [R12](<features/16-architecture-and-validation.md#r12>) Session과 UI controller로 shell 해체 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [네이티브 탭 세션](../apps/editor-native/src/document_tab_session.rs) · [현재 문서 파일 세션](../apps/editor-native/src/window_document_view.rs) · [Windows 탭과 파일 수명 검증](../apps/editor-native/src/window_tabs_test.rs) |
 | [N043](<features/16-architecture-and-validation.md#n043>) 실제 Windows 파일 picker·권한·외부 수정 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
-| [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 원본·복구본 잠금과 최근 유효 초안](evidence/native-rust/nr-17-n044-recovery-order.md) |
 | [R05](<features/16-architecture-and-validation.md#r05>) 파일 저장과 복구 유스케이스 분리 | [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R06](<features/16-architecture-and-validation.md#r06>) 업무와 채팅 모델 및 저장 Port 분리 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) |

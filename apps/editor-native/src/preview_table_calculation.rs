@@ -22,6 +22,10 @@ pub(crate) struct CalculationTarget {
 }
 
 impl Preview {
+    pub(crate) fn adjacent_stored_sum(&self, target: CalculationTarget) -> Option<String> {
+        if self.calculation_target() != Some(target) { return None; }
+        self.editor.adjacent_stored_sum(target.version, target.focus.caret.paragraph)
+    }
     pub(crate) fn calculation_target(&self) -> Option<CalculationTarget> {
         let focus = self.cell_focus?;
         if self.active_cell_view().is_some() || focus.caret.paragraph.paragraph != 0 {

@@ -6,6 +6,28 @@ use super::{body_table, EngineDocument};
 use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationError, TableNumberFormat, TablePrecision};
 
 impl EngineDocument {
+    pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
+        use ::rhwp::model::control::FieldType;
+        let table = body_table(&self.core, source.table)?;
+        let index = table.cell_index_at(source.row, source.column)?;
+        let cell = table.cells.get(index)?;
+        if source.paragraph != 0 || (cell.row, cell.col, cell.row_span, cell.col_span)
+            != (source.row, source.column, 1, 1) || cell.cell_protect() || table.common.locked {
+            return None;
+        }
+        let [paragraph] = cell.paragraphs.as_slice() else { return None };
+        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
+        if field.field_type != FieldType::Formula { return None; }
+        let (expression, tail) = field.command.rsplit_once("??")?;
+        let (format, stored) = tail.split_once(";;")?;
+        if stored != paragraph.text || !forward_sum_range(expression) {
+            return None;
+        }
+        let anchor = source.table.anchor;
+        self.core.preview_table_formula_field(anchor.section, anchor.paragraph, source.table.control,
+            index, field.field_id, &field.command, expression, format).ok()?;
+        Some(expression)
+    }
     pub(crate) fn fill_table_formulas(
         &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
     ) -> Result<usize, TableCalculationError> {
@@ -100,6 +122,24 @@ impl EngineDocument {
             Ok((target, formula))
         }).collect()
     }
+}
+
+fn forward_sum_range(expression: &str) -> bool {
+    let Some((first, last)) = expression.strip_prefix("=SUM(")
+        .and_then(|range| range.strip_suffix(')')).and_then(|range| range.split_once(':'))
+    else { return false };
+    let address = |cell: &str| {
+        let boundary = cell.bytes().take_while(u8::is_ascii_uppercase).count();
+        let (column, row) = cell.split_at(boundary);
+        if column.is_empty() || row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let column = column.bytes().try_fold(0u16, |number, byte| {
+            number.checked_mul(26)?.checked_add(u16::from(byte - b'A' + 1))
+        })?;
+        Some((row.parse::<u16>().ok().filter(|&row| row != 0)?, column))
+    };
+    matches!((address(first), address(last)), (Some((r1, c1)), Some((r2, c2))) if r1 <= r2 && c1 <= c2)
 }
 
 fn mask_targets(section: &mut Section, address: TableAddress, plan: &[(CellParagraph, String)]) -> Option<()> {

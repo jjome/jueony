@@ -33,6 +33,15 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn stored_table_formula(&self, version: DocumentVersion, source: CellParagraph) -> Option<&str> {
+        self.current_document(version).ok()?.engine_document().stored_table_formula(rhwp_wrap::CellParagraph {
+            table: rhwp_wrap::TableAddress {
+                anchor: rhwp_wrap::BodyParagraph { section: source.table.anchor.section, paragraph: source.table.anchor.index },
+                control: source.table.control,
+            },
+            row: source.row, column: source.column, paragraph: source.paragraph,
+        })
+    }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_owners(
         &self, version: DocumentVersion, id: u8,

@@ -1581,6 +1581,11 @@ impl Document {
         self.inner.edit_nested_table_span(table, row, column, None)
     }
 
+    /// Read the expression of a supported stored SUM field.
+    pub fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
+        self.inner.stored_table_formula(source)
+    }
+
     /// Resolve the A1 references for every destination without writing fields.
     pub fn preview_table_formulas(
         &self, first: CellParagraph, through: (u16, u16), template: &str,

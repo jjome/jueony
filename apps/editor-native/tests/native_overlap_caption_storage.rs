@@ -77,3 +77,28 @@ fn combined_hwp_overlap_file_saves_preserve_caption_offset_and_undo() {
         println!("{name}: saved edited SHA-256 {:x}, Undo restored input bytes", Sha256::digest(edited_bytes));
     }
 }
+
+#[test]
+#[ignore = "requires the generated N001_MATRIX_DIR corpus from overlap_tail_storage"]
+fn n001_caption_direction_matrix_save_as_matches_raw_reopened_projection() {
+    let corpus = std::path::PathBuf::from(std::env::var_os("N001_MATRIX_DIR").unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    for placement in ["above", "below", "right"] {
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let name = format!("{placement}.{extension}");
+            let original = fs::read(corpus.join(&name)).unwrap();
+            let expected = fs::read(corpus.join(format!("{placement}-edited.{extension}"))).unwrap();
+            let source = scratch.path().join(&name);
+            let output = scratch.path().join(format!("{placement}-copy.{extension}"));
+            fs::write(&source, &original).unwrap();
+            let mut editor = open();
+            let version = editor.open_file(source.clone()).unwrap();
+            let edited = edit_leading(&mut editor, version);
+            let live = editor.page_layout(edited, 0..1).unwrap();
+            let receipt = editor.save_new_file(edited, output.clone()).unwrap();
+            assert_eq!((receipt.format, receipt.path), (format, output.clone()));
+            reopen(&output, &expected, &live.pages, "가 본문");
+            assert_eq!(fs::read(&source).unwrap(), original);
+        }
+    }
+}

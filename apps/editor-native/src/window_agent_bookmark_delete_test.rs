@@ -1,6 +1,9 @@
 use super::*;
 use crate::agent_review::DeleteBookmarkCall;
 
+#[path = "window_agent_replace_primary_test.rs"]
+mod replace_primary_test;
+
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_split_primary_wire_test.rs"]
 mod split_wire_test;

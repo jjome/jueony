@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabStop, ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
@@ -125,6 +126,15 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
             BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
             BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
         },
+    }
+}
+
+fn body_field_error(error: rhwp_wrap::BodyFieldError) -> DocumentError {
+    use rhwp_wrap::BodyFieldError::*;
+    match error {
+        NotFound | InvalidText => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }
 
@@ -991,6 +1001,27 @@ impl DocumentEngine for RhwpWrap {
         let applied = document.replace_body_note_text(engine_note(address), bytes, replacement).map_err(note_error)?;
         let return_to = TextPosition { paragraph: address.anchor, byte: applied.return_to.byte };
         Ok((applied.caret_byte, return_to, applied.changed))
+    }
+
+    fn body_fields(&self, document: &Document) -> Result<Vec<BodyField>, DocumentError> {
+        Ok(document.body_fields().map_err(body_field_error)?.into_iter().map(|field| {
+            let anchor = Paragraph { section: field.address.anchor.section, index: field.address.anchor.paragraph };
+            BodyField {
+                address: BodyFieldAddress { anchor, control: field.address.control, field_id: field.address.field_id },
+                range: TextRange { paragraph: anchor, bytes: field.range.bytes },
+                name: field.name,
+                value: field.value,
+            }
+        }).collect())
+    }
+
+    fn replace_body_field_value(
+        &self, document: &mut Document, address: BodyFieldAddress, value: &str,
+    ) -> Result<bool, DocumentError> {
+        let address = rhwp_wrap::BodyFieldAddress {
+            anchor: body_paragraph(address.anchor), control: address.control, field_id: address.field_id,
+        };
+        document.replace_body_field_value(address, value).map_err(body_field_error)
     }
 
     fn body_bookmarks(&self, document: &Document) -> Result<Vec<BodyBookmark>, DocumentError> {

@@ -7,6 +7,7 @@ pub mod document_compare;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;
+pub mod field_editing;
 #[path = "adapters/file_storage.rs"]
 mod file_storage;
 mod host;

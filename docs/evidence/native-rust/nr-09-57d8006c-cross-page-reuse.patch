@@ -1,0 +1,7 @@
+diff --git a/engine/rhwp-wrap/src/rhwp.rs b/engine/rhwp-wrap/src/rhwp.rs
+index d95d6248..182ab91e 100644
+--- a/engine/rhwp-wrap/src/rhwp.rs
++++ b/engine/rhwp-wrap/src/rhwp.rs
+@@ -693 +693 @@ impl EngineDocument {
+-        let page = self.project_page_inner(index, true, index == displayed && caret.is_some())?;
++        let page = self.project_page_inner(index, true, caret.is_some())?;

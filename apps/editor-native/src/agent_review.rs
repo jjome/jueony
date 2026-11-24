@@ -1215,6 +1215,37 @@ mod tests {
     }
 
     #[test]
+    fn g068_readable_recovery_bytes_do_not_verify_the_new_edit() {
+        use jueony_editor_native::DraftSnapshot;
+        use std::fs;
+
+        for format in FORMATS {
+            let (source, version) = reopened_fixture(format, BODY_TEXT);
+            let old_bytes = source.encode_document(version, format).unwrap();
+            let snapshot = DraftSnapshot::capture(&source, version, format).unwrap();
+            let mut editor = open();
+            let restored = snapshot.restore(&mut editor).unwrap();
+            let restored_bytes = editor.encode_document(restored, format).unwrap();
+            let ranges = [selection(BODY_TEXT), range(BODY, BODY_TEXT.len()..BODY_TEXT.len())];
+            let page = editor.page_layout(restored, 0..1).unwrap();
+            let approval = batch(&editor, restored, &ranges).unwrap().approve();
+            assert_eq!(approval.apply_checked(&mut editor, restored, &ranges, |editor, version, requests| {
+                preflight_copy(editor, version, requests, format, |copy, edited, path| {
+                    assert_ne!(copy.page_layout(edited, 0..1).unwrap(), page);
+                    fs::write(&path, &old_bytes).unwrap();
+                    let mut readback = open();
+                    let old = readback.open_file(path).unwrap();
+                    assert_eq!(readback.page_layout(old, 0..1).unwrap(), page);
+                    Ok(())
+                })
+            }), Err(AgentEditError::PreflightReadback));
+            assert_eq!(editor.page_layout(restored, 0..1).unwrap(), page);
+            assert_eq!(editor.encode_document(restored, format).unwrap(), restored_bytes);
+            assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+
+    #[test]
     fn source_changed_during_copy_verification_is_not_adopted() {
         use std::fs;
 

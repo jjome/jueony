@@ -7,6 +7,9 @@ use std::{
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
+pub mod institutional_policy;
+
+#[cfg(windows)]
 mod anthropic;
 #[cfg(windows)]
 mod chat_model_settings;

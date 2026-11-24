@@ -400,6 +400,49 @@ fn redirects_are_blocked_and_http_failures_do_not_expose_body_text() {
 
 #[test]
 #[ignore = "requires Windows loopback access"]
+fn configured_institution_policy_blocks_dispatch_and_preserves_unmanaged_loopback() {
+    use super::institutional_policy::{PolicyError, check_configured_request};
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("policy.json");
+    let model = selected("synthetic-policy");
+    let consent = NetworkConsent::from_user_approval(&model);
+    let request = GenerationRequest { selection: &model, prompt: "synthetic prompt", consent: Some(&consent) };
+    let blocked = listener();
+    blocked.set_nonblocking(true).unwrap();
+    let port = blocked.local_addr().unwrap().port();
+    let dispatch = |path, body, reference, port| {
+        check_configured_request(path, &request, body, reference)?;
+        Ok(generate(port, &model, request.prompt, &Cancellation::default(), TIMEOUT))
+    };
+    assert!(matches!(dispatch(Some(&path), false, false, port), Err(PolicyError::Read)));
+    std::fs::write(&path, b"malformed").unwrap();
+    assert!(matches!(dispatch(Some(&path), false, false, port), Err(PolicyError::InvalidConfiguration)));
+    std::fs::write(&path, br#"{"version":1,"rules":[]}"#).unwrap();
+    assert!(matches!(dispatch(Some(&path), false, false, port), Err(PolicyError::DestinationDenied)));
+    std::fs::write(&path, json!({"version":1,"rules":[{"provider":"open_ai","model":model.name(),
+        "destination":model.destination(),"uploads":["prompt"]}]}).to_string()).unwrap();
+    for (body, reference) in [(true, false), (false, true)] {
+        assert!(matches!(dispatch(Some(&path), body, reference, port), Err(PolicyError::UploadDenied)));
+    }
+    assert!(matches!(blocked.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    for policy in [None, Some(path.as_path())] {
+        let response = completion(json!([{"type":"message","role":"assistant","status":"completed",
+            "content":[{"type":"output_text","text":"synthetic result"}]}]));
+        let (port, server) = mock(move |request, mut stream| {
+            assert_eq!(request.line, "POST /v1/responses HTTP/1.1");
+            assert_eq!(request.body["model"], "synthetic-policy");
+            assert_eq!(request.body["input"], "synthetic prompt");
+            reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+        });
+        assert_eq!(dispatch(policy, false, false, port).unwrap().unwrap().text, "synthetic result");
+        server.join().unwrap();
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
 fn openai_response_refusal_incompleteness_and_invalid_protocol_are_typed() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let model = selected("model-d");
@@ -509,6 +552,26 @@ fn advertised_large_response_that_stalls_before_the_limit_times_out() {
     eprintln!("stalled oversized request: {:?}, result: {result:?}", started.elapsed());
     server.join().unwrap();
     assert_eq!(result.unwrap_err(), ModelFailure::TimedOut);
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn unsupported_hyperclova_models_never_dispatch_body_tools() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let server = listener();
+    server.set_nonblocking(true).unwrap();
+    let adapter = HyperClovaChatCompletions::loopback(server.local_addr().unwrap().port());
+    for model in ["HCX-007", "HCX-DASH-002"] {
+        let selection = ModelSelection::hyperclova(model.into()).unwrap();
+        let approval = NetworkConsent::from_user_approval(&selection);
+        let request = GenerationRequest {
+            selection: &selection, prompt: "합성 도구 요청", consent: Some(&approval),
+        };
+        let result = adapter.generate_body_tools(request, &key(), &Cancellation::default(), TIMEOUT);
+        assert_eq!(result.unwrap_err(), ModelFailure::InvalidModel, "{model}");
+        assert!(matches!(server.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    }
     assert_released();
 }
 

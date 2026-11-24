@@ -127,6 +127,8 @@ pub(crate) enum MenuCommand {
     FindBodyMemo = 1560,
     PreviousBodyMemo = 1561,
     NextBodyMemo = 1562,
+    PreviousFootnote = 1563,
+    NextFootnote = 1564,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -229,6 +231,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
+        (MenuCommand::PreviousFootnote, w!("이전 각주로 이동")),
+        (MenuCommand::NextFootnote, w!("다음 각주로 이동")),
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
         (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),

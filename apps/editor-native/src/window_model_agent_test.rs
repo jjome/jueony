@@ -1,5 +1,10 @@
 use super::*;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_institution_policy_test.rs"]
+mod window_institution_policy_test;
+#[cfg(feature = "model-loopback-tests")]
+pub(super) use window_institution_policy_test::institutional_policy_fixture;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_claude_agent_test.rs"]
 mod window_claude_agent_test;
 #[cfg(feature = "model-loopback-tests")]

@@ -4,6 +4,21 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, POINT, WindowState};
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    static STYLE_TEST_ANCHOR: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) };
+}
+
+fn style_menu_position() -> Result<POINT, &'static str> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(position) = STYLE_TEST_ANCHOR.get() {
+        return Ok(position);
+    }
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;
+    Ok(point)
+}
+
 impl WindowState {
     pub(super) fn export_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -95,10 +110,10 @@ impl WindowState {
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "스타일을 바꿀 한 문단의 본문 범위를 확인하세요.");
         };
-        let mut point = POINT::default();
-        if unsafe { GetCursorPos(&mut point) }.is_err() {
-            return self.set_notice(hwnd, "스타일 메뉴 위치를 확인할 수 없습니다.");
-        }
+        let point = match style_menu_position() {
+            Ok(point) => point,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
         self.file_prompt.set(true);
         let choice = captured.choose(hwnd, point.x, point.y);
         self.file_prompt.set(false);
@@ -125,8 +140,7 @@ fn choose_style_export(
     if declarations.is_empty() {
         return Err("내보낼 문단 스타일이 없습니다.".into());
     }
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;
+    let point = style_menu_position()?;
     let selected = crate::preview::body_font_menu::choose_declaration(
         hwnd, point.x, point.y, declarations, None,
     ).map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
@@ -155,8 +169,7 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<(Vec<u8>, u8, String)>, &'st
     if declarations.is_empty() {
         return Err("원본에 가져올 문단 스타일이 없습니다.");
     }
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;
+    let point = style_menu_position()?;
     let selected = crate::preview::body_font_menu::choose_declaration(
         hwnd, point.x, point.y, &declarations, None,
     ).map_err(|_| "원본 스타일 메뉴를 열 수 없습니다.")?;
@@ -294,6 +307,9 @@ mod tests {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
+            // The inactive desktop cannot read the system cursor. Track the real
+            // popup from a fixed point while leaving the input desktop alone.
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();
             let paragraph = Paragraph { section: 0, index: 0 };

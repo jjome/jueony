@@ -397,6 +397,7 @@ pub struct CellTextRange {
 pub enum ClipboardTextRange {
     Body(TextRange),
     Cell(CellTextRange),
+    Nested(NestedCellRange),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

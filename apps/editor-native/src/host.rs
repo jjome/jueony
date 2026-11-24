@@ -356,6 +356,12 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn nested_text_cut_bold_runs(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.editing.nested_text_cut_bold_runs(self.current_document(version)?, address, bytes)
+    }
+
     pub(crate) fn text_cut_bold_runs(
         &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
     ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {

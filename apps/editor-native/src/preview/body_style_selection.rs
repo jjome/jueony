@@ -170,7 +170,7 @@ impl Preview {
     }
 }
 
-fn nested_text_position(path: &CellTablePath, location: CellViewLocation) -> Option<(NestedCellAddress, usize)> {
+pub(super) fn nested_text_position(path: &CellTablePath, location: CellViewLocation) -> Option<(NestedCellAddress, usize)> {
     let CellViewLocation::Caret { cell, paragraph, byte } = location else { return None };
     if path.owners().is_empty() {
         return None;

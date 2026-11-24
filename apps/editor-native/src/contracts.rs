@@ -377,6 +377,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn nested_text_cut_bold_runs(
+        &self, _document: &Self::Document, _address: &crate::NestedCellAddress, _bytes: Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paste_inline_body(
         &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
     ) -> Result<(TextPosition, bool), DocumentError> {

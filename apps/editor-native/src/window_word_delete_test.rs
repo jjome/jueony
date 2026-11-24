@@ -31,6 +31,93 @@ fn click(window: &Window, rect: BodyCaretRect) {
 }
 
 #[test]
+fn native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats() {
+    use crate::clipboard::{ClipboardError, SYNTHETIC_TEXT_CUT};
+    use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner};
+
+    on_test_desktop("NestedConfirmedCut", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let version = editor.open_document(include_bytes!("../tests/fixtures/cell-word-delete.hwpx")).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let source = editor.encode_document(version, format).unwrap();
+            let path = scratch.path().join(format!("nested-cut.{ext}"));
+            std::fs::write(&path, &source).unwrap();
+            let original = editor.open_document(&source).unwrap();
+            let canonical = editor.encode_document(original, format).unwrap();
+            let address = editor.find_nested_cell_text(original, "한📝한").unwrap().matches[0].address().clone();
+            let next = {
+                let mut next = address.clone();
+                next.path.last_mut().unwrap().paragraph += 1;
+                next
+            };
+            assert_eq!(editor.nested_cell_text(original, &next), Ok("다음"));
+            let mut parent = address.clone();
+            parent.path.pop();
+            assert!(editor.nested_text_cut_bold_runs(original, &parent, 3..7).is_err());
+            assert!(editor.nested_text_cut_bold_runs(original, &address, 4..7).is_err());
+            let mut wrong_column = address.clone();
+            wrong_column.path.last_mut().unwrap().column = u16::MAX;
+            assert!(editor.nested_text_cut_bold_runs(original, &wrong_column, 3..7).is_err());
+
+            let root = TableAddress { anchor: address.anchor, control: address.path[0].control };
+            let owners: Vec<_> = address.path.windows(2).map(|steps| NestedTableOwner {
+                cell: CellCoordinate { row: steps[0].row, column: steps[0].column },
+                paragraph: steps[0].paragraph as u32, control: steps[1].control as u32,
+            }).collect();
+            let tree = CellTablePath::new(root, &owners).unwrap();
+            let leaf = address.path.last().unwrap();
+            let cell = CellCoordinate { row: leaf.row, column: leaf.column };
+            let caret = |version, byte| editor.cell_view_resolver(version).unwrap().caret(&tree,
+                CellViewLocation::Caret { cell, paragraph: leaf.paragraph as u32, byte }).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            click(&window, caret(original, 7));
+            window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                let (caret, bounds) = preview.cell_view_overlay();
+                (preview.text_snapshot().unwrap().version, caret, bounds.to_vec())
+            };
+            let before = snapshot();
+            assert!(!before.2.is_empty(), "{ext}");
+            for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+                SYNTHETIC_TEXT_CUT.set(Some(Err(failure)));
+                key(&window, VK_X.0, true);
+                assert!(SYNTHETIC_TEXT_CUT.take().is_none(), "{ext}: selected text should reach publisher");
+                assert_eq!(snapshot(), before);
+            }
+            key(&window, VK_Z.0, true);
+            assert_eq!(snapshot(), before);
+            SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+            key(&window, VK_X.0, true);
+            assert!(SYNTHETIC_TEXT_CUT.take().is_none());
+            let after = snapshot();
+            assert_eq!(after.0.revision, before.0.revision + 1);
+            assert!(after.1.is_some() && after.2.is_empty());
+            let output = scratch.path().join(format!("nested-cut-out.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+            assert_eq!(editor.nested_cell_text(reopened, &address), Ok("한한"));
+            assert_eq!(editor.nested_cell_text(reopened, &next), Ok("다음"));
+            key(&window, VK_Z.0, true);
+            let undo = scratch.path().join(format!("nested-cut-undo.{ext}"));
+            state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+            assert_eq!(std::fs::read(undo).unwrap(), canonical);
+            key(&window, VK_Y.0, true);
+            assert!(state.preview.borrow().dirty_version().is_some());
+            assert_eq!(std::fs::read(path).unwrap(), source);
+            println!("{ext}: nested owner, reverse selection, confirmed cut, untouched neighbor and byte-exact Undo");
+        }
+    });
+}
+
+#[test]
 fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
     on_test_desktop("BlockSection", |_| {
         let window = Window::create().unwrap();

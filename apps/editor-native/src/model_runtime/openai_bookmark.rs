@@ -91,11 +91,10 @@ impl OpenAiResponses {
         )
     }
 
-    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    pub fn generate_split_primary_loopback(
-        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    pub fn generate_split_primary(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {
-        Self::loopback(port).send_single_slot_tool(
+        self.send_single_slot_tool(
             request, key, cancellation, timeout, "split_primary_merged_cell",
             "Propose splitting the one horizontal merged primary cell selected locally.",
         )

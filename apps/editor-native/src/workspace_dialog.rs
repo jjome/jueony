@@ -1168,6 +1168,90 @@ mod tests {
         expect(unsafe { GetFocus() } == grip, "separator lost focus during resize")
     }
 
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn moved_folder_detach_retries_after_busy_settings() {
+        run_workspace_desktop_probe("moved_folder_detach_retries_after_busy_settings", verify_detach_retry);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_detach_retry() {
+        use std::fs;
+        const PROFILE: &str = "JUEONY_G008_PROFILE";
+        if let Some(profile) = std::env::var_os(PROFILE) {
+            let store = WorkspaceStore::open(Path::new(&profile)).unwrap();
+            let [neighbor, active] = store.state().workspaces() else { panic!("expected two workspaces") };
+            assert_eq!(neighbor.linked_folders().len(), 1);
+            assert!(active.linked_folders().is_empty());
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let original = scratch.path().join("original");
+        let moved = scratch.path().join("moved");
+        let neighbor_source = scratch.path().join("neighbor");
+        for directory in [&profile, &original, &neighbor_source] {
+            fs::create_dir(directory).unwrap();
+        }
+        fs::write(original.join("source.txt"), b"original").unwrap();
+        fs::write(neighbor_source.join("source.txt"), b"neighbor").unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let neighbor = add_workspace(&mut store, "이웃 업무");
+        let neighbor_id = store.attach_folder(neighbor, &neighbor_source).unwrap();
+        let active = add_workspace(&mut store, "현재 업무");
+        let root = store.attach_folder(active, &original).unwrap();
+        fs::rename(&original, &moved).unwrap();
+        let snapshot = profile.join("workspaces.json");
+        let before = fs::read(&snapshot).unwrap();
+        let lock = fs::OpenOptions::new().read(true).write(true).open(profile.join("workspaces.lock")).unwrap();
+        lock.try_lock().unwrap();
+        let lock = RefCell::new(Some(lock));
+        let attempts = Cell::new(0);
+        let preserved = Cell::new(false);
+        let confirm = |_, _: &Path| {
+            let attempt = attempts.get();
+            attempts.set(attempt + 1);
+            if attempt == 1 {
+                preserved.set(fs::read(&snapshot).is_ok_and(|bytes| bytes == before));
+                lock.borrow_mut().take();
+            }
+            Ok(true)
+        };
+        let driver = Driver { exercise: drive_detach_retry, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        show_folder_dialog(owner.0, &mut store, active, FolderPrompts { pick: &|_| Ok(None), confirm: &confirm }).unwrap();
+        driver.result.borrow_mut().take().unwrap().unwrap();
+        assert_eq!(attempts.get(), 2);
+        assert!(preserved.get());
+        assert!(store.state().linked_folder(active, root).is_none());
+        assert!(store.state().linked_folder(neighbor, neighbor_id).is_some());
+        assert_eq!(fs::read(moved.join("source.txt")).unwrap(), b"original");
+        assert_eq!(fs::read(neighbor_source.join("source.txt")).unwrap(), b"neighbor");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workspace_dialog::tests::moved_folder_detach_retries_after_busy_settings"])
+            .env(PROFILE, &profile).output().unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_detach_retry(dialog: HWND) -> Result<(), String> {
+        let roots = control(dialog, ROOTS).map_err(|error| error.to_string())?;
+        let entries = control(dialog, FOLDER_ENTRIES).map_err(|error| error.to_string())?;
+        let count = |list| unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0;
+        let detach = || unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(DETACH_ROOT.into())), None) };
+        if count(roots) != 1 || count(entries) != 0 {
+            return Err("moved root should remain linked with no entries".to_owned());
+        }
+        detach();
+        if count(roots) != 1 {
+            return Err("a failed save removed the visible root".to_owned());
+        }
+        detach();
+        (count(roots) == 0).then_some(()).ok_or_else(|| "retry did not remove the root".to_owned())
+    }
+
     fn add_workspace(store: &mut WorkspaceStore, name: &str) -> WorkspaceId {
         match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
             WorkspaceChange::WorkspaceCreated(id) => id,

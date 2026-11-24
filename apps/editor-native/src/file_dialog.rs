@@ -98,6 +98,10 @@ pub(crate) fn save_new_document(
 ) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_save_dialog(format)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = modal_test::FORM_SAVE_REQUEST.take() {
+        return modal_test::drive_form_save(&dialog, owner, &path, cancel).map(new_destination).transpose();
+    }
     selected_path(&dialog, owner)?.map(new_destination).transpose()
 }
 
@@ -224,7 +228,7 @@ impl Drop for DialogApartment {
 }
 
 #[cfg(test)]
-mod modal_test;
+pub(crate) mod modal_test;
 
 #[cfg(test)]
 mod tests {

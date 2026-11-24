@@ -158,6 +158,10 @@ pub(crate) fn confirm_section_macro_edit(
     confirm_text_change(owner, "구역 용지 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

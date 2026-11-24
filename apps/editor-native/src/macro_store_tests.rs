@@ -830,3 +830,75 @@ fn n038_single_inline_png_resize_recipe_preserves_source_and_history() {
         assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["schema"], 10);
     }
 }
+
+#[test]
+fn n039_explicit_paragraph_style_recording_keeps_identity_and_history() {
+    use crate::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+    use crate::business_form::BusinessForm;
+    use crate::macro_replay::{ParagraphStyleProposal, ReplayError};
+    use std::{collections::BTreeMap, fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let workspace = new_workspace(scratch.path(), "합성 스타일");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let mut legacy = DocumentMacro::default();
+    legacy.add_replacement("old", "new").unwrap();
+    store.save_recording(workspace, "legacy", &legacy).unwrap();
+    let path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let seeded = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성 본문 스타일 검토",
+        }).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+        let version = editor.open_file(source.clone()).unwrap();
+        let styles = editor.paragraph_style_declarations(version).unwrap();
+        let before_id = editor.paragraph_style(version, paragraph).unwrap();
+        let before = styles.iter().find(|(id, _)| *id == before_id).unwrap();
+        let after = styles.iter().find(|(_, name)| name == "본문").unwrap();
+        let preview = |editor: &crate::Jueony| ParagraphStyleProposal::preview(editor, version, paragraph, (after.0, &after.1)).unwrap();
+        assert_eq!(preview(&editor).review(), [(before.0, before.1.as_str()), (after.0, "본문")]);
+        assert!(ParagraphStyleProposal::preview(&editor, version, paragraph, (after.0, "이름 불일치")).is_err());
+        drop(preview(&editor));
+        assert!(store.load_recording(workspace, ext).unwrap().is_none());
+        let stale = preview(&editor).approve();
+        let snapshot = fs::read(&path).unwrap();
+        let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(preview(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().is_err());
+        assert_eq!(editor.paragraph_style(version, paragraph), Ok(before.0));
+        assert_eq!(editor.undo(version), Err(crate::DocumentError::HistoryUnavailable));
+        assert_eq!(fs::read(&path).unwrap(), snapshot);
+        drop(blocker);
+
+        let updated = preview(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().unwrap();
+        assert_eq!(updated.revision, version.revision + 1);
+        assert_eq!(editor.paragraph_style(updated, paragraph), Ok(after.0));
+        assert!(stale.apply(&mut editor, updated).is_err());
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.paragraph_style(undone, paragraph), Ok(before.0));
+        assert_eq!(editor.undo(undone), Err(crate::DocumentError::HistoryUnavailable));
+        let recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        assert!(store.load_recording(other, ext).unwrap().is_none());
+        assert!(matches!(recipe.preview_recorded_paragraph_style(&editor, undone, Paragraph { index: 1, ..paragraph }),
+            Err(ReplayError::ChangedParagraphStyle)));
+        let renamed = editor.rename_paragraph_style(undone, after.0, "다른 이름").unwrap();
+        assert!(matches!(recipe.preview_recorded_paragraph_style(&editor, renamed, paragraph), Err(ReplayError::ChangedParagraphStyle)));
+
+        let review = BusinessForm::open_template(source.clone(), recipe).unwrap().preview(&BTreeMap::new()).unwrap();
+        let output = scratch.path().join(format!("result.{ext}"));
+        assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
+        let saved = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph_style(saved, paragraph), Ok(after.0));
+        assert!(editor.paragraph_style_declarations(saved).unwrap().contains(after));
+        assert_eq!(editor.paragraph(saved, paragraph), Ok("합성 본문 스타일 검토"));
+        assert_eq!(fs::read(source).unwrap(), original);
+        assert_eq!(store.load_recording(workspace, "legacy").unwrap(), Some(legacy.clone()));
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["schema"], 11);
+    }
+}

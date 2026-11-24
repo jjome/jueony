@@ -21,6 +21,19 @@
 
 공용 제품, 공식 목적지 및 사용자 설정에는 이 독립 검증에서 변경을 가하지 않았다.
 
+## 08:49 로컬 자료 전송 검토 마감
+
+후보 `5fd004cc`의 검증 바이너리에서 합성 XLSX와 DOCX 자료의 메뉴 시험을 각각 비활성 Win32 프로세스로 재실행했다. 승인된 인용은 합성 제공자에 전달됐다. 전송 취소, 활성 채팅 변경, 검토 중 원본 교체 및 잘못된 파일에서는 제공자 작업이 생성되지 않았다. XLSX는 검토 중 모델 변경도 거절했다. 읽기 전후의 파일 바이트를 비교했으며 검토 도중 시험이 교체한 파일의 새 내용도 유지됐다.
+
+`pwsh -File build/rhwp-wrap/offline-5fd-institution.ps1`로 실행했다. 이 스크립트는 기존 `offline-5fd-tests.exe`에서 `--ignored native_excel_reference_dispatch`와 `--ignored native_word_reference_dispatch`를 각각 실행한다. 두 시험은 통과했다. 로그는 `build/rhwp-wrap`에 있다.
+
+| 로그 | SHA-256 |
+| --- | --- |
+| `offline-5fd-native_excel_reference_dispatch.log` | `12481a285d8c1e456e40e1b0e43c7a0fe8a7b0dd4d935418b9f95e301375a114` |
+| `offline-5fd-native_word_reference_dispatch.log` | `e17f9024cc9531812b3ba74fe929d1610e3293aa81fb3da5f7911db13b31913d` |
+
+이 점검의 소프트웨어 완료 범위는 기존 목적지·모델 설정과 명시 승인 경계의 합성 재현이다. PDF 및 혼합 자료는 이 점검에서 재실행하지 않았다. 실제 기관 자료·외부 요청·실계정·기관 DNS, TLS, 방화벽과 DLP는 미실행이다. 외부 검증은 기관이 허용한 Windows 환경, 전송 가능한 승인 사본, 승인된 모델·주소·비용 범위와 해당 API 권한을 가진 사용자가 준비된 뒤 수행한다.
+
 ## 재현
 
 독립 표적은 정상 JSON 검토 후 거절 4건, 전송 거절 및 무연결 4건, 비JSON·HTTP 503·잘린 JSON·과대 응답 15건을 통과했다. 같은 바이너리에서 네 제공자의 정상 승인·적용·Undo 검사도 각각 통과했다. 순차 묶음은 기존 메뉴·XLSX·OpenAI·독립 오류 검사 통과 후 Claude에서 실행 상한에 도달했다. Claude·Gemini·HyperCLOVA는 별도 프로세스에서 통과했고, 재개 후 독립 오류 검사와 OpenAI도 별도 프로세스에서 다시 통과했다. 묶음 지연 원인은 확인하지 못했다.

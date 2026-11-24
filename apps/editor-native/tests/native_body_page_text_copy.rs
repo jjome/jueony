@@ -167,3 +167,82 @@ fn cross_format_page_text_keeps_the_destination_paper_and_page_boundaries() {
         assert_eq!(std::fs::read(target_path).unwrap(), target_bytes);
     }
 }
+
+#[test]
+fn same_document_page_selection_preserves_weight_and_rejects_unrepresented_format() {
+    use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText, ParagraphAlignment, TextRange};
+
+    let source_text = "제외보통굵게끝";
+    let page_fixture = fixture(&format!("이전{source_text}왼쪽오른쪽"), &["이전".len(), source_text.len()]);
+    let mut editor = open();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = Paragraph { section: 0, index: 1 };
+    let target = Paragraph { section: 0, index: 2 };
+    let at = TextPosition { paragraph: target, byte: "왼쪽".len() };
+    let selection = "제외".len().."제외보통굵게".len();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let plain = editor.open_document(&page_fixture.encode(wire).unwrap()).unwrap();
+        let changed = editor.set_body_character_format(FormatBodyText {
+            version: plain,
+            range: TextRange { paragraph: source, bytes: "제외보통".len().."제외보통굵게".len() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let version = editor.open_document(&editor.encode_document(changed, format).unwrap()).unwrap();
+        let original = editor.encode_document(version, format).unwrap();
+        let before = editor.page_layout(version, 0..3).unwrap();
+        let style = editor.paragraph_style(version, target).unwrap();
+        let paper = editor.section_page_setup(version, 0).unwrap();
+
+        assert!(matches!(editor.preview_body_page_weight_copy(version, 1, 1..selection.end, at), Err(DocumentError::InvalidRange)));
+        let different = editor.open_document(&original).unwrap();
+        let different = editor.set_paragraph_alignment(different, target, ParagraphAlignment::Right).unwrap();
+        let stable = editor.encode_document(different, format).unwrap();
+        assert!(matches!(editor.preview_body_page_weight_copy(different, 1, selection.clone(), at), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(different, format).unwrap(), stable);
+        let slanted = editor.open_document(&original).unwrap();
+        let slanted = editor.set_body_character_format(FormatBodyText {
+            version: slanted,
+            range: TextRange { paragraph: target, bytes: 0.."왼쪽".len() },
+            format: CharacterFormat { weight: None, slant: Some(FontSlant::Italic) },
+        }).unwrap();
+        let stable = editor.encode_document(slanted, format).unwrap();
+        assert!(matches!(editor.preview_body_page_weight_copy(slanted, 1, selection.clone(), at), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(slanted, format).unwrap(), stable);
+
+        let stale_doc = editor.open_document(&original).unwrap();
+        let stale = editor.preview_body_page_weight_copy(stale_doc, 1, selection.clone(), at).unwrap();
+        let changed = editor.paste_body(stale_doc, at, at, "!").unwrap().version;
+        let stable = editor.encode_document(changed, format).unwrap();
+        assert_eq!(editor.paste_body_page_weight(stale), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.encode_document(changed, format).unwrap(), stable);
+
+        let approved = editor.preview_body_page_weight_copy(version, 1, selection.clone(), at).unwrap();
+        assert_eq!(approved.text(), "보통굵게");
+        let pasted = editor.paste_body_page_weight(approved).unwrap();
+        assert_eq!(pasted.version.revision, version.revision + 1);
+        assert_eq!(pasted.caret, TextPosition { byte: "왼쪽보통굵게".len(), ..at });
+        let path = scratch.path().join(format!("weight.{extension}"));
+        editor.save_new_file(pasted.version, path.clone()).unwrap();
+        let reopened = editor.open_file(path).unwrap();
+        assert_eq!(editor.paragraph(reopened, target).unwrap(), "왼쪽보통굵게오른쪽");
+        for (prefix, weight) in [
+            ("", FontWeight::Regular), ("왼쪽", FontWeight::Regular),
+            ("왼쪽보통", FontWeight::Bold), ("왼쪽보통굵게", FontWeight::Regular),
+        ] {
+            let format = editor.body_character_format_at(reopened, TextPosition { byte: prefix.len(), ..at }).unwrap();
+            assert_eq!(format.weight, weight);
+            assert_eq!(format.slant, FontSlant::Upright);
+        }
+        assert_eq!(editor.paragraph_style(reopened, target), Ok(style));
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(paper));
+        let after = editor.page_layout(reopened, 0..3).unwrap();
+        assert_eq!(after.total_pages, 3);
+        assert_eq!(&after.pages[..2], &before.pages[..2]);
+        let restored = editor.undo(pasted.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), original);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+    }
+}

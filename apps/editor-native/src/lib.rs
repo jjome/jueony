@@ -54,7 +54,7 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use rhwp_wrap::PageHideFlags;
 pub use jueony::PageHidePreview;
 
-pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, Jueony, open};
+pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
 pub use model::{
     PageBasicRectangle, PageTextBox,

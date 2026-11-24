@@ -68,6 +68,7 @@ impl BodyPageRemovalPreview {
 pub struct BodyPageTextCopyPreview {
     owner: Arc<()>,
     source: DocumentVersion,
+    source_paragraph: Paragraph,
     page: u32,
     text: String,
     destination: DocumentVersion,
@@ -78,6 +79,18 @@ impl BodyPageTextCopyPreview {
     pub fn page(&self) -> u32 { self.page }
     pub fn text(&self) -> &str { &self.text }
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.destination, self.at) }
+}
+
+/// Approved insertion of one selected body-page run with basic text weight.
+#[derive(Debug)]
+pub struct BodyPageWeightCopyPreview {
+    page: BodyPageTextCopyPreview,
+    text: String,
+    bold: Vec<Range<usize>>,
+}
+
+impl BodyPageWeightCopyPreview {
+    pub fn text(&self) -> &str { &self.text }
 }
 
 impl Jueony {
@@ -500,8 +513,9 @@ impl Jueony {
     ) -> Result<BodyPageTextCopyPreview, DocumentError> {
         let plan = self.host.preview_body_page_removal(source, page)?;
         let paragraph = plan.paragraph();
+        let source_paragraph = Paragraph { section: paragraph.section, index: paragraph.paragraph };
         if source.document == destination.document
-            && at.paragraph == (Paragraph { section: paragraph.section, index: paragraph.paragraph })
+            && at.paragraph == source_paragraph
         {
             return Err(DocumentError::InvalidRange);
         }
@@ -516,21 +530,73 @@ impl Jueony {
             return Err(DocumentError::Unsupported);
         }
         Ok(BodyPageTextCopyPreview {
-            owner: self.host_identity(), source, page, text: text.to_owned(), destination, at,
+            owner: self.host_identity(), source, source_paragraph, page, text: text.to_owned(), destination, at,
         })
     }
 
     /// Insert the reviewed text at the bound caret as one undoable edit.
     pub fn paste_body_page_text(&mut self, approved: BodyPageTextCopyPreview) -> Result<EditReceipt, DocumentError> {
+        self.validate_body_page_text_approval(&approved)?;
+        self.host.paste_body(approved.destination, approved.at, approved.at, &approved.text)
+    }
+
+    fn validate_body_page_text_approval(&self, approved: &BodyPageTextCopyPreview) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&approved.owner, &self.identity) {
             return Err(DocumentError::StaleVersion);
         }
-        // Revalidate the source revision and page ownership before touching the destination.
         let plan = self.host.preview_body_page_removal(approved.source, approved.page)?;
-        if plan.text() != approved.text {
+        let paragraph = plan.paragraph();
+        if plan.text() != approved.text || paragraph.section != approved.source_paragraph.section
+            || paragraph.paragraph != approved.source_paragraph.index
+        {
             return Err(DocumentError::StaleVersion);
         }
-        self.host.paste_body(approved.destination, approved.at, approved.at, &approved.text)
+        Ok(())
+    }
+
+    /// Review a nonempty UTF-8 selection from a verified page for same-document
+    /// insertion with normal/bold weight and matching existing paragraph styles.
+    pub fn preview_body_page_weight_copy(
+        &self, version: DocumentVersion, page: u32, selection: Range<usize>, at: TextPosition,
+    ) -> Result<BodyPageWeightCopyPreview, DocumentError> {
+        let approved = self.preview_body_page_text_copy(version, page, version, at)?;
+        let source = approved.source_paragraph;
+        let text = approved.text().get(selection.clone()).filter(|text| !text.is_empty())
+            .ok_or(DocumentError::InvalidRange)?.to_owned();
+        self.host.require_matching_body_weight_copy_format(version, source, at.paragraph)?;
+
+        let target_len = self.paragraph(version, at.paragraph)?.len();
+        // The proven clipboard path compares all non-weight character attributes
+        // against this document's default, including font references and raw flags.
+        self.text_cut_bold_runs(version, DocumentSourceLocation::Body(at.paragraph), 0..target_len)?;
+        let bold = self.text_cut_bold_runs(version, DocumentSourceLocation::Body(source), selection)?;
+        let run_count = 2 * bold.len() + 1
+            - usize::from(bold.first().is_some_and(|range| range.start == 0))
+            - usize::from(bold.last().is_some_and(|range| range.end == text.len()));
+        if run_count > 128 {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(BodyPageWeightCopyPreview { page: approved, text, bold })
+    }
+
+    /// Apply the reviewed weight runs as one ordinary body history entry.
+    pub fn paste_body_page_weight(&mut self, approved: BodyPageWeightCopyPreview) -> Result<EditReceipt, DocumentError> {
+        let BodyPageWeightCopyPreview { page, text, bold } = approved;
+        self.validate_body_page_text_approval(&page)?;
+        let (destination, at) = page.destination();
+        let mut runs = Vec::new();
+        let mut offset = 0;
+        for range in bold {
+            if offset < range.start {
+                runs.push((&text[offset..range.start], false));
+            }
+            runs.push((&text[range.clone()], true));
+            offset = range.end;
+        }
+        if offset < text.len() {
+            runs.push((&text[offset..], false));
+        }
+        self.paste_inline_body(destination, TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, &runs)
     }
 
     pub fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {

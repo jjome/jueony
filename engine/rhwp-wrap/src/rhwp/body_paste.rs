@@ -73,6 +73,21 @@ impl EngineDocument {
         Ok(bold_runs)
     }
 
+    pub(crate) fn matching_body_weight_copy_format(
+        &self, source: BodyParagraph, target: BodyParagraph,
+    ) -> Result<bool, EditDocumentError> {
+        let source = structurally_editable_paragraph(&self.core, source)?;
+        let target = structurally_editable_paragraph(&self.core, target)?;
+        let info = &self.core.document().doc_info;
+        let base = info.char_shapes.first().ok_or(EditDocumentError::UnsupportedContent)?;
+        let fonts_resolve = base.font_ids.iter().enumerate().all(|(language, id)| {
+            info.font_faces.get(language).and_then(|faces| faces.get(usize::from(*id))).is_some()
+        });
+        Ok(fonts_resolve && source.para_shape_id == target.para_shape_id && source.style_id == target.style_id
+            && info.para_shapes.get(usize::from(source.para_shape_id)).is_some()
+            && info.styles.get(usize::from(source.style_id)).is_some())
+    }
+
     pub(crate) fn paste_inline_body(
         &mut self, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<AppliedEdit, EditDocumentError> {

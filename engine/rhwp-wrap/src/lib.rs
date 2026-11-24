@@ -2000,6 +2000,13 @@ impl Document {
         self.inner.paste_inline_body(range, runs)
     }
 
+    /// Require matching existing paragraph-shape and named-style references in this document.
+    pub fn matching_body_weight_copy_format(
+        &self, source: BodyParagraph, target: BodyParagraph,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.matching_body_weight_copy_format(source, target)
+    }
+
     /// Set weight or slant in a plain body paragraph's UTF-8 range.
     /// Empty and already-matching selections preserve the document.
     pub fn set_body_character_format(

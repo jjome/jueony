@@ -13,6 +13,7 @@ use jueony_editor_native::{
 use sha2::{Digest, Sha256};
 
 pub(crate) struct SelectedWorkspaceCitation {
+    pub(crate) profile: std::path::PathBuf,
     pub(crate) workspace: WorkspaceId,
     pub(crate) workspace_revision: u64,
     pub(crate) folder: FolderId,
@@ -66,6 +67,9 @@ pub(crate) fn review_temporary<E: Error + 'static>(
 fn check_reference_source(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if store.directory() != source.profile {
+        return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
+    }
     store.refresh()?;
     let state = store.state();
     if state.active_workspace() != Some(source.workspace) || state.revision() != source.workspace_revision {
@@ -113,7 +117,7 @@ mod tests {
         let document = index.attach(workspace, name.into(), &editor, version).unwrap();
         let citation = index.find(workspace, &[document], "근거").unwrap().citations.pop().unwrap();
         let source = SelectedWorkspaceCitation {
-            workspace, workspace_revision: store.state().revision(), folder,
+            profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(), folder,
             relative_path: FolderRelativePath::parse(std::path::Path::new(name)).unwrap(),
             source_sha256: Sha256::digest(&bytes).into(), index, citation,
         };

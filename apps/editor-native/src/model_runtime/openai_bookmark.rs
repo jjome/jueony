@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{OpenAiResponses, request_payload};
 use crate::model_runtime::{
@@ -38,6 +38,13 @@ struct BookmarkArguments {
     name: String,
 }
 
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteBookmarkArguments {
+    slot: usize,
+}
+
 impl OpenAiResponses {
     #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     pub fn generate_bookmark_loopback(
@@ -64,6 +71,40 @@ impl OpenAiResponses {
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,
     ) -> Result<String, ModelFailure> {
+        let arguments = self.send_bookmark_tool(request, key, cancellation, timeout, tool, description, json!({
+            "type": "object",
+            "properties": {"slot":{"type":"integer","enum":[0]}, "name":{"type":"string"}},
+            "required": ["slot", "name"],
+            "additionalProperties": false
+        }))?;
+        let BookmarkArguments { slot: 0, name } = serde_json::from_str(&arguments)
+            .map_err(|_| ModelFailure::InvalidResponse)?
+        else { return Err(ModelFailure::InvalidResponse) };
+        Ok(name)
+    }
+
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_bookmark_delete_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        let arguments = Self::loopback(port).send_bookmark_tool(
+            request, key, cancellation, timeout, "delete_body_bookmark",
+            "Propose removing the one point bookmark selected locally.",
+            json!({
+                "type": "object", "properties": {"slot":{"type":"integer","enum":[0]}},
+                "required": ["slot"], "additionalProperties": false
+            }),
+        )?;
+        match serde_json::from_str(&arguments) {
+            Ok(DeleteBookmarkArguments { slot: 0 }) => Ok(()),
+            _ => Err(ModelFailure::InvalidResponse),
+        }
+    }
+
+    fn send_bookmark_tool(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        tool: &str, description: &str, parameters: Value,
+    ) -> Result<String, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
@@ -74,12 +115,7 @@ impl OpenAiResponses {
         payload["tools"] = json!([{
             "type": "function", "name": tool, "strict": true,
             "description": description,
-            "parameters": {
-                "type": "object",
-                "properties": {"slot":{"type":"integer","enum":[0]}, "name":{"type":"string"}},
-                "required": ["slot", "name"],
-                "additionalProperties": false
-            }
+            "parameters": parameters
         }]);
         payload["tool_choice"] = json!({"type":"function","name":tool});
         payload["parallel_tool_calls"] = json!(false);
@@ -88,24 +124,21 @@ impl OpenAiResponses {
             self.endpoint, request.selection, key, bytes, &budget,
         )?;
         budget.remaining()?;
-        decode_bookmark(&response, tool)
+        completed_arguments(&response, tool)
     }
 }
 
-fn decode_bookmark(bytes: &[u8], tool: &str) -> Result<String, ModelFailure> {
+fn completed_arguments(bytes: &[u8], tool: &str) -> Result<String, ModelFailure> {
     let response: BookmarkResponse = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
     complete(&response.status)?;
-    let [item] = response.output.as_slice() else { return Err(ModelFailure::InvalidResponse) };
+    let [item]: [BookmarkOutput; 1] = response.output.try_into().map_err(|_| ModelFailure::InvalidResponse)?;
     if item.kind != "function_call" || item.name != tool || item.call_id.is_empty() || item.call_id.len() > 128
         || !item.call_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
     {
         return Err(ModelFailure::InvalidResponse);
     }
     complete(&item.status)?;
-    let BookmarkArguments { slot: 0, name } = serde_json::from_str(&item.arguments)
-        .map_err(|_| ModelFailure::InvalidResponse)?
-    else { return Err(ModelFailure::InvalidResponse) };
-    Ok(name)
+    Ok(item.arguments)
 }
 
 fn complete(status: &str) -> Result<(), ModelFailure> {

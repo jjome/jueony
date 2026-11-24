@@ -6,6 +6,10 @@ const OTHER_AT: TextPosition = TextPosition { paragraph: NEXT, byte: 3 };
 const OTHER_NAME: &str = "이웃 책갈피";
 const NEXT_TEXT: &str = "옆😀문단";
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_bookmark_delete_wire_test.rs"]
+mod wire_test;
+
 #[test]
 fn native_agent_point_bookmark_delete_approval() {
     window_tabs_test::on_worker_desktop("native_agent_point_bookmark_delete_approval", || {

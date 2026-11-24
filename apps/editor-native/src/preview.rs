@@ -2008,7 +2008,7 @@ impl Preview {
         Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
 
-    pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
+    pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity())
             || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
         {
@@ -2030,14 +2030,15 @@ impl Preview {
                 (receipt.version, changed)
             }
         };
-        if changed_cells != 0 {
-            let caret = TextPosition { paragraph: first.table.anchor, byte: 0 };
-            self.apply_edit(Ok(EditReceipt { version, caret }));
-            if let Some((path, location)) = view {
-                self.set_cell_view(path, location);
-            }
+        if changed_cells == 0 {
+            return Ok(false);
         }
-        Ok(())
+        let caret = TextPosition { paragraph: first.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        if let Some((path, location)) = view {
+            self.set_cell_view(path, location);
+        }
+        Ok(true)
     }
 
     pub(crate) fn mark_table_merge_start(&mut self) {

@@ -6,6 +6,7 @@ type Reader<'a> = dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelative
 
 pub(super) struct NativeSources {
     index: ReferenceIndex,
+    profile: PathBuf,
     workspace: WorkspaceId,
     revision: u64,
     folder: FolderId,
@@ -20,17 +21,20 @@ struct Source {
 
 impl NativeSources {
     pub(super) fn new(
-        workspace: WorkspaceId, revision: u64, folder: FolderId, paths: Vec<FolderRelativePath>,
+        store: &WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId, paths: Vec<FolderRelativePath>,
     ) -> Result<Self, ReferenceError> {
         // Keep the same attachment bound even if some selected files are unavailable.
         if paths.len() > 64 {
             return Err(ReferenceError::LimitReached);
         }
         let slots = paths.into_iter().map(|path| Source { path, digest: None, reference: None }).collect();
-        Ok(Self { index: ReferenceIndex::new(workspace)?, workspace, revision, folder, slots })
+        Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots })
     }
 
     fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
+        if store.directory() != self.profile {
+            return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
+        }
         store.refresh().map_err(|error| error.to_string())?;
         let state = store.state();
         if state.active_workspace() != Some(self.workspace) || state.revision() != self.revision {
@@ -113,7 +117,7 @@ impl NativeSources {
         let source_sha256 = source.digest.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
         self.read(&citation)?;
         Ok(SelectedWorkspaceCitation {
-            workspace: self.workspace, workspace_revision: self.revision, folder: self.folder,
+            profile: self.profile, workspace: self.workspace, workspace_revision: self.revision, folder: self.folder,
             relative_path, source_sha256, index: self.index, citation,
         })
     }
@@ -155,7 +159,7 @@ mod tests {
         write(&folder_path.join("excluded.hwp"), "냉각 장치 기준 99");
 
         let paths = ["first.hwp", "second.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
-        let mut sources = NativeSources::new(workspace, store.state().revision(), folder, paths.to_vec()).unwrap();
+        let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, paths.to_vec()).unwrap();
         let reads = Cell::new(0);
         let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
             assert!(paths.contains(path));
@@ -205,5 +209,95 @@ mod tests {
         assert!(sources.preview(&mut store, &reader, &unchanged).is_err());
         assert_eq!(reads.get(), before_switch);
         println!("selected HWP/HWPX only; SHA update, deletion, damage, recovery, cutoff at scope change");
+    }
+
+
+    #[test]
+    fn linked_restart_rechecks_selected_local_copies_and_profile_before_approval() {
+        use std::time::Instant;
+        use jueony_editor_native::model_runtime::ModelSelection;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked-local-copies");
+        std::fs::create_dir(&linked).unwrap();
+        let make_profile = |name| {
+            let profile = scratch.path().join(name);
+            std::fs::create_dir(&profile).unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+            else { panic!("workspace") };
+            let folder = store.attach_folder(workspace, &linked).unwrap();
+            (profile, store, workspace, folder)
+        };
+        let (profile, mut store, workspace, folder) = make_profile("profile");
+        let (_, mut foreign, foreign_workspace, foreign_folder) = make_profile("foreign");
+        assert_eq!((workspace, folder), (foreign_workspace, foreign_folder));
+        assert_eq!(store.state().revision(), foreign.state().revision());
+
+        let first = linked.join("first.hwp");
+        let second = linked.join("second.hwpx");
+        write(&first, "합성 근거 이전 10");
+        write(&second, "합성 근거 이전 20");
+        let fixture_bytes = std::fs::metadata(&first).unwrap().len() + std::fs::metadata(&second).unwrap().len();
+        write(&linked.join("excluded.hwp"), "합성 근거 읽으면 실패");
+        let selected = ["first.hwp", "second.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let reads = Cell::new(0);
+        let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
+            assert!(selected.contains(path));
+            reads.set(reads.get() + 1);
+            store.read_linked_document(workspace, folder, path)
+        };
+        let mut session = NativeSources::new(&store, workspace, store.state().revision(), folder, selected.to_vec()).unwrap();
+        assert!(session.search(&mut foreign, &reader, "합성 근거", false).is_err());
+        assert_eq!(reads.get(), 0);
+        let start = Instant::now();
+        let old = session.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        let cold_us = start.elapsed().as_micros();
+        assert_eq!(old.len(), 2);
+        let start = Instant::now();
+        let unchanged = session.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        let warm_us = start.elapsed().as_micros();
+        assert_eq!(old, unchanged);
+        assert_eq!(reads.get(), 4);
+
+        // Only a diagnostic SHA receipt survives the reopened session, never text or citation IDs.
+        let receipt = scratch.path().join("explicit-refresh-digests.json");
+        let previous: Vec<_> = session.slots.iter().map(|slot| slot.digest).collect();
+        std::fs::write(&receipt, serde_json::to_vec(&previous).unwrap()).unwrap();
+        let approved_source = session.into_selection(old[0].clone()).unwrap();
+        let model = ModelSelection::openai("synthetic-recheck".into()).unwrap();
+        assert!(crate::reference_approval::review_native::<std::io::Error>(
+            &mut foreign, &approved_source, &model, |_| panic!("wrong profile reached approval")).is_err());
+        drop(store);
+
+        write(&first, "합성 근거 현재 30");
+        std::fs::remove_file(&second).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let previous: Vec<Option<[u8; 32]>> = serde_json::from_slice(&std::fs::read(receipt).unwrap()).unwrap();
+        let mut reopened = NativeSources::new(&store, workspace, store.state().revision(), folder, selected.to_vec()).unwrap();
+        assert!(reopened.read(&old[0]).is_err());
+        let start = Instant::now();
+        let current = reopened.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        let reopened_us = start.elapsed().as_micros();
+        assert_eq!(reads.get(), 6);
+        assert_eq!(current.len(), 1);
+        assert_eq!(reopened.slots.iter().zip(previous).filter(|(now, before)| now.digest != *before).count(), 2);
+        assert_eq!(reopened.slots.iter().filter(|slot| slot.digest.is_none()).count(), 1);
+        assert!(reopened.read(&old[0]).is_err());
+        assert!(reopened.search(&mut store, &reader, "이전", false).unwrap().citations.is_empty());
+        assert!(crate::reference_approval::review_native::<std::io::Error>(
+            &mut store, &approved_source, &model, |_| panic!("changed original reached approval")).is_err());
+
+        write(&second, "합성 근거 복구 40");
+        let current = reopened.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(current.len(), 2);
+        assert_eq!(reopened.read(&current[0]).unwrap().0, "first.hwp");
+        assert_eq!(reopened.read(&current[1]).unwrap().0, "second.hwpx");
+        assert!(reopened.read(&old[1]).is_err());
+        let current_source = reopened.into_selection(current[1].clone()).unwrap();
+        assert!(crate::reference_approval::review_native::<std::io::Error>(
+            &mut store, &current_source, &model, |review| Ok(Some(review.approve()))).unwrap().is_some());
+        println!("selected=2 fixture_bytes={fixture_bytes} changed=1 deleted=1 restored=1 cross_profile_reads=0 cold_reads=2 warm_reads=2 reopened_reads=2 cold_us={cold_us} warm_us={warm_us} reopened_us={reopened_us}");
     }
 }

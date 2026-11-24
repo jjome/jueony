@@ -43,7 +43,7 @@ impl Preview {
 
     pub(crate) fn apply_calculation(
         &mut self, target: CalculationTarget, formula: &str, format: CalculationFormat, approved_value: &str,
-    ) -> Result<(), DocumentError> {
+    ) -> Result<bool, DocumentError> {
         if self.preview_calculation(target, formula, format)? != approved_value {
             return Err(DocumentError::StaleVersion);
         }
@@ -51,11 +51,12 @@ impl Preview {
         let receipt = self.editor.edit_table_values(target.version, TableValueEdit::Calculate {
             target: paragraph, formula, precision: format.precision, group_thousands: format.group_thousands,
         })?;
-        if receipt.version != target.version {
-            let caret = TextPosition { paragraph: paragraph.table.anchor, byte: 0 };
-            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
-            self.set_cell_selection(CellTextPosition { paragraph, byte: approved_value.len() }, approved_value.len());
+        if receipt.version == target.version {
+            return Ok(false);
         }
-        Ok(())
+        let caret = TextPosition { paragraph: paragraph.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+        self.set_cell_selection(CellTextPosition { paragraph, byte: approved_value.len() }, approved_value.len());
+        Ok(true)
     }
 }

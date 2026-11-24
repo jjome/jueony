@@ -1965,13 +1965,17 @@ impl WindowState {
         let suffix = if count > 8 { ", …" } else { "" };
         let question: Vec<_> = format!("대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
             .encode_utf16().chain([0]).collect();
-        let confirmed = unsafe {
+        let answer = unsafe {
             MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title,
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        } == IDYES;
-        if confirmed && !self.tsf_is_composing() && !self.file_prompt.get() {
+        };
+        if answer == IDNO {
+            return self.set_notice(hwnd, "셀 채우기를 취소했습니다.");
+        }
+        if answer == IDYES && !self.tsf_is_composing() && !self.file_prompt.get() {
             self.run_edit_key(hwnd, |preview| match preview.apply_table_fill(proposal) {
-                Ok(()) => preview.show_notice("셀 채우기를 적용했습니다."),
+                Ok(true) => preview.show_notice("셀 채우기를 적용했습니다."),
+                Ok(false) => preview.show_notice("채울 값이 기존 셀 값과 같습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
                 Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
             });

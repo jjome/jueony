@@ -143,7 +143,7 @@ pub(crate) fn select_workspace_citation(
         return Err(WrongFormat);
     }
     let count = paths.len();
-    let sources = RefCell::new(native::NativeSources::new(workspace, revision, folder, paths).map_err(Reference)?);
+    let sources = RefCell::new(native::NativeSources::new(store, workspace, revision, folder, paths).map_err(Reference)?);
     let store = RefCell::new(store);
     let find = |query: &str, question| {
         let mut sources = sources.borrow_mut();

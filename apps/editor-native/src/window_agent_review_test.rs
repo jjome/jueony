@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Scenario { Escape, Close, Long, Stale, Blocked, Apply, OwnerClose }
+enum Scenario { Escape, Close, Long, Stale, Blocked, SourceChanged, Apply, OwnerClose }
 
 thread_local! {
     static DRIVER: Cell<Option<(Scenario, u16)>> = const { Cell::new(None) };
@@ -21,7 +21,7 @@ fn native_agent_review_queue_integration() {
     on_test_desktop("AgentReviewQueue", |_| {
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for scenario in [Scenario::Escape, Scenario::Close, Scenario::Long, Scenario::Stale,
-                Scenario::Blocked, Scenario::Apply, Scenario::OwnerClose]
+                Scenario::Blocked, Scenario::SourceChanged, Scenario::Apply, Scenario::OwnerClose]
             {
                 exercise(scenario, format, extension);
                 let mut message = MSG::default();
@@ -63,19 +63,23 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
         for _ in 0..4 {
             state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
         }
-        for (slot, replacement, expected) in [
-            (0, "AB".to_owned(), "변경 전과 변경 후가 같습니다."),
-            (2, "비허용 응답의 내용".to_owned(), "요청한 도구 대상이 검토 범위를 벗어났습니다."),
-            (0, "x".repeat(2 * 1024 * 1024), "입력 내용을 대화상자에서 확인할 수 없습니다."),
+        for (name, slot, replacement, expected) in [
+            ("unsupported_command", 0, "지원하지 않는 변경".to_owned(), "AI 응답에 유효하지 않은 도구 요청이 있습니다."),
+            (REPLACE_BODY_TOOL, 0, "AB".to_owned(), "변경 전과 변경 후가 같습니다."),
+            (REPLACE_BODY_TOOL, 2, "비허용 응답의 내용".to_owned(), "요청한 도구 대상이 검토 범위를 벗어났습니다."),
+            (REPLACE_BODY_TOOL, 0, "x".repeat(2 * 1024 * 1024), "입력 내용을 대화상자에서 확인할 수 없습니다."),
         ] {
             let review = state.preview.borrow().capture_agent_tool_review(Some(ranges.clone())).unwrap();
             let version = review.version();
             state.review_agent_tools(owner, review, vec![AgentToolCall {
-                id: "synthetic".into(), name: REPLACE_BODY_TOOL.into(), slot, replacement,
+                id: "synthetic".into(), name: name.into(), slot, replacement,
             }]);
             assert!(!state.model_session.has_review());
             assert_eq!(state.preview.borrow().notice(), Some(expected));
             assert!(state.preview.borrow().is_current_version(version));
+            command(owner, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(&input).unwrap(), original);
             let mut event = MSG::default();
             assert!(!unsafe { PeekMessageW(&mut event, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
         }
@@ -110,12 +114,18 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
 
     let mut event = MSG::default();
     let posted = unsafe { PeekMessageW(&mut event, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-    let confirmed = matches!(scenario, Scenario::Stale | Scenario::Blocked | Scenario::Apply | Scenario::OwnerClose);
+    let confirmed = matches!(scenario, Scenario::Stale | Scenario::Blocked | Scenario::SourceChanged | Scenario::Apply | Scenario::OwnerClose);
     assert_eq!(posted, confirmed);
     assert_eq!(state.model_session.has_review(), confirmed);
     let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
     match scenario {
-        Scenario::Escape | Scenario::Close | Scenario::Long => assert_eq!(text(), "ABCD"),
+        Scenario::Escape | Scenario::Close | Scenario::Long => {
+            assert_eq!(state.preview.borrow().notice(), Some("AI 제안 적용을 취소했습니다."));
+            command(owner, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(text(), "ABCD");
+            assert_eq!(std::fs::read(&input).unwrap(), original);
+        }
         Scenario::Stale => {
             // A manual Windows character message is processed before the deferred reply.
             unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))) };
@@ -135,6 +145,21 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
             unsafe { DispatchMessageW(&event) };
             assert_eq!(text(), "ABCD");
             assert!(state.preview.borrow().is_current_version(version));
+        }
+        Scenario::SourceChanged => {
+            let external = editor.replace_text(ReplaceText {
+                version: authored, range: TextRange { paragraph, bytes: 0..4 }, replacement: "외부 편집",
+            }).unwrap();
+            let replacement = editor.encode_document(external, format).unwrap();
+            std::fs::write(&input, &replacement).unwrap();
+            unsafe { DispatchMessageW(&event) };
+            assert_eq!(state.preview.borrow().notice(),
+                Some("디스크의 원본 파일이 바뀌었습니다. 다시 연 뒤 변경을 검토하세요."));
+            assert!(!state.model_session.has_review());
+            command(owner, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(text(), "ABCD");
+            assert_eq!(std::fs::read(&input).unwrap(), replacement);
         }
         Scenario::Apply => {
             unsafe { SendMessageW(owner, AGENT_APPLY_MESSAGE, Some(WPARAM(event.wParam.0 - 1)), None) };

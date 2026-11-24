@@ -689,6 +689,7 @@ unsafe extern "system" fn window_proc(
         _ if state.find_notification(hwnd, message, lparam) => (),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+    state.check_candidate_dispatch_target(None);
     LRESULT(0)
 }
 
@@ -982,7 +983,7 @@ impl WindowState {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let candidate_rounds = if candidates { window_model_agent_test::take_candidate_rounds() } else { None };
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let candidate_rounds: Option<usize> = None;
+        let candidate_rounds = candidates.then_some(3);
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
@@ -1276,20 +1277,28 @@ impl WindowState {
         preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
     }
 
+    fn check_candidate_dispatch_target(&self, id: Option<usize>) {
+        self.model_session.check_candidate_dispatch(id, |tab, edit| {
+            let preview = self.preview.try_borrow().ok()?;
+            let tabs = self.tabs.try_borrow().ok()?;
+            Some(tab == tabs.as_ref().map(|tabs| tabs.session.active().get())
+                && preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit))
+        });
+    }
+
     fn finish_model_if_ready(&self, hwnd: HWND, id: usize) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
         {
             return;
         }
-        self.model_session.check_candidate_dispatch(id, |tab, edit| {
-            tab == self.active_document_tab().map(|tab| tab.get()) && self.body_candidate_target_is_current(edit)
-        });
-        let Some(ModelCompletion { result, cancellation, edit, recording }) = self.model_session.finish_current(id) else { return };
+        self.check_candidate_dispatch_target(Some(id));
+        let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
         let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         match result {
+            _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {

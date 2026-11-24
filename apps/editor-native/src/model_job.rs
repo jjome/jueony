@@ -5,7 +5,7 @@ use jueony_editor_native::model_runtime::{
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -99,7 +99,22 @@ pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box
 pub(crate) struct ModelJob {
     cancellation: Cancellation,
     thread: JoinHandle<ModelResult>,
-    candidate_dispatch: Option<(Option<u64>, Receiver<SyncSender<bool>>)>,
+    candidate_dispatch: Option<CandidateDispatch>,
+}
+
+struct CandidateDispatch {
+    tab: Option<u64>,
+    ready: Receiver<SyncSender<Option<NextCandidateRequest>>>,
+    invalidated: Arc<Mutex<bool>>,
+}
+
+struct NextCandidateRequest(Arc<Mutex<bool>>);
+
+impl NextCandidateRequest {
+    fn consume(self, cancellation: &Cancellation) -> bool {
+        // This read and UI invalidation share the same start boundary.
+        self.0.lock().is_ok_and(|invalidated| !*invalidated && !cancellation.is_cancelled())
+    }
 }
 
 impl ModelJob {
@@ -150,6 +165,7 @@ impl ModelJob {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         let (dispatch, pending) = mpsc::channel();
+        let invalidated = Arc::new(Mutex::new(false));
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             if let Some(rounds) = rounds {
@@ -162,17 +178,31 @@ impl ModelJob {
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
         })?;
         if rounds.is_some() {
-            job.candidate_dispatch = Some((tab, pending));
+            job.candidate_dispatch = Some(CandidateDispatch { tab, ready: pending, invalidated });
         }
         Ok(job)
     }
 
-    pub(crate) fn check_candidate_dispatch(&self, validate: impl FnOnce(Option<u64>) -> bool) {
-        if let Some((tab, ready)) = &self.candidate_dispatch {
-            if let Ok(reply) = ready.try_recv() {
-                let _ = reply.send(validate(*tab));
+    pub(crate) fn check_candidate_dispatch(&self, grant: bool, validate: impl FnOnce(Option<u64>) -> Option<bool>) {
+        let Some(dispatch) = &self.candidate_dispatch else { return };
+        let Some(valid) = validate(dispatch.tab) else { return };
+        if !valid {
+            if let Ok(mut invalidated) = dispatch.invalidated.lock() {
+                *invalidated = true;
+                self.cancel();
             }
         }
+        if grant && let Ok(reply) = dispatch.ready.try_recv() {
+            let permit = (!self.cancellation.is_cancelled())
+                .then(|| NextCandidateRequest(Arc::clone(&dispatch.invalidated)));
+            let _ = reply.send(permit);
+        }
+    }
+
+    pub(crate) fn candidate_invalidated(&self) -> bool {
+        self.candidate_dispatch.as_ref().is_some_and(|dispatch| {
+            dispatch.invalidated.lock().map_or(true, |invalidated| *invalidated)
+        })
     }
 
     pub(crate) fn spawn_openai_rewrite(
@@ -304,7 +334,7 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
 
 fn collect_body_candidates(
     provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
-    cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<bool>>,
+    cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
 ) -> Result<Option<Vec<String>>, ModelFailure> {
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
@@ -312,14 +342,18 @@ fn collect_body_candidates(
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
     let mut candidates = Vec::with_capacity(rounds);
     for round in 0..rounds {
-        if round != 0 && !wait_for_candidate_dispatch(&dispatch, cancellation, deadline)? {
-            return Ok(None);
-        }
+        let permit = if round == 0 { None } else {
+            let Some(permit) = wait_for_candidate_dispatch(&dispatch, cancellation, deadline)? else { return Ok(None) };
+            Some(permit)
+        };
         if cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
         let remaining = deadline.checked_duration_since(std::time::Instant::now())
             .ok_or(ModelFailure::TimedOut)?;
+        if permit.is_some_and(|permit| !permit.consume(cancellation)) {
+            return Ok(None);
+        }
         let response = provider.generate(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
             key, cancellation, remaining.min(REQUEST_TIMEOUT),
@@ -337,8 +371,8 @@ fn collect_body_candidates(
 }
 
 fn wait_for_candidate_dispatch(
-    dispatch: &mpsc::Sender<SyncSender<bool>>, cancellation: &Cancellation, deadline: std::time::Instant,
-) -> Result<bool, ModelFailure> {
+    dispatch: &mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>, cancellation: &Cancellation, deadline: std::time::Instant,
+) -> Result<Option<NextCandidateRequest>, ModelFailure> {
     let (reply, ready) = mpsc::sync_channel(1);
     dispatch.send(reply).map_err(|_| ModelFailure::Cancelled)?;
     loop {
@@ -361,6 +395,14 @@ fn bounded_body_candidate_input_budget_counts_all_rounds() {
     assert!(!body_candidate_input_fits(2, &"한".repeat(6_001)));
     assert!(!body_candidate_input_fits(1, "text"));
     assert!(!body_candidate_input_fits(4, "text"));
+}
+
+#[test]
+fn candidate_request_permit_is_revoked_before_consumption() {
+    let invalidated = Arc::new(Mutex::new(false));
+    let issued = NextCandidateRequest(Arc::clone(&invalidated));
+    *invalidated.lock().unwrap() = true;
+    assert!(!issued.consume(&Cancellation::default()));
 }
 
 #[cfg(test)]

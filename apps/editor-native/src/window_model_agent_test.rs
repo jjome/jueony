@@ -161,7 +161,9 @@ fn openai_server_with_responses(
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();
     let server = std::thread::spawn(move || {
-        for response in responses {
+        let count = responses.len();
+        for (index, response) in responses.into_iter().enumerate() {
+            let stalled = stalled && index + 1 == count;
             let timeout = Duration::from_secs(5);
             let deadline = Instant::now() + timeout;
             let mut stream = loop {

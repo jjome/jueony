@@ -43,6 +43,7 @@ pub(crate) enum PendingDocumentEdit {
 }
 
 pub(crate) struct ModelCompletion {
+    pub(crate) candidate_invalidated: bool,
     pub(crate) result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
     pub(crate) cancellation: Cancellation,
     pub(crate) edit: Option<WindowAgentReview>,
@@ -92,16 +93,17 @@ impl ModelSession {
         let PendingRequest { worker, edit, recording, .. } = slot.take()?;
         drop(slot);
         let cancellation = worker.cancellation();
+        let candidate_invalidated = worker.candidate_invalidated();
         let result = worker.finish();
-        Some(ModelCompletion { result, cancellation, edit, recording })
+        Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated })
     }
 
     pub(crate) fn check_candidate_dispatch(
-        &self, id: usize, validate: impl FnOnce(Option<u64>, &WindowAgentReview) -> bool,
+        &self, id: Option<usize>, validate: impl FnOnce(Option<u64>, &WindowAgentReview) -> Option<bool>,
     ) {
-        let slot = self.request.borrow();
-        if let Some(request) = slot.as_ref().filter(|request| request.id == id) {
-            request.worker.check_candidate_dispatch(|tab| request.edit.as_ref().is_some_and(|edit| validate(tab, edit)));
+        let Ok(slot) = self.request.try_borrow() else { return };
+        if let Some(request) = slot.as_ref().filter(|request| id.is_none_or(|id| request.id == id)) {
+            request.worker.check_candidate_dispatch(id.is_some(), |tab| request.edit.as_ref().and_then(|edit| validate(tab, edit)));
         }
     }
 

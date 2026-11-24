@@ -6,7 +6,7 @@ use ::rhwp::model::Padding;
 use ::rhwp::model::{raw_provenance::{record_digest, section_model_digest}, table::Table};
 
 impl EngineDocument {
-    fn padding_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
+    pub(super) fn padding_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
         if self.opened_format != Some(DocumentFormat::Hwpx) || table.cells.len() > 200
             || table.common.allow_overlap || !simple_table_anchor(&self.core, address)
@@ -100,13 +100,34 @@ impl EngineDocument {
     }
 
     fn apply_padding(
-        &mut self, address: TableAddress, mut expected: Table, cell: Option<usize>, properties: &str,
+        &mut self, address: TableAddress, expected: Table, cell: Option<usize>, properties: &str,
         reflowed: impl Fn(usize) -> bool,
     ) -> Result<(), EditDocumentError> {
-        use EditDocumentError::{EditFailed, UnsupportedContent};
+        use EditDocumentError::EditFailed;
+        let expected_attr = expected.common.attr;
         let section_index = address.anchor.section;
         let paragraph = address.anchor.paragraph;
         let control = address.control;
+        self.apply_table_geometry(address, expected, reflowed, |core| {
+            if let Some(index) = cell {
+                core.set_cell_properties_native(section_index, paragraph, control, index, properties).map_err(|_| EditFailed)?;
+            } else {
+                core.set_table_properties_native(section_index, paragraph, control, properties).map_err(|_| EditFailed)?;
+                // The table setter synchronizes two independent HWPX attribute fields.
+                let Control::Table(table) = &mut core.document_mut().sections[section_index].paragraphs[paragraph].controls[control]
+                    else { return Err(EditFailed); };
+                table.common.attr = expected_attr;
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn apply_table_geometry(
+        &mut self, address: TableAddress, mut expected: Table, reflowed: impl Fn(usize) -> bool,
+        edit: impl FnOnce(&mut ::rhwp::DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let section_index = address.anchor.section;
         let document = self.core.document();
         let section = &document.sections[section_index];
         let mut expected_section = copy_section_model(section);
@@ -118,15 +139,7 @@ impl EngineDocument {
         let neighbors = other_section_state(document, section_index);
         let resources = document_resource_state(document);
         self.atomic_edit(|core| {
-            if let Some(index) = cell {
-                core.set_cell_properties_native(section_index, paragraph, control, index, properties).map_err(|_| EditFailed)?;
-            } else {
-                core.set_table_properties_native(section_index, paragraph, control, properties).map_err(|_| EditFailed)?;
-                // The table setter synchronizes two independent HWPX attribute fields.
-                let Control::Table(table) = &mut core.document_mut().sections[section_index].paragraphs[paragraph].controls[control]
-                    else { return Err(EditFailed); };
-                table.common.attr = expected.common.attr;
-            }
+            edit(core)?;
             let document = core.document();
             let mut section = copy_section_model(&document.sections[section_index]);
             let actual = take_table(&mut section, address).ok_or(EditFailed)?;

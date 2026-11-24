@@ -192,6 +192,7 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
     click(hwnd, point_for_bounds(&window, bounds).0);
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+    assert!(state.preview.borrow().selected_rectangle().is_none());
     let key = properties_key(hwnd, 1);
     assert!(!state.route_tsf_key(&key));
     assert!(!state.route_object_properties_key(hwnd, &key));
@@ -253,12 +254,58 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             view.change_zoom(1.0, width, height, state.preview.borrow().sheet());
             state.view.set(view);
             assert_ne!(sample(), original_points);
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let key = properties_key(hwnd, 1);
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            let point = point_for_bounds(&window, rectangle.bounds).0;
+            click(hwnd, point);
+            assert_eq!(state.preview.borrow().selected_rectangle().map(|(shape, _)| shape), Some(rectangle));
+            let body = || {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                (snapshot.paragraph, snapshot.caret, snapshot.anchor, snapshot.text.to_owned())
+            };
+            let before = body();
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            service.end().unwrap();
+            assert!(state.drain_tsf(hwnd, false));
+            drive_object_modal(&window, Action::Inspect {
+                script: "본문 직속 사각형".into(),
+                bounds: "너비 96.00  높이 48.00".into(),
+            }, None, || {
+                assert!(!state.route_tsf_key(&key));
+                assert!(state.route_object_properties_key(hwnd, &key));
+            });
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(body(), before);
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            let visible_view = state.view.get();
+            let mut hidden_view = visible_view;
+            hidden_view.actual_size();
+            hidden_view.scroll(0.0, 100.0, width, height, state.preview.borrow().sheet());
+            state.view.set(hidden_view);
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            state.view.set(visible_view);
+            command(hwnd, MenuCommand::NewTab);
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            state.cycle_document_tab(hwnd, false);
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            click(hwnd, point);
+            assert!(state.preview.borrow().selected_rectangle().is_some());
             assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
             assert!(state.preview.borrow().page().unwrap().basic_rectangle.is_none());
+            assert!(!state.route_object_properties_key(hwnd, &key));
             window.draw_initial_frame().unwrap();
             assert!(state.renderer.borrow().sampled_window_pixels().iter().all(|&pixel| pixel != 14688288 && pixel != 255));
             assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
             assert_eq!(state.preview.borrow().page().unwrap().basic_rectangle, Some(rectangle));
+            assert!(!state.route_object_properties_key(hwnd, &key));
             assert!(state.preview.borrow().is_current_version(version));
             assert!(!state.preview.borrow().has_unsaved_changes());
             let copy = scratch.path().join(format!("copy.{ext}"));
@@ -269,10 +316,35 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             assert_eq!(encoded, editor.encode_document(baseline, format).unwrap());
             assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
             assert_eq!(std::fs::read(input).unwrap(), source);
-            println!("{format:?}: rectangle owner, fill/stroke/background pixels, zoom, page change and same-format reopen passed");
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            assert!(state.preview.borrow().selected_rectangle().is_some());
+            command(hwnd, MenuCommand::New);
+            assert!(!state.preview.borrow().is_current_version(version));
+            assert!(!state.route_object_properties_key(hwnd, &key));
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('p' as usize)), Some(LPARAM(1))) };
+            assert_eq!(body().3, "p");
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(body().3, "");
+            println!("{format:?}: rectangle pixels, click/owner, read-only P, cancel/focus, tab/page guards, Undo and reopen passed");
+            drop(window);
             clear_quit();
         }
     });
+}
+
+#[test]
+fn basic_rectangle_stroke_does_not_capture_empty_interior() {
+    use jueony_editor_native::{PageBasicRectangle, PageRect};
+    let shape = PageBasicRectangle {
+        owner: BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 },
+        bounds: PageRect { x: 10.0, y: 20.0, width: 50.0, height: 40.0 },
+        fill: None,
+        stroke: Some(([0, 0, 0], 4.0)),
+    };
+    assert!(shape.hits(9.0, 40.0));
+    assert!(shape.hits(11.0, 40.0));
+    assert!(!shape.hits(7.0, 40.0));
+    assert!(!shape.hits(20.0, 40.0));
 }
 
 #[test]

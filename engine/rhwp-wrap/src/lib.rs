@@ -1541,6 +1541,14 @@ impl Document {
         self.inner.table_cell_size(table, cell)
     }
 
+    pub fn equal_columns_pending(&self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, EditDocumentError> {
+        self.inner.equal_columns_pending(table, rows, columns.0, columns.1)
+    }
+
+    pub fn equalize_columns(&mut self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), EditDocumentError> {
+        self.inner.equalize_columns(table, rows, columns.0, columns.1)
+    }
+
     pub fn set_table_cell_size(
         &mut self, table: TableAddress, cell: (u16, u16), size: (PageLength, PageLength),
     ) -> Result<(), EditDocumentError> {

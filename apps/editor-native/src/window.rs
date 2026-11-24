@@ -232,6 +232,7 @@ enum FileCommand {
     EditTextBox,
     ResizePicture,
     InspectEquation,
+    InspectRectangle,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
     FormatStory(HeaderFooterKind, StoryFormat),
@@ -684,6 +685,7 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::EqualTableColumns => self.run_equal_columns(hwnd),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
@@ -1163,6 +1165,8 @@ impl WindowState {
                 (true, false, false) => Some(FileCommand::ResizePicture),
                 (false, true, false) => Some(FileCommand::InspectEquation),
                 (false, false, true) => Some(FileCommand::EditTextBox),
+                (false, false, false) => self.visible_selected_rectangle(hwnd, &preview)
+                    .map(|_| FileCommand::InspectRectangle),
                 _ => None,
             }
         });
@@ -1485,6 +1489,7 @@ impl WindowState {
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
+                    selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
                     Ok(carets) => {
@@ -1548,6 +1553,10 @@ impl WindowState {
     fn begin_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         self.cancel_text_drag(hwnd);
         let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_rectangle_focus();
+            }
+            invalidate(hwnd);
             return false;
         };
         unsafe {
@@ -1855,6 +1864,7 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
         MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
@@ -2047,6 +2057,7 @@ impl WindowState {
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
+            FileCommand::InspectRectangle => self.inspect_selected_rectangle(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
@@ -2147,6 +2158,32 @@ impl WindowState {
         if let Err(error) = crate::story_dialog::inspect_text(
             hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
         ) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn visible_selected_rectangle(&self, hwnd: HWND, preview: &Preview) -> Option<jueony_editor_native::PageBasicRectangle> {
+        let (rectangle, (x, y)) = preview.selected_rectangle()?;
+        let size = self.document_client_size(hwnd)?;
+        let scale = 96.0 / dpi(hwnd) as f32;
+        let width = size.width as f32 * scale;
+        let height = size.height.checked_sub(self.tab_height.get())? as f32 * scale;
+        let page = self.view.get().page(width, height, preview.sheet());
+        let x = page.left + x as f32 * page.zoom;
+        let y = page.top + y as f32 * page.zoom;
+        (x >= page.left.max(0.0) && x < page.right.min(width)
+            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::page::STATUS_HEIGHT))
+            .then_some(rectangle)
+    }
+
+    fn inspect_selected_rectangle(&self, hwnd: HWND) {
+        let Some(rectangle) = self.visible_selected_rectangle(hwnd, &self.preview.borrow()) else {
+            return;
+        };
+        let bounds = rectangle.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
             self.set_notice(hwnd, error.to_string());
         }
     }

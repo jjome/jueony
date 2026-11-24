@@ -9,7 +9,7 @@ impl EngineDocument {
     pub(crate) fn add_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
         let owner = body(&self.core, at.paragraph)?;
         let scalar = owner.text.get(..at.byte).ok_or(BodyNoteError::InvalidRange)?.chars().count();
-        if !supports_structure_edit(owner) {
+        if !supports_structure_edit(owner) || (owner.text.is_empty() && kind != BodyNoteKind::Footnote) {
             return Err(BodyNoteError::UnsupportedContent);
         }
         let BodyParagraph { section, paragraph } = at.paragraph;
@@ -28,20 +28,24 @@ impl EngineDocument {
             return Err(BodyNoteError::UnsupportedContent);
         }
         let styles = character_shapes(owner).ok_or(BodyNoteError::UnsupportedContent)?;
-        let marker_start = match owner.char_offsets.get(scalar) {
-            Some(&offset) => offset,
-            None => {
-                let last = owner.text.chars().last().ok_or(BodyNoteError::UnsupportedContent)?;
-                owner.char_offsets.last().and_then(|offset| offset.checked_add(last.len_utf16() as u32))
-                    .ok_or(BodyNoteError::UnsupportedContent)?
+        // The underlying insertion does not shift text coordinates when there
+        // are no text offsets, even though it still writes an inline slot.
+        if !owner.char_offsets.is_empty() {
+            let marker_start = match owner.char_offsets.get(scalar) {
+                Some(&offset) => offset,
+                None => {
+                    let last = owner.text.chars().last().ok_or(BodyNoteError::UnsupportedContent)?;
+                    owner.char_offsets.last().and_then(|offset| offset.checked_add(last.len_utf16() as u32))
+                        .ok_or(BodyNoteError::UnsupportedContent)?
+                }
+            };
+            for offset in &mut owner.char_offsets[scalar..] {
+                *offset = offset.checked_add(8).ok_or(BodyNoteError::UnsupportedContent)?;
             }
-        };
-        for offset in &mut owner.char_offsets[scalar..] {
-            *offset = offset.checked_add(8).ok_or(BodyNoteError::UnsupportedContent)?;
-        }
-        for shape in &mut owner.char_shapes {
-            if shape.start_pos >= marker_start && shape.start_pos != 0 {
-                shape.start_pos = shape.start_pos.checked_add(8).ok_or(BodyNoteError::UnsupportedContent)?;
+            for shape in &mut owner.char_shapes {
+                if shape.start_pos >= marker_start && shape.start_pos != 0 {
+                    shape.start_pos = shape.start_pos.checked_add(8).ok_or(BodyNoteError::UnsupportedContent)?;
+                }
             }
         }
         owner.align_ctrl_data_records();

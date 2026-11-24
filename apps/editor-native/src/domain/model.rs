@@ -458,6 +458,18 @@ pub struct PageBasicRectangle {
     pub stroke: Option<([u8; 3], f64)>,
 }
 
+impl PageBasicRectangle {
+    pub fn hits(self, x: f64, y: f64) -> bool {
+        let bounds = self.bounds;
+        let contains = |pad: f64| {
+            x >= bounds.x - pad && x < bounds.x + bounds.width + pad
+                && y >= bounds.y - pad && y < bounds.y + bounds.height + pad
+        };
+        self.fill.is_some() && contains(0.0)
+            || self.stroke.is_some_and(|(_, width)| contains(width / 2.0) && !contains(-width / 2.0))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageTextBox {
     pub owner: BodyObjectAddress,

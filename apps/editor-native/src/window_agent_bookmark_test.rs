@@ -36,6 +36,10 @@ fn proposal(slot: usize) -> AddBookmarkCall {
     AddBookmarkCall { slot, name: NAME.into() }
 }
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_bookmark_wire_test.rs"]
+mod wire_test;
+
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_agent_point_bookmark_approval() {

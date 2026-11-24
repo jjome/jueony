@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use jueony_editor_native::{
     DocumentError, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange, open,
     document_context::{ApprovedDocumentContext, ContextError},
-    document_read_loop::{DocumentReadLoop, MAX_TOOL_CALLS, Observation, Progress, ReadAction, ReadLoopError},
+    document_read_loop::{DocumentReadLoop, MAX_TOOL_CALLS, Observation, PlannerFailure, Progress, ReadAction, ReadLoopError},
 };
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
@@ -92,9 +92,62 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
         assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
         assert_eq!(std::fs::read(&file).unwrap(), original);
 
+        let mut retry = new_loop(&editor);
+        retry.step(&editor, &cancelled, |_| LIST).unwrap();
+        let transient = PlannerFailure::TemporarilyUnavailable;
+        assert_eq!(retry.step_with_planner(&editor, &cancelled, |observation| {
+            assert!(matches!(observation, Observation::Listed(_)));
+            Err(transient)
+        }), Ok(Progress::RetryPending));
+        retry.step(&editor, &cancelled, |observation| {
+            assert!(matches!(observation, Observation::Listed(_)));
+            read(0, 4000)
+        }).unwrap();
+        assert_eq!(retry.step(&editor, &cancelled, |_| read(3999, 2)),
+            Err(ReadLoopError::Context(ContextError::BudgetExceeded)));
+        assert_eq!(retry.step(&editor, &cancelled, |_| panic!("budget closed")), Err(ReadLoopError::Closed));
+
+        let mut retry = new_loop(&editor);
+        assert_eq!(retry.step_with_planner(&editor, &cancelled, |_| Err(transient)), Ok(Progress::RetryPending));
+        retry.step(&editor, &cancelled, |_| LIST).unwrap();
+        assert_eq!(retry.step_with_planner(&editor, &cancelled, |_| Err(transient)), Err(ReadLoopError::RetryLimit));
+        assert_eq!(retry.step(&editor, &cancelled, |_| panic!("retry exhausted")), Err(ReadLoopError::Closed));
+
+        let mut retry = new_loop(&editor);
+        retry.step(&editor, &cancelled, |_| LIST).unwrap();
+        for start in 0..MAX_TOOL_CALLS - 1 {
+            retry.step(&editor, &cancelled, |_| read(start, 1)).unwrap();
+        }
+        assert_eq!(retry.step_with_planner(&editor, &cancelled, |_| Err(transient)), Ok(Progress::RetryPending));
+        assert_eq!(retry.step(&editor, &cancelled, |_| read(MAX_TOOL_CALLS, 1)), Err(ReadLoopError::CallLimit));
+
+        for failure in [PlannerFailure::InvalidResponse, PlannerFailure::Refused] {
+            let mut run = new_loop(&editor);
+            assert_eq!(run.step_with_planner(&editor, &cancelled, |_| Err(failure)), Err(ReadLoopError::PlannerFailed(failure)));
+            assert_eq!(run.step(&editor, &cancelled, |_| panic!("terminal planner failure")), Err(ReadLoopError::Closed));
+        }
+        let mut run = new_loop(&editor);
+        run.step(&editor, &cancelled, |_| LIST).unwrap();
+        assert_eq!(run.step(&editor, &cancelled, |_| read(0, 0)),
+            Err(ReadLoopError::Context(ContextError::InvalidRange)));
+        assert_eq!(run.step(&editor, &cancelled, |_| panic!("invalid range closed")), Err(ReadLoopError::Closed));
+
+        let mut run = new_loop(&editor);
+        assert_eq!(run.step_with_planner(&editor, &cancelled, |_| {
+            cancelled.store(true, Ordering::Release);
+            Err(transient)
+        }), Err(ReadLoopError::Cancelled));
+        cancelled.store(false, Ordering::Release);
+        assert_eq!(run.step(&editor, &cancelled, |_| panic!("cancellation won")), Err(ReadLoopError::Closed));
+
+        assert_eq!(editor.paragraph(version, FIRST), Ok(text.as_str()));
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+
         let mut stale = new_loop(&editor);
         stale.step(&editor, &cancelled, |_| LIST).unwrap();
         stale.step(&editor, &cancelled, |_| read(0, 1)).unwrap();
+        assert_eq!(stale.step_with_planner(&editor, &cancelled, |_| Err(transient)), Ok(Progress::RetryPending));
         let updated = editor.replace_text(ReplaceText {
             version, range: TextRange { paragraph: FIRST, bytes: 0.."가".len() }, replacement: "나",
         }).unwrap();
@@ -102,6 +155,6 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
             Err(ReadLoopError::Context(ContextError::Document(DocumentError::StaleVersion))));
         assert_eq!(editor.paragraph(updated, FIRST).unwrap().chars().next(), Some('나'));
         assert_eq!(std::fs::read(&file).unwrap(), original);
-        println!("{format:?}: list/read/confirm; duplicates, read budget, call cap, cancellation and stale observations closed");
+        println!("{format:?}: list/read/confirm; duplicates, read budget, call cap, cancellation and stale observations closed; one transient replan, refusal and malformed output terminal");
     }
 }

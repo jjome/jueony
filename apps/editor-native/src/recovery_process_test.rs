@@ -338,9 +338,13 @@ fn forced_editor_exit_restores_both_native_formats() {
         };
         let desktop = env::var(DESKTOP_ENV).unwrap();
         join_test_desktop(&desktop);
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         match env::var(ROLE_ENV).as_deref() {
             Ok("writer") => run_writer(&root, format),
             Ok("restore") => run_restore(&root, format, &desktop),
+            Ok("foreign") => run_foreign_workspace(&root, format),
+            Ok("readback") => run_saved_copy_readback(&root, format),
             _ => panic!("test child needs an explicit recovery role"),
         }
         return;
@@ -378,6 +382,7 @@ fn join_test_desktop(desktop: &str) {
 }
 
 fn run_cases(desktop: &str) {
+    use sha2::{Digest, Sha256};
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
@@ -417,6 +422,7 @@ fn run_cases(desktop: &str) {
         let isolated = DraftRecovery::open(&other_location.ensure().unwrap()).unwrap();
         assert!(isolated.drafts().unwrap().is_empty());
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
+        eprintln!("{format:?}: timer published in the owner workspace; original SHA-256 {:x} unchanged", Sha256::digest(&original));
 
         let mut external = open();
         let opened = external.open_file(source.clone()).unwrap();
@@ -443,6 +449,11 @@ fn run_cases(desktop: &str) {
         let foreign = DraftRecovery::open(&foreign_location.ensure().unwrap()).unwrap();
         assert!(foreign.drafts().unwrap().is_empty());
         assert!(foreign.read(&draft).unwrap().is_none());
+        let mut foreign_child = TestChild::start(&root, format, "foreign", desktop);
+        let foreign_status = foreign_child.wait_for_exit(WAIT_LIMIT).expect("wrong-workspace startup blocked");
+        assert!(foreign_status.success(), "{format:?} wrong-workspace startup failed: {foreign_status}");
+        assert!(foreign.drafts().unwrap().is_empty());
+        assert_eq!(checkpoint_files(), committed);
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner_workspace }).unwrap();
 
         assert_eq!(verify_published_snapshot(&store, format), draft);
@@ -453,6 +464,9 @@ fn run_cases(desktop: &str) {
         let mut reopened = TestChild::start(&root, format, "restore", desktop);
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
+        let mut readback_child = TestChild::start(&root, format, "readback", desktop);
+        let readback_status = readback_child.wait_for_exit(WAIT_LIMIT).expect("saved copy editor did not close");
+        assert!(readback_status.success(), "{format:?} saved copy editor failed: {readback_status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
         assert!(isolated.drafts().unwrap().is_empty());
         assert!(isolated.read(&draft).unwrap().is_none());
@@ -461,7 +475,8 @@ fn run_cases(desktop: &str) {
         let mut readback = open();
         let saved = readback.open_file(saved_copy).unwrap();
         assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
-        eprintln!("{format:?}: verified draft identity, external conflict, empty startup history and first recovered edit undo/redo");
+        eprintln!("{format:?}: writer PID {}, forced exit {killed}; foreign PID {}, restore PID {}, readback PID {} exited normally; source SHA-256 {:x}",
+            writer.0.id(), foreign_child.0.id(), reopened.0.id(), readback_child.0.id(), Sha256::digest(&external_bytes));
     }
 }
 
@@ -741,6 +756,38 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     }
 }
 
+fn run_foreign_workspace(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+    window.state.restore_on_startup_with(window.hwnd, Ok(location));
+    let preview = window.state.preview.borrow();
+    assert!(!preview.has_unsaved_changes());
+    assert!(preview.file_path().is_none());
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+    assert!(!restored_path(root, format).exists());
+    drop(preview);
+    close_clean_window(&window);
+}
+
+fn close_clean_window(window: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, WM_CLOSE};
+    unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+}
+
+fn run_saved_copy_readback(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let copy = restored_path(root, format);
+    window.state.open_document_path(window.hwnd, copy.clone());
+    let preview = window.state.preview.borrow();
+    assert_eq!(preview.file_path(), Some(copy.as_path()));
+    assert_eq!(preview.preferred_format(), format);
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+    assert!(!preview.has_unsaved_changes());
+    drop(preview);
+    close_clean_window(&window);
+}
+
 fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
@@ -791,9 +838,29 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     assert_eq!(visible_text, RECOVERED);
     assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
     let copy = restored_path(root, format);
-    preview.save_new_file(copy.clone()).unwrap();
-    assert_eq!(preview.file_path(), Some(copy.as_path()));
-    assert!(!preview.has_unsaved_changes());
+    drop(preview);
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+        // The scratch root was canonicalized for child ownership checks. The
+        // Shell parser expects an ordinary drive path, without the Win32 verbatim prefix.
+        let path = copy.to_str().unwrap();
+        let shell_copy = PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(path));
+        FORM_SAVE_REQUEST.set(Some((shell_copy.clone(), true)));
+        history_command(&window, super::MenuCommand::SaveAs);
+        assert!(FORM_SAVE_REQUEST.take().is_none(), "canceled Shell picker was not reached");
+        assert!(!copy.exists());
+        assert!(state.preview.borrow().has_unsaved_changes());
+        FORM_SAVE_REQUEST.set(Some((shell_copy, false)));
+        history_command(&window, super::MenuCommand::SaveAs);
+        assert!(FORM_SAVE_REQUEST.take().is_none(), "accepted Shell picker was not reached");
+        eprintln!("{format:?}: canceled and accepted the real owned Windows Save As picker");
+    }
+    #[cfg(not(feature = "native-isolated-desktop-tests"))]
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    assert_eq!(fs::canonicalize(state.preview.borrow().file_path().unwrap()).unwrap(), fs::canonicalize(&copy).unwrap());
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    close_clean_window(&window);
 }
 
 fn show_test_window() -> Window {

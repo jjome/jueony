@@ -1,0 +1,53 @@
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ...
+running 1 test
+Hwp: timer published in the owner workspace; original SHA-256 87020bf7385b35870b67c19d5d8a55c7864b8bc7bda98c1da1864f56173b78aa unchanged
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 0.18s
+
+
+running 1 test
+Hwp: canceled and accepted the real owned Windows Save As picker
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 1.39s
+
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 0.14s
+
+Hwp: writer PID 5668, forced exit exit code: 1; foreign PID 17520, restore PID 7308, readback PID 17964 exited normally; source SHA-256 ce806068529298caa4798725143b3d4880f234fbd1ba203c06d575a52af8f5a1
+
+running 1 test
+Hwpx: timer published in the owner workspace; original SHA-256 5dcefe7e4006fb39122028f43571ee3b76a38774030021e3fe7429588129b4ba unchanged
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 0.17s
+
+
+running 1 test
+Hwpx: canceled and accepted the real owned Windows Save As picker
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 1.37s
+
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 0.14s
+
+Hwpx: writer PID 21832, forced exit exit code: 1; foreign PID 20040, restore PID 12496, readback PID 18648 exited normally; source SHA-256 c98836747ac5d03c268743a65fcc562c0df0a25bc59dd23a0ebe87ed909e9d15
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 381 filtered out; finished in 16.92s
+
+Executable SHA-256 2fb633daf1ec38909d1086c489d2d11c13311b61cab430981cfd3b69a9b38273

@@ -11,7 +11,6 @@ use windows::core::{PCWSTR, Result, w};
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuCommand {
-    ModelBookmark = 900,
     New = 1000,
     Open,
     Save,
@@ -164,6 +163,7 @@ pub(crate) enum MenuCommand {
     SectionPngBackground = 1591,
     EqualTableColumns = 1596,
     EqualTableRows = 1597,
+    ModelBookmark = 1599,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -487,9 +487,8 @@ mod tests {
                 }
             }
         }
-        let has_bookmark_prototype = cfg!(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"));
-        assert_eq!(ids.contains(&900), has_bookmark_prototype);
-        assert_eq!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_some(), has_bookmark_prototype);
+        assert!(!ids.contains(&900));
+        assert!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_none());
         for (id, command) in [
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),
@@ -524,6 +523,7 @@ mod tests {
             (1573, MenuCommand::TableCellSize),
             (1596, MenuCommand::EqualTableColumns),
             (1597, MenuCommand::EqualTableRows),
+            (1599, MenuCommand::ModelBookmark),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),

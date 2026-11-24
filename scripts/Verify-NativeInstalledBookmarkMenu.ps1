@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [switch]$DocumentApprovalMenus,
     [switch]$BookmarkDeleteMenu,
-    [switch]$PrimarySplitMenu
+    [switch]$PrimarySplitMenu,
+    [switch]$TableConversionMenus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +41,14 @@ if ($BookmarkDeleteMenu) {
 }
 if ($PrimarySplitMenu) {
     $expected.Add('OpenAI 가로 병합 셀 분할 제안…', 1614)
+}
+if ($TableConversionMenus) {
+    $expected.Add('탭 구분 문자열을 표로', 1754)
+    $expected.Add('표를 탭 구분 문자열로', 1755)
+    $expected.Add('쉼표 구분 문자열을 표로', 1756)
+    $expected.Add('세미콜론 구분 문자열을 표로', 1757)
+    $expected.Add('표를 쉼표 구분 문자열로', 1758)
+    $expected.Add('표를 세미콜론 구분 문자열로', 1759)
 }
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document

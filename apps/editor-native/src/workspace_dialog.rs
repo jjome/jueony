@@ -45,6 +45,7 @@ const MANAGE_FOLDERS: u16 = 313;
 const IMPORT_WORKSPACES: u16 = 314;
 const FOLDER_SPLITTER: u16 = 315;
 const INLINE_FOLDERS: u16 = 316;
+const TOGGLE_INLINE_FOLDER: u16 = 340;
 const FOLDER_HEADING: u16 = 317;
 const WORKSPACE_NAME_LABEL: u16 = 318;
 const THREAD_NAME_LABEL: u16 = 319;
@@ -138,6 +139,8 @@ struct DialogState<'a> {
 struct Rows {
     workspaces: Vec<WorkspaceId>,
     threads: Vec<ThreadId>,
+    inline_folders: Vec<Option<FolderId>>,
+    expanded_folder: Option<FolderId>,
 }
 
 #[derive(Default)]
@@ -188,7 +191,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(command, ADD_WORKSPACE | RENAME_WORKSPACE | SWITCH_WORKSPACE
-            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES)
+            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES | TOGGLE_INLINE_FOLDER)
     {
         return 0;
     }
@@ -238,13 +241,16 @@ fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::
             Err(error) => set_text(window, STATUS, &error.to_string()),
         };
     }
+    if command == TOGGLE_INLINE_FOLDER {
+        return toggle_inline_folder(window, state, &state.store.borrow());
+    }
     if command == MANAGE_FOLDERS {
         let mut store = state.store.borrow_mut();
         let Some(workspace) = store.state().active_workspace() else {
             return set_text(window, STATUS, "업무를 먼저 만들어 주세요.");
         };
         return match show_folder_dialog(window, &mut store, workspace, FolderPrompts::native()) {
-            Ok(()) => populate_inline_folders(window, &store),
+            Ok(()) => populate_inline_folders(window, state, &store, None, None),
             Err(_) => set_text(window, STATUS, "연결 폴더 대화상자를 표시할 수 없습니다."),
         };
     }
@@ -336,7 +342,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
     let selected_workspace = selection.workspace.or(state.active_workspace());
     let selected_thread = selection.thread.or_else(|| active.map(|workspace| workspace.active_thread()));
     let heading = active.map_or_else(|| "채팅".to_owned(), |workspace| format!("{}의 채팅", workspace.name()));
-    populate_inline_folders(window, &store)?;
+    populate_inline_folders(window, dialog, &store, None, None)?;
     drop(store);
 
     replace_rows(window, WORKSPACES, &workspaces, selected_workspace)?;
@@ -349,19 +355,60 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
         let _ = unsafe { EnableWindow(control(window, id)?, !threads.is_empty()) };
     }
     let _ = unsafe { EnableWindow(control(window, MANAGE_FOLDERS)?, selected_workspace.is_some()) };
-    *dialog.rows.borrow_mut() = Rows {
-        workspaces: workspaces.into_iter().map(|(id, _)| id).collect(),
-        threads: threads.into_iter().map(|(id, _)| id).collect(),
-    };
+    let mut rows = dialog.rows.borrow_mut();
+    rows.workspaces = workspaces.into_iter().map(|(id, _)| id).collect();
+    rows.threads = threads.into_iter().map(|(id, _)| id).collect();
     Ok(())
 }
 
-fn populate_inline_folders(window: HWND, store: &WorkspaceStore) -> windows::core::Result<()> {
+fn toggle_inline_folder(window: HWND, dialog: &DialogState<'_>, store: &WorkspaceStore) -> windows::core::Result<()> {
+    let selected = selected_row(window, INLINE_FOLDERS)?;
+    let rows = dialog.rows.borrow();
+    let Some(root) = selected.and_then(|row| rows.inline_folders.get(row).copied().flatten()) else {
+        return set_text(window, STATUS, "펼치거나 접을 연결 루트를 선택하세요.");
+    };
+    let expanded = (rows.expanded_folder != Some(root)).then_some(root);
+    drop(rows);
+    populate_inline_folders(window, dialog, store, expanded, Some(root))
+}
+
+fn populate_inline_folders(
+    window: HWND,
+    dialog: &DialogState<'_>,
+    store: &WorkspaceStore,
+    expanded: Option<FolderId>,
+    selected: Option<FolderId>,
+) -> windows::core::Result<()> {
     let state = store.state();
-    let roots = state.active_workspace().and_then(|id| state.workspace(id))
-        .map_or_else(Vec::new, |workspace| workspace.linked_folders().iter()
-            .map(|folder| (folder.id(), display_path(folder.directory()))).collect());
-    replace_rows(window, INLINE_FOLDERS, &roots, None)
+    let mut rows = Vec::new();
+    let mut opened = None;
+    if let Some(workspace) = state.active_workspace().and_then(|id| state.workspace(id)) {
+        for folder in workspace.linked_folders() {
+            let root = folder.id();
+            let path = display_path(folder.directory());
+            if expanded != Some(root) {
+                rows.push((Some(root), path));
+                continue;
+            }
+            match store.list_folder(workspace.id(), root, &FolderRelativePath::root()) {
+                Ok(listing) => {
+                    opened = Some(root);
+                    rows.push((Some(root), format!("▾ {path}")));
+                    rows.extend(listing.entries.into_iter().filter(|entry| entry.kind == FolderEntryKind::Directory)
+                        .map(|entry| (None, format!("    {}", display_path(entry.path.as_path())))));
+                }
+                Err(error) => {
+                    rows.push((Some(root), path));
+                    set_text(window, STATUS, &folder_error_notice(error))?;
+                }
+            }
+        }
+    }
+    replace_rows(window, INLINE_FOLDERS, &rows, selected.map(Some))?;
+    let mut state_rows = dialog.rows.borrow_mut();
+    state_rows.inline_folders = rows.into_iter().map(|(root, _)| root).collect();
+    state_rows.expanded_folder = opened;
+    Ok(())
 }
 
 fn row_label(name: &str, active: bool) -> String {
@@ -722,7 +769,7 @@ const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
 type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
 
-const CONTROLS: [ControlSpec; 22] = [
+const CONTROLS: [ControlSpec; 23] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
@@ -740,7 +787,8 @@ const CONTROLS: [ControlSpec; 22] = [
     (ADD_THREAD, BUTTON, [202, 234, 52, 15], BUTTON_STYLE, "새 채팅"),
     (RENAME_THREAD, BUTTON, [259, 234, 56, 15], BUTTON_STYLE, "이름 변경"),
     (SWITCH_THREAD, BUTTON, [320, 234, 60, 15], BUTTON_STYLE, "채팅 전환"),
-    (STATUS, STATIC, [12, 257, 368, 18], 0, ""),
+    (STATUS, STATIC, [12, 257, 272, 18], 0, ""),
+    (TOGGLE_INLINE_FOLDER, BUTTON, [294, 255, 86, 16], BUTTON_STYLE, "폴더 펼치기/접기"),
     (REFRESH, BUTTON, [12, 282, 74, 16], BUTTON_STYLE, "새로 고침"),
     (MANAGE_FOLDERS, BUTTON, [92, 282, 74, 16], BUTTON_STYLE, "연결 폴더"),
     (IMPORT_WORKSPACES, BUTTON, [172, 282, 104, 16], BUTTON_STYLE, "이전 업무 가져오기"),
@@ -1092,6 +1140,7 @@ mod tests {
         for index in 0..24 {
             let root = scratch.path().join(format!("합성 {index:02}"));
             fs::create_dir(&root).unwrap();
+            fs::create_dir(root.join(format!("하위 {index:02}"))).unwrap();
             fs::write(root.join("원본.txt"), index.to_string()).unwrap();
             store.attach_folder(active, &root).unwrap();
             store.apply(WorkspaceCommand::CreateThread { workspace: active, title: &format!("채팅 {index:02}") }).unwrap();
@@ -1202,7 +1251,22 @@ mod tests {
 
         }
         check_scroll("after DPI relayout")?;
-        expect(unsafe { GetFocus() } == grip, "separator lost focus during resize")
+        expect(unsafe { GetFocus() } == grip, "separator lost focus during resize")?;
+        let toggle = child(TOGGLE_INLINE_FOLDER)?;
+        unsafe { let _ = SetFocus(Some(toggle)); }
+        send(folders, LB_SETCURSEL, 0, 0);
+        send(dialog, WM_COMMAND, usize::from(TOGGLE_INLINE_FOLDER), toggle.0 as isize);
+        expect(unsafe { GetFocus() } == toggle, "toggle lost focus")?;
+        send(folders, LB_SETCURSEL, 1, 0);
+        check_list(dialog, INLINE_FOLDERS, 1, 25, "    하위 00")?;
+        send(folders, LB_SETCURSEL, 0, 0);
+        send(dialog, WM_COMMAND, usize::from(TOGGLE_INLINE_FOLDER), toggle.0 as isize);
+        expect(send(folders, LB_GETCOUNT, 0, 0) == 24, "collapse retained a child")?;
+        send(folders, LB_SETCURSEL, 1, 0);
+        send(dialog, WM_COMMAND, usize::from(TOGGLE_INLINE_FOLDER), toggle.0 as isize);
+        send(folders, LB_SETCURSEL, 2, 0);
+        check_list(dialog, INLINE_FOLDERS, 2, 25, "    하위 01")?;
+        Ok(())
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

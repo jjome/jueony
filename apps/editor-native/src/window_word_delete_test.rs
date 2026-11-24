@@ -31,6 +31,80 @@ fn click(window: &Window, rect: BodyCaretRect) {
 }
 
 #[test]
+fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
+    on_test_desktop("BlockSection", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let left = Paragraph { section: 0, index: 0 };
+        let right = Paragraph { section: 1, index: 0 };
+        let source = "😀word tail. Next";
+        let blank = editor.create_document().unwrap();
+        let text = editor.replace_text(jueony_editor_native::ReplaceText {
+            version: blank, range: jueony_editor_native::TextRange { paragraph: left, bytes: 0..0 },
+            replacement: &format!("{source}둘째"),
+        }).unwrap();
+        let plain = editor.insert_section_break(text, TextPosition { paragraph: left, byte: source.len() }).unwrap().version;
+
+        let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+        let plain_bytes = formats.map(|(format, _)| editor.encode_document(plain, format).unwrap());
+        let complex_model = editor.set_section_columns(plain, 1, 2, jueony_editor_native::PageLength(1700)).unwrap();
+        for ((format, ext), plain_bytes) in formats.into_iter().zip(plain_bytes) {
+            for complex in [false, true] {
+                let path = scratch.path().join(format!("section-{complex}.{ext}"));
+                let bytes = if complex { editor.encode_document(complex_model, format).unwrap() } else { plain_bytes.clone() };
+                std::fs::write(&path, &bytes).unwrap();
+                let reopened = editor.open_document(&bytes).unwrap();
+                window.state.open_document_path(hwnd, path.clone());
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                window.draw_initial_frame().unwrap();
+                click(&window, editor.caret_rect(reopened, TextPosition { paragraph: left, byte: "😀w".len() }).unwrap());
+                let current = || {
+                    let preview = window.state.preview.borrow();
+                    let snap = preview.paragraph_snapshot().unwrap();
+                    (snap.caret, snap.anchor, snap.version)
+                };
+                let (_, _, version) = current();
+                key(&window, VK_F3.0, false);
+                assert_eq!(current(), ("😀word".len(), Some("😀".len()), version));
+                key(&window, VK_RIGHT.0, false);
+                assert_eq!(current(), ("😀word ".len(), Some("😀".len()), version));
+                key(&window, VK_F3.0, false);
+                assert_eq!(current(), ("😀word tail.".len(), Some(0), version));
+                key(&window, VK_ESCAPE.0, false);
+                assert_eq!(current().1, None);
+                click(&window, editor.caret_rect(reopened, TextPosition { paragraph: left, byte: source.len() }).unwrap());
+                assert_eq!(current().0, source.len(), "{ext} {complex}");
+                key(&window, VK_F3.0, false);
+                key(&window, VK_DELETE.0, true);
+                assert_eq!(current().2, version, "{ext} {complex}");
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                key(&window, VK_DELETE.0, true);
+                if complex {
+                    assert_eq!(current().2, version, "{ext}");
+                    key(&window, VK_Z.0, true);
+                    assert_eq!(current().2, version, "{ext}");
+                    let unchanged = save(&window, &mut editor, &path);
+                    assert_eq!(editor.section_columns(unchanged, 1).unwrap().0, 2);
+                    assert_eq!(editor.paragraph(unchanged, right), Ok("둘째"));
+                } else {
+                    let merged = save(&window, &mut editor, &path);
+                    assert_eq!(editor.paragraph(merged, left).unwrap(), format!("{source}둘째"));
+                    assert!(editor.section_page_setup(merged, 1).is_err());
+                    key(&window, VK_Z.0, true);
+                    let restored = save(&window, &mut editor, &path);
+                    assert_eq!(editor.paragraph(restored, left), Ok(source));
+                    assert_eq!(editor.paragraph(restored, right), Ok("둘째"));
+                }
+            }
+            println!("{ext}: F3 word/sentence/arrow anchor, empty no-op, simple section join and complex section refusal");
+        }
+    });
+}
+
+#[test]
 fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
     on_test_desktop("WordDelete", |_| {
         let window = Window::create().unwrap();
@@ -134,6 +208,9 @@ fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
             assert_eq!(editor.encode_document(reopened, format).unwrap(), editor.encode_document(expected, format).unwrap());
             click(&window, nested_rect(&editor, reopened, leaf.paragraph as u32 + 1, "다음".len()));
             assert!(window.state.preview.borrow().cell_view_active(), "{ext}");
+            let overlay = window.state.preview.borrow().cell_view_overlay().0;
+            key(&window, VK_F3.0, false);
+            assert_eq!(window.state.preview.borrow().cell_view_overlay().0, overlay, "{ext}");
             key(&window, VK_DELETE.0, true);
             assert!(window.state.preview.borrow().dirty_version().is_none(), "{ext}");
             let reopened = save(&window, &mut editor, &path);

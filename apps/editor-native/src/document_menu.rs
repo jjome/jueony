@@ -133,6 +133,11 @@ pub(crate) enum MenuCommand {
     NextFootnote = 1564,
     AddFootnote = 1565,
     SectionLineNumbers = 1566,
+    FindBodyBookmark = 1567,
+    PreviousBodyBookmark = 1568,
+    NextBodyBookmark = 1569,
+    BackBodyBookmark = 1570,
+    ForwardBodyBookmark = 1571,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -244,6 +249,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
         (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),
+        (MenuCommand::FindBodyBookmark, w!("책갈피 이름으로 이동...")),
+        (MenuCommand::PreviousBodyBookmark, w!("이전 책갈피로 이동")),
+        (MenuCommand::NextBodyBookmark, w!("다음 책갈피로 이동")),
+        (MenuCommand::BackBodyBookmark, w!("책갈피 이동 기록 뒤로")),
+        (MenuCommand::ForwardBodyBookmark, w!("책갈피 이동 기록 앞으로")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

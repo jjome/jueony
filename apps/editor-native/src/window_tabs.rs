@@ -225,7 +225,7 @@ impl WindowState {
     }
 
     fn tab_change_blocked(&self, hwnd: HWND) -> bool {
-        let busy = self.model_job.borrow().is_some();
+        let busy = self.model_session.has_request();
         if busy {
             self.set_notice(hwnd, "현재 AI 요청이 끝난 뒤 문서 탭을 바꾸세요.");
         }

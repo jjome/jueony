@@ -256,6 +256,13 @@ fn native_openai_rewrite_wire_integration() {
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         let provider = ProviderId::OpenAiResponses;
+        let mut history = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            history.apply(WorkspaceCommand::CreateWorkspace { name: "합성 실행 기록".into() }).unwrap()
+        else { panic!("workspace") };
+        let thread = history.state().workspace(workspace).unwrap().active_thread();
+        let model = ModelSelection::openai("synthetic-openai".into()).unwrap();
+        history.set_chat_model(workspace, thread, history.state().revision(), Some(model.clone())).unwrap();
         state.model_preferences.borrow_mut().push(ModelPreferences {
             provider, model: "synthetic-openai".into(),
             key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
@@ -271,6 +278,7 @@ fn native_openai_rewrite_wire_integration() {
             "type": "function_call", "call_id": "call_synthetic", "name": name, "status": status,
             "arguments": json!({"slot": slot, "replacement":"합성 변경"}).to_string(),
         });
+        let mut previous_request = None;
         for (scenario, output, review) in [
             ("decline", vec![call(REPLACE_BODY_TOOL, 0, "completed")], Some(false)),
             ("stale", vec![call(REPLACE_BODY_TOOL, 0, "completed")], None),
@@ -284,18 +292,22 @@ fn native_openai_rewrite_wire_integration() {
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
             select_fixture_body(state);
-            {
+            let original_version = {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();
                 assert_eq!(snapshot.text, "ABCD", "{scenario}");
                 assert_eq!((snapshot.anchor, snapshot.caret), (Some(0), 4), "{scenario}: selection before send");
-            }
+                snapshot.version
+            };
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));
             with_review_driver(owner, provider, Some("synthetic-openai"), None, None, || {
                 menu(owner, MenuCommand::ModelRewrite);
             });
+            assert!(state.model_session.has_request());
+            assert_eq!(state.preview.borrow().notice(),
+                Some("OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."));
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
             assert_eq!(request["model"], "synthetic-openai");
             let sent_prompt = request["input"].as_str().unwrap();
@@ -314,10 +326,29 @@ fn native_openai_rewrite_wire_integration() {
                 assert_eq!(request[flag], false);
             }
             if scenario == "cancel" {
-                state.model_job.borrow().as_ref().unwrap().worker.cancel();
+                unsafe extern "system" fn confirm_cancel(owner: HWND, _: u32, timer: usize, _: u32) {
+                    if let Some(dialog) = owned_popup(owner) {
+                        unsafe {
+                            let _ = KillTimer(Some(owner), timer);
+                            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None);
+                        }
+                    }
+                }
+                let timer = unsafe { SetTimer(Some(owner), 131, 25, Some(confirm_cancel)) };
+                assert_ne!(timer, 0);
+                menu(owner, MenuCommand::ModelRewrite);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert_eq!(state.preview.borrow().notice(), Some("AI 요청을 취소하는 중입니다."));
             }
             wait_for_worker(state);
             server.join().unwrap();
+            let current_request = state.model_session.test_worker().unwrap().id;
+            if let Some(previous) = previous_request.replace(current_request) {
+                assert_ne!(previous, current_request);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(previous)), None); }
+                assert_eq!(state.model_session.test_worker().unwrap().id, current_request);
+                assert!(!state.model_session.has_review());
+            }
             if scenario == "stale" {
                 unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
             }
@@ -327,10 +358,27 @@ fn native_openai_rewrite_wire_integration() {
                 assert_ne!(timer, 0);
                 timer
             });
-            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(current_request)), None); }
             if let Some(timer) = timer {
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert!(REVIEW_ACTION.take().is_none());
+            }
+            assert!(!state.model_session.has_request());
+            history.refresh().unwrap();
+            let chat = history.state().thread(workspace, thread).unwrap();
+            assert_eq!(chat.model_settings().unwrap().selection(), &model);
+            assert!(chat.messages().is_empty(), "{scenario}: rewrite wrote a chat history entry");
+            let expected_notice = match scenario {
+                "decline" => Some("AI 제안 적용을 취소했습니다.".to_owned()),
+                "cancel" => Some("AI 요청을 취소했습니다.".to_owned()),
+                "stale" => Some("응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.".to_owned()),
+                "partial" => Some(ModelFailure::Incomplete.to_string()),
+                "unsupported" => Some(ModelFailure::InvalidResponse.to_string()),
+                "scope" => Some("요청한 도구 대상이 검토 범위를 벗어났습니다.".to_owned()),
+                _ => None,
+            };
+            if let Some(expected) = expected_notice {
+                assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()), "{scenario}");
             }
             let current = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
             assert_eq!(current(), if scenario == "stale" { "X" } else { "ABCD" });
@@ -342,10 +390,105 @@ fn native_openai_rewrite_wire_integration() {
             if queued {
                 unsafe { DispatchMessageW(&message); }
                 assert_eq!(current(), "합성 변경");
+                assert_eq!(state.preview.borrow().notice(), Some("AI 제안을 본문에 적용했습니다."));
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(current(), "ABCD");
+            } else if scenario == "stale" {
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(current(), "ABCD", "only the manual edit is undoable");
+            } else {
+                assert!(state.preview.borrow().is_current_version(original_version));
             }
+            let last_version = state.preview.borrow().text_snapshot().unwrap().version;
+            menu(owner, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(last_version), "{scenario}: unexpected Undo entry");
+            history.refresh().unwrap();
+            assert!(history.state().thread(workspace, thread).unwrap().messages().is_empty());
             assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+        FIXTURE.take();
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_response_history_requires_separate_save_confirmation() {
+    on_test_desktop("ResponseHistory", |_| {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+        thread_local! {
+            static SAVE: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
+            static RESPONSE_SEEN: Cell<bool> = const { Cell::new(false) };
+        }
+        unsafe extern "system" fn drive_response(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Some((save, deadline)) = SAVE.get() else { return };
+            if let Some(dialog) = owned_popup(owner) {
+                let mut title = [0; 64];
+                let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+                match String::from_utf16_lossy(&title[..len]).as_str() {
+                    "Gemini 응답" => {
+                        if let Ok(field) = unsafe { GetDlgItem(Some(dialog), 106) } {
+                            let mut content = [0; 64];
+                            let len = unsafe { GetWindowTextW(field, &mut content) }.max(0) as usize;
+                            RESPONSE_SEEN.set(String::from_utf16_lossy(&content[..len]) == "합성 변경");
+                        }
+                        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+                        return;
+                    }
+                    "업무 채팅에 저장" => {
+                        SAVE.set(None);
+                        unsafe {
+                            let _ = KillTimer(Some(owner), timer);
+                            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if save { IDYES.0 } else { IDNO.0 } as usize)), None);
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if Instant::now() >= deadline {
+                unsafe { let _ = KillTimer(Some(owner), timer); PostQuitMessage(1); }
+            }
+        }
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (sent, observed) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let mut history = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            history.apply(WorkspaceCommand::CreateWorkspace { name: "합성 응답".into() }).unwrap()
+        else { panic!("workspace") };
+        let thread = history.state().workspace(workspace).unwrap().active_thread();
+        let model = ModelSelection::gemini("gemini-synthetic".into()).unwrap();
+        history.set_chat_model(workspace, thread, history.state().revision(), Some(model.clone())).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: model.provider(), model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let version = state.preview.borrow().text_snapshot().unwrap().version;
+        for save in [false, true] {
+            with_review_driver(owner, model.provider(), Some(model.name()), None, None, || menu(owner, MenuCommand::ModelGemini));
+            assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), (model.clone(), "합성 질문".into()));
+            wait_for_worker(state);
+            history.refresh().unwrap();
+            assert!(history.state().thread(workspace, thread).unwrap().messages().is_empty());
+            RESPONSE_SEEN.set(false);
+            SAVE.set(Some((save, Instant::now() + Duration::from_secs(5))));
+            let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_response)) };
+            assert_ne!(timer, 0);
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); let _ = KillTimer(Some(owner), timer); }
+            assert!(SAVE.take().is_none() && RESPONSE_SEEN.get());
+            assert_eq!(state.preview.borrow().notice(), Some(if save {
+                "질문과 응답을 해당 업무 채팅에 저장했습니다."
+            } else {
+                "Gemini 응답을 확인했습니다."
+            }));
+            assert!(state.preview.borrow().is_current_version(version));
+            history.refresh().unwrap();
+            let messages = history.state().thread(workspace, thread).unwrap().messages();
+            let texts: Vec<_> = messages.iter().map(|message| message.text()).collect();
+            assert_eq!(texts, if save { vec!["합성 질문", "합성 변경"] } else { vec![] });
         }
         FIXTURE.take();
     });
@@ -416,7 +559,7 @@ fn exercise_word_dispatch() {
             let (_, visited) = pdf_driver::drive_reference(owner, scenario, || false,
                 || menu(owner, MenuCommand::ModelWithReference));
             assert_eq!(visited, 1);
-            assert!(state.model_job.borrow().is_none());
+            assert!(!state.model_session.has_request());
             assert!(observed.try_recv().is_err());
             assert_eq!(std::fs::read(&path).unwrap(), invalid);
             continue;
@@ -444,15 +587,15 @@ fn exercise_word_dispatch() {
         assert_eq!(visited, 3, "{case:?}");
         assert!(mutation.get(), "{case:?}");
         if case == Approved {
-            let pending = state.model_job.borrow_mut().take().expect("approved Word worker");
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            let (id, worker) = state.model_session.take_test_worker().expect("approved Word worker");
+            unsafe { let _ = KillTimer(Some(owner), id); }
+            let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
             else { panic!("expected a text response to the approved DOCX reference") };
             assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
                 (model.clone(), "합성 질문".to_owned()));
         } else {
-            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(!state.model_session.has_request(), "{case:?}");
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
         let expected = if case == ReplacedSource { &updated_document } else { &document };
@@ -542,15 +685,15 @@ fn exercise_pdf_dispatch() {
         assert_eq!(visited, 3, "{case:?}");
         assert!(updated.get(), "{case:?}");
         if case == Approved {
-            let pending = state.model_job.borrow_mut().take().expect("approved PDF worker");
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            let (id, worker) = state.model_session.take_test_worker().expect("approved PDF worker");
+            unsafe { let _ = KillTimer(Some(owner), id); }
+            let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
             else { panic!("expected a text response to the approved PDF reference") };
             assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
                 (model.clone(), "합성 질문".to_owned()));
         } else {
-            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(!state.model_session.has_request(), "{case:?}");
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
     }
@@ -616,7 +759,7 @@ fn exercise_menu() {
         recorded.set(result == Some(WorkspaceChange::Updated));
     })), || menu(owner, MenuCommand::ModelPrompt));
     assert!(changed.get());
-    assert!(state.model_job.borrow().is_none());
+    assert!(!state.model_session.has_request());
     assert!(observed.try_recv().is_err());
 
     let input = scratch.path().join("synthetic.hwpx");
@@ -641,7 +784,7 @@ fn exercise_menu() {
         REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
         let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
         assert_ne!(timer, 0);
-        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
         unsafe { let _ = KillTimer(Some(owner), timer); }
         assert!(REVIEW_ACTION.take().is_none());
         let mut message = MSG::default();
@@ -688,7 +831,7 @@ fn exercise_menu() {
         observed_switch.set(competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).is_ok());
     })), || menu(owner, MenuCommand::ModelPrompt));
     assert!(switched.get());
-    assert!(state.model_job.borrow().is_none());
+    assert!(!state.model_session.has_request());
     assert!(observed.try_recv().is_err());
     assert_eq!(state.preview.borrow().notice(), Some("업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요."));
     store.refresh().unwrap();
@@ -720,9 +863,9 @@ fn assert_prompt_job(
     state: &WindowState, owner: HWND, observed: &Receiver<(ModelSelection, String)>,
     provider: ProviderId, name: &str,
 ) {
-    let pending = state.model_job.borrow_mut().take().unwrap();
-    unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-    let ModelOutput::Text(result) = pending.worker.finish().unwrap().unwrap() else { panic!("expected text") };
+    let (id, worker) = state.model_session.take_test_worker().unwrap();
+    unsafe { let _ = KillTimer(Some(owner), id); }
+    let ModelOutput::Text(result) = worker.finish().unwrap().unwrap() else { panic!("expected text") };
     let (selection, prompt) = observed.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!((selection.provider(), selection.name()), (provider, name));
     assert_eq!(selection, result.selection);
@@ -731,7 +874,7 @@ fn assert_prompt_job(
 
 fn wait_for_worker(state: &WindowState) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !state.model_job.borrow().as_ref().unwrap().worker.is_finished() {
+    while !state.model_session.test_worker().unwrap().finished {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
@@ -823,3 +966,7 @@ unsafe extern "system" fn drive_chat_switch(owner: HWND, _: u32, timer: usize, _
         }
     }
 }
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_provider_credential_test.rs"]
+mod provider_credential_test;

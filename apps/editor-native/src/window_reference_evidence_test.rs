@@ -72,7 +72,7 @@ fn exercise_evidence() {
         assert!(state.preview.borrow().notice().is_some_and(|notice| {
             notice.contains("자료 부족") && notice.contains("AI 요청을 보내지 않았습니다")
         }), "{query}");
-        assert!(state.model_job.borrow().is_none(), "{query}");
+        assert!(!state.model_session.has_request(), "{query}");
         assert!(observed.try_recv().is_err(), "{query}");
         assert!(OPENAI_WIRE.get().is_none(), "{query}");
     }
@@ -117,7 +117,7 @@ fn exercise_evidence() {
             assert!(matches!(fresh_reference.consume_approval(&mut fresh_store, &model, retained_token),
                 Err(TemporaryReferenceError::Index(jueony_editor_native::reference_index::ReferenceError::StaleCitation))));
             assert!(fresh_reference.consume_approval(&mut fresh_store, &model, fresh_token).is_ok());
-            assert!(state.model_job.borrow().is_none());
+            assert!(!state.model_session.has_request());
             assert!(observed.try_recv().is_err());
             std::fs::write(path, original).unwrap();
         }
@@ -130,12 +130,12 @@ fn exercise_evidence() {
             }, || menu(owner, MenuCommand::ModelWithReference))
         });
         assert_eq!(visited, 3, "{query}");
-        let pending = state.model_job.borrow_mut().take().expect("explicitly selected version worker");
-        unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+        let (id, worker) = state.model_session.take_test_worker().expect("explicitly selected version worker");
+        unsafe { let _ = KillTimer(Some(owner), id); }
         let (received, server) = wire.take().unwrap();
         let request: Value = serde_json::from_slice(&received.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         server.join().unwrap();
-        let crate::model_job::ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+        let crate::model_job::ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
         else { panic!("expected reference text response") };
         assert_eq!(outcome.text, "합성 참고 응답");
         assert_eq!(request["model"], model.name());

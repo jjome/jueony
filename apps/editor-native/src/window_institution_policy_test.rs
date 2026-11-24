@@ -55,7 +55,7 @@ fn native_institution_policy_guards_model_menu_dispatch() {
             let snapshot = preview.text_snapshot().unwrap();
             assert_eq!((snapshot.text, snapshot.anchor, snapshot.caret), ("ABCD", Some(0), 4));
             assert_eq!(std::fs::read(&input).unwrap(), original);
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_review());
         };
         for (config, command, notice) in [
             (None, MenuCommand::ModelRewrite, "기관 전송 정책 파일을 읽을 수 없습니다."),
@@ -72,7 +72,7 @@ fn native_institution_policy_guards_model_menu_dispatch() {
             let port = listener.local_addr().unwrap().port();
             GEMINI_PORT.set(Some(port));
             with_review_driver(owner, provider, Some(model), None, None, || menu(owner, command));
-            assert!(state.model_job.borrow().is_none());
+            assert!(!state.model_session.has_request());
             assert_eq!(state.preview.borrow().notice(), Some(notice));
             assert_eq!(GEMINI_PORT.take(), Some(port));
             assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
@@ -83,7 +83,7 @@ fn native_institution_policy_guards_model_menu_dispatch() {
         let port = listener.local_addr().unwrap().port();
         GEMINI_PORT.set(Some(port));
         decline_network_review(owner, provider, model, || menu(owner, MenuCommand::ModelPrompt));
-        assert!(state.model_job.borrow().is_none());
+        assert!(!state.model_session.has_request());
         assert_eq!(GEMINI_PORT.take(), Some(port));
         assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
         assert_preserved();
@@ -98,9 +98,9 @@ fn native_institution_policy_guards_model_menu_dispatch() {
             with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelPrompt));
             assert_eq!(request.recv_timeout(Duration::from_secs(3)).unwrap()["contents"][0]["parts"][0]["text"], "합성 질문");
             server.join().unwrap();
-            let pending = state.model_job.borrow_mut().take().unwrap();
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let ModelOutput::Text(result) = pending.worker.finish().unwrap().unwrap() else { panic!("expected text") };
+            let (id, worker) = state.model_session.take_test_worker().unwrap();
+            unsafe { let _ = KillTimer(Some(owner), id); }
+            let ModelOutput::Text(result) = worker.finish().unwrap().unwrap() else { panic!("expected text") };
             assert_eq!(result.selection, selection);
             assert_eq!(result.text, "합성 응답");
             assert_preserved();

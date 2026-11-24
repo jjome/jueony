@@ -34,9 +34,9 @@ fn native_claude_rewrite_winhttp_integration() {
         assert_eq!(payload["model"], model);
         assert_eq!(payload["messages"], json!([{"role":"user","content":"합성 질문"}]));
         assert!(payload.get("tools").is_none());
-        let pending = state.model_job.borrow_mut().take().unwrap();
-        unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-        let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
         else { panic!("expected the ordinary Claude text outcome") };
         assert_eq!(outcome.text, "Claude 일반 합성 응답");
         let mut editor = jueony_editor_native::open();
@@ -86,14 +86,14 @@ fn native_claude_rewrite_winhttp_integration() {
                 "type":"tool", "name":REPLACE_BODY_TOOL, "disable_parallel_tool_use":true,
             }));
             wait_for_worker(state);
-            let cancellation = state.model_job.borrow().as_ref().unwrap().worker.cancellation();
+            let cancellation = state.model_session.test_worker().unwrap().cancellation;
             let timer = review.map(|accept| {
                 REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
                 assert_ne!(timer, 0);
                 timer
             });
-            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
             if let Some(timer) = timer {
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert!(REVIEW_ACTION.take().is_none());

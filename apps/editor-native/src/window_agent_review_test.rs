@@ -55,7 +55,7 @@ fn exercise(scenario: Scenario) {
             id: "stale".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "표시되면 안 되는 값".into(),
         }]);
         assert_eq!(state.preview.borrow().notice(), Some("응답을 기다리는 동안 선택 범위가 바뀌어 이 제안을 표시할 수 없습니다."));
-        assert!(state.agent_review.borrow().is_none());
+        assert!(!state.model_session.has_review());
         for _ in 0..4 {
             state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
         }
@@ -69,7 +69,7 @@ fn exercise(scenario: Scenario) {
             state.review_agent_tools(owner, review, vec![AgentToolCall {
                 id: "synthetic".into(), name: REPLACE_BODY_TOOL.into(), slot, replacement,
             }]);
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_review());
             assert_eq!(state.preview.borrow().notice(), Some(expected));
             assert!(state.preview.borrow().is_current_version(version));
             let mut event = MSG::default();
@@ -108,7 +108,7 @@ fn exercise(scenario: Scenario) {
     let posted = unsafe { PeekMessageW(&mut event, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
     let confirmed = matches!(scenario, Scenario::Stale | Scenario::Apply | Scenario::OwnerClose);
     assert_eq!(posted, confirmed);
-    assert_eq!(state.agent_review.borrow().is_some(), confirmed);
+    assert_eq!(state.model_session.has_review(), confirmed);
     let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
     match scenario {
         Scenario::Escape | Scenario::Close | Scenario::Long => assert_eq!(text(), "ABCD"),
@@ -118,18 +118,21 @@ fn exercise(scenario: Scenario) {
             assert_eq!(text(), "X");
             unsafe { DispatchMessageW(&event) };
             assert_eq!(text(), "X");
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_review());
             command(owner, MenuCommand::Undo);
             assert_eq!(text(), "ABCD");
         }
         Scenario::Apply => {
+            unsafe { SendMessageW(owner, AGENT_APPLY_MESSAGE, Some(WPARAM(event.wParam.0 - 1)), None) };
+            assert_eq!(text(), "ABCD");
+            assert!(state.model_session.has_review());
             unsafe { DispatchMessageW(&event) };
             assert_eq!(text(), "한글변경");
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().version.revision, version.revision + 1);
             unsafe { DispatchMessageW(&event) };
             command(owner, MenuCommand::Undo);
             assert_eq!(text(), "ABCD");
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_review());
             command(owner, MenuCommand::Undo);
             assert_eq!(text(), "ABCD");
         }
@@ -140,7 +143,7 @@ fn exercise(scenario: Scenario) {
                 SendMessageW(owner, WM_CLOSE, None, None);
             }
             assert!(!unsafe { IsWindow(Some(owner)) }.as_bool());
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_review());
             assert_eq!(text(), "ABCD");
             assert_eq!(std::fs::read(input).unwrap(), original);
         }

@@ -1217,6 +1217,11 @@ impl Document {
         self.inner.delete_header_footer(address)
     }
 
+    /// Center one supported plain header or footer paragraph at its stored definition.
+    pub fn center_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        self.inner.center_header_footer(address)
+    }
+
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
     pub fn replace_header_footer_text(
         &mut self,
@@ -1442,6 +1447,14 @@ impl Document {
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
         self.inner.calculate_table_cell(target, formula, format)
+    }
+
+    pub fn table_default_padding(&self, table: TableAddress) -> Result<[i16; 4], EditDocumentError> {
+        self.inner.table_default_padding(table)
+    }
+
+    pub fn set_table_default_padding(&mut self, table: TableAddress, padding: [i16; 4]) -> Result<(), EditDocumentError> {
+        self.inner.set_table_default_padding(table, padding)
     }
 
     pub fn table_cell_padding(&self, table: TableAddress, cell: (u16, u16)) -> Result<CellPadding, EditDocumentError> {
@@ -1881,6 +1894,14 @@ impl Document {
 
     pub fn set_section_page_gradient(&mut self, section: usize, parity: Option<BackgroundParity>, gradient: PageGradient) -> Result<bool, PageSetupError> {
         self.inner.set_section_page_gradient(section, parity, gradient)
+    }
+
+    /// Explicitly replaces supported gradient fills in the given section and parity.
+    /// Existing solid or empty fills in the scope remain unchanged.
+    pub fn replace_section_page_gradient(
+        &mut self, section: usize, parity: Option<BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.replace_section_page_gradient(section, parity, color)
     }
 
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {

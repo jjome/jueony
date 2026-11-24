@@ -720,6 +720,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_default_padding(&self, document: &Document, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        document.table_default_padding(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_default_padding(&self, document: &mut Document, table: TableAddress, padding: [i16; 4]) -> Result<(), DocumentError> {
+        document.set_table_default_padding(engine_table(table), padding).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
     }
@@ -922,6 +930,10 @@ impl DocumentEngine for RhwpWrap {
 
     fn set_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<bool, DocumentError> {
         doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
+    }
+
+    fn replace_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.replace_section_page_gradient(section, parity, color).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -1325,6 +1337,10 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<(), DocumentError> {
         document.delete_header_footer(engine_footer(address)).map_err(footer_error)
+    }
+
+    fn center_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        document.center_header_footer(engine_footer(address)).map_err(footer_error)
     }
 
     fn body_object_owners(

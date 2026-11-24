@@ -231,6 +231,7 @@ enum FileCommand {
     InspectEquation,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
+    CenterStory(HeaderFooterKind),
     Close,
 }
 
@@ -672,7 +673,8 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
-            MenuCommand::TableCellPadding => self.run_table_cell_padding(hwnd),
+            MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
+            MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -713,6 +715,8 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
             MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
+            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Header)),
+            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -1820,7 +1824,9 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
-        MenuCommand::TableCellPadding.set_available(menu, preview.is_some_and(|preview| preview.table_cell_padding_target().is_some()));
+        let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
+        MenuCommand::TableCellPadding.set_available(menu, padding_available);
+        MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
         true
     }
 
@@ -2011,6 +2017,7 @@ impl WindowState {
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
+            FileCommand::CenterStory(kind) => self.center_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2566,6 +2573,39 @@ impl WindowState {
             }
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
+        }
+    }
+
+    fn center_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_for_alignment(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "현재 쪽에는 정렬할 단순 머리말 또는 꼬리말이 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 가운데 정렬할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 정렬"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = self.preview.borrow_mut().center_header_footer(target);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "이미 가운데 정렬되어 있습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 문단을 정렬할 수 없습니다."),
         }
     }
 

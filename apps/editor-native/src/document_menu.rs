@@ -149,6 +149,9 @@ pub(crate) enum MenuCommand {
     SectionPageGradient = 1579,
     DeleteHeader = 1580,
     DeleteFooter = 1581,
+    TableDefaultPadding = 1583,
+    CenterHeader = 1584,
+    CenterFooter = 1585,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -251,6 +254,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
+        (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -289,6 +293,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CreateFooter, w!("꼬리말 만들기")),
         (MenuCommand::DeleteHeader, w!("현재 구역 머리말 삭제...")),
         (MenuCommand::DeleteFooter, w!("현재 구역 꼬리말 삭제...")),
+        (MenuCommand::CenterHeader, w!("표시된 머리말 가운데 정렬...")),
+        (MenuCommand::CenterFooter, w!("표시된 꼬리말 가운데 정렬...")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),
@@ -493,6 +499,9 @@ mod tests {
             (1579, MenuCommand::SectionPageGradient),
             (1580, MenuCommand::DeleteHeader),
             (1581, MenuCommand::DeleteFooter),
+            (1583, MenuCommand::TableDefaultPadding),
+            (1584, MenuCommand::CenterHeader),
+            (1585, MenuCommand::CenterFooter),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

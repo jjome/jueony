@@ -827,6 +827,7 @@ impl WindowState {
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
             MenuCommand::ReadSelection => self.confirm_local_selection_read(hwnd),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),

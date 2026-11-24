@@ -25,6 +25,11 @@ pub(crate) struct NestedWordReview {
 pub(crate) struct ApprovedNestedWord(NestedWordReview);
 
 impl NestedWordReview {
+    pub(crate) fn description(&self) -> String {
+        format!("{}\n리비전 {}\n\n기존 단어: {}\n바꿀 단어: {}", self.target.location(),
+            self.target.version.revision, self.source, self.replacement)
+    }
+
     pub(crate) fn respond(self, approved: bool) -> Option<ApprovedNestedWord> {
         approved.then_some(ApprovedNestedWord(self))
     }
@@ -37,8 +42,12 @@ impl NestedTableReadTarget {
     }
 
     pub(crate) fn description(&self) -> String {
+        format!("{}\n\n선택한 셀 문단을 이 창에 읽기 전용으로 표시할까요?", self.location())
+    }
+
+    fn location(&self) -> String {
         let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
-        format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}\n\n선택한 셀 문단을 이 창에 읽기 전용으로 표시할까요?",
+        format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}",
             u64::from(self.page) + 1, self.address.anchor.section + 1, self.address.anchor.index + 1,
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1)

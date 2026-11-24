@@ -6,29 +6,37 @@ use ::rhwp::model::{page::PageAreas, table::Table};
 
 const MIN_SIZE: u32 = 200;
 
+fn equalize_track_sizes(selected: &mut [u32]) {
+    let total: u32 = selected.iter().sum();
+    let count = selected.len() as u32;
+    for (index, size) in selected.iter_mut().enumerate() {
+        *size = total / count + u32::from((index as u32) < total % count);
+    }
+}
+
 impl EngineDocument {
+    fn equalizable_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
+        let table = self.padding_table(address)?;
+        let section = &self.core.document().sections[address.anchor.section];
+        let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+        if !raw_section_can_rebuild(section, &copy_section_model(section))
+            || !complete_grid_on_one_page(&self.core, address, table.row_count, table.col_count, &coordinates)?
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(table)
+    }
+
     fn equal_column_plan(
         &self, address: TableAddress, rows: u16, first: u16, last: u16,
     ) -> Result<Vec<u32>, EditDocumentError> {
-        use EditDocumentError::{InvalidRange, UnsupportedContent};
-        let table = self.padding_table(address)?;
+        use EditDocumentError::InvalidRange;
+        let table = self.equalizable_table(address)?;
         if rows != table.row_count || first >= last || last >= table.col_count {
             return Err(InvalidRange);
         }
-        let section = &self.core.document().sections[address.anchor.section];
-        if !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !complete_grid_on_one_page(&self.core, address, rows, table.col_count,
-                &table.cells.iter().map(|cell| (cell.row, cell.col)).collect::<Vec<_>>())?
-        {
-            return Err(UnsupportedContent);
-        }
         let mut widths = table.get_column_widths();
-        let selected = &mut widths[usize::from(first)..=usize::from(last)];
-        let total: u32 = selected.iter().sum();
-        let count = u32::from(last - first + 1);
-        for (index, width) in selected.iter_mut().enumerate() {
-            *width = total / count + u32::from((index as u32) < total % count);
-        }
+        equalize_track_sizes(&mut widths[usize::from(first)..=usize::from(last)]);
         for cell in &table.cells {
             if !(first..=last).contains(&cell.col) {
                 continue;
@@ -43,6 +51,52 @@ impl EngineDocument {
         Ok(widths)
     }
 
+    fn equal_row_plan(
+        &self, address: TableAddress, columns: u16, first: u16, last: u16,
+    ) -> Result<Vec<u32>, EditDocumentError> {
+        use EditDocumentError::InvalidRange;
+        let table = self.equalizable_table(address)?;
+        if columns != table.col_count || first >= last || last >= table.row_count {
+            return Err(InvalidRange);
+        }
+        let mut heights = table.get_raw_row_heights();
+        equalize_track_sizes(&mut heights[usize::from(first)..=usize::from(last)]);
+        for cell in table.cells.iter().filter(|cell| (first..=last).contains(&cell.row)) {
+            let padding = cell.effective_padding(&table.padding);
+            let vertical = i32::from(padding.top) + i32::from(padding.bottom);
+            let height = heights[usize::from(cell.row)];
+            if height < MIN_SIZE || padding.top < 0 || padding.bottom < 0 || i64::from(height) <= i64::from(vertical) {
+                return Err(InvalidRange);
+            }
+        }
+        Ok(heights)
+    }
+
+    pub(crate) fn equal_rows_pending(
+        &self, address: TableAddress, columns: u16, first: u16, last: u16,
+    ) -> Result<bool, EditDocumentError> {
+        let heights = self.equal_row_plan(address, columns, first, last)?;
+        Ok(self.padding_table(address)?.get_raw_row_heights() != heights)
+    }
+
+    pub(crate) fn equalize_rows(
+        &mut self, address: TableAddress, columns: u16, first: u16, last: u16,
+    ) -> Result<(), EditDocumentError> {
+        let heights = self.equal_row_plan(address, columns, first, last)?;
+        self.apply_equal_sizes(address, |cell| (cell.width, heights[usize::from(cell.row)]), |core| {
+            let plan = core.get_table_content_height_plan_native(address.anchor.section, address.anchor.paragraph, address.control)
+                .map_err(|_| EditDocumentError::UnsupportedContent)?;
+            let plan: serde_json::Value = serde_json::from_str(&plan).map_err(|_| EditDocumentError::EditFailed)?;
+            let measured = plan["rowHeightsHu"].as_array().ok_or(EditDocumentError::EditFailed)?;
+            if measured.len() != heights.len() || (usize::from(first)..=usize::from(last)).any(|row| {
+                measured[row].as_u64().is_none_or(|minimum| minimum > u64::from(heights[row]))
+            }) {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn equal_columns_pending(
         &self, address: TableAddress, rows: u16, first: u16, last: u16,
     ) -> Result<bool, EditDocumentError> {
@@ -54,21 +108,31 @@ impl EngineDocument {
         &mut self, address: TableAddress, rows: u16, first: u16, last: u16,
     ) -> Result<(), EditDocumentError> {
         let widths = self.equal_column_plan(address, rows, first, last)?;
+        self.apply_equal_sizes(address, |cell| (widths[usize::from(cell.col)], cell.height), |_| Ok(()))
+    }
+
+    fn apply_equal_sizes(
+        &mut self, address: TableAddress,
+        size: impl Fn(&::rhwp::model::table::Cell) -> (u32, u32),
+        verify: impl FnOnce(&::rhwp::DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<(), EditDocumentError> {
         let mut expected = self.padding_table(address)?.clone();
         let mut changed = vec![false; expected.cells.len()];
         let mut updates = Vec::new();
         for (index, cell) in expected.cells.iter_mut().enumerate() {
-            let width = widths[usize::from(cell.col)];
-            if width != cell.width {
-                updates.push(serde_json::json!({ "cellIdx": index, "widthDelta": i64::from(width) - i64::from(cell.width), "heightDelta": 0 }));
-                cell.width = width;
-                changed[index] = true;
+            let (width, height) = size(cell);
+            let width_delta = i64::from(width) - i64::from(cell.width);
+            let height_delta = i64::from(height) - i64::from(cell.height);
+            if width_delta != 0 || height_delta != 0 {
+                updates.push(serde_json::json!({ "cellIdx": index, "widthDelta": width_delta, "heightDelta": height_delta }));
+                (cell.width, cell.height) = (width, height);
+                changed[index] = width_delta != 0;
             }
         }
         if updates.is_empty() {
             return Ok(());
         }
-        let columns = expected.col_count;
+        let (rows, columns) = (expected.row_count, expected.col_count);
         let coordinates: Vec<_> = expected.cells.iter().map(|cell| (cell.row, cell.col)).collect();
         let updates = serde_json::Value::Array(updates).to_string();
         self.apply_table_geometry(address, expected, |index| changed[index], |core| {
@@ -78,7 +142,7 @@ impl EngineDocument {
             if !complete_grid_on_one_page(core, address, rows, columns, &coordinates)? {
                 return Err(EditDocumentError::EditFailed);
             }
-            Ok(())
+            verify(core)
         })
     }
 

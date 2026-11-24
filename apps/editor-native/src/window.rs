@@ -692,7 +692,8 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
-            MenuCommand::EqualTableColumns => self.run_equal_columns(hwnd),
+            MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
+            MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
@@ -1880,6 +1881,7 @@ impl WindowState {
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
         MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
+        MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
         MenuCommand::TableDefaultPadding.set_available(menu, padding_available);

@@ -163,6 +163,7 @@ pub(crate) enum MenuCommand {
     SectionRangePageSetup = 1590,
     SectionPngBackground = 1591,
     EqualTableColumns = 1596,
+    EqualTableRows = 1597,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -269,6 +270,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게")),
+        (MenuCommand::EqualTableRows, w!("선택한 행 높이 같게")),
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
@@ -520,6 +522,7 @@ mod tests {
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
             (1596, MenuCommand::EqualTableColumns),
+            (1597, MenuCommand::EqualTableRows),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),

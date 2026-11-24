@@ -540,6 +540,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn equal_rows_pending(&self, _doc: &Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_rows(&self, _doc: &mut Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn equal_columns_pending(&self, _doc: &Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

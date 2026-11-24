@@ -972,6 +972,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_size(&document.document, cell)
     }
 
+    pub(crate) fn equal_rows_pending(&self, doc: &EngineDocument<E>, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_rows_pending(&doc.document, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_rows_pending(doc, table, columns, rows)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_rows(doc, table, columns, rows))?;
+        Ok(version)
+    }
+
     pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.engine.equal_columns_pending(&doc.document, table, rows, columns)
     }

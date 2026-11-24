@@ -671,6 +671,15 @@ impl Host {
         self.editing.table_cell_size(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_rows_pending(self.current_document(version)?, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_rows(doc, version, table, columns, rows)
+    }
+
     pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.editing.equal_columns_pending(self.current_document(version)?, table, rows, columns)
     }

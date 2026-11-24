@@ -626,6 +626,14 @@ impl Jueony {
     }
 
     /// Resize the selected cell's column and row together on a simple grid.
+    pub fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.host.equal_rows_pending(version, table, columns, rows)
+    }
+
+    pub fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        self.host.equalize_rows(version, table, columns, rows)
+    }
+
     pub fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.host.equal_columns_pending(version, table, rows, columns)
     }

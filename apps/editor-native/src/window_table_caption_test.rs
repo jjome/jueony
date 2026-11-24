@@ -2103,6 +2103,84 @@ fn draft_text_box_rejects_ambiguous_second_page_and_non_direct_owners() {
     });
 }
 
+#[test]
+fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
+    on_caption_desktop("draft_text_box_rejects_repaginated_third_page_with_same_owner", || {
+        use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection};
+        let with_spacer = |page_break: u8| {
+            rewrite_object_stories_section_from(&second_page_text_box_fixture(), |mut xml| {
+                let tree = roxmltree::Document::parse(&xml).unwrap();
+                let target = tree.descendants().find(|node| node.tag_name().name() == "rect"
+                    && node.attribute("id") == Some("2112105173")).unwrap();
+                let paragraph = target.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+                let spacer = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="{page_break}" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>앞쪽 본문</hp:t></hp:run></hp:p>"#);
+                xml.insert_str(paragraph.range().start, &spacer);
+                xml
+            })
+        };
+        let original = with_spacer(0);
+        let moved = with_spacer(1);
+        let root = tempfile::tempdir().unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut editor = jueony_editor_native::open();
+            let mut capture = None;
+            let dir = tempfile::tempdir_in(root.path()).unwrap();
+            let store = DraftRecovery::open(dir.path()).unwrap();
+            for (fixture, page) in [(&original, 1), (&moved, 2)] {
+                let version = editor.open_document(fixture).unwrap();
+                let bytes = editor.encode_document(version, format).unwrap();
+                let version = editor.open_document(&bytes).unwrap();
+                let layout = editor.page_layout(version, page..page + 1).unwrap();
+                assert_eq!(layout.total_pages, page + 1);
+                let [target] = layout.pages[0].text_boxes.as_slice() else { panic!("{format:?}: unique direct box on page {page}") };
+                assert!(target.restorable_selection);
+                let value = editor.body_object_text(version, target.owner, BodyObjectStory::TextBox, 0).unwrap();
+                assert_eq!(value, "가😀다");
+                let selection = DraftTextBoxSelection::capture(target.owner, value, (0, 7)).unwrap();
+                if page == 1 {
+                    capture = Some(selection);
+                } else {
+                    assert_eq!(capture, Some(selection));
+                }
+                let snapshot = DraftSnapshot::capture(&editor, version, format).unwrap()
+                    .with_text_box_selection(capture);
+                let id = store.publish(None, &snapshot).unwrap();
+                let checked = store.read(&id).unwrap().unwrap();
+                assert!(checked.has_verified_integrity_envelope());
+                assert_eq!(checked.text_box_selection(), capture);
+                let window = Window::create().unwrap();
+                let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+                window.draw_initial_frame().unwrap();
+                window.state.preview.borrow_mut().restore_untitled(&checked).unwrap();
+                let preview = window.state.preview.borrow();
+                assert!(preview.has_unsaved_changes());
+                if page == 1 {
+                    assert_eq!(preview.page().unwrap().index, 1);
+                    assert_eq!(preview.selected_text_box_for_edit().unwrap().owner(), target.owner);
+                    drop(preview);
+                    unsafe {
+                        let _ = SetActiveWindow(window.hwnd);
+                        let _ = SetFocus(Some(window.hwnd));
+                    }
+                    assert_eq!(textbox_p_range(&window, None, false), (0, 3));
+                } else {
+                    assert_eq!(preview.page().unwrap().index, 0);
+                    assert!(preview.selected_text_box_for_edit().is_err());
+                    drop(preview);
+                    command(window.hwnd, MenuCommand::NextPage);
+                    command(window.hwnd, MenuCommand::NextPage);
+                    assert_eq!(window.state.preview.borrow().page().unwrap().index, 2);
+                    assert_eq!(select_text_box_for_view(&window), target.owner);
+                    assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+                }
+                drop(window);
+                clear_quit();
+            }
+            eprintln!("{format:?}: same owner/text/range remained valid after pagination, but selection was refused on the third page");
+        }
+    });
+}
+
 fn second_page_text_box_fixture() -> Vec<u8> {
     rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
         let tree = roxmltree::Document::parse(&xml).unwrap();

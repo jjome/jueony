@@ -902,3 +902,67 @@ fn n039_explicit_paragraph_style_recording_keeps_identity_and_history() {
         assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["schema"], 11);
     }
 }
+
+#[test]
+fn n038_heading_repeat_records_only_existing_headings_and_rolls_back() {
+    use crate::{CellParagraph, DocumentFormat, Paragraph, TablePageBreak, TablePagination, TextPosition};
+    use crate::business_form::BusinessForm;
+    use crate::macro_replay::TableHeadingRepeatProposal;
+    use std::{collections::BTreeMap, fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let workspace = new_workspace(scratch.path(), "합성 제목 행");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let mut legacy = DocumentMacro::default();
+    legacy.add_replacement("old", "new").unwrap();
+    store.save_recording(workspace, "legacy", &legacy).unwrap();
+    let path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let before = TablePagination { page_break: TablePageBreak::Row, header_rows: 1, repeat_header: false };
+    let after = TablePagination { repeat_header: true, ..before };
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let simple = editor.insert_table(blank, TextPosition { paragraph, byte: 0 }, 3, 2).unwrap();
+        let table = editor.tables(simple, paragraph).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        assert!(TableHeadingRepeatProposal::preview(&editor, simple, cell).is_err());
+        let seeded = editor.set_table_pagination(simple, table, before).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let version = editor.open_file(source.clone()).unwrap();
+        let proposal = |editor: &crate::Jueony| TableHeadingRepeatProposal::preview(editor, version, cell).unwrap();
+        assert_eq!(proposal(&editor).review(), [before, after]);
+        drop(proposal(&editor));
+        assert!(store.load_recording(workspace, ext).unwrap().is_none());
+        let stale = proposal(&editor).approve();
+        let existing = fs::read(&path).unwrap();
+        let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(proposal(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().is_err());
+        assert_eq!(fs::read(&path).unwrap(), existing);
+        assert_eq!(editor.table_pagination(version, table), Ok(before));
+        assert_eq!(editor.undo(version), Err(crate::DocumentError::HistoryUnavailable));
+        drop(blocker);
+
+        let edited = proposal(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().unwrap();
+        assert_eq!(edited.revision, version.revision + 1);
+        assert_eq!(editor.table_pagination(edited, table), Ok(after));
+        assert!(stale.apply(&mut editor, edited).is_err());
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.table_pagination(undone, table), Ok(before));
+        let recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        assert!(store.load_recording(other, ext).unwrap().is_none());
+        assert!(recipe.preview_recorded_table_heading_repeat(&editor, undone, CellParagraph { column: 1, ..cell }).is_err());
+        assert!(recipe.preview_recorded_table_row_break(&editor, undone, cell).is_err());
+        let output = scratch.path().join(format!("result.{ext}"));
+        let review = BusinessForm::open_template(source.clone(), recipe).unwrap().preview(&BTreeMap::new()).unwrap();
+        assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.table_pagination(reopened, table), Ok(after));
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["schema"], 12);
+        assert_eq!(store.load_recording(workspace, "legacy").unwrap(), Some(legacy.clone()));
+    }
+}

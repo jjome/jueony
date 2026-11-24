@@ -772,4 +772,71 @@ mod tests {
         drop(snapshot_guard);
         println!("32 repeated searches; profile writes blocked; child process revalidated modified and deleted sources");
     }
+
+    #[test]
+    fn linked_single_source_reopen_rechecks_metadata_without_overwriting_newer_settings() {
+        use std::fs;
+        use jueony_editor_native::workspaces::WorkspaceStoreError;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let linked = scratch.path().join("linked");
+        fs::create_dir(&profile).unwrap();
+        fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let revision = store.state().revision();
+        let source = linked.join("selected.hwpx");
+        write(&source, "검증 원문 전");
+        write(&linked.join("excluded.hwp"), "검증 미선택 원문");
+        let path = FolderRelativePath::parse(Path::new("selected.hwpx")).unwrap();
+        let reads = Cell::new(0);
+        let reader = |store: &WorkspaceStore, owner, root, selected: &FolderRelativePath| {
+            assert_eq!((owner, root, selected), (workspace, folder, &path));
+            reads.set(reads.get() + 1);
+            store.read_linked_original_snapshot(owner, root, selected)
+        };
+        let (identity, digest, old) = {
+            let mut session = NativeSources::new(&store, workspace, revision, folder, vec![path.clone()]).unwrap();
+            let hits = session.search(&mut store, &reader, "검증", false).unwrap().citations;
+            assert_eq!(hits.len(), 1);
+            (session.slots[0].identity, session.slots[0].digest, hits[0].clone())
+        };
+        assert_eq!(reads.get(), 1);
+        drop(store);
+
+        let parked = source.with_extension("parked");
+        fs::rename(&source, &parked).unwrap();
+        fs::copy(&parked, &source).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let mut competing = WorkspaceStore::open(&profile).unwrap();
+        let mut stale_session = NativeSources::new(&store, workspace, revision, folder, vec![path.clone()]).unwrap();
+        assert!(stale_session.read(&old).is_err());
+        assert!(stale_session.slots[0].identity.is_none());
+        assert!(stale_session.slots[0].digest.is_none());
+        competing.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "경쟁 저장 결과" }).unwrap();
+        assert!(matches!(store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "오래된 저장" }),
+            Err(WorkspaceStoreError::StaleState)));
+        let saved = fs::read(profile.join("workspaces.json")).unwrap();
+        assert!(stale_session.search(&mut store, &reader, "검증", false).is_err());
+        assert_eq!(reads.get(), 1);
+
+        let mut new_session = NativeSources::new(&store, workspace, store.state().revision(), folder, vec![path.clone()]).unwrap();
+        let hits = new_session.search(&mut store, &reader, "검증", false).unwrap().citations;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(new_session.slots[0].digest, digest);
+        assert_ne!(new_session.slots[0].identity, identity);
+        assert!(new_session.read(&old).is_err());
+        assert_eq!(new_session.read(&hits[0]).unwrap().0, "selected.hwpx");
+        fs::remove_file(&source).unwrap();
+        assert!(new_session.search(&mut store, &reader, "검증", false).unwrap().citations.is_empty());
+        assert!(new_session.read(&hits[0]).is_err());
+        assert_eq!(reads.get(), 3);
+        assert_eq!(store.state().workspace(workspace).unwrap().name(), "경쟁 저장 결과");
+        assert_eq!(fs::read(profile.join("workspaces.json")).unwrap(), saved);
+        println!("one selected read per valid search; stale save and stale index rejected");
+    }
 }

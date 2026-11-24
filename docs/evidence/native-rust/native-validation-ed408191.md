@@ -24,3 +24,5 @@ cargo test --locked --offline -j 2 --release --all-targets --no-fail-fast --mani
 - N029는 양형식의 병합 주 셀 분할·교체 출시 메뉴에서 합성 응답으로 비교와 승인을 검사했다. A051 내부 셀 분할 승인도 격리 표적으로 통과했다.
 
 격리 실행 로그의 최상위 하니스 통과 합계는 13건이다. 여기에는 G034의 재시작 프로브 엔트리 1개가 포함된다. 기능과 메뉴 검사는 12건이다. 운영 모델·실제 계정·사용자 파일/프로필 및 설치본 검수는 이번 범위 밖이다.
+
+전체 오프라인 Cargo(`--release --all-targets --no-fail-fast`)는 66개 타깃, 514건 통과, 실패 0건, 기본 제외 27건으로 종료했다. A048 내부 행 분할, A051 비병합 셀 분할, G062 굵기 보존 및 N038 단일 인라인 PNG 레시피가 통과했다. 전체 결과는 `validation-ed-all.log`, 집계는 `validation-ed-counts.log`다.

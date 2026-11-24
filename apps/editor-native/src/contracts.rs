@@ -450,6 +450,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn convert_table_to_text(&self, _document: &mut Self::Document, _table: TableAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Creates one table and returns its current address, dimensions, and exact width.
     /// On failure the open document retains its original contents.
     fn insert_table_with_width(

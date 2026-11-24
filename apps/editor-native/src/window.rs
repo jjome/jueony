@@ -723,6 +723,7 @@ impl WindowState {
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
             MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text()),
+            MenuCommand::ConvertTableToText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text()),
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),

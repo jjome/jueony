@@ -135,6 +135,7 @@ mod fixture;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jueony_editor_native::FileError;
     use std::fs;
 
     #[test]
@@ -145,6 +146,10 @@ mod tests {
         let text = fixture::XML.replace("<w:tab/>", "").replace("<w:br/>", "");
         let bytes = fixture::package(&text);
         fs::write(&source, &bytes).unwrap();
+        let permissions = fs::metadata(&source).unwrap().permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&source, readonly).unwrap();
         let preview = review(&source).unwrap();
         assert_eq!(preview["paragraph_count"], 3);
         assert!(preview["losses"].as_array().unwrap().iter().any(|loss| loss.as_str().unwrap().contains("table structure")));
@@ -159,9 +164,12 @@ mod tests {
             assert_eq!(editor.paragraph(document, Paragraph { section: 0, index }).unwrap(), expected);
         }
         let saved = fs::read(&target).unwrap();
-        assert!(matches!(save(&source, &target, hash), Err(CliError::SaveCopy(_))));
+        assert!(!fs::metadata(&target).unwrap().permissions().readonly());
+        assert_eq!(save(&source, &target, hash), Err(CliError::SaveCopy(FileError::TargetExists)));
         assert_eq!(fs::read(&target).unwrap(), saved);
         assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert!(fs::metadata(&source).unwrap().permissions().readonly());
+        fs::set_permissions(&source, permissions).unwrap();
 
         let unsupported = folder.path().join("controls.docx");
         let rejected = folder.path().join("rejected.hwpx");

@@ -84,13 +84,37 @@ HWP와 HWPX마다 별도의 비표시 Windows 데스크톱에서 두 개의 합�
 cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::recovery_process_test::failed_discard_keeps_both_open_tabs_and_undo_history --exact --nocapture
 ```
 
+## 복합 문서 읽기 전용 원본과 앱 재열기
+
+격리된 비표시 Windows 데스크톱에서 `nr17-multipage-nested.hwpx` 원본과 같은 시료를 HWP로 직렬화한 원본을 각각 열었다. 시료에는 두 쪽, 중첩 표, 쪽당 PNG 그림 하나, 본문 글꼴 정보가 있다. 읽기 전용 원본에서 일반 저장은 `PermissionDenied`이며, 같은 형식으로 이름을 지정해 저장하면 쓰기 가능한 사본이 생겼다. 원본의 바이트와 읽기 전용 속성은 유지됐다. 사본에 일반 저장을 한 뒤 사본을 읽기 전용으로 설정하고 다시 열었다. 같은 형식 원본과 사본의 두 쪽 글꼴 이름·크기·굵기, 표와 그림의 사각형, PNG SHA-256이 일치했다. 읽기 전용 사본의 재저장 거절 후 사본 바이트와 읽기 전용 속성도 유지됐다.
+
+동일 시료를 아래 격리 MCP 승인 사본 검사의 입력으로 재사용했다. HWP는 앱 테스트가 시작할 때 같은 시료로 생성한다.
+
+Windows GNU 오프라인 Cargo에서 `--features native-isolated-desktop-tests --bin jueony-editor-native --no-run`으로 빌드했다. Windows 호스트에서 테스트 바이너리에 `window::recovery_process_test:: --nocapture --test-threads=1 --include-ignored`를 전달했다. 복합 시료 재열기, G104 폐기 실패, 공유 잠금·외부 변경·강제 종료 복구, 변환 거절 안내 테스트 4건이 통과했다. 로그는 `build/nr-17/complex-readonly/cargo-build.log`와 `build/nr-17/complex-readonly/modal-regressions.log`에 있다.
+
+## 837175fd 가져오기·승인 사본 교차 검증
+
+기준 `837175fd8ee0c9d0930acd983ae54bdb776379d3`에 읽기 전용 앱 회귀 `0d1b3bdbdb72dcf3959703b6063efe2bf797700f`를 적용했다. 비표시 Win32 앱 테스트 4건을 재실행해 두 형식의 복합 문서 재열기, 폐기 실패, 강제 종료 복구·잠금·외부 변경, 손실 안내를 확인했다.
+
+CLI 표적 11건이 통과했다. DOCX·PDF에서 잘못된 승인값은 출력을 만들지 않았고, 검토값으로 만든 HWPX는 다시 열렸다. 같은 경로로 재시도하면 `TargetExists`가 반환됐으며 기존 사본과 입력 바이트, 입력의 읽기 전용 속성이 유지됐다. PDF는 재사용한 합성 `hwpx-1-2.pdf`와 SHA-256 `1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f`의 기존 `pdftotext.exe`를 사용했다. MCP 로컬 승인 콜백에서 선점한 대상은 `TargetExists`로 거절됐다. 정상 승인 사본은 교체 문단, 두 쪽의 표 위치와 PNG 그림을 보존했고 읽기 전용 원본의 바이트와 속성이 그대로였다. 외부 AI 서비스와 사용자 계정은 사용하지 않았다.
+
+Windows GNU Cargo에서 `test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native --bin jueony-doc --no-run`으로 빌드했다. 호스트에서 앱 바이너리는 `window::recovery_process_test:: --nocapture --test-threads=1 --include-ignored`, 최종 CLI 바이너리는 `--nocapture --include-ignored --skip native_formats_keep_their_bytes_through_inspect_audit_and_pdf`로 실행했다. CLI 실행에 `JUEONY_PDFTOTEXT`와 합성 PDF의 절대 경로 `JUEONY_IMPORT_TEST_PDF`를 지정했다. 앱 결과는 `build/nr-17/import-mcp/app.log`, 최종 CLI 결과는 같은 폴더의 `cli-final.log`에 있다.
+
+## 395cc334 최종 표적 회귀
+
+고정 기준 `395cc334ab9f2d84295ac3d4d56a1f52195ed580`에 복합 원본, 가져오기, MCP 보호 커밋을 적용했다. 첫 실행에서 폐기 실패 이후 테스트가 주입한 Ctrl+Tab으로 이웃 탭에 전환하지 못했다. 폐기 전후 활성 탭 ID를 직접 대조하고 앱의 탭 전환 메서드로 두 탭과 실행 취소를 확인하도록 테스트를 수정했다.
+
+Windows 호스트에서 앱 4건, CLI 11건, 다쪽 구조 6건, 파일 권한 2건이 통과했다. 복구 폐기·강제 종료, 잠금·외부 변경, 읽기 전용 복합 재열기, 중첩·겹침·행 분할, 변환 손실·가져오기, 로컬 MCP 승인 경합을 포함한다. 전체 Cargo와 외부 AI 세션은 실행하지 않았다.
+
+직전 섹션의 오프라인 빌드 명령에 `--test native_multipage_storage --test native_windows_file_permissions`를 추가한다. 같은 합성 PDF와 Poppler 설정으로 두 통합 테스트 바이너리에 `--nocapture`를 전달하고, 앱·CLI에는 직전 섹션의 필터를 적용한다. 로그는 `build/nr-17/final-files/cargo-build.log`, `cargo-app-rebuild.log`, `app-final.log`, `non-ui.log`에 있다.
+
 ## NR-17 기본 자동 검증 마감 기준
 
 - 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다. Windows 권한 회귀는 DACL이 적용되는 호스트에서 재실행한다.
 - 비표시 Windows 데스크톱에서 두 형식의 강제 종료 후 시작 모달, 원본 연결 없는 복구, 새 사본 저장·재열기를 확인한다. 게시 실패 후 기존 초안 유지와 같은 ID 재시도 회귀는 `580915e7`에서 확인했으며 마감 후보에 포함해 재실행한다.
 - 중첩·겹침·행 단위 분할의 합성 시료에서 허용된 사본은 구조 지문을 유지하고, 알려진 손실은 typed 오류와 사용자 안내로 거절하며 원본과 기존 대상을 보호한다.
 
-G104의 폐기 실패 시 열린 탭 보존은 위 합성 회귀에 포함했다. NR-17 전체 완료까지는 독립 한글에서 실제 복합 문서의 조판을 대조하는 검사와 실제 권한 조합, G129의 Word·PDF 입력 HWPX 변환이 남아 있다.
+G104의 폐기 실패 시 열린 탭 보존과 G129의 합성 DOCX·PDF 텍스트 가져오기는 위 회귀에서 확인했다. NR-17 전체 완료에는 독립 한글에서 실제 복합 문서의 페이지 분할·중첩 표·겹침 개체·글꼴을 대조하는 검사와, 별도 Windows 사용자 또는 공유 계정의 실제 ACL·공유 조합에서 원본·대상·복구본에 대한 거절과 재시도를 확인하는 검사가 남아 있다.
 
 ## 재현
 

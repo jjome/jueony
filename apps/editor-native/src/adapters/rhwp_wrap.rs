@@ -646,6 +646,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
     }
 
+    fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.section_solid_background(section).map_err(page_setup_error)
+    }
+
+    fn set_section_solid_background(&self, doc: &mut Document, section: usize, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        doc.set_section_solid_background(section, color).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }
@@ -1029,7 +1037,7 @@ impl DocumentEngine for RhwpWrap {
             LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
         })?;
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
-            index: page.index,
+            index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
                 text: run.text,

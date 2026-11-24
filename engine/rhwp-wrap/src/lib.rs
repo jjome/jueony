@@ -466,6 +466,7 @@ pub struct CaretRect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     pub index: u32,
+    pub solid_background: Option<(Rect, [u8; 3])>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -1534,6 +1535,18 @@ impl Document {
         &mut self, section: usize, master: Option<&MasterPageText>,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_master_text(section, master)
+    }
+
+    /// Returns the section's uniform page background as RGB, or no fill.
+    pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
+        self.inner.section_solid_background(section)
+    }
+
+    /// Sets or clears the solid background of all pages of one section.
+    pub fn set_section_solid_background(
+        &mut self, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_solid_background(section, color)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

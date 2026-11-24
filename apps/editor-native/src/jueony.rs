@@ -604,6 +604,15 @@ impl Jueony {
         self.host.set_section_columns(version, section, count, gap)
     }
 
+    /// Reads a section's uniform solid background as RGB.
+    pub fn section_solid_background(&self, version: DocumentVersion, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_solid_background(version, section)
+    }
+
+    pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_solid_background(version, section, color)
+    }
+
     /// Reads a section's basic one-line master shared by odd and even pages.
     pub fn section_master_line(
         &self, version: DocumentVersion, section: usize,

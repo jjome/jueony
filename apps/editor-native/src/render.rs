@@ -323,6 +323,11 @@ impl Surface {
                 }
                 self.target.FillRectangle(&shadow, &self.shadow);
                 self.target.FillRectangle(&paper, &self.paper);
+                if let Some((bounds, [r, g, b])) = document_page.and_then(|document| document.solid_background) {
+                    self.paper.SetColor(&rgb(r, g, b));
+                    self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 self.target.DrawRectangle(
                     &paper,
                     if frame.focused { &self.focus } else { &self.outline },

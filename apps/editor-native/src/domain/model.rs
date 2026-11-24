@@ -420,6 +420,7 @@ pub struct TableCellRegion {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentPage {
     pub index: u32,
+    pub solid_background: Option<(PageRect, [u8; 3])>,
     /// Coordinates in device-independent pixels, measured from the upper left of the page.
     pub size: PageRect,
     pub text: Vec<PageTextRun>,

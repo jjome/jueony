@@ -644,6 +644,19 @@ impl Host {
         self.editing.set_section_master_line(document, version, section, text)
     }
 
+    pub(crate) fn section_solid_background(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.section_solid_background(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_solid_background(
+        &mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_solid_background(document, version, section, color)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

@@ -83,6 +83,16 @@ mod tests {
         point(&mut preview, "오른쪽");
         assert_eq!(preview.read_nested_table_target(&target, workspace, thread), Err(DocumentError::StaleVersion));
 
+        let right = preview.capture_nested_table_read(workspace, thread).unwrap();
+        assert_eq!(right.address.anchor, target.address.anchor);
+        assert_eq!(right.address.path[0], target.address.path[0]);
+        assert_ne!(right.address.path[1], target.address.path[1]);
+
+        let edited = preview.editor.replace_all_nested_cell_text(preview.version, "오른쪽", "새내용").unwrap();
+        assert_ne!(edited.version, target.version);
+        preview.version = edited.version;
+        assert_eq!(preview.read_nested_table_target(&target, workspace, thread), Err(DocumentError::StaleVersion));
+
         let mut other = Preview::new().unwrap();
         other.open_file(path.clone()).unwrap();
         point(&mut other, "왼쪽");

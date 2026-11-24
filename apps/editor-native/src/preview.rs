@@ -21,8 +21,9 @@ use std::sync::Arc;
 #[path = "preview/body_font_menu.rs"]
 pub(crate) mod body_font_menu;
 #[path = "preview/body_style_selection.rs"]
-pub(crate) mod nested_table_read;
 pub(crate) mod body_style_selection;
+#[path = "preview/nested_table_read.rs"]
+pub(crate) mod nested_table_read;
 
 use jueony_editor_native::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,

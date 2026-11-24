@@ -15,3 +15,11 @@
 3. 창이 현재 입력·대화상자·문서 상태에 따라 동일한 명령을 실행한다.
 
 파일의 최근 문서 하위 메뉴를 열면 현재 프로필의 최신 경로를 표시한다. 항목의 ID는 표시 시점에 캡처한 경로를 사용한다. 다른 창에서 최근 순서를 바꿔도 사용자가 보았던 항목을 연다. [Windows 하위 메뉴 초기화](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-initmenupopup)
+
+### N013 및 N031의 메뉴 ID
+
+[MenuCommand 선언](../src/document_menu.rs#L105)에서 사용자 스타일 번호 배정은 `UserStyleShortcuts = 1637`을 사용한다. [선택 읽기](../src/document_menu.rs#L187)는 `ReadSelection = 1700`을 사용한다. ID를 추가할 때는 고정 명령과 [동적 최근 문서 범위](../src/document_menu.rs#L206)를 함께 확인하고 [Win32 ID 회귀](../src/document_menu.rs#L524)의 실제 메뉴 및 명령 매핑을 갱신한다. [Window 디스패치](../src/window.rs#L817)는 선택 읽기와 스타일 설정을 각각 해당 핸들러로 전달한다. [N013 검증](../../../docs/evidence/native-rust/n013-win32-user-style-shortcut-session.md) · [N031 검증](../../../docs/evidence/native-rust/nr-21-n031-selection-command.md)
+
+### 로컬 IPR · N031 승인 읽기
+
+[선택 읽기 창](../src/window_selection_read.rs#L8)은 파일 모달 또는 IME 조합 중에는 시작하지 않는다. [SelectionReadReview](../src/selection_read.rs#L14)는 한 본문 문단의 유효 UTF-8 범위와 1~4,000자를 확인해 로컬 확인에 쓴다. `respond(self, …)`가 만든 승인은 [read(self, …)](../src/selection_read.rs#L40)에서 한 번 소비되며 인스턴스, 현재 버전과 선택을 재확인한다. 취소 또는 바뀐 대상에서는 결과를 내지 않는다. 파일·Undo·네트워크 쓰기 경로와 연결되지 않는다. [읽기 포트 검증](../../../docs/evidence/native-rust/nr-21-n031-selection-read-port.md)

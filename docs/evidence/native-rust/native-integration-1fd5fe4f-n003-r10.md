@@ -10,6 +10,7 @@ Windows GNU Rust 1.93.1, LLVM-MinGW, 준비 엔진 `51a97fdb577378f1`과 기존 
 $common = '--release','--locked','--offline','--jobs','2','--manifest-path','apps/editor-native/Cargo.toml','--target','x86_64-pc-windows-gnu','--target-dir','build/rhwp-wrap/native-six/cargo-target'
 cargo build @common --bins
 cargo test @common --test native_r10_context_boundary -- --exact r10_context_permission_and_review_lifetime --nocapture --test-threads=1
+cargo test @common --all-targets --no-fail-fast -- --test-threads=1
 $filters = 'native_openai_split_primary_loopback_approval', 'native_agent_split_primary_approval_preserves_both_formats', 'split_primary_copy_failure', 'native_openai_bookmark_release_menu', 'native_openai_bookmark_rename_release_menu', 'native_openai_bookmark_delete_release_menu', 'native_institution_policy_guards_model_menu_dispatch', 'win32_menu_ids_match_only_genuine_menu_commands'
 foreach ($filter in $filters) {
     cargo test @common --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests $filter -- --include-ignored --nocapture --test-threads=1
@@ -28,6 +29,7 @@ foreach ($filter in $filters) {
 - A018·A019·A020 메뉴의 승인 경로와 N045 기관 정책을 확인했다. 실제 Win32 메뉴 등록 시험이 세 릴리스 ID `1599`, `1610`, `1611`을 확인했다.
 - 일반 오프라인 릴리스는 종료 코드 0이다. 기본 기능 릴리스 PE에 A018·A019·A020 wire 도구 문자열 3개가 모두 있고, N003 도구 문자열 `split_primary_merged_cell`과 격리 테스트 진입점은 없다. 기준과 메뉴 선언·라우팅에 차이가 없음을 대조했다. PE SHA-256은 `0d8d035ba548e8e02bebfbb248eceec119266817284f74b37116e7fd5ad49750`이다.
 - R10 기본 기능 Windows 표적은 1건 통과, 실패 0건, 필터 제외 30건이다. 동의 없음·다른 모델 동의에서는 전송 호출이 0회였다. 참고 검토 취소·자료 변경·업무 변경을 거절했고, 승인한 발췌만 전달했다. 시작·전송·해석·적용 오류 및 검토 취소 뒤 대기 상태를 비웠고 원본·본문·Undo를 보존했다.
+- 같은 소스의 전체 Windows 오프라인 Cargo는 종료 코드 0이다. 59개 타깃에서 477건 통과, 실패 0건, 기본 제외 29건이다. 별도 Win32 기능 빌드 및 R10 표적 실행은 이 집계와 중복될 수 있다. PDF 관련 시험에서는 `JUEONY_PDFTOTEXT`로 기존에 검증된 로컬 Poppler의 `pdftotext.exe`를 지정했다.
 
 | 로그 또는 바이너리 | SHA-256 |
 | --- | --- |
@@ -36,3 +38,4 @@ foreach ($filter in $filters) {
 | `release.log` | `16f5ed73118f585a487c93436de53cf45898f1562bb76195e9fc74c897c6621e` |
 | `menu-audit.log` | `56850414e55ed75c86b4df782dd4cf1cc44a47fdb44a2f13376199574e830cc1` |
 | `r10.log` | `c19a5b44603a7f9f29e3d9ad92936a0eff5aca3f8e053681ad016ad193c72439` |
+| `cargo.log` | `9bd4e72ddd6f797896af20d6685479ab04a8000755f68b3180957ca139597d59` |

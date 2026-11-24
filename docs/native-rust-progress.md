@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 80/246 · 부분 126 · 검증 70/246 · 부분 135 · Agent 16/121 · 부분 10
+**기능별 실행 작업 246개** · 구현 80/246 · 부분 126 · 검증 71/246 · 부분 134 · Agent 16/121 · 부분 10
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -23,7 +23,7 @@
 | [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 8/21 · 부분 4 | 7/21 · 부분 5 | 8/20 · 부분 3 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 4/11 · 부분 7 | 3/11 · 부분 8 | 0/7 · 부분 3 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 3/7 · 부분 4 | 3/7 · 부분 4 | 0/6 | [NR-23](#nr-23) |
-| [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 14/26 · 부분 12 | 3/6 · 부분 1 | [NR-06](#nr-06) |
+| [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 7/15 · 부분 8 | 6/15 · 부분 9 | 1/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 2/25 · 부분 16 | 2/25 · 부분 16 | 0/16 · 부분 1 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 11/43 · 부분 20 | 10/43 · 부분 21 | 1/35 | [NR-05](#nr-05) |
@@ -98,7 +98,7 @@
 
 **HWP·HWPX 저장·재열기**
 
-첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. `f2d7384b`에서 최종 파일을 다시 읽는 동안 Windows의 쓰기·삭제 공유를 막는다. 바이트·파일 ID·권한 확인 실패 때 저장 기준을 갱신하지 않으며, 양형식 일반/다른 이름 저장·합성 ACL을 검증했다. [저장 readback](evidence/native-rust/nr-06-g093-g102-save-readback.md) 실제 Windows 저장 창에서 양형식 네 조합과 취소, 출력 이름·형식 연결, 재저장·복구 사본 재열기를 확인했다. 기존 대상에 대한 확정 실패는 같은 저장 포트에서 파일·버전·이력을 보존했다. [Windows 저장 4조합](evidence/native-rust/nr-17-g103-save-as-binding.md)
+첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. `f2d7384b`에서 최종 파일을 다시 읽는 동안 Windows의 쓰기·삭제 공유를 막는다. 바이트·파일 ID·권한 확인 실패 때 저장 기준을 갱신하지 않으며, 양형식 일반/다른 이름 저장·합성 ACL을 검증했다. [저장 readback](evidence/native-rust/nr-06-g093-g102-save-readback.md) 실제 Windows 저장 창에서 양형식 네 조합과 취소, 출력 이름·형식 연결, 재저장·복구 사본 재열기를 확인했다. 기존 대상에 대한 확정 실패는 같은 저장 포트에서 파일·버전·이력을 보존했다. [Windows 저장 4조합](evidence/native-rust/nr-17-g103-save-as-binding.md) HWP·HWPX의 연결 파일 바이트가 반대 형식으로 외부 변경되면 일반 저장을 거절해 이력과 외부 파일을 보존했다. 새 경로로 사본 저장한 뒤 정상 재저장은 새 연결에 반영됐다. Windows 파일 포트 5건과 기존 실제 저장 창 네 조합을 확인했다. [외부 형식 변경과 재바인딩](evidence/native-rust/nr-17-g094-external-format-change.md)
 
 [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md)
 
@@ -371,7 +371,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [G093](<features/05-files-storage-recovery.md#g093>) 실제 저장 파일 readback 후 성공 확인 | [NR-06](#nr-06) · [NR-08](#nr-08) · [NR-17](#nr-17) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-06-g093-g102-save-readback.md) |
-| [G094](<features/05-files-storage-recovery.md#g094>) 다른 형식 저장 뒤 출력 형식 유지·취소·재저장 | [NR-06](#nr-06) · [NR-08](#nr-08) · [NR-17](#nr-17) | ☑ 완료 | ◐ 부분 | — | [Windows 저장 4조합](evidence/native-rust/nr-17-g103-save-as-binding.md) |
+| [G094](<features/05-files-storage-recovery.md#g094>) 다른 형식 저장 뒤 출력 형식 유지·취소·재저장 | [NR-06](#nr-06) · [NR-08](#nr-08) · [NR-17](#nr-17) | ☑ 완료 | ☑ 완료 | — | [외부 형식 변경과 재바인딩](evidence/native-rust/nr-17-g094-external-format-change.md) |
 | [G102](<features/05-files-storage-recovery.md#g102>) Windows Rust 저장 기준·실제 바이트·잠금 보호 | [NR-06](#nr-06) · [NR-08](#nr-08) · [NR-17](#nr-17) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-06-g093-g102-save-readback.md) |
 | [G065](<features/05-files-storage-recovery.md#g065>) 문서 사본에서 적용→저장→재열기 사전 검사 | [NR-17](#nr-17) · [NR-03](#nr-03) · [NR-21](#nr-21) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [Windows 구현과 검증 근거](evidence/native-rust/nr-17-g065-agent-copy-preflight.md) |
 | [G066](<features/05-files-storage-recovery.md#g066>) 오래된 문서 버전 결과의 덮어쓰기 거절 | [NR-17](#nr-17) · [NR-03](#nr-03) · [NR-21](#nr-21) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [Windows 구현 및 검증](evidence/native-rust/nr-17-g066-g067-approval-and-staging.md) |

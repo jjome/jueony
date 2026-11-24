@@ -156,3 +156,57 @@ fn exercise_evidence() {
     }
     FIXTURE.take();
 }
+
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn native_linked_reference_refresh_dispatch() {
+    on_test_desktop("LinkedReferenceRefresh", |_| {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let path = linked.join("sample.hwpx");
+        let encode = |text| {
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: text,
+            }).unwrap();
+            editor.encode_document(version, DocumentFormat::Hwpx).unwrap()
+        };
+        std::fs::write(&path, encode("ORIGINAL")).unwrap();
+        let replacement = encode("REPLACED");
+        let (sent, observed) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "연결 폴더 증분" }).unwrap()
+        else { panic!("workspace") };
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.attach_folder(workspace, &linked).unwrap();
+        let model = ModelSelection::openai("synthetic-linked-refresh".into()).unwrap();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(model.clone())).unwrap();
+        window.state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: model.name().into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+
+        let scenario = pdf_driver::Scenario {
+            files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+            insufficient_status: None, needle: "ORIGINAL", label: "sample.hwpx",
+            location: "1구역 본문 1번째 문단", excluded: &[],
+        };
+        let (_, visited) = pdf_driver::drive_refresh_and_cancel(owner, scenario,
+            move || std::fs::write(path, replacement).is_ok(), "REPLACED",
+            || menu(owner, MenuCommand::ModelWithReference));
+        assert_eq!(visited, 2);
+        assert!(!window.state.model_session.has_request());
+        assert!(observed.try_recv().is_err());
+        FIXTURE.take();
+        println!("Win32 linked source: stale selection refused, new excerpt displayed, cancellation dispatched nothing");
+    });
+}

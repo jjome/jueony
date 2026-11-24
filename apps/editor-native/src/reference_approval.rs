@@ -34,6 +34,7 @@ pub(crate) fn review_native<E: Error + 'static>(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
     confirm: impl FnOnce(ReferenceTransferReview) -> Result<Option<ApprovedReferenceTransfer>, E>,
 ) -> Result<Option<ModelReferenceData>, Box<dyn Error>> {
+    check_reference_source(store, source)?;
     let review = ReferenceTransferReview::capture(
         &source.index, source.workspace, model, std::slice::from_ref(&source.citation),
     )?;

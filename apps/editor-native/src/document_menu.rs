@@ -443,6 +443,8 @@ mod tests {
             (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),
             (1559, MenuCommand::DeleteBodyMemo),
+            (1565, MenuCommand::AddFootnote),
+            (1566, MenuCommand::SectionLineNumbers),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

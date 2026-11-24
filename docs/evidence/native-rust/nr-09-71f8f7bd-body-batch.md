@@ -103,3 +103,13 @@ HWP/HWPX에서 합성 입력의 SHA-256이 모드 간 일치했다. 치환·Undo
 좁은 후속 조건은 같은 버전·같은 본문 문단의 양 끝 쪽이 선택을 만들 때 이미 확인됐고, 편집 직전에 그 증거가 선택과 일치하는 경우다. 단일 구역·가로쓰기·한 단의 일반 본문, 제어 개체나 필드·미매핑 주석이 없고 혼합 글자 모양과 공유 배치 자원이 없는 경우로 국한한다. 삭제 8스칼라와 한 글자 치환 외, 형식·쪽·서식 판별이 모호한 경우에는 편집 전에 기존 경로를 고른다. local API를 호출한 뒤에는 오류나 결과 불일치 시 [래퍼 원자 편집](../../../engine/rhwp-wrap/src/rhwp.rs#L629)이 원복하며 삭제·삽입을 다시 실행하지 않는다.
 
 현재 선택 모델에서는 이 조건에 필요한 버전 결합 앵커 쪽 증거를 전달하지 않는다. 그래서 정상 제품 경로에 후보를 넣지 않았다. 다음 대조에서는 기존 [8스칼라 직렬화·레이아웃 프로브](nr-09-e1a59164-local-replace-probe.ps1)와 [실 HWND의 Shift+Right·WM_CHAR 실행기](nr-09-1fd5fe4f-edit-run.ps1)를 짝지어 실제 입력 선택·캐럿과 치환/Undo/Redo 저장·재열기를 검사해야 한다. 편집 전 가드가 추가하는 캐럿 및 쪽 트리 조회도 카운트에 포함한다. 이 기준에서는 새 빌드와 HWND 후보 실행을 수행하지 않았으며 동치나 개선률을 새로 주장하지 않는다.
+
+## 2ed35d81 Win32 마우스 쪽 증거 추적
+
+기준 `2ed35d81fa52a1a9eabf9a7c2a52a42aa5cf96b3`. 공식 `14adbbf83c779371`의 255개 패치 파일명과 SHA-256을 대조했다.
+
+[Win32 드래그 메시지](../../../apps/editor-native/src/window.rs#L638)는 포인터 좌표를 현재 표시 쪽의 좌표로 바꾸고 [Preview::body_hit](../../../apps/editor-native/src/preview.rs#L2190)에 전달한다. [래퍼 hit-test](../../../engine/rhwp-wrap/src/rhwp.rs#L789)의 쪽은 조회 입력이다. 반환값은 본문 `TextPosition`이며 쪽은 포함하지 않는다. `TextDrag`는 문서 버전과 앵커 위치만 보관한다. [동일 문단 선택](../../../apps/editor-native/src/preview.rs#L2224)은 새 캐럿 쪽을 조회하지만 앵커 쪽을 보관하지 않으며, 포인터 경로는 `follow_caret=false`라 표시 쪽을 따라 바꾸지 않는다.
+
+[마우스 휠](../../../apps/editor-native/src/window.rs#L1826)은 현재 용지의 뷰를 스크롤하거나 확대한다. 다른 문서 쪽으로 이동하는 [navigate_document_page](../../../apps/editor-native/src/window.rs#L2271)는 표시 쪽을 바꾸기 전에 `cancel_text_drag`로 앵커가 담긴 드래그를 해제한다. 따라서 마우스를 누른 채 일반 페이지 이동을 거쳐 둘째 쪽에서 드래그를 연장하는 기존 경로에는 두 쪽의 끝점 증거가 함께 남지 않는다. 새 클릭은 새 앵커를 만들며 마우스 캡처가 바뀌어도 드래그가 폐기된다. 단일 쪽 hit-test의 입력 쪽을 따로 보관하는 것만으로는 이 교차 쪽 사례가 성립하지 않는다.
+
+제품 후보는 제출하지 않았다. 키보드·IME·stale 및 지원 밖 경로도 변경하지 않았다. 이 기준에서 새 Win32 실행이나 호출 계측은 하지 않았다. 재현 검토는 위 메시지 분기에서 `begin_text_drag`, `extend_text_drag`, `body_hit`, `set_body_selection`를 읽고 `wheel` 및 `navigate_document_page`의 쪽 이동·캡처 처리를 대조하는 순서다. 기존 격리 8스칼라 프로브의 정합성과 호출 횟수는 위 dd2b6e79 결과에만 해당한다.

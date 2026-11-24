@@ -2,7 +2,6 @@ use super::{WindowState, invalidate};
 use crate::agent_review::{AgentReviewText, AgentToolCall, AgentToolPortError, WindowAgentReview};
 use crate::model_dialog::confirm_agent_edit;
 use jueony_editor_native::model_runtime::Cancellation;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus,
@@ -10,13 +9,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, WM_APP};
 
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
-static NEXT_REVIEW: AtomicUsize = AtomicUsize::new(1);
-
-pub(super) struct QueuedAgentReview {
-    id: usize,
-    review: WindowAgentReview,
-    confirmed: bool,
-}
 
 impl WindowState {
     pub(super) fn review_agent_tools(
@@ -53,7 +45,7 @@ impl WindowState {
         &self, hwnd: HWND, mut review: WindowAgentReview,
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
-        if self.agent_review.borrow().is_some() {
+        if self.model_session.has_review() {
             return self.set_notice(hwnd, "이미 검토 중인 AI 제안이 있습니다.");
         }
         if !self.preview.borrow().is_current_version(review.version()) {
@@ -69,51 +61,41 @@ impl WindowState {
         if changed == 0 {
             return self.set_notice(hwnd, "변경 전과 변경 후가 같습니다.");
         }
-        let Ok(id) = NEXT_REVIEW.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
+        let Some(id) = self.model_session.stage_review(review) else {
             return self.set_notice(hwnd, "AI 검토 요청을 시작할 수 없습니다.");
         };
-        self.agent_review.replace(Some(QueuedAgentReview { id, review, confirmed: false }));
-
         let original_focus = unsafe { GetFocus() };
         let accepted = confirm_agent_edit(hwnd, &before, &after);
         restore_review_focus(hwnd, original_focus);
 
         // A close event can cancel the review while the owned modal pumps messages.
-        let mut slot = self.agent_review.borrow_mut();
-        let Some(pending) = slot.as_mut().filter(|pending| pending.id == id) else { return };
+        if !self.model_session.is_review(id) {
+            return;
+        }
         let notice = match accepted {
-            Ok(true) => match pending.review.confirm() {
-                Ok(()) => {
-                    pending.confirmed = true;
+            Ok(true) => match self.model_session.confirm_review(id) {
+                Some(Ok(())) => {
                     if unsafe { PostMessageW(Some(hwnd), AGENT_APPLY_MESSAGE, WPARAM(id), Default::default()) }.is_ok() {
                         return;
                     }
                     "AI 제안 적용을 예약하지 못했습니다.".to_owned()
                 }
-                Err(error) => error.to_string(),
+                Some(Err(error)) => error.to_string(),
+                None => return,
             }
             Ok(false) => "AI 제안 적용을 취소했습니다.".to_owned(),
             Err(error) => error.to_string(),
         };
-        slot.take();
-        drop(slot);
+        self.model_session.cancel_review();
         self.set_notice(hwnd, notice);
     }
 
     pub(super) fn cancel_agent_review(&self) {
-        if let Some(mut pending) = self.agent_review.borrow_mut().take() {
-            pending.review.cancel();
-        }
+        self.model_session.cancel_review();
     }
 
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
-        let review = {
-            let mut slot = self.agent_review.borrow_mut();
-            if !slot.as_ref().is_some_and(|pending| pending.id == id && pending.confirmed) {
-                return;
-            }
-            slot.take().expect("matching pending review").review
-        };
+        let Some(review) = self.model_session.take_review(id) else { return };
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "열린 대화상자나 한글 입력 조합 때문에 AI 제안 적용을 취소했습니다.");
         }

@@ -1,0 +1,140 @@
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
+
+use crate::agent_review::{AgentToolPortError, WindowAgentReview};
+use crate::chat_record::ChatRecording;
+use crate::model_job::{ModelJob, ModelOutput};
+
+// Window-local timers use low, fixed IDs. Request and review IDs are never reused.
+static NEXT_ID: AtomicUsize = AtomicUsize::new(0x1_0000);
+
+#[derive(Default)]
+pub(crate) struct ModelSession {
+    request: RefCell<Option<PendingRequest>>,
+    review: RefCell<Option<PendingReview>>,
+}
+
+struct PendingRequest {
+    id: usize,
+    worker: ModelJob,
+    edit: Option<WindowAgentReview>,
+    recording: Option<ChatRecording>,
+}
+
+struct PendingReview {
+    id: usize,
+    review: WindowAgentReview,
+    confirmed: bool,
+}
+
+pub(crate) struct ModelCompletion {
+    pub(crate) result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
+    pub(crate) cancellation: Cancellation,
+    pub(crate) edit: Option<WindowAgentReview>,
+    pub(crate) recording: Option<ChatRecording>,
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) struct TestWorker {
+    pub(crate) id: usize,
+    pub(crate) finished: bool,
+    pub(crate) cancellation: Cancellation,
+}
+
+impl ModelSession {
+    pub(crate) fn has_request(&self) -> bool { self.request.borrow().is_some() }
+
+    pub(crate) fn has_review(&self) -> bool { self.review.borrow().is_some() }
+
+    pub(crate) fn is_request(&self, id: usize) -> bool {
+        self.request.borrow().as_ref().is_some_and(|request| request.id == id)
+    }
+
+    pub(crate) fn start(
+        &self, edit: Option<WindowAgentReview>, recording: Option<ChatRecording>,
+        launch: impl FnOnce(usize) -> Result<ModelJob, &'static str>,
+    ) -> Result<(), &'static str> {
+        let mut slot = self.request.borrow_mut();
+        if slot.is_some() || self.has_review() {
+            return Err("이미 진행 중인 AI 요청이 있습니다.");
+        }
+        let id = next_id().ok_or("AI 요청 작업을 시작할 수 없습니다.")?;
+        let worker = launch(id)?;
+        *slot = Some(PendingRequest { id, worker, edit, recording });
+        Ok(())
+    }
+
+    pub(crate) fn cancel_request(&self) -> bool {
+        let Ok(slot) = self.request.try_borrow() else { return false };
+        let Some(request) = slot.as_ref() else { return false };
+        request.worker.cancel();
+        true
+    }
+
+    pub(crate) fn finish_current(&self, id: usize) -> Option<ModelCompletion> {
+        let mut slot = self.request.borrow_mut();
+        let ready = slot.as_ref().is_some_and(|request| request.id == id && request.worker.is_finished());
+        if !ready {
+            return None;
+        }
+        let PendingRequest { worker, edit, recording, .. } = slot.take()?;
+        drop(slot);
+        let cancellation = worker.cancellation();
+        let result = worker.finish();
+        Some(ModelCompletion { result, cancellation, edit, recording })
+    }
+
+    pub(crate) fn stage_review(&self, review: WindowAgentReview) -> Option<usize> {
+        let mut slot = self.review.borrow_mut();
+        if slot.is_some() {
+            return None;
+        }
+        let id = next_id()?;
+        *slot = Some(PendingReview { id, review, confirmed: false });
+        Some(id)
+    }
+
+    pub(crate) fn is_review(&self, id: usize) -> bool {
+        self.review.borrow().as_ref().is_some_and(|pending| pending.id == id)
+    }
+
+    pub(crate) fn confirm_review(&self, id: usize) -> Option<Result<(), AgentToolPortError>> {
+        let mut slot = self.review.borrow_mut();
+        let pending = slot.as_mut().filter(|pending| pending.id == id)?;
+        Some(pending.review.confirm().map(|()| pending.confirmed = true))
+    }
+
+    pub(crate) fn cancel_review(&self) {
+        if let Some(mut pending) = self.review.borrow_mut().take() {
+            pending.review.cancel();
+        }
+    }
+
+    pub(crate) fn take_review(&self, id: usize) -> Option<WindowAgentReview> {
+        let mut slot = self.review.borrow_mut();
+        if !slot.as_ref().is_some_and(|pending| pending.id == id && pending.confirmed) {
+            return None;
+        }
+        slot.take().map(|pending| pending.review)
+    }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn test_worker(&self) -> Option<TestWorker> {
+        self.request.borrow().as_ref().map(|pending| TestWorker {
+            id: pending.id,
+            finished: pending.worker.is_finished(),
+            cancellation: pending.worker.cancellation(),
+        })
+    }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn take_test_worker(&self) -> Option<(usize, ModelJob)> {
+        self.request.borrow_mut().take().map(|pending| (pending.id, pending.worker))
+    }
+}
+
+fn next_id() -> Option<usize> {
+    NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).ok()
+}

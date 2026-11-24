@@ -60,7 +60,7 @@ fn exercise_dispatch() {
             let (_, visited) = pdf_driver::drive_reference(owner, scenario, || false,
                 || menu(owner, MenuCommand::ModelWithReference));
             assert_eq!(visited, 1);
-            assert!(state.model_job.borrow().is_none());
+            assert!(!state.model_session.has_request());
             assert!(observed.try_recv().is_err());
             assert_eq!(std::fs::read(&path).unwrap(), invalid);
             continue;
@@ -92,15 +92,15 @@ fn exercise_dispatch() {
         assert_eq!(visited, 3, "{case:?}");
         assert!(mutation.get(), "{case:?}");
         if case == Approved {
-            let pending = state.model_job.borrow_mut().take().expect("approved Excel worker");
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            let (id, worker) = state.model_session.take_test_worker().expect("approved Excel worker");
+            unsafe { let _ = KillTimer(Some(owner), id); }
+            let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
             else { panic!("expected a text response to the approved XLSX reference") };
             assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
                 (model.clone(), "합성 질문".to_owned()));
         } else {
-            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(!state.model_session.has_request(), "{case:?}");
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
         let expected = if case == ReplacedWorkbook { &replacement } else { &workbook };

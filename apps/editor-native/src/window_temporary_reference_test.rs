@@ -87,9 +87,9 @@ fn exercise() {
                 let (request, server) = wire.take().unwrap();
                 let request: Value = serde_json::from_slice(&request.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
                 server.join().unwrap();
-                let pending = state.model_job.borrow_mut().take().unwrap();
-                unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-                assert!(pending.worker.finish().unwrap().is_ok());
+                let (id, worker) = state.model_session.take_test_worker().unwrap();
+                unsafe { let _ = KillTimer(Some(owner), id); }
+                assert!(worker.finish().unwrap().is_ok());
                 let content = request["input"][0]["content"].as_array().unwrap();
                 assert_eq!(content.len(), 2);
                 let citation: Value = serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
@@ -101,7 +101,7 @@ fn exercise() {
                 }));
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             } else {
-                assert!(state.model_job.borrow().is_none(), "{action}");
+                assert!(!state.model_session.has_request(), "{action}");
                 assert!(wire.take().is_none(), "{action}");
             }
             assert!(observed.try_recv().is_err(), "{action}");

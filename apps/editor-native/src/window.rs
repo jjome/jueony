@@ -74,7 +74,7 @@ mod window_body_indent_test;
 mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
-use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
+use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
@@ -114,7 +114,7 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
-    agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
+    agent_review::{AgentToolCall, REPLACE_BODY_TOOL},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
@@ -132,6 +132,7 @@ use crate::{
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
+    model_session::{ModelCompletion, ModelSession},
     n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
@@ -170,7 +171,6 @@ const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
-const MODEL_TIMER: usize = 3;
 const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -303,12 +303,6 @@ struct ModelPreferences {
     key: Arc<ApiKey>,
 }
 
-struct PendingModelRequest {
-    worker: ModelJob,
-    edit: Option<WindowAgentReview>,
-    recording: Option<ChatRecording>,
-}
-
 #[derive(Clone, Default)]
 struct FindInputs {
     query: String,
@@ -343,8 +337,7 @@ struct WindowState {
     recovery: RefCell<Option<AutoRecovery>>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
-    model_job: RefCell<Option<PendingModelRequest>>,
-    agent_review: RefCell<Option<QueuedAgentReview>>,
+    model_session: ModelSession,
 }
 
 struct Window {
@@ -449,8 +442,7 @@ impl Window {
             recovery: RefCell::new(None),
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
-            model_job: RefCell::new(None),
-            agent_review: RefCell::new(None),
+            model_session: ModelSession::default(),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -593,15 +585,11 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
-        WM_TIMER if wparam.0 == MODEL_TIMER => state.finish_model_if_ready(hwnd),
+        WM_TIMER if state.model_session.is_request(wparam.0) => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             state.cancel_agent_review();
-            if let Ok(job) = state.model_job.try_borrow() {
-                if let Some(job) = job.as_ref() {
-                    job.worker.cancel();
-                }
-            }
+            state.model_session.cancel_request();
             state.close_find_dialog();
             state.detach_tsf();
             if let Ok(mut accessibility) = state.accessibility.try_borrow_mut() {
@@ -783,7 +771,7 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let busy = self.model_job.borrow().is_some() || self.agent_review.borrow().is_some();
+            let busy = self.model_session.has_request() || self.model_session.has_review();
             if busy {
                 let answer = unsafe {
                     MessageBoxW(Some(hwnd), w!("진행 중인 AI 요청을 취소할까요?"),
@@ -791,8 +779,7 @@ impl WindowState {
                 };
                 if answer == IDYES {
                     self.cancel_agent_review();
-                    if let Some(job) = self.model_job.borrow().as_ref() {
-                        job.worker.cancel();
+                    if self.model_session.cancel_request() {
                         self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
                     }
                 }
@@ -929,40 +916,39 @@ impl WindowState {
             None => (selection, consent),
         };
         let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
-        if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
-            return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
-        }
         let preferred = selection.name().to_owned();
-        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, edit.is_some());
-        match worker {
-            Ok(worker) => {
-                self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
+        let rewrite = edit.is_some();
+        let started = self.model_session.start(edit, recording, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite).map_err(|_| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                "AI 요청 작업을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => {
                 self.last_provider.set(provider);
                 let mut preferences = self.model_preferences.borrow_mut();
                 preferences.retain(|saved| saved.provider != provider);
                 preferences.push(ModelPreferences { provider, model: preferred, key });
                 self.set_notice(hwnd, format!("{label} 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."));
             }
-            Err(_) => {
-                let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
-                self.set_notice(hwnd, "AI 요청 작업을 시작할 수 없습니다.");
-            }
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
-    fn finish_model_if_ready(&self, hwnd: HWND) {
+    fn finish_model_if_ready(&self, hwnd: HWND, id: usize) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
-            || !self.model_job.borrow().as_ref().is_some_and(|job| job.worker.is_finished())
         {
             return;
         }
-        let Some(PendingModelRequest { worker, edit, recording }) = self.model_job.borrow_mut().take() else { return };
-        let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
+        let Some(ModelCompletion { result, cancellation, edit, recording }) = self.model_session.finish_current(id) else { return };
+        let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
-        let cancellation = worker.cancellation();
-        let result = worker.finish();
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {

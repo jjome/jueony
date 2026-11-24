@@ -1,4 +1,4 @@
-use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoverySnapshot, RecoveryStore};
+use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoveryReadEvidence, RecoverySnapshot, RecoveryStore};
 use crate::{BodyObjectAddress, Paragraph, DocumentError, DocumentFormat, DocumentVersion, Jueony};
 use std::fmt;
 use std::path::Path;
@@ -46,7 +46,7 @@ impl fmt::Display for DraftRecoveryError {
 
 impl std::error::Error for DraftRecoveryError {}
 
-pub struct DraftSnapshot(RecoverySnapshot, bool);
+pub struct DraftSnapshot(RecoverySnapshot, RecoveryReadEvidence);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftRecoveryMetadata {
@@ -143,12 +143,12 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, false))
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, RecoveryReadEvidence::default()))
     }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;
-        self.1 = false;
+        self.1 = RecoveryReadEvidence::default();
         self
     }
 
@@ -156,9 +156,14 @@ impl DraftSnapshot {
         self.0.text_box
     }
 
+    /// Separately exposes a v4 selection with its verified zero-based capture page.
+    pub fn captured_text_box_selection(&self) -> Option<(u32, DraftTextBoxSelection)> {
+        self.1.captured_text_box
+    }
+
     pub fn with_metadata(mut self, metadata: DraftRecoveryMetadata) -> Self {
         self.0.metadata = Some(metadata);
-        self.1 = false;
+        self.1 = RecoveryReadEvidence::default();
         self
     }
 
@@ -166,9 +171,9 @@ impl DraftSnapshot {
         self.0.metadata.as_ref()
     }
 
-    /// Whether the snapshot was read from an intact v3 recovery envelope.
+    /// Whether the snapshot was read from an intact integrity recovery envelope.
     pub fn has_verified_integrity_envelope(&self) -> bool {
-        self.1
+        self.1.integrity_envelope
     }
 
     pub fn format(&self) -> DocumentFormat {

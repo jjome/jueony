@@ -21,6 +21,8 @@ const SIGNATURE: &[u8; 8] = b"JUEONYRC";
 const LEGACY_SCHEMA: u16 = 1;
 const TEXT_BOX_SCHEMA: u16 = 2;
 const INTEGRITY_SCHEMA: u16 = 3;
+const CAPTURED_PAGE_SCHEMA: u16 = 4;
+const CAPTURED_PAGE_LENGTH: usize = 4;
 const HAS_TEXT_BOX: u8 = 1;
 const HAS_METADATA: u8 = 2;
 const KNOWN_FLAGS: u8 = HAS_TEXT_BOX | HAS_METADATA;
@@ -50,6 +52,12 @@ pub(crate) struct RecoverySnapshot {
     pub(crate) bytes: Vec<u8>,
     pub(crate) text_box: Option<DraftTextBoxSelection>,
     pub(crate) metadata: Option<DraftRecoveryMetadata>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RecoveryReadEvidence {
+    pub(crate) integrity_envelope: bool,
+    pub(crate) captured_text_box: Option<(u32, DraftTextBoxSelection)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,13 +211,18 @@ impl RecoveryStore {
     /// Returns verified bytes as an unbound draft and identifies the integrity envelope.
     pub(crate) fn read_with_integrity(
         &self, id: &RecoveryId,
-    ) -> Result<Option<(RecoverySnapshot, bool)>, RecoveryError> {
+    ) -> Result<Option<(RecoverySnapshot, RecoveryReadEvidence)>, RecoveryError> {
         let path = self.entry_path(id);
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
+        let evidence = RecoveryReadEvidence {
+            integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA),
+            captured_text_box: record.captured_page.zip(record.text_box),
+        };
+        let text_box = record.text_box.filter(|_| record.captured_page.is_none());
         Ok(Some((RecoverySnapshot { version: record.version, format: record.format,
-            bytes, text_box: record.text_box, metadata: record.metadata }, record.schema == INTEGRITY_SCHEMA)))
+            bytes, text_box, metadata: record.metadata }, evidence)))
     }
 
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
@@ -263,6 +276,7 @@ struct VerifiedRecord {
     format: DocumentFormat,
     digest: [u8; DIGEST_LENGTH],
     text_box: Option<DraftTextBoxSelection>,
+    captured_page: Option<u32>,
     metadata: Option<DraftRecoveryMetadata>,
 }
 
@@ -385,11 +399,13 @@ fn read_verified(
         return Err(corrupt());
     }
     let schema = u16::from_le_bytes([header[8], header[9]]);
-    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA) {
+    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA) {
         return Err(failure(RecoveryErrorKind::UnsupportedSchema, path));
     }
     let flags = header[11];
-    if flags & !KNOWN_FLAGS != 0 || (schema != INTEGRITY_SCHEMA && flags != 0)
+    let has_captured_page = schema == CAPTURED_PAGE_SCHEMA;
+    if flags & !KNOWN_FLAGS != 0 || (matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA) && flags != 0)
+        || (has_captured_page && flags & HAS_TEXT_BOX == 0)
         || &header[KEY_OFFSET..DOCUMENT_OFFSET] != id.0.as_bytes()
     {
         return Err(corrupt());
@@ -411,7 +427,8 @@ fn read_verified(
     if length == 0 || length > MAX_PAYLOAD {
         return Err(corrupt());
     }
-    let metadata_length = file_size.checked_sub((HEADER_LENGTH + DIGEST_LENGTH) as u64 + length + text_box_length)
+    let page_length = if has_captured_page { CAPTURED_PAGE_LENGTH } else { 0 };
+    let metadata_length = file_size.checked_sub((HEADER_LENGTH + DIGEST_LENGTH + page_length) as u64 + length + text_box_length)
         .ok_or_else(corrupt)?;
     if (has_metadata && !(METADATA_HEADER_LENGTH as u64 + 1..=(METADATA_HEADER_LENGTH + MAX_DISPLAY_NAME) as u64).contains(&metadata_length))
         || (!has_metadata && metadata_length != 0)
@@ -442,12 +459,24 @@ fn read_verified(
     } else {
         None
     };
+    let captured_page = if has_captured_page {
+        let mut bytes = [0; CAPTURED_PAGE_LENGTH];
+        file.read_exact(&mut bytes).map_err(|error| read_failure(path, error))?;
+        hash.update(bytes);
+        let page = u32::from_le_bytes(bytes);
+        if !(2..u32::MAX).contains(&page) {
+            return Err(corrupt());
+        }
+        Some(page)
+    } else {
+        None
+    };
     let metadata = has_metadata.then(|| read_metadata(file, path, metadata_length, &mut hash)).transpose()?;
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
     if stored_digest != digest || file.read(&mut buffer[..1]).map_err(|error| file_failure(path, error))? != 0 {
         return Err(corrupt());
     }
-    Ok(VerifiedRecord { schema, version, format, digest, text_box, metadata })
+    Ok(VerifiedRecord { schema, version, format, digest, text_box, captured_page, metadata })
 }
 
 fn has_signature(format: DocumentFormat, bytes: &[u8]) -> bool {
@@ -630,6 +659,97 @@ mod tests {
             assert!(store.discard(&id).unwrap());
             assert_eq!(store.publish(&id, &updated).unwrap_err().kind(), MissingEntry);
             assert_eq!(store.entries().unwrap(), [valid]);
+        }
+    }
+
+    #[test]
+    fn captured_page_schema_reads_only_intact_bounded_evidence_in_both_formats() {
+        use RecoveryErrorKind::*;
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let store = RecoveryStore::open(scratch.path()).unwrap();
+            let mut original = snapshot(17, 43, format, "body 😀");
+            let selection = DraftTextBoxSelection::capture(
+                crate::BodyObjectAddress { anchor: crate::Paragraph { section: 0, index: 2 }, control: 1 },
+                "글상자", (0, 3),
+            ).unwrap();
+            original.text_box = Some(selection);
+            original.metadata = Some(DraftRecoveryMetadata {
+                workspace_id: Some(73), display_name: "제목".into(),
+                dirty: true, captured_at_ms: 1_700_000_000_123,
+            });
+            let id = store.create(&original).unwrap();
+            let path = store.entry_path(&id);
+            let v3 = fs::read(&path).unwrap();
+            assert_eq!(&v3[8..10], &3_u16.to_le_bytes());
+            let payload = HEADER_LENGTH + DIGEST_LENGTH;
+            let page_offset = payload + original.bytes.len() + DraftTextBoxSelection::LENGTH;
+            let mut v4 = v3.clone();
+            v4[8..10].copy_from_slice(&4_u16.to_le_bytes());
+            v4.splice(page_offset..page_offset, 2_u32.to_le_bytes());
+            let rehash = |bytes: &mut [u8]| {
+                let digest = Sha256::digest([&bytes[..HEADER_LENGTH], &bytes[payload..]].concat());
+                bytes[HEADER_LENGTH..payload].copy_from_slice(&digest);
+            };
+            rehash(&mut v4);
+            fs::write(&path, &v4).unwrap();
+            let (read, evidence) = store.read_with_integrity(&id).unwrap().unwrap();
+            assert_eq!((read.bytes, read.metadata), (original.bytes.clone(), original.metadata.clone()));
+            assert!(read.text_box.is_none());
+            assert_eq!(evidence.captured_text_box, Some((2, selection)));
+            let public = crate::DraftRecovery::open(scratch.path()).unwrap();
+            let [draft] = public.drafts().unwrap().try_into().ok().unwrap();
+            let read = public.read(&draft).unwrap().unwrap();
+            assert!(read.has_verified_integrity_envelope());
+            assert_eq!(read.captured_text_box_selection(), Some((2, selection)));
+            assert!(read.text_box_selection().is_none());
+            let read = read.with_metadata(original.metadata.clone().unwrap());
+            assert!(read.captured_text_box_selection().is_none());
+            assert!(!read.has_verified_integrity_envelope());
+
+            // A renamed entry with byte-identical contents still has the wrong record key.
+            let other = store.create(&original).unwrap();
+            let other_path = store.entry_path(&other);
+            fs::write(&other_path, &v4).unwrap();
+            assert_eq!(store.read_with_integrity(&other).unwrap_err().kind(), Corrupt);
+            assert_eq!(store.publish(&id, &original).unwrap_err().kind(), VersionConflict);
+            assert_eq!(fs::read(&path).unwrap(), v4);
+
+            for offset in [HEADER_LENGTH, payload + original.bytes.len() - 1, page_offset - 1, page_offset] {
+                let mut damaged = v4.clone();
+                damaged[offset] ^= 1;
+                fs::write(&path, damaged).unwrap();
+                assert_eq!(store.read_with_integrity(&id).unwrap_err().kind(), Corrupt, "offset {offset}");
+            }
+            for page in [0_u32, 1, u32::MAX] {
+                let mut damaged = v4.clone();
+                damaged[page_offset..page_offset + CAPTURED_PAGE_LENGTH].copy_from_slice(&page.to_le_bytes());
+                rehash(&mut damaged);
+                fs::write(&path, damaged).unwrap();
+                assert_eq!(store.read_with_integrity(&id).unwrap_err().kind(), Corrupt, "page {page}");
+            }
+            for end in [payload + original.bytes.len() - 1, page_offset, page_offset + 3] {
+                fs::write(&path, &v4[..end]).unwrap();
+                assert_eq!(store.read_with_integrity(&id).unwrap_err().kind(), Corrupt, "length {end}");
+            }
+            let mut missing_selection = v4.clone();
+            missing_selection[11] &= !HAS_TEXT_BOX;
+            rehash(&mut missing_selection);
+            fs::write(&path, missing_selection).unwrap();
+            assert_eq!(store.read_with_integrity(&id).unwrap_err().kind(), Corrupt);
+            let mut wrong_offset = v4.clone();
+            wrong_offset[LENGTH_OFFSET..HEADER_LENGTH]
+                .copy_from_slice(&(original.bytes.len() as u64 + 1).to_le_bytes());
+            rehash(&mut wrong_offset);
+            fs::write(&path, wrong_offset).unwrap();
+            assert_eq!(store.read_with_integrity(&id).unwrap_err().kind(), Corrupt);
+
+            fs::write(&path, &v3).unwrap();
+            let (read, evidence) = store.read_with_integrity(&id).unwrap().unwrap();
+            assert_eq!(read, original);
+            assert!(evidence.integrity_envelope);
+            assert!(evidence.captured_text_box.is_none());
         }
     }
 

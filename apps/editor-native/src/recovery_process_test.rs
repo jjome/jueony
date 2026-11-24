@@ -331,7 +331,14 @@ fn run_cases(desktop: &str) {
         fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
         let source = source_path(&root, format);
         let original = write_fixture(&source, format);
-        let location = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        let other_workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "복구 업무" }).unwrap();
+        let owner_workspace = workspaces.state().active_workspace().unwrap();
+        let location = profile.clone().scope_recovery().unwrap();
         assert!(location.existing().unwrap().is_none());
 
         let mut writer = TestChild::start(&root, format, "writer", desktop);
@@ -378,6 +385,12 @@ fn run_cases(desktop: &str) {
         writer.0.kill().expect("force exit of the exact editor child");
         let killed = writer.wait_for_exit(Duration::from_secs(5)).expect("terminated editor did not exit");
         assert!(!killed.success(), "writing editor exited normally instead of being terminated");
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+        let foreign_location = profile.clone().scope_recovery().unwrap();
+        let foreign = DraftRecovery::open(&foreign_location.ensure().unwrap()).unwrap();
+        assert!(foreign.drafts().unwrap().is_empty());
+        assert!(foreign.read(&draft).unwrap().is_none());
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner_workspace }).unwrap();
 
         assert_eq!(verify_published_snapshot(&store, format), draft);
         assert_eq!(fs::read(&source).unwrap(), external_bytes, "the interrupted editor changed its source");
@@ -555,7 +568,7 @@ fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
 
 fn run_writer(root: &Path, format: DocumentFormat) {
     let window = show_test_window();
-    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
     window.state.restore_on_startup_with(window.hwnd, Ok(location.clone()));
     assert!(window.state.recovery.borrow().is_some(), "startup did not start the timer");
     {
@@ -624,7 +637,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
 
 fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     let window = show_test_window();
-    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
     let owner_address = window.hwnd.0.addr();
     let desktop = desktop.to_owned();
     let driver = thread::spawn(move || {

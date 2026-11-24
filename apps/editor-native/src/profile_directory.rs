@@ -61,11 +61,20 @@ impl std::error::Error for ProfileError {
 pub(crate) struct ProfileDirectory {
     local_app_data: PathBuf,
     area: ProfileArea,
+    recovery_workspace: Option<u64>,
 }
 
 impl ProfileDirectory {
     pub(crate) fn with_area(&self, area: ProfileArea) -> Self {
-        Self { area, ..self.clone() }
+        Self { area, recovery_workspace: None, ..self.clone() }
+    }
+
+    /// Pins a window's recovery root to the active workspace when that window starts.
+    pub(crate) fn scope_recovery(self) -> Result<Self, ProfileError> {
+        let Some(workspaces) = self.with_area(ProfileArea::Workspaces).existing()? else { return Ok(self) };
+        let store = jueony_editor_native::workspaces::WorkspaceStore::open(&workspaces)
+            .map_err(|_| ProfileError::InvalidDirectory)?;
+        Ok(Self { recovery_workspace: store.state().active_workspace().map(|id| id.get()), ..self })
     }
 
     /// Resolves the current Windows profile without creating directories.
@@ -96,7 +105,7 @@ impl ProfileDirectory {
         if !local_app_data.is_dir() {
             return Err(ProfileError::InvalidDirectory);
         }
-        Ok(Self { local_app_data, area })
+        Ok(Self { local_app_data, area, recovery_workspace: None })
     }
 
     pub(crate) fn existing(&self) -> Result<Option<PathBuf>, ProfileError> {
@@ -109,7 +118,8 @@ impl ProfileDirectory {
 
     fn resolve(&self, create: bool) -> Result<Option<PathBuf>, ProfileError> {
         let mut path = self.local_app_data.clone();
-        for directory in ["Jueony", self.area.directory()] {
+        let workspace = self.recovery_workspace.map(|id| format!("workspace-{id}"));
+        for directory in ["Jueony", self.area.directory()].into_iter().chain(workspace.as_deref()) {
             path.push(directory);
             if create {
                 match fs::create_dir(&path) {

@@ -367,7 +367,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 0 => return Ok(()),
                 _ => {
                     if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
-                        || window.state.route_picture_properties_key(window.hwnd, &message)
+                        || window.state.route_object_properties_key(window.hwnd, &message)
                     {
                         continue;
                     }
@@ -1082,7 +1082,7 @@ impl WindowState {
         drop(session);
     }
 
-    fn route_picture_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_object_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
         if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
             || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
             || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
@@ -1090,11 +1090,21 @@ impl WindowState {
         {
             return false;
         }
-        let selected = self.preview.try_borrow().is_ok_and(|preview| preview.picture_selection_bounds().is_some());
-        if selected && message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.run_file_command(hwnd, FileCommand::ResizePicture);
+        let command = self.preview.try_borrow().ok().and_then(|preview| {
+            if preview.has_body_span() {
+                return None;
+            }
+            match (preview.picture_selection_bounds().is_some(), preview.selected_equation().is_some()) {
+                (true, false) => Some(FileCommand::ResizePicture),
+                (false, true) => Some(FileCommand::InspectEquation),
+                _ => None,
+            }
+        });
+        let Some(command) = command else { return false };
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, command);
         }
-        selected
+        true
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {

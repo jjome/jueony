@@ -121,17 +121,17 @@ impl ApprovedRename {
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn a009_synthetic_style_rename_approval_readback() {
     crate::window::on_test_desktop("A009StyleApproval", |_| {
-        crate::window::with_test_editor_window(|hwnd| exercise_style_rename(Some(hwnd)));
+        crate::window::with_test_editor_window(|hwnd| exercise_style_rename(Some(hwnd), || {}));
     });
 }
 
 #[cfg(all(test, not(feature = "native-isolated-desktop-tests")))]
 #[test]
 fn a009_synthetic_style_rename_approval_readback() {
-    exercise_style_rename(None);
+    exercise_style_rename(None, || {});
 }
 
-fn exercise_style_rename(owner: Option<windows::Win32::Foundation::HWND>) {
+pub(crate) fn exercise_style_rename(owner: Option<windows::Win32::Foundation::HWND>, propose: impl Fn()) {
     #[cfg(not(feature = "native-isolated-desktop-tests"))]
     let _ = owner;
     use rhwp_wrap::{DocumentFormat as WrapFormat, NewDocument, new_document, open_document};
@@ -176,7 +176,9 @@ fn exercise_style_rename(owner: Option<windows::Win32::Foundation::HWND>) {
         let (cancelled, _cancel_text) = capture();
         #[cfg(feature = "native-isolated-desktop-tests")]
         if let Some(owner) = owner {
+            propose();
             assert!(!confirm_in_window(owner, &_cancel_text, false));
+            propose();
             assert!(confirm_in_window(owner, &shown, true));
         }
         drop(cancelled);

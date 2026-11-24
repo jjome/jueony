@@ -174,6 +174,16 @@ impl OpenAiResponses {
         )
     }
 
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_style_rename_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        Self::loopback(port).send_single_slot_tool(
+            request, key, cancellation, timeout, "rename_paragraph_style",
+            "Propose the locally specified paragraph style rename at slot 0.",
+        )
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

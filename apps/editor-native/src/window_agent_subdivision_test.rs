@@ -77,3 +77,7 @@ fn native_agent_a051_subdivision_approval() {
         }
     });
 }
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_join_wire_test.rs"]
+mod join_wire;

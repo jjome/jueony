@@ -684,9 +684,28 @@ fn native_final_paragraph_two_line_paste_is_not_a_single_range_recording() {
             let output_bytes = staged.encode_document(projected.version, format).unwrap();
             let reopened_candidate = staged.open_document(&output_bytes).unwrap();
             assert_eq!(staged.paragraph(reopened_candidate, at(2, 0).paragraph), Ok("둘째 줄"));
+            let evidence = |editor: &Jueony, version| [1, 2].map(|index| {
+                let position = at(index, 0);
+                (
+                    editor.paragraph(version, position.paragraph).unwrap().to_owned(),
+                    editor.stored_paragraph_style_basics(version, position.paragraph).unwrap(),
+                    editor.body_character_format_at(version, position).unwrap(),
+                )
+            });
+            let reviewed = evidence(&staged, reopened_candidate);
+            let mismatch = staged.set_body_character_format(FormatBodyText {
+                version: reopened_candidate,
+                range: TextRange { paragraph: position.paragraph, bytes: 0.."굵".len() },
+                format: CharacterFormat { weight: Some(FontWeight::Regular), slant: None },
+            }).unwrap();
+            let altered = staged.encode_document(mismatch, format).unwrap();
+            let altered = staged.open_document(&altered).unwrap();
+            let actual = evidence(&staged, altered);
+            assert_eq!(actual[0].0, reviewed[0].0);
+            assert_eq!(actual[1], reviewed[1]);
+            assert_ne!(actual[0].2, reviewed[0].2);
             let rejected = scratch.path().join(format!("rejected.{ext}"));
-            let expected_second = "불일치 주입";
-            if staged.paragraph(reopened_candidate, at(2, 0).paragraph) == Ok(expected_second) {
+            if actual == reviewed {
                 std::fs::write(&rejected, output_bytes).unwrap();
             }
             assert!(!rejected.exists());
@@ -704,6 +723,7 @@ fn native_final_paragraph_two_line_paste_is_not_a_single_range_recording() {
             let output = scratch.path().join(format!("paste.{ext}"));
             preview.save_new_file(output.clone()).unwrap();
             let reopened = editor.open_file(output).unwrap();
+            assert_eq!(evidence(&editor, reopened), reviewed);
             for (index, text) in ["이전 문단", "굵은 끝첫 줄", "둘째 줄"].into_iter().enumerate() {
                 assert_eq!(editor.paragraph(reopened, at(index, 0).paragraph), Ok(text));
             }

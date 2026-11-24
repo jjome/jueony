@@ -848,4 +848,67 @@ mod tests {
         assert_eq!(fs::read(profile.join("workspaces.json")).unwrap(), saved);
         println!("one selected read per valid search; stale save and stale index rejected");
     }
+
+    #[test]
+    fn linked_question_ranks_explicit_editions_and_expires_superseded_generations() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "타 합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 판본 업무" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let files = [
+            ("archive.hwpx", "발행일: 2026-10-01 | 버전: 3", "전시관 환기 공사 완료 예정일은 2026-10-24이다."),
+            ("latest.hwp", "발행일: 2026-10-01 | 버전: 2 | 상태: superseded", "전시관 환기 공사 완료 예정일은 2026-10-17이다."),
+            ("draft.hwpx", "발행일: 2026-10-01", "전시관 환기 공사 완료 예정일은 추후 공지한다."),
+        ];
+        let save = |name: &str, metadata: &str, body: &str| {
+            use jueony_editor_native::TextPosition;
+            let path = linked.join(name);
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+            let version = editor.paste_body(blank, at, at, &format!("{metadata}\n{body}")).unwrap().version;
+            std::fs::write(&path, editor.encode_document(version, path_format(&path).unwrap()).unwrap()).unwrap();
+        };
+        for (name, metadata, body) in files { save(name, metadata, body); }
+        let paths = files.map(|(name, _, _)| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let reads = Cell::new(0);
+        let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            assert_eq!((owner, root), (workspace, folder));
+            assert!(paths.contains(path));
+            reads.set(reads.get() + 1);
+            store.read_linked_original_snapshot(owner, root, path)
+        };
+        let revision = store.state().revision();
+        let mut all = NativeSources::new(&store, workspace, revision, folder, paths.to_vec()).unwrap();
+        let latest = "전시관 환기 공사 최신 완료 예정일";
+        let current = all.search(&mut store, &reader, latest, true).unwrap().citations.remove(0);
+        assert_eq!(all.read(&current).unwrap(), (files[0].0, files[0].2));
+        let old = all.search(&mut store, &reader, "전시관 환기 공사 이전 완료 예정일", true).unwrap().citations.remove(0);
+        assert_eq!(all.read(&old).unwrap(), (files[1].0, files[1].2));
+        let mut draft = NativeSources::new(&store, workspace, revision, folder, vec![paths[2].clone()]).unwrap();
+        assert!(draft.search(&mut store, &reader, latest, true).unwrap().citations.is_empty());
+        assert_eq!(draft.search(&mut store, &reader, "완료 예정일", false).unwrap().citations.len(), 1);
+
+        let changed = "전시관 환기 공사 완료 예정일은 2026-10-28이다.";
+        save(files[0].0, files[0].1, changed);
+        let refreshed = all.search(&mut store, &reader, latest, true).unwrap().citations.remove(0);
+        assert_eq!(refreshed.reference(), current.reference());
+        assert_ne!(refreshed, current);
+        assert!(all.read(&current).is_err());
+        assert_eq!(all.read(&old).unwrap(), (files[1].0, files[1].2));
+        assert_eq!(all.preview(&mut store, &reader, &refreshed).unwrap(), changed);
+
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        let before = reads.get();
+        assert!(all.search(&mut store, &reader, latest, true).is_err());
+        assert!(all.preview(&mut store, &reader, &refreshed).is_err());
+        assert_eq!(reads.get(), before);
+    }
 }

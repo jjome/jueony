@@ -3280,7 +3280,7 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
         return select_reference_from_directory(hwnd, &directory, pdf_tool);
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-    let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
+    let directory = profile.existing()?.ok_or("먼저 참고 자료를 사용할 업무를 만드세요.")?;
     select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
 }
 
@@ -3291,7 +3291,8 @@ fn select_reference_from_directory(
     let pdf = pdf_tool.as_deref().map(|path| {
         jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
     }).transpose()?;
-    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document)?;
+    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document,
+        |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()))?;
     Ok(selected.map(|source| (store, source)))
 }
 
@@ -3408,6 +3409,21 @@ fn approve_reference_request(
 ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
     let source = match source {
         SelectedReference::Native(source) => source,
+        SelectedReference::Temporary { references, citation, revision } => {
+            store.refresh()?;
+            if store.state().revision() != *revision {
+                return Err("참고 파일을 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+            }
+            let review = references.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = crate::reference_review_dialog::confirm_temporary_reference_transfer(hwnd, review)?
+            else { return Ok(None) };
+            store.refresh()?;
+            if store.state().revision() != *revision {
+                return Err("검토하는 동안 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+            }
+            let data = references.consume_approval(store, model, approved)?;
+            return Ok(Some(ModelReferenceData::from_approved(data)));
+        }
         SelectedReference::Pdf { references, citation } => {
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };

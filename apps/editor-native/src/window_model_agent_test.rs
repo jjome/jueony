@@ -43,6 +43,8 @@ mod excel_reference_test;
 mod office_reference_test;
 #[path = "window_reference_evidence_test.rs"]
 mod reference_evidence_test;
+#[path = "window_temporary_reference_test.rs"]
+mod temporary_reference_test;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
 

@@ -1828,6 +1828,11 @@ fn draft_second_page_text_box_survives_forced_restart() {
     exercise_draft_text_box_process("2");
 }
 
+#[test]
+fn explicit_v4_third_page_text_box_survives_forced_restart() {
+    exercise_draft_text_box_process("3");
+}
+
 fn exercise_draft_text_box_process(mode: &str) {
     let root = tempfile::tempdir().unwrap();
     for (_, ext, _) in text_box_fixtures() {
@@ -1879,10 +1884,12 @@ fn draft_text_box_crash_writer() {
             .find(|(_, ext, _)| *ext == requested).unwrap();
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
-        let later = mode == "2";
+        let v4 = mode == "3";
+        let later = mode == "2" || v4;
+        let page = if v4 { 2 } else { 1 };
         let bytes = if twin || later {
             let mut editor = jueony_editor_native::open();
-            let fixture = if later { second_page_text_box_fixture() } else { twin_text_box_fixture() };
+            let fixture = if v4 { third_page_text_box_fixture() } else if later { second_page_text_box_fixture() } else { twin_text_box_fixture() };
             let version = editor.open_document(&fixture).unwrap();
             editor.encode_document(version, format).unwrap()
         } else {
@@ -1911,8 +1918,8 @@ fn draft_text_box_crash_writer() {
             assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
         });
         let owner = if later {
-            command(hwnd, MenuCommand::NextPage);
-            assert_eq!(window.state.preview.borrow().page().unwrap().index, 1);
+            for _ in 0..page { command(hwnd, MenuCommand::NextPage); }
+            assert_eq!(window.state.preview.borrow().page().unwrap().index, page);
             select_text_box_for_view(&window)
         } else if twin {
             let [first, second] = {
@@ -1955,6 +1962,30 @@ fn draft_text_box_crash_writer() {
         assert_eq!(selection.original, DRAFT_BOX_TEXT);
         let dirty = preview.dirty_version().unwrap();
         let snapshot = preview.recovery_snapshot(dirty).unwrap();
+        if v4 {
+            assert!(snapshot.text_box_selection().is_none());
+            let utf16_to_byte = |index| selection.original.char_indices().map(|(byte, _)| byte)
+                .chain([selection.original.len()])
+                .find(|&byte| selection.original[..byte].encode_utf16().count() == index).unwrap();
+            let bounds = (utf16_to_byte(range.0), utf16_to_byte(range.1));
+            let (draft, captured_page, evidence) = preview.capture_later_text_box_evidence(&selection, bounds).unwrap();
+            assert_eq!((captured_page, evidence.owner()), (page, owner));
+            drop(preview);
+            let dir = location.ensure().unwrap();
+            let store = DraftRecovery::open(&dir).unwrap();
+            let id = store.publish(None, &draft.with_text_box_selection(Some(evidence))).unwrap();
+            let entry = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let mut record = std::fs::read(&entry).unwrap();
+            assert_eq!(&record[8..10], &3_u16.to_le_bytes());
+            add_test_v4_page(&mut record, captured_page);
+            std::fs::write(entry, record).unwrap();
+            assert_eq!(store.read(&id).unwrap().unwrap().captured_text_box_selection(), Some((page, evidence)));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();
+            std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
+            loop { std::thread::park(); }
+        }
         assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
         drop(preview);
         let location_path = location.ensure().unwrap();
@@ -2003,7 +2034,9 @@ fn draft_text_box_restart_probe() {
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
-        let later = mode == "2";
+        let v4 = mode == "3";
+        let later = mode == "2" || v4;
+        let page = if v4 { 2 } else { 1 };
         for (format, ext, bytes) in text_box_fixtures() {
             let profile_root = root.join(ext);
             let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
@@ -2015,7 +2048,13 @@ fn draft_text_box_restart_probe() {
             let [id] = store.drafts().unwrap().try_into().unwrap();
             let snapshot = store.read(&id).unwrap().unwrap();
             assert!(snapshot.has_verified_integrity_envelope());
-            let owner = snapshot.text_box_selection().unwrap().owner();
+            let owner = if v4 {
+                let (recorded, selection) = snapshot.captured_text_box_selection().unwrap();
+                assert_eq!(recorded, page);
+                selection.owner()
+            } else {
+                snapshot.text_box_selection().unwrap().owner()
+            };
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
@@ -2032,7 +2071,7 @@ fn draft_text_box_restart_probe() {
             assert_eq!(selection.original, DRAFT_BOX_TEXT);
             if later {
                 let preview = state.preview.borrow();
-                assert_eq!(preview.page().unwrap().index, 1);
+                assert_eq!(preview.page().unwrap().index, page);
                 let caret = preview.paragraph_snapshot().unwrap();
                 assert_eq!((caret.paragraph, caret.caret, caret.text),
                     (Paragraph { index: owner.anchor.index + 1, ..owner.anchor }, 0, "다음 쪽 본문"));
@@ -2053,10 +2092,11 @@ fn draft_text_box_restart_probe() {
                 let version = snapshot.restore(&mut editor).unwrap();
                 assert_eq!(editor.find_body_text(version, DRAFT_BOX_BODY.trim()).unwrap().ranges.len(), 1);
                 state.open_document_path(hwnd, source);
-                command(hwnd, MenuCommand::NextPage);
+                for _ in 0..page { command(hwnd, MenuCommand::NextPage); }
                 assert_eq!(select_text_box_for_view(&window), owner);
                 assert_eq!(textbox_p_range(&window, None, false), (0, 0));
-                eprintln!("{ext}: v3 recovered exact second-page owner, anchor caret, and modal range; original SHA-256 unchanged");
+                eprintln!("{ext}: {} recovered owner, caret, and modal range on page {}; original SHA-256 unchanged",
+                    if v4 { "v4" } else { "v3" }, page + 1);
                 drop(window);
                 clear_quit();
                 continue;
@@ -2334,6 +2374,27 @@ fn second_page_text_box_fixture() -> Vec<u8> {
         xml.replace_range(span, &moved);
         xml
     })
+}
+
+fn third_page_text_box_fixture() -> Vec<u8> {
+    rewrite_object_stories_section_from(&second_page_text_box_fixture(), |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let target = tree.descendants().find(|node| node.tag_name().name() == "rect"
+            && node.attribute("id") == Some("2112105173")).unwrap();
+        let start = target.ancestors().find(|node| node.tag_name().name() == "p").unwrap().range().start;
+        xml.insert_str(start, r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>앞쪽 본문</hp:t></hp:run></hp:p>"#);
+        xml
+    })
+}
+
+fn add_test_v4_page(record: &mut Vec<u8>, page: u32) {
+    use sha2::{Digest, Sha256};
+    let payload_len = u64::from_le_bytes(record[52..60].try_into().unwrap()) as usize;
+    let page_offset = 92 + payload_len + 52;
+    record[8..10].copy_from_slice(&4_u16.to_le_bytes());
+    record.splice(page_offset..page_offset, page.to_le_bytes());
+    let hash = Sha256::digest([&record[..60], &record[92..]].concat());
+    record[60..92].copy_from_slice(&hash);
 }
 
 fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {

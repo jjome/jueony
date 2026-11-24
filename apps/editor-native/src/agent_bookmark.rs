@@ -214,6 +214,16 @@ impl ApprovedBookmarkReview {
 }
 
 impl DeleteBookmarkTarget {
+    pub(crate) fn check_supported(&self, editor: &Jueony, format: DocumentFormat) -> Result<(), AgentEditError> {
+        self.point.probe(editor, format, |copy, version, _| {
+            if !copy.body_bookmarks(version).map_err(document_error)?.contains(&self.bookmark) {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            copy.delete_body_bookmark(version, self.bookmark.address).map_err(document_error)?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, bookmark: BodyBookmark) -> Result<Self, AgentEditError> {
         let point = BookmarkTarget::capture_at(editor, version, bookmark.position)?;
         Ok(Self { point, bookmark })

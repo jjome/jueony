@@ -183,6 +183,19 @@ impl Host {
         Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
     }
 
+    pub(crate) fn basic_numbering_is_supported(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<bool, DocumentError> {
+        Ok(self.editing.basic_numbering_is_supported(self.current_document(version)?, paragraph))
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_basic_numbering(document, version, paragraph, numbering)
+    }
+
     pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }
@@ -649,6 +662,15 @@ impl Host {
         &self, version: DocumentVersion, cell: CellParagraph,
     ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
         self.editing.table_cell_size(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_columns_pending(self.current_document(version)?, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&mut self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_columns(doc, version, table, rows, columns)
     }
 
     pub(crate) fn set_table_cell_size(

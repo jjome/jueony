@@ -5,6 +5,23 @@ use jueony_editor_native::PageLength;
 const TITLE: &str = "표·셀 크기";
 
 impl WindowState {
+    pub(super) fn run_equal_columns(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let target = self.preview.borrow().equal_columns_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요.");
+        };
+        self.run_edit_key(hwnd, |preview| match preview.apply_equal_columns(target) {
+            Ok(true) => preview.show_notice("선택한 열의 너비를 같게 했습니다."),
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => preview.show_notice("선택한 열의 대상이 변경되었습니다."),
+            Err(_) => preview.show_notice("선택한 열의 너비를 바꿀 수 없습니다."),
+        });
+    }
+
     pub(super) fn run_table_cell_size(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -145,6 +162,10 @@ mod tests {
 
     // G050's exact-height fixture has a common height equal to the sum of its declared rows.
     fn match_table_height_to_rows(bytes: &[u8], height: u32) -> Vec<u8> {
+        replace_table_dimension(bytes, "height", height)
+    }
+
+    fn replace_table_dimension(bytes: &[u8], attribute: &str, length: u32) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
         let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -160,14 +181,143 @@ mod tests {
                 let mut xml = String::from_utf8(data).unwrap();
                 let table = xml.find("<hp:tbl ").unwrap();
                 let size = table + xml[table..].find("<hp:sz ").unwrap();
-                let start = size + xml[size..].find(" height=\"").unwrap() + " height=\"".len();
+                let key = format!(" {attribute}=\"");
+                let start = size + xml[size..].find(&key).unwrap() + key.len();
                 let end = start + xml[start..].find('"').unwrap();
-                xml.replace_range(start..end, &height.to_string());
+                xml.replace_range(start..end, &length.to_string());
                 data = xml.into_bytes();
             }
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn native_hwpx_equal_columns_preserves_band_sum_and_remainder() {
+        on_test_desktop("EqualTableColumns", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let created = editor.insert_table_with_width(
+                blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 4, PageLength(24002),
+            ).unwrap();
+            let table = created.table;
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let mut seed = created.version;
+            for (column, width) in [(1, 5000), (2, 6200), (3, 6802)] {
+                let target = cell(0, column);
+                let (_, height) = editor.table_cell_size(seed, target).unwrap();
+                seed = editor.set_table_cell_size(seed, target, (PageLength(width), height)).unwrap();
+            }
+            for (target, replacement) in [(cell(0, 0), "이웃"), (cell(0, 1), "첫째"), (cell(1, 3), "마지막")] {
+                seed = editor.replace_cell_text(ReplaceCellText {
+                    version: seed, range: CellTextRange { paragraph: target, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let height = (0..2).map(|row| editor.table_cell_size(seed, cell(row, 0)).unwrap().1.0).sum();
+            let input = scratch.path().join("columns.hwpx");
+            let bytes = match_table_height_to_rows(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), height);
+            std::fs::write(&input, &bytes).unwrap();
+            let copy = scratch.path().join("other.hwpx");
+            std::fs::write(&copy, &bytes).unwrap();
+            let bad = scratch.path().join("invalid-total.hwpx");
+            std::fs::write(&bad, replace_table_dimension(&bytes, "width", 24004)).unwrap();
+            let merged = scratch.path().join("merged.hwpx");
+            let merged_version = editor.edit_table_span(seed, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
+            std::fs::write(&merged, editor.encode_document(merged_version, DocumentFormat::Hwpx).unwrap()).unwrap();
+            let nested = scratch.path().join("nested.hwpx");
+            std::fs::write(&nested, include_bytes!("../tests/fixtures/g132-nested-span.hwpx")).unwrap();
+            let menu = MenuCommand::EqualTableColumns;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let select = |full_band| {
+                click_table_cell(&window, 1, 3, false);
+                for key in [VK_F5, VK_LEFT, VK_LEFT] {
+                    shortcut(state, hwnd, key.0, false, false);
+                }
+                if full_band {
+                    shortcut(state, hwnd, VK_UP.0, false, false);
+                }
+            };
+            let reject = || {
+                assert!(!edit_menu_enabled(hwnd, menu));
+                let before = version();
+                command(hwnd, menu);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), before);
+            };
+            for path in [bad, merged] {
+                state.open_document_path(hwnd, path);
+                select(true);
+                assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 6);
+                reject();
+            }
+            state.open_document_path(hwnd, nested);
+            let run = state.preview.borrow().page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+            assert!(state.preview.borrow_mut().begin_text_drag(run.x + run.width / 2.0, run.y + run.height / 2.0).is_some());
+            for key in [VK_F5, VK_RIGHT] {
+                shortcut(state, hwnd, key.0, false, false);
+            }
+            assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 2);
+            reject();
+
+            assert!(state.create_document_tab(hwnd, Some(input.clone())));
+            select(false);
+            reject();
+            select(true);
+            let target = state.preview.borrow().equal_columns_target().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(copy.clone())));
+            select(true);
+            let before = version();
+            assert_eq!(state.preview.borrow_mut().apply_equal_columns(target), Err(DocumentError::StaleVersion));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+
+            let shown = || state.preview.borrow().page().unwrap().table_cells.clone();
+            let before_regions = shown();
+            assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 6);
+            assert!(edit_menu_enabled(hwnd, menu));
+            command(hwnd, menu);
+            assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 6);
+            let applied = shown();
+            for (new, old) in applied.iter().zip(&before_regions) {
+                assert_eq!((new.bounds.y, new.bounds.height), (old.bounds.y, old.bounds.height));
+                if new.column == 0 {
+                    assert_eq!(new.bounds, old.bounds);
+                }
+            }
+            assert!(!edit_menu_enabled(hwnd, menu));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(shown(), before_regions);
+            let undone = version();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), undone);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(shown(), applied);
+
+            let output = scratch.path().join("equal.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output.clone()).unwrap();
+            for row in 0..2 {
+                let widths = [0, 1, 2, 3].map(|column| editor.table_cell_size(saved, cell(row, column)).unwrap().0.0);
+                assert_eq!(widths, [6001, 6001, 6001, 6000]);
+                assert_eq!(widths[1..].iter().sum::<u32>(), 18002);
+            }
+            for (target, text) in [(cell(0, 0), "이웃"), (cell(0, 1), "첫째"), (cell(1, 3), "마지막")] {
+                assert_eq!(editor.cell_paragraph(saved, target), Ok(text));
+            }
+            state.open_document_path(hwnd, output);
+            assert_eq!(shown(), applied);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(copy).unwrap(), bytes);
+        });
     }
 
     #[test]

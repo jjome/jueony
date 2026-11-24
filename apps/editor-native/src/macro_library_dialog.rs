@@ -39,6 +39,8 @@ const RUN_BACKGROUND: u16 = 631;
 const SAVE_BLANK_TABLE: u16 = 632;
 const RUN_BLANK_TABLE: u16 = 633;
 const RUN_RECORDED_CELL: u16 = 634;
+const RECORD_CENTER: u16 = 635;
+const RUN_CENTER: u16 = 636;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -52,6 +54,8 @@ pub(crate) enum MacroLibraryAction {
     Run(usize),
     RunCell(usize),
     RunRecordedCell(usize),
+    RecordCenter(usize),
+    RunCenter(usize),
     RecordSection(usize),
     RunSection(usize),
     CopyForm(usize),
@@ -181,7 +185,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | DELETE, 0) => choose_displayed(window, state, id),
+        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -226,7 +230,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, false) => "정의를 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, DELETE] {
+    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, index.is_some()) };
     }
@@ -248,6 +252,8 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN => MacroLibraryAction::Run(index),
         RUN_CELL => MacroLibraryAction::RunCell(index),
         RUN_RECORDED_CELL => MacroLibraryAction::RunRecordedCell(index),
+        RECORD_CENTER => MacroLibraryAction::RecordCenter(index),
+        RUN_CENTER => MacroLibraryAction::RunCenter(index),
         RECORD_SECTION => MacroLibraryAction::RecordSection(index),
         RUN_SECTION => MacroLibraryAction::RunSection(index),
         COPY_FORM => MacroLibraryAction::CopyForm(index),
@@ -330,6 +336,8 @@ fn native_template() -> Vec<u32> {
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
         (SAVE_BLANK_TABLE, BUTTON, [12, 371, 124, 18], TAB, "빈 표 레시피 저장"),
+        (RECORD_CENTER, BUTTON, [12, 394, 124, 18], TAB, "문단 가운데 정렬 기록"),
+        (RUN_CENTER, BUTTON, [145, 394, 124, 18], TAB, "문단 정렬 기록 실행"),
         (RUN_RECORDED_CELL, BUTTON, [278, 371, 92, 18], TAB, "셀 기록 실행"),
         (RUN_BLANK_TABLE, BUTTON, [145, 371, 124, 18], TAB, "빈 표 레시피 실행"),
         (RECORD_BACKGROUND, BUTTON, [12, 348, 124, 18], TAB, "구역 단색 배경 기록"),
@@ -343,7 +351,7 @@ fn native_template() -> Vec<u32> {
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 402, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 425, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

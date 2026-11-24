@@ -18,6 +18,113 @@ impl TextClipboard for ScriptedClipboard {
     }
 }
 
+struct RejectedClipboard(std::result::Result<Option<String>, ClipboardError>);
+
+impl TextClipboard for RejectedClipboard {
+    fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> {
+        self.0.clone()
+    }
+
+    fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> {
+        panic!("paste must not write to the clipboard")
+    }
+}
+
+#[test]
+fn native_paste_rejection_preserves_reverse_selection_in_body_and_cell() {
+    use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
+
+    on_test_desktop("PastePreservation", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let mut table_editor = open();
+        let blank = editor.create_document().unwrap();
+        let body = at(0, 0).paragraph;
+        let version = editor.paste_body(blank, at(0, 0), at(0, 0), "한🙂글").unwrap().version;
+        let table = table_editor.open_document(include_bytes!("../tests/fixtures/nested-cell-search.hwpx")).unwrap();
+        let cell = table_editor.source_locations(table).unwrap().find_map(|source| match source {
+            DocumentSourceLocation::Cell(cell) if cell.column == 2 => Some(cell),
+            _ => None,
+        }).unwrap();
+        let table = table_editor.replace_cell_text(ReplaceCellText {
+            version: table, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한🙂글",
+        }).unwrap().version;
+        let oversized = "🙂".repeat(512 * 1024);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original_body = editor.encode_document(version, format).unwrap();
+            assert!(editor.paste_body(blank, at(0, 0), at(0, 0), "오래된 대상").is_err());
+            assert_eq!(editor.encode_document(version, format).unwrap(), original_body);
+
+            for (location, source) in [
+                (DocumentSourceLocation::Body(body), original_body),
+                (DocumentSourceLocation::Cell(cell), table_editor.encode_document(table, format).unwrap()),
+            ] {
+                let in_cell = matches!(location, DocumentSourceLocation::Cell(_));
+                let path = scratch.path().join(format!("paste-{in_cell}.{ext}"));
+                std::fs::write(&path, &source).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                focus(hwnd);
+                window.draw_initial_frame().unwrap();
+                let key = |key, control, shift| window_tabs_test::shortcut(state, hwnd, key, control, shift);
+                if in_cell {
+                    window_tabs_test::click_table_cell(&window, cell.row, cell.column, false);
+                    for _ in 0..4 { key(VK_LEFT.0, false, false); }
+                }
+                for _ in 0..2 { key(VK_RIGHT.0, false, false); }
+                key(VK_LEFT.0, false, true);
+                let current = || {
+                    let preview = state.preview.borrow();
+                    let snap = preview.text_snapshot().unwrap();
+                    (snap.paragraph, snap.text.to_owned(), snap.caret, snap.anchor, snap.version)
+                };
+                let before = current();
+                assert_eq!((before.0, before.1.as_str(), before.2, before.3),
+                    (location, "한🙂글", 3, Some(7)));
+
+                let reject = |payload| {
+                    state.preview.borrow_mut().clipboard(ClipboardCommand::Paste, &mut RejectedClipboard(payload));
+                    assert_eq!(current(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), source);
+                    state.paint(hwnd);
+                    assert_eq!(state.paint_error.get(), None);
+                };
+                reject(Err(ClipboardError::UnsupportedFormat));
+                reject(Err(ClipboardError::Busy));
+                reject(Ok(Some("잘못\0된".to_owned())));
+                reject(Ok(Some(oversized.clone())));
+                reject(Ok(None));
+                if in_cell { reject(Ok(Some("한\r\n줄".to_owned()))); }
+                key(VK_Z.0, true, false);
+                assert_eq!(current(), before);
+
+                state.scripted_paste.set(Some("새🚀"));
+                key(VK_V.0, true, false);
+                let after = current();
+                assert_eq!((after.0, after.1.as_str(), after.2, after.3), (location, "한새🚀글", 10, None));
+                assert_eq!(after.4.revision, before.4.revision + 1);
+                let save = || {
+                    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };
+                    let mut reopened = open();
+                    let version = reopened.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    if in_cell { reopened.cell_paragraph(version, cell).unwrap().to_owned() }
+                    else { reopened.paragraph(version, body).unwrap().to_owned() }
+                };
+                assert_eq!(save(), "한새🚀글");
+                key(VK_Z.0, true, false);
+                assert_eq!(save(), "한🙂글");
+                state.paint(hwnd);
+                assert_eq!(state.paint_error.get(), None);
+                println!("{ext}, cell={in_cell}: rejected paste preserved reverse selection, original bytes and Undo; Unicode replacement and Undo reopened");
+            }
+        }
+    });
+}
+
 struct FocusPeer(HWND);
 
 impl Drop for FocusPeer {

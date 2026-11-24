@@ -178,6 +178,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn basic_numbering_is_supported(&self, _: &Self::Document, _: Paragraph) -> bool {
+        false
+    }
+
+    fn create_basic_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_outline(
         &self, _: &mut Self::Document, _: Paragraph, _: Option<u8>,
     ) -> Result<bool, DocumentError> {
@@ -521,6 +531,14 @@ pub(crate) trait DocumentEngine {
     fn table_cell_size(
         &self, _document: &Self::Document, _cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equal_columns_pending(&self, _doc: &Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_columns(&self, _doc: &mut Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

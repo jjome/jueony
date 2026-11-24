@@ -216,6 +216,22 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn basic_numbering_is_supported(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> bool {
+        self.engine.basic_numbering_is_supported(&document.document, paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.create_basic_numbering(doc, paragraph, numbering).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn paragraph_outline(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<crate::ParagraphOutline, DocumentError> {
@@ -954,6 +970,21 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
         self.engine.table_cell_size(&document.document, cell)
+    }
+
+    pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_columns_pending(&doc.document, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_columns_pending(doc, table, rows, columns)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_columns(doc, table, rows, columns))?;
+        Ok(version)
     }
 
     pub(crate) fn set_table_cell_size(

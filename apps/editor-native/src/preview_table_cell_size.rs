@@ -28,7 +28,11 @@ impl Preview {
             }
         }
         let cell = CellParagraph { table: path.root(), row: coordinate.row, column: coordinate.column, paragraph: 0 };
-        Some(TableCellTarget {
+        Some(self.capture_table_cell_target(page, cell, location))
+    }
+
+    fn capture_table_cell_target(&self, page: u32, cell: CellParagraph, location: CellViewLocation) -> TableCellTarget {
+        TableCellTarget {
             editor: self.editor.review_identity(),
             version: self.version,
             file: self.file.clone(),
@@ -36,7 +40,31 @@ impl Preview {
             cell,
             location,
             text_focus: self.cell_focus,
-        })
+        }
+    }
+
+    pub(crate) fn equal_columns_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return None;
+        }
+        let (path, location) = self.cell_view_location()?;
+        let CellViewLocation::Block { anchor, focus } = location else { return None; };
+        if !path.owners().is_empty() || anchor.row.min(focus.row) != 0 || anchor.column == focus.column {
+            return None;
+        }
+        let rows = anchor.row.max(focus.row).checked_add(1)?;
+        let columns = (anchor.column.min(focus.column), anchor.column.max(focus.column));
+        let cell = CellParagraph { table: path.root(), row: 0, column: columns.0, paragraph: 0 };
+        if !self.editor.equal_columns_pending(self.version, cell.table, rows, columns).ok()? {
+            return None;
+        }
+        Some((self.capture_table_cell_target(self.page()?.index, cell, location), rows, columns))
+    }
+
+    pub(crate) fn apply_equal_columns(
+        &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_columns(version, cell.table, rows, columns))
     }
 
     pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellTarget, (PageLength, PageLength))> {

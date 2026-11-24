@@ -150,6 +150,21 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasicNumberingPattern {
+    Decimal,
+    Parenthesized,
+    ClosingParenthesis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasicNumbering {
+    pub pattern: BasicNumberingPattern,
+    /// Zero-based numbering level, from 0 through 6.
+    pub level: u8,
+    pub start: u16,
+}
+
 /// Outline levels are zero-based and use the stored definition of the paragraph's section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphOutline {
@@ -1371,6 +1386,16 @@ impl Document {
         self.inner.body_paragraph_numbering(paragraph)
     }
 
+    pub fn create_basic_numbering(
+        &mut self, paragraph: BodyParagraph, numbering: BasicNumbering,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.create_basic_numbering(paragraph, numbering)
+    }
+
+    pub fn basic_numbering_is_supported(&self, paragraph: BodyParagraph) -> bool {
+        self.inner.basic_numbering_source(paragraph).is_ok()
+    }
+
     pub fn body_paragraph_outline(&self, paragraph: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
         self.inner.body_paragraph_outline(paragraph)
     }
@@ -1514,6 +1539,14 @@ impl Document {
         &self, table: TableAddress, cell: (u16, u16),
     ) -> Result<(PageLength, PageLength), EditDocumentError> {
         self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn equal_columns_pending(&self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, EditDocumentError> {
+        self.inner.equal_columns_pending(table, rows, columns.0, columns.1)
+    }
+
+    pub fn equalize_columns(&mut self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), EditDocumentError> {
+        self.inner.equalize_columns(table, rows, columns.0, columns.1)
     }
 
     pub fn set_table_cell_size(

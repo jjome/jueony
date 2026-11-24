@@ -232,6 +232,7 @@ enum FileCommand {
     EditTextBox,
     ResizePicture,
     InspectEquation,
+    InspectRectangle,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
     FormatStory(HeaderFooterKind, StoryFormat),
@@ -684,6 +685,7 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::EqualTableColumns => self.run_equal_columns(hwnd),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
@@ -757,6 +759,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
@@ -1162,6 +1165,8 @@ impl WindowState {
                 (true, false, false) => Some(FileCommand::ResizePicture),
                 (false, true, false) => Some(FileCommand::InspectEquation),
                 (false, false, true) => Some(FileCommand::EditTextBox),
+                (false, false, false) => self.visible_selected_rectangle(hwnd, &preview)
+                    .map(|_| FileCommand::InspectRectangle),
                 _ => None,
             }
         });
@@ -1484,6 +1489,7 @@ impl WindowState {
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
+                    selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
                     Ok(carets) => {
@@ -1547,6 +1553,10 @@ impl WindowState {
     fn begin_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         self.cancel_text_drag(hwnd);
         let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_rectangle_focus();
+            }
+            invalidate(hwnd);
             return false;
         };
         unsafe {
@@ -1854,6 +1864,7 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
         MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
@@ -2046,6 +2057,7 @@ impl WindowState {
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
+            FileCommand::InspectRectangle => self.inspect_selected_rectangle(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
@@ -2146,6 +2158,32 @@ impl WindowState {
         if let Err(error) = crate::story_dialog::inspect_text(
             hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
         ) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn visible_selected_rectangle(&self, hwnd: HWND, preview: &Preview) -> Option<jueony_editor_native::PageBasicRectangle> {
+        let (rectangle, (x, y)) = preview.selected_rectangle()?;
+        let size = self.document_client_size(hwnd)?;
+        let scale = 96.0 / dpi(hwnd) as f32;
+        let width = size.width as f32 * scale;
+        let height = size.height.checked_sub(self.tab_height.get())? as f32 * scale;
+        let page = self.view.get().page(width, height, preview.sheet());
+        let x = page.left + x as f32 * page.zoom;
+        let y = page.top + y as f32 * page.zoom;
+        (x >= page.left.max(0.0) && x < page.right.min(width)
+            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::page::STATUS_HEIGHT))
+            .then_some(rectangle)
+    }
+
+    fn inspect_selected_rectangle(&self, hwnd: HWND) {
+        let Some(rectangle) = self.visible_selected_rectangle(hwnd, &self.preview.borrow()) else {
+            return;
+        };
+        let bounds = rectangle.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
             self.set_notice(hwnd, error.to_string());
         }
     }
@@ -2561,12 +2599,23 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
+        let owner = self.preview.borrow().story_view_owner();
         let restored = self.restored_story_selection(address);
         let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
             restored.map(|selection| (selection.anchor, selection.focus))) {
             Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        let current = self.preview.borrow();
+        let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
+            && current.header_footer_for_edit(kind).ok().flatten().is_some_and(|(found_version, found_owner, found_text)| {
+                found_version == version && found_owner == address && found_text == original
+            });
+        drop(current);
+        if !same_target {
+            return self.set_notice(hwnd, "머리말·꼬리말 편집 대상이 변경되었습니다.");
+        }
+        let restored = restored.filter(|selection| self.restored_story_selection(address) == Some(*selection));
         if edited.as_ref() == Some(&original) {
             if let Some(range) = range {
                 self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
@@ -2844,6 +2893,45 @@ impl WindowState {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
                     Ok(Some("저장된 셀 기록을 실행했습니다."))
+                }
+                MacroLibraryAction::RecordCenter(index) | MacroLibraryAction::RunCenter(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordCenter(_));
+                    let recipe = if record {
+                        self.preview.borrow().capture_center_paragraph()
+                            .map_err(|_| "가운데 정렬할 일반 본문 문단에 캐럿을 놓으세요.")?
+                    } else {
+                        store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 문단 정렬 기록이 없습니다.")?
+                    };
+                    let proposal = self.preview.borrow().preview_center_paragraph(&recipe)
+                        .map_err(|_| "기록과 같은 본문 문단·원문·기존 정렬을 확인하세요.")?;
+                    let (paragraph, text, old) = proposal.review();
+                    let alignment = match old {
+                        ParagraphAlignment::Justify => "양쪽",
+                        ParagraphAlignment::Left => "왼쪽",
+                        ParagraphAlignment::Right => "오른쪽",
+                        ParagraphAlignment::Center => "가운데",
+                        ParagraphAlignment::Distribute => "배분",
+                        ParagraphAlignment::Split => "나눔",
+                    };
+                    let location = format!("구역 {} · 문단 {}", paragraph.section.saturating_add(1), paragraph.index.saturating_add(1));
+                    if !crate::model_dialog::confirm_center_paragraph(hwnd,
+                        &format!("{location} · {alignment} 정렬\n{text}"), &format!("{location} · 가운데 정렬\n{text}"))?
+                    {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if record {
+                        store.save_recording(workspace, definition.name(), &recipe)?;
+                        return Ok(Some("가운데 정렬 기록을 저장했습니다. 목록에서 실행할 수 있습니다."));
+                    }
+                    self.preview.borrow_mut().apply_center_paragraph(proposal.approve())
+                        .map_err(|_| "문서 또는 문단이 바뀌었거나 정렬을 적용할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("가운데 정렬 기록을 실행했습니다."))
                 }
                 MacroLibraryAction::SaveBlankTable(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

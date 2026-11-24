@@ -578,6 +578,16 @@ impl DocumentEngine for RhwpWrap {
         document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)
     }
 
+    fn basic_numbering_is_supported(&self, document: &Document, paragraph: Paragraph) -> bool {
+        document.basic_numbering_is_supported(body_paragraph(paragraph))
+    }
+
+    fn create_basic_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        document.create_basic_numbering(body_paragraph(paragraph), numbering).map_err(edit_error)
+    }
+
     fn set_paragraph_outline(
         &self, document: &mut Document, paragraph: Paragraph, level: Option<u8>,
     ) -> Result<bool, DocumentError> {
@@ -752,6 +762,14 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<(PageLength, PageLength), DocumentError> {
         document.table_cell_size(engine_table(cell.table), (cell.row, cell.column))
             .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn equal_columns_pending(&self, doc: &Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        doc.equal_columns_pending(engine_table(table), rows, columns).map_err(edit_error)
+    }
+
+    fn equalize_columns(&self, doc: &mut Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), DocumentError> {
+        doc.equalize_columns(engine_table(table), rows, columns).map_err(edit_error)
     }
 
     fn set_table_cell_size(

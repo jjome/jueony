@@ -775,6 +775,8 @@ dependencies = [
 name = "jueony-editor-native"
 version = "0.1.0"
 dependencies = [
+ "miniz_oxide 0.8.9",
+ "pdf-writer",
  "png 0.18.1",
  "rhwp-wrap",
  "roxmltree 0.21.1",

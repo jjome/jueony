@@ -184,6 +184,10 @@ pub(crate) fn save_new_pdf(owner: HWND) -> Result<Option<PathBuf>, FileDialogErr
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("PDF 문서 (*.pdf)"), pszSpec: w!("*.pdf") }];
     let dialog = configured_output_dialog(&filters, 1, w!("pdf"), w!("PDF로 내보내기"))?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = modal_test::PDF_SAVE_REQUEST.take() {
+        return modal_test::drive_pdf_save(&dialog, owner, &path, cancel).map(new_pdf_destination).transpose();
+    }
     selected_filesystem_path(&dialog, owner)?.map(new_pdf_destination).transpose()
 }
 

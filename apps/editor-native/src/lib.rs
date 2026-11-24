@@ -52,6 +52,9 @@ pub use contracts::{DocumentError, DocumentFormat};
 pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
+#[cfg(windows)]
+#[doc(hidden)]
+pub use file_storage::pdf_file::write_new_pdf;
 pub use rhwp_wrap::PageHideFlags;
 #[cfg(windows)]
 pub use jueony::user_style_shortcuts;

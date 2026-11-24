@@ -404,6 +404,62 @@ mod tests {
     }
 
     #[test]
+    fn legacy_schema_one_with_bookmarks_opens_beside_schema_two_in_both_formats() {
+        use crate::{Paragraph, TextPosition};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = crate::open();
+        let version = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let version = editor.paste_body(version, at, at, "이전 복구 😀").unwrap().version;
+        let version = editor.add_body_bookmark(version, at, "오래된 책갈피").unwrap().version;
+
+        for (format, tag) in [(DocumentFormat::Hwp, 1), (DocumentFormat::Hwpx, 2)] {
+            let directory = scratch.path().join(tag.to_string());
+            fs::create_dir(&directory).unwrap();
+            let store = RecoveryStore::open(&directory).unwrap();
+            let payload = editor.encode_document(version, format).unwrap();
+            let legacy_id = "LegacyDraftA000000000001";
+            let mut header = b"JUEONYRC\x01\x00".to_vec();
+            header.extend([tag, 0]);
+            header.extend(legacy_id.as_bytes());
+            header.extend(17_u64.to_le_bytes());
+            header.extend(3_u64.to_le_bytes());
+            header.extend((payload.len() as u64).to_le_bytes());
+            assert_eq!(header.len(), 60);
+            let mut digest = Sha256::new();
+            digest.update(&header);
+            digest.update(&payload);
+            let legacy_bytes = [header, digest.finalize().to_vec(), payload.clone()].concat();
+            let path = directory.join(format!("draft-{legacy_id}.snapshot"));
+            fs::write(&path, &legacy_bytes).unwrap();
+            let legacy_id = RecoveryId::parse(legacy_id).unwrap();
+
+            let source = store.read(&legacy_id).unwrap().unwrap();
+            assert_eq!(source.bytes, payload);
+            assert_eq!(source.version, DocumentVersion { document: DocumentId(17), revision: 3 });
+            assert_eq!(source.format, format);
+            assert!(source.text_box.is_none());
+            let newer = RecoverySnapshot {
+                version: DocumentVersion { document: DocumentId(17), revision: 4 },
+                format, bytes: payload,
+                text_box: Some(DraftTextBoxSelection::capture(
+                    crate::BodyObjectAddress { anchor: at.paragraph, control: 0 }, "별도 선택", (0, 3),
+                ).unwrap()),
+            };
+            let newer_id = store.create(&newer).unwrap();
+            assert_ne!(newer_id, legacy_id);
+            assert_eq!(store.read(&newer_id).unwrap(), Some(newer));
+            assert_eq!(store.read(&legacy_id).unwrap(), Some(source.clone()));
+            assert_eq!(fs::read(path).unwrap(), legacy_bytes);
+            let mut reopened = crate::open();
+            let restored = reopened.open_document(&source.bytes).unwrap();
+            assert_eq!(reopened.paragraph(restored, at.paragraph), Ok("이전 복구 😀"));
+            assert_eq!(reopened.body_bookmarks(restored).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
     fn draft_text_box_metadata_is_bound_to_the_verified_draft_envelope() {
         let scratch = tempfile::tempdir().unwrap();
         let store = RecoveryStore::open(scratch.path()).unwrap();

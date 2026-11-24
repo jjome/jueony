@@ -60,7 +60,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
-                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "failure", "decline", "apply"],
+                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "revision-race", "stale-third", "failure", "decline", "apply"],
                 (false, true, DocumentFormat::Hwp) => &["revision-race"],
                 (false, true, DocumentFormat::Hwpx) => &["tab-race"],
                 (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
@@ -111,6 +111,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                         "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
+                        "stale-wire" | "revision-race" => vec![reply(json!("\"첫 후보\""))],
+                        "stale-third" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "decline" => candidates.iter().map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
                         _ => ["첫 후보", "둘째 후보", "셋째 후보"].iter()
                             .map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
@@ -140,6 +142,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 let payload: Value = serde_json::from_slice(&request_body).unwrap();
                 let request_version = state.preview.borrow().text_snapshot().unwrap().version;
                 let request_tab = state.active_document_tab();
+                let worker_id = state.model_session.test_worker().unwrap().id;
                 let prompt = payload["input"].as_str().unwrap();
                 if BOUNDED {
                     assert!(prompt.starts_with(&format!("아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다.")));
@@ -148,7 +151,16 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                         assert!(!state.model_session.has_review());
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
                         release.send(()).unwrap();
-                        assert_eq!(wire.recv_timeout(Duration::from_secs(3)).unwrap(), request_body);
+                        let deadline = Instant::now() + Duration::from_secs(3);
+                        let observed = loop {
+                            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
+                            match wire.recv_timeout(Duration::from_millis(10)) {
+                                Ok(bytes) => break bytes,
+                                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                                Err(error) => panic!("follow-up request did not arrive: {error}"),
+                            }
+                        };
+                        assert_eq!(observed, request_body);
                     }
                 } else {
                     assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
@@ -157,6 +169,15 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 assert!(payload.get("tools").is_none());
                 if case == "stale-wire" {
                     state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+                }
+                if case == "stale-third" {
+                    let other = scratch.path().join(format!("stale-third-other.{ext}"));
+                    std::fs::write(&other, &bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(other.clone())));
+                    select_middle(state);
+                    assert_ne!(state.active_document_tab(), request_tab);
+                    assert!(state.preview.borrow().is_current_version(request_version));
+                    assert_eq!(std::fs::read(other).unwrap(), bytes);
                 }
                 if case == "revision-race" {
                     use crate::selection::Direction::Right;
@@ -182,6 +203,28 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 if case == "cancel-wire" { assert!(state.model_session.cancel_request()); }
                 release.send(()).unwrap();
                 server.join().unwrap();
+                if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third") {
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while state.model_session.has_request() && Instant::now() < deadline {
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(!state.model_session.has_request());
+                    assert!(!state.model_session.has_review());
+                    assert_eq!(state.preview.borrow().notice(), Some("검토 대상 문서 또는 선택 범위가 바뀌었습니다."));
+                    let body = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+                    if case == "revision-race" {
+                        assert_eq!(body(), "zABCDqX");
+                        menu(owner, MenuCommand::Undo);
+                    }
+                    assert_eq!(body(), "zABCDq");
+                    let unchanged = state.preview.borrow().text_snapshot().unwrap().version;
+                    menu(owner, MenuCommand::Undo);
+                    assert!(state.preview.borrow().is_current_version(unchanged));
+                    assert_eq!(std::fs::read(file).unwrap(), bytes);
+                    println!("{ext}/{case}: blocked next request");
+                    continue;
+                }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
                 CASE.set(case);

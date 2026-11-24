@@ -1249,7 +1249,9 @@ impl WindowState {
             }
             let job = match openai_edit {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
-                None if candidates => ModelJob::spawn_openai_body_candidates(selection, prompt, consent, Arc::clone(&key), candidate_rounds),
+                None if candidates => ModelJob::spawn_openai_body_candidates(
+                    selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
+                ),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             job.map_err(|_| {
@@ -1280,12 +1282,16 @@ impl WindowState {
         {
             return;
         }
+        self.model_session.check_candidate_dispatch(id, |tab, edit| {
+            tab == self.active_document_tab().map(|tab| tab.get()) && self.body_candidate_target_is_current(edit)
+        });
         let Some(ModelCompletion { result, cancellation, edit, recording }) = self.model_session.finish_current(id) else { return };
         let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
                 self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
             }

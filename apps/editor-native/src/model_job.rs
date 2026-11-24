@@ -6,6 +6,7 @@ use jueony_editor_native::model_runtime::{
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use std::io;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ pub(crate) enum ModelOutput {
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
+    StaleBodyCandidates,
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
@@ -97,6 +99,7 @@ pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box
 pub(crate) struct ModelJob {
     cancellation: Cancellation,
     thread: JoinHandle<ModelResult>,
+    candidate_dispatch: Option<(Option<u64>, Receiver<SyncSender<bool>>)>,
 }
 
 impl ModelJob {
@@ -139,25 +142,37 @@ impl ModelJob {
     pub(crate) fn spawn_openai_body_candidates(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         rounds: Option<usize>,
+        tab: Option<u64>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
             .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
-        Self::start(move |cancellation| {
+        let (dispatch, pending) = mpsc::channel();
+        let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
             if let Some(rounds) = rounds {
-                return collect_body_candidates(&provider, request, &key, cancellation, rounds)
-                    .map(ModelOutput::OpenAiBodyCandidates);
+                return collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch)
+                    .map(|result| result.map_or(ModelOutput::StaleBodyCandidates, ModelOutput::OpenAiBodyCandidates));
             }
-            debug_assert!(rounds.is_none());
             let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
                 .map_err(|_| ModelFailure::InvalidResponse)?;
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
-        })
+        })?;
+        if rounds.is_some() {
+            job.candidate_dispatch = Some((tab, pending));
+        }
+        Ok(job)
+    }
+
+    pub(crate) fn check_candidate_dispatch(&self, validate: impl FnOnce(Option<u64>) -> bool) {
+        if let Some((tab, ready)) = &self.candidate_dispatch {
+            if let Ok(reply) = ready.try_recv() {
+                let _ = reply.send(validate(*tab));
+            }
+        }
     }
 
     pub(crate) fn spawn_openai_rewrite(
@@ -261,7 +276,7 @@ impl ModelJob {
         let cancellation = Cancellation::default();
         let interrupt = cancellation.clone();
         let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || job(&interrupt))?;
-        Ok(Self { cancellation, thread })
+        Ok(Self { cancellation, thread, candidate_dispatch: None })
     }
 
     pub(crate) fn cancel(&self) {
@@ -287,21 +302,23 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
     (2..=3).contains(&rounds) && prompt.chars().count() <= BODY_CANDIDATE_INPUT_CHARS / rounds
 }
 
-#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 fn collect_body_candidates(
     provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
-    cancellation: &Cancellation, rounds: usize,
-) -> Result<Vec<String>, ModelFailure> {
+    cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<bool>>,
+) -> Result<Option<Vec<String>>, ModelFailure> {
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
     }
-    let started = std::time::Instant::now();
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     let mut candidates = Vec::with_capacity(rounds);
-    for _ in 0..rounds {
+    for round in 0..rounds {
+        if round != 0 && !wait_for_candidate_dispatch(&dispatch, cancellation, deadline)? {
+            return Ok(None);
+        }
         if cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
-        let remaining = Duration::from_secs(120).checked_sub(started.elapsed())
+        let remaining = deadline.checked_duration_since(std::time::Instant::now())
             .ok_or(ModelFailure::TimedOut)?;
         let response = provider.generate(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
@@ -313,10 +330,26 @@ fn collect_body_candidates(
         }
         candidates.push(candidate);
     }
-    if started.elapsed() >= Duration::from_secs(120) {
+    if std::time::Instant::now() >= deadline {
         return Err(ModelFailure::TimedOut);
     }
-    Ok(candidates)
+    Ok(Some(candidates))
+}
+
+fn wait_for_candidate_dispatch(
+    dispatch: &mpsc::Sender<SyncSender<bool>>, cancellation: &Cancellation, deadline: std::time::Instant,
+) -> Result<bool, ModelFailure> {
+    let (reply, ready) = mpsc::sync_channel(1);
+    dispatch.send(reply).map_err(|_| ModelFailure::Cancelled)?;
+    loop {
+        if cancellation.is_cancelled() { return Err(ModelFailure::Cancelled); }
+        let remaining = deadline.checked_duration_since(std::time::Instant::now()).ok_or(ModelFailure::TimedOut)?;
+        match ready.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok(allowed) => return Ok(allowed),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ModelFailure::Cancelled),
+        }
+    }
 }
 
 #[test]

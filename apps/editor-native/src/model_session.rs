@@ -96,6 +96,15 @@ impl ModelSession {
         Some(ModelCompletion { result, cancellation, edit, recording })
     }
 
+    pub(crate) fn check_candidate_dispatch(
+        &self, id: usize, validate: impl FnOnce(Option<u64>, &WindowAgentReview) -> bool,
+    ) {
+        let slot = self.request.borrow();
+        if let Some(request) = slot.as_ref().filter(|request| request.id == id) {
+            request.worker.check_candidate_dispatch(|tab| request.edit.as_ref().is_some_and(|edit| validate(tab, edit)));
+        }
+    }
+
     pub(crate) fn stage_review(&self, review: PendingDocumentEdit) -> Option<usize> {
         let mut slot = self.review.borrow_mut();
         if slot.is_some() {

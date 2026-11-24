@@ -2732,6 +2732,46 @@ impl Preview {
         Ok(recording)
     }
 
+    pub(crate) fn current_table_row_break_macro(&self) -> Result<(DocumentVersion, CellParagraph), ReplayError> {
+        let cell = self.cell_focus.ok_or(ReplayError::ChangedTableRowBreak)?.caret.paragraph;
+        Ok((self.version, cell))
+    }
+
+    pub(crate) fn preview_table_row_break_macro(
+        &self, version: DocumentVersion, cell: CellParagraph, recording: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::TableRowBreakProposal, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        match recording {
+            Some(recording) => recording.preview_recorded_table_row_break(&self.editor, version, cell),
+            None => jueony_editor_native::macro_replay::TableRowBreakProposal::preview(&self.editor, version, cell),
+        }
+    }
+
+    pub(crate) fn apply_table_row_break_macro(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        approved: jueony_editor_native::macro_replay::ApprovedTableRowBreak,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        let (current, selected) = self.current_table_row_break_macro()?;
+        if current != version || selected != cell {
+            return Err(ReplayError::ChangedTableRowBreak);
+        }
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedTableRowBreak)?.caret;
+        let updated = if let Some(publish) = publish {
+            match approved.record(&mut self.editor, version, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, version)?
+        };
+        self.cancel_pending_input();
+        self.publish_cell_caret(updated, caret);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn preview_cell_macro(
         &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
     ) -> Result<CellParagraphProposal, ReplayError> {

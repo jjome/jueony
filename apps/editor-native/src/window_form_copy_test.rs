@@ -45,7 +45,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638) {
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -942,5 +942,57 @@ fn native_master_position_recording_menu_round_trip() {
             assert_eq!(std::fs::read(source).unwrap(), baseline);
             assert_eq!(std::fs::read(path).unwrap(), recording);
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_table_row_break_macro_approves_and_replays() {
+    use jueony_editor_native::TextPosition;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    on_test_desktop("TableRowBreakMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(id) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "표 행 나눔" },
+        ).unwrap() else { panic!("workspace creation") };
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        macros.save(id, "여백", "원본", "변경").unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let seeded = editor.insert_table(blank, TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 }, 2, 2).unwrap();
+        let anchor = jueony_editor_native::Paragraph { section: 0, index: 0 };
+        let table = editor.tables(seeded, anchor).unwrap()[0];
+        let settings = editor.table_pagination(seeded, table).unwrap();
+        let seeded = editor.set_table_pagination(seeded, table, jueony_editor_native::TablePagination {
+            page_break: jueony_editor_native::TablePageBreak::None, ..settings
+        }).unwrap();
+        let source = scratch.path().join("source.hwpx");
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        window.state.open_document_path(window.hwnd, source);
+        super::window_tabs_test::click_table_cell(&window, 0, 0, false);
+        let current = || window.state.preview.borrow().current_table_row_break_macro().unwrap();
+        let before = current();
+        let run = |record: bool, approve: bool| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 639 } else { 640 })]);
+            steps.push_back(("표 행 나눔 기록 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            run_macro_steps(&window, steps, None, true);
+        };
+        run(true, false);
+        assert_eq!(current(), before);
+        assert!(macros.load_recording(id, "여백").unwrap().is_none());
+        run(true, true);
+        assert!(macros.load_recording(id, "여백").unwrap().is_some());
+        assert!(current().0.revision > before.0.revision);
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+        assert_eq!(current().1, before.1);
+        run(false, true);
+        assert!(macros.load_recording(id, "여백").unwrap().is_some());
+        assert!(current().0.revision > before.0.revision);
     });
 }

@@ -849,6 +849,9 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                 let store = DraftRecovery::open(&directory).unwrap();
                 if !store.drafts().unwrap().is_empty() {
                     verify_published_snapshot(&store, format);
+                    let entry = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
+                        .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
+                    assert_eq!(&fs::read(entry).unwrap()[8..10], &3_u16.to_le_bytes());
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.
@@ -1147,8 +1150,14 @@ fn saved_history_restart_starts_empty_in_both_formats() {
         let root = scratch.path().canonicalize().unwrap();
         fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspaces).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "새 업무".into() }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "저장 업무".into() }).unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;
+        state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
@@ -1204,8 +1213,13 @@ fn saved_history_restart_probe() {
     super::window_tabs_test::on_worker_desktop(SAVED_HISTORY_PROBE, || {
         let root = isolated_child_profile(Path::new(&env::var_os(SAVED_HISTORY_ROOT).unwrap()));
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let workspace_dir = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+        let saved_workspace = workspaces.state().active_workspace().unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;
+        state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
@@ -1228,6 +1242,29 @@ fn saved_history_restart_probe() {
         assert_eq!(state.active_document_tab(), Some(second_tab));
         assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
         assert_empty_history(&window);
+        let foreign = workspaces.state().workspaces().iter()
+            .find(|workspace| workspace.id() != saved_workspace).unwrap().id();
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+        for (format, path) in [(DocumentFormat::Hwp, first), (DocumentFormat::Hwpx, second)] {
+            let saved = fs::read(&path).unwrap();
+            state.open_document_path(window.hwnd, path.clone());
+            let original_fingerprint = state.preview.borrow().view_source().unwrap().1;
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+            assert_empty_history(&window);
+
+            let parked = root.join(format!("parked.{}", extension(format)));
+            fs::rename(&path, &parked).unwrap();
+            let replaced = write_fixture(&path, format);
+            assert!(replaced != saved);
+            state.open_document_path(window.hwnd, path.clone());
+            assert_ne!(state.preview.borrow().view_source().unwrap().1, original_fingerprint);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
+            assert_empty_history(&window);
+            assert_eq!(fs::read(&path).unwrap(), replaced);
+            fs::remove_file(&path).unwrap();
+            fs::rename(&parked, &path).unwrap();
+            assert_eq!(fs::read(path).unwrap(), saved);
+        }
         close_clean_window(&window);
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });

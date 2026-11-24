@@ -2,6 +2,9 @@ use std::ops::Range;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;
+#[path = "preview_block_selection.rs"]
+mod block_selection;
+use block_selection::BlockSelection;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,6 +64,7 @@ pub struct Preview {
     saved_version: Option<DocumentVersion>,
     caret: TextPosition,
     selection: BodySelection,
+    block_selection: Option<BlockSelection>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -183,6 +187,7 @@ impl Preview {
             saved_version: Some(version),
             caret: START,
             selection: BodySelection::default(),
+            block_selection: None,
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
@@ -1057,6 +1062,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        let extend = extend || self.block_selection_active();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -1128,6 +1134,7 @@ impl Preview {
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.block_selection = None;
         self.text_box_focus = None;
         let version = self.version;
         self.equation_focus = None;
@@ -1397,6 +1404,7 @@ impl Preview {
     }
 
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
+        self.block_selection = None;
         let Some((path, location)) = self.cell_view_location() else { return false };
         let location = match location {
             CellViewLocation::Caret { cell, .. } => CellViewLocation::Block { anchor: cell, focus: cell },
@@ -2423,6 +2431,9 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
+        if self.exit_empty_block_selection() {
+            return true;
+        }
         if self.delete_body_selection() {
             return true;
         }
@@ -2459,6 +2470,9 @@ impl Preview {
 
     pub fn delete(&mut self) {
         self.cancel_pending_input();
+        if self.exit_empty_block_selection() {
+            return;
+        }
         if self.delete_body_selection() {
             return;
         }

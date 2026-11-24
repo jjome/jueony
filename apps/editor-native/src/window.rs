@@ -30,7 +30,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F, VK_F3, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -1117,6 +1117,9 @@ impl WindowState {
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
+                || (!control && !shift && !self.tsf_is_composing()
+                    && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
+                        .is_ok_and(|preview| preview.block_selection_active()))))
                 || (key == VK_F5.0 && !control && !shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
@@ -1544,6 +1547,18 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_F3.0 && !control && !shift {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, Preview::expand_block_selection);
+            }
+            return true;
+        }
+        if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
+            && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active())
+        {
+            self.run_edit_key(hwnd, Preview::cancel_block_selection);
+            return true;
+        }
         if key == VK_F5.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });

@@ -49,8 +49,35 @@ fn cell_address(path: &CellTablePath, cell: CellCoordinate, paragraph: usize) ->
 }
 
 impl Preview {
+    fn delete_following_body_boundary(&mut self) {
+        let Ok((version, at)) = self.body_insertion() else { return };
+        let first = at.paragraph;
+        let next = Paragraph { index: first.index + 1, ..first };
+        let result = if self.editor.paragraph(version, next).is_ok() {
+            self.editor.join_paragraphs(version, first)
+        } else {
+            let right = first.section + 1;
+            let Ok(left_setup) = self.editor.section_page_setup(version, first.section) else { return };
+            if self.editor.section_page_setup(version, right) != Ok(left_setup)
+                || ![first.section, right].into_iter().all(|section| {
+                    self.editor.section_columns(version, section).is_ok_and(|(count, _)| count == 1)
+                        && self.editor.section_master_line(version, section) == Ok(None)
+                })
+            {
+                return;
+            }
+            self.editor.merge_section_boundary(version, right)
+        };
+        if result.is_ok() {
+            self.apply_edit(result);
+        }
+    }
+
     pub(crate) fn delete_word(&mut self, direction: Direction) {
         self.cancel_pending_input();
+        if self.exit_empty_block_selection() {
+            return;
+        }
         if let Some(focus) = self.active_cell_view() {
             if let CellViewLocation::Caret { cell, paragraph, byte } = focus.location {
                 let path = focus.path.clone();
@@ -93,8 +120,7 @@ impl Preview {
                     self.publish_cell_caret(version, CellTextPosition { byte, ..cell.caret });
                 }
             } else {
-                let result = self.editor.join_paragraphs(self.version, self.caret.paragraph);
-                if result.is_ok() { self.apply_edit(result); }
+                self.delete_following_body_boundary();
             }
         }
     }

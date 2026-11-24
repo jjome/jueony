@@ -163,7 +163,7 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let bind_original = |citation: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), citation);
-    let open_original = |binding: &LinkedOriginal| original_paragraph(binding, &mut store.borrow_mut());
+    let open_original = |binding: &LinkedOriginal| original_source_text(binding, &mut store.borrow_mut());
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original))? {
         Some(SearchCitation::Native(citation)) => citation,
@@ -576,11 +576,9 @@ impl Search<'_> {
                     match (actions.open)(token) {
                         Ok(text) => {
                             set_text(window, EXCERPT, &visible_text(&text))?;
-                            if let DocumentSourceLocation::Body(paragraph) = citation.location() {
-                                set_text(window, EXCERPT_LABEL, &format!(
-                                    "원본 읽기 전용 · {}구역 {}번째 문단", paragraph.section + 1, paragraph.index + 1,
-                                ))?;
-                            }
+                            set_text(window, EXCERPT_LABEL, &format!(
+                                "원본 읽기 전용 · {}", source_location(citation.location()),
+                            ))?;
                         }
                         Err(error) => {
                             set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
@@ -603,7 +601,7 @@ impl Search<'_> {
                     set_text(window, EXCERPT, &visible_text(&excerpt))?;
                     set_buttons(window, [(CHOOSE, true)])?;
                     if let (Some(actions), SearchCitation::Native(hit)) = (&self.original, citation)
-                        && id == MATCHES && matches!(hit.location(), DocumentSourceLocation::Body(_))
+                        && id == MATCHES
                         && self.bound_original.borrow().is_none()
                     {
                         match (actions.bind)(hit) {
@@ -631,19 +629,16 @@ impl Search<'_> {
     }
 }
 
-fn original_paragraph(binding: &LinkedOriginal, store: &mut WorkspaceStore) -> Result<String, String> {
+fn original_source_text(binding: &LinkedOriginal, store: &mut WorkspaceStore) -> Result<String, String> {
     let snapshot = binding.open(store).map_err(|error| error.to_string())?;
-    if !matches!(snapshot.location, DocumentSourceLocation::Body(_)) {
-        return Err("본문 문단만 원본 미리보기에서 열 수 있습니다.".into());
-    }
     let mut editor = open();
     let document = editor.open_document(&snapshot.bytes).map_err(|_| "원본 문서를 미리 볼 수 없습니다.".to_owned())?;
     editor.source_text(document, snapshot.location).map(str::to_owned)
-        .map_err(|_| "선택한 원본 문단을 확인할 수 없습니다.".to_owned())
+        .map_err(|_| "선택한 원본 위치를 확인할 수 없습니다.".to_owned())
 }
 
-fn citation_location(citation: &Citation) -> String {
-    let location = match citation.location() {
+fn source_location(location: DocumentSourceLocation) -> String {
+    match location {
         DocumentSourceLocation::Body(paragraph) => {
             format!("{}구역 본문 {}번째 문단", paragraph.section + 1, paragraph.index + 1)
         }
@@ -652,9 +647,12 @@ fn citation_location(citation: &Citation) -> String {
             cell.table.anchor.section + 1, cell.table.anchor.index + 1, cell.table.control + 1,
             usize::from(cell.row) + 1, usize::from(cell.column) + 1, cell.paragraph + 1,
         ),
-    };
+    }
+}
+
+fn citation_location(citation: &Citation) -> String {
     let range = citation.bytes();
-    format!("{location} · UTF-8 {}..{}", range.start, range.end)
+    format!("{} · UTF-8 {}..{}", source_location(citation.location()), range.start, range.end)
 }
 
 fn display_path(path: &Path) -> String {
@@ -952,12 +950,23 @@ fn wide(units: &mut Vec<u16>, text: &str) {
 mod original_preview_tests {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
-    use jueony_editor_native::{Paragraph, TextPosition, workspaces::{WorkspaceChange, WorkspaceCommand}};
+    use sha2::Digest;
+    use jueony_editor_native::{CellParagraph, CellTextRange, Paragraph, ReplaceCellText, TextPosition,
+        workspaces::{WorkspaceChange, WorkspaceCommand}};
     use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
         WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}};
 
     #[test]
     fn linked_original_button_keeps_the_selected_body_and_rejects_path_replacement() {
+        exercise_original(false);
+    }
+
+    #[test]
+    fn linked_original_button_keeps_the_selected_cell_and_rejects_path_replacement() {
+        exercise_original(true);
+    }
+
+    fn exercise_original(table_cell: bool) {
         let scratch = tempfile::tempdir().unwrap();
         let linked = scratch.path().join("linked");
         std::fs::create_dir(&linked).unwrap();
@@ -973,13 +982,35 @@ mod original_preview_tests {
         let mut editor = open();
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-        let version = editor.paste_body(blank, at, at, "첫째 47000\n선택한 둘째 47000").unwrap().version;
+        let (version, expected, coordinate, bad_location) = if table_cell {
+            let title = "표 원본 대조";
+            let authored = editor.paste_body(blank, at, at, title).unwrap().version;
+            let mut version = editor.insert_table(authored, TextPosition { byte: title.len(), ..at }, 1, 2).unwrap();
+            let anchor = Paragraph { section: 0, index: 1 };
+            let table = editor.tables(version, anchor).unwrap()[0];
+            for (column, replacement) in [(0, "다른 셀 47000"), (1, "선택한 셀 47000")] {
+                let paragraph = CellParagraph { table, row: 0, column, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let invalid = DocumentSourceLocation::Cell(CellParagraph { table, row: 0, column: 2, paragraph: 0 });
+            (version, "선택한 셀 47000", "행 1 · 열 2 · 셀 문단 1", Some(invalid))
+        } else {
+            let version = editor.paste_body(blank, at, at, "첫째 47000\n선택한 둘째 47000").unwrap().version;
+            (version, "선택한 둘째 47000", "2번째 문단", None)
+        };
         for (name, format) in [("same.hwp", DocumentFormat::Hwp), ("same.hwpx", DocumentFormat::Hwpx)] {
             let path = linked.join(name);
             let bytes = editor.encode_document(version, format).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             let relative = FolderRelativePath::parse(Path::new(name)).unwrap();
             let revision = store.borrow().state().revision();
+            if let Some(location) = bad_location {
+                let token = LinkedOriginal::bind(&mut store.borrow_mut(), workspace, revision, folder,
+                    relative.clone(), sha2::Sha256::digest(&bytes).into(), location).unwrap();
+                assert!(original_source_text(&token, &mut store.borrow_mut()).is_err());
+            }
             let sources = RefCell::new(native::NativeSources::new(&store.borrow(), workspace, revision, folder, vec![relative]).unwrap());
             let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath|
                 store.read_linked_document(workspace, folder, path);
@@ -992,7 +1023,7 @@ mod original_preview_tests {
                 _ => panic!("native hit"),
             };
             let bind = |hit: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), hit);
-            let reopen = |token: &LinkedOriginal| original_paragraph(token, &mut store.borrow_mut());
+            let reopen = |token: &LinkedOriginal| original_source_text(token, &mut store.borrow_mut());
             let search = Search {
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
@@ -1023,8 +1054,8 @@ mod original_preview_tests {
                     let len = unsafe { GetWindowTextW(item, &mut buffer) } as usize;
                     Ok(String::from_utf16_lossy(&buffer[..len]))
                 };
-                assert_eq!(text(EXCERPT)?, "선택한 둘째 47000");
-                assert!(text(EXCERPT_LABEL)?.contains("2번째 문단"));
+                assert_eq!(text(EXCERPT)?, expected);
+                assert!(text(EXCERPT_LABEL)?.contains(coordinate));
                 let parked = path.with_extension("parked");
                 std::fs::rename(&path, &parked).unwrap();
                 std::fs::write(&path, &bytes).unwrap();

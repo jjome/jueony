@@ -438,6 +438,8 @@ mod tests {
         let mut seed = new_document(NewDocument::default()).unwrap();
         let core = &mut seed.inner.core;
         core.insert_text_native(0, 0, 0, "neighbor").unwrap();
+        core.insert_section_break_native(0, 0, "neighbor".len()).unwrap();
+        core.insert_text_native(1, 0, 0, "other section").unwrap();
         core.create_shape_control_native(
             0, 0, 0, 9_000, 6_000, 12_000, 18_000, false, "Square", "shape", false, false, &[],
         ).unwrap();
@@ -478,6 +480,15 @@ mod tests {
                 assert_eq!(inspect(&rejected).common.width, 9_000);
             }
             let before = document.encode(format).unwrap();
+            for invalid in [
+                BodyObjectAddress { anchor: BodyParagraph { section: 2, paragraph: 0 }, control },
+                BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 1 }, control },
+                BodyObjectAddress { anchor, control: usize::MAX },
+            ] {
+                assert!(document.resize_body_rectangle_axis(
+                    invalid, extent, RectangleResizeAxis::Width, PageLength(10_000),
+                ).is_err());
+            }
             assert_eq!(
                 document.resize_body_rectangle_axis(owner, extent, RectangleResizeAxis::Width, PageLength(0)),
                 Err(EditDocumentError::InvalidRange)
@@ -491,18 +502,36 @@ mod tests {
             );
             assert_eq!(document.encode(format).unwrap(), before);
             let checkpoint = document.checkpoint().unwrap();
-            let mut expected = inspect(&document);
-            expected.common.width = 10_000;
-            expected.drawing.shape_attr.current_width = 10_000;
-            assert_eq!(
-                document.resize_body_rectangle_axis(owner, extent, RectangleResizeAxis::Width, PageLength(10_000)),
-                Ok(true), "{format:?}"
-            );
-            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
-            assert_eq!(serde_json::to_value(inspect(&reopened)).unwrap(), serde_json::to_value(expected).unwrap());
-            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "neighbor");
-            document.restore_checkpoint(&checkpoint).unwrap();
-            assert_eq!(document.encode(format).unwrap(), before);
+            let adjacent = BodyParagraph { section: 1, paragraph: 0 };
+            let neighbor = other_section_state(document.inner.core.document(), 0);
+            for (axis, length) in [(RectangleResizeAxis::Width, 10_000), (RectangleResizeAxis::Height, 7_000)] {
+                let mut expected = inspect(&document);
+                match axis {
+                    RectangleResizeAxis::Width => {
+                        expected.common.width = length;
+                        expected.drawing.shape_attr.current_width = length;
+                    }
+                    RectangleResizeAxis::Height => {
+                        expected.common.height = length;
+                        expected.drawing.shape_attr.current_height = length;
+                    }
+                }
+                assert_eq!(
+                    document.resize_body_rectangle_axis(owner, extent, axis, PageLength(length)),
+                    Ok(true), "{format:?} {axis:?}"
+                );
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(serde_json::to_value(inspect(&reopened)).unwrap(), serde_json::to_value(expected).unwrap());
+                assert_eq!(reopened.paragraph_text(anchor).unwrap(), "neighbor");
+                assert_eq!(reopened.paragraph_text(adjacent).unwrap(), "other section");
+                assert_eq!(other_section_state(document.inner.core.document(), 0), neighbor);
+                assert_eq!(
+                    section_model_digest(&copy_section_model(&reopened.inner.core.document().sections[1])),
+                    section_model_digest(&copy_section_model(&document.inner.core.document().sections[1])),
+                );
+                document.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(document.encode(format).unwrap(), before);
+            }
         }
     }
 

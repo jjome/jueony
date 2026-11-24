@@ -82,7 +82,7 @@ mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{FindWindowExW, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER,
-            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, SendMessageW, SetTimer, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP},
+            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetTimer, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
     };
     use std::cell::{Cell, RefCell};
 
@@ -147,12 +147,15 @@ mod tests {
             let seed = reader.open_document(fixture).unwrap();
             let hwp = reader.encode_document(seed, jueony_editor_native::DocumentFormat::Hwp).unwrap();
             WORKSPACE.set(Some(work));
+            // Destroying an app window posts WM_QUIT. Keep one HWND for the two
+            // inputs so a previous iteration cannot terminate a modal loop.
+            let window = Window::create().unwrap();
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let mut hwpx_address = None;
             for (ext, bytes) in [("hwpx", fixture.as_slice()), ("hwp", hwp.as_slice())] {
                 let file = temp.path().join(format!("nested.{ext}"));
                 std::fs::write(&file, bytes).unwrap();
-                let window = Window::create().unwrap();
-                unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
-                window.draw_initial_frame().unwrap();
                 window.state.open_document_path(window.hwnd, file.clone());
                 let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
                 let point = {
@@ -171,14 +174,21 @@ mod tests {
                 assert!(window.state.preview.borrow().has_nested_read_selection());
                 let stamp = || window.state.preview.borrow().page_with_version().unwrap().0;
                 let original = stamp();
-                if ext == "hwp" {
-                    SHOWN.set(false);
-                    LOCATION.set(false);
-                    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(1700)), None); }
-                    assert!(!SHOWN.get() && !LOCATION.get());
-                    assert_eq!(stamp(), original);
-                    assert_eq!(std::fs::read(file).unwrap(), bytes);
-                    continue;
+                let (workspace, thread) = WORKSPACE.with_borrow(|path| {
+                    let session = WorkspaceSession::existing(path.clone()).unwrap().unwrap();
+                    let (workspace, thread) = session.active_chat().unwrap();
+                    (workspace.id(), thread)
+                });
+                let target = window.state.preview.borrow().capture_nested_table_read(workspace, thread).unwrap();
+                let address = target.selected_address();
+                assert_eq!(address.path.len(), 2);
+                let reopened = reader.open_file(file.clone()).unwrap();
+                assert_eq!(reader.nested_cell_text(reopened, address), Ok("왼쪽"));
+                assert_eq!(window.state.preview.borrow().read_nested_table_target(&target, workspace, thread), Ok("왼쪽"));
+                if ext == "hwpx" {
+                    hwpx_address = Some(address.clone());
+                } else {
+                    assert_eq!(Some(address), hwpx_address.as_ref());
                 }
                 for timer in [6001, 6002, 6003, 6004] {
                     SHOWN.set(false);
@@ -196,6 +206,10 @@ mod tests {
                 }
                 assert_eq!(std::fs::read(file).unwrap(), bytes);
             }
+            drop(window);
+            let mut quit = MSG::default();
+            assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+            assert_eq!(quit.message, WM_QUIT);
             WORKSPACE.take();
         });
     }

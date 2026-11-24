@@ -16,6 +16,11 @@ pub(crate) struct NestedTableReadTarget {
 }
 
 impl NestedTableReadTarget {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn selected_address(&self) -> &NestedCellAddress {
+        &self.address
+    }
+
     pub(crate) fn description(&self) -> String {
         let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
         format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}\n\n선택한 셀 문단을 이 창에 읽기 전용으로 표시할까요?",

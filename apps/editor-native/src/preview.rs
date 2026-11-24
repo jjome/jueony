@@ -599,7 +599,7 @@ impl Preview {
         self.header_footer_selection(kind, true)
     }
 
-    pub(crate) fn header_footer_for_alignment(
+    pub(crate) fn header_footer_for_format(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
         self.header_footer_selection(kind, false)
@@ -643,6 +643,16 @@ impl Preview {
     pub(crate) fn center_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
         self.verify_header_footer_selection(&target, false)?;
         let updated = self.editor.center_header_footer(target.version, target.address)?;
+        if updated == target.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn bold_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
+        self.verify_header_footer_selection(&target, false)?;
+        let updated = self.editor.bold_header_footer(target.version, target.address)?;
         if updated == target.version {
             return Ok(false);
         }
@@ -2139,6 +2149,24 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_paragraph_outline(
+        &self,
+    ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((paragraph, self.editor.paragraph_outline(self.version, paragraph)?))
+    }
+
+    pub(crate) fn apply_paragraph_outline(&mut self, paragraph: Paragraph, level: Option<u8>) -> Result<(), DocumentError> {
+        let updated = self.editor.set_paragraph_outline(self.version, paragraph, level)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_tabs(
         &self,
     ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {
@@ -2351,6 +2379,13 @@ impl Preview {
             return Err(ReplayError::MissingMatch);
         }
         CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
+    }
+
+    pub(crate) fn preview_recorded_cell(
+        &self, recording: &DocumentMacro,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        recording.preview_recorded_cell(&self.editor, self.version, target)
     }
 
     pub(crate) fn apply_cell_macro(

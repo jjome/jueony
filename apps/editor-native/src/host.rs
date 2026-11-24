@@ -187,6 +187,17 @@ impl Host {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn paragraph_outline(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
+        self.editing.paragraph_outline(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_outline(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, level: Option<u8>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_outline(document, version, paragraph, level)
+    }
+
     pub(crate) fn set_paragraph_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -542,6 +553,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.center_header_footer(document, version, address)
+    }
+
+    pub(crate) fn bold_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.bold_header_footer(document, version, address)
     }
 
     pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {

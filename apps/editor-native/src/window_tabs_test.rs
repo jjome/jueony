@@ -369,6 +369,91 @@ fn bullet_fixture(
 }
 
 #[test]
+fn native_basic_numbering_clone_keeps_source_and_has_one_undo_in_both_formats() {
+    use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, DocumentError, DocumentFormat, Paragraph, ParagraphNumbering, TextPosition};
+
+    fn move_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("CloneNumbering", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let text = editor.paste_body(blank, at, at, "한🙂글\n번호 원본").unwrap().version;
+        let (fixture, source_id) = editor.create_basic_numbering(text, neighbor,
+            BasicNumbering { pattern: BasicNumberingPattern::Parenthesized, level: 0, start: 23 }).unwrap();
+        let source_number = Some(ParagraphNumbering { definition_id: source_id, level: 0 });
+        let choice = format!("{source_id}:1");
+        let submit = |value, callback| drive_single_line_dialog(
+            &window, MenuCommand::CloneBasicNumbering, "기본 문단 번호 모양 복제", value, callback,
+        );
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("clone-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let count = editor.paragraph_numbering_definition_count(source).unwrap();
+            let catalog = editor.cloneable_basic_numberings(source).unwrap();
+            assert!(catalog.contains(&source_id));
+            let styles = [editor.paragraph_style(source, paragraph).unwrap(), editor.paragraph_style(source, neighbor).unwrap()];
+            let direct = editor.open_document(&bytes).unwrap();
+            let (new, id) = editor.clone_basic_numbering(direct, paragraph, source_id, 0).unwrap();
+            assert_eq!(id, count + 1);
+            assert_eq!(editor.clone_basic_numbering(direct, paragraph, source_id, 0), Err(DocumentError::StaleVersion));
+            assert_eq!(editor.paragraph_numbering(new, neighbor), Ok(source_number));
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..2 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None, None);
+            submit(Some("65535:1"), None);
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            submit(Some(&choice), Some(move_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some(&choice), None);
+            assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            let copied = Some(ParagraphNumbering { definition_id: count + 1, level: 0 });
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected, definitions| {
+                let path = scratch.path().join(format!("clone-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let saved = editor.open_file(path).unwrap();
+                assert_eq!(editor.paragraph_numbering_definition_count(saved), Ok(definitions));
+                assert_eq!(editor.paragraph_numbering(saved, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(source_number));
+                assert_eq!(editor.paragraph_style(saved, paragraph), Ok(styles[0]));
+                assert_eq!(editor.paragraph_style(saved, neighbor), Ok(styles[1]));
+                assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
+                assert_eq!(editor.paragraph(saved, neighbor), Ok("번호 원본"));
+            };
+            verify(&mut editor, "applied", copied, count + 1);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None, count);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo", copied, count + 1);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_basic_numbering_creates_one_definition_and_applies_it_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
 
@@ -1430,39 +1515,41 @@ pub(super) fn answer_single_line_dialog(
 }
 
 pub(super) fn drive_single_line_dialog(
-    window: &Window, menu: MenuCommand, title: &'static str, input: Option<&'static str>,
+    window: &Window, menu: MenuCommand, title: &'static str, input: Option<&str>,
     before_submit: Option<fn(HWND)>,
 ) {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
-    type DialogAnswer = (&'static str, Option<&'static str>, Option<fn(HWND)>);
+    type DialogAnswer = (&'static str, Option<String>, Option<fn(HWND)>);
     thread_local! { static SAMPLE: Cell<Option<DialogAnswer>> = const { Cell::new(None) }; }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Some((title, sample, before_submit)) = SAMPLE.get() else { return };
-        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
-        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+        let Some((title, sample, before_submit)) = SAMPLE.take() else { return };
+        let caption: Vec<_> = title.encode_utf16().chain([0]).collect();
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(caption.as_ptr())) }) else {
+            SAMPLE.set(Some((title, sample, before_submit)));
+            return;
+        };
         unsafe {
             let _ = KillTimer(Some(owner), timer);
             let Some(sample) = sample else {
-                SAMPLE.set(None);
                 SendMessageW(dialog, WM_CLOSE, None, None);
                 return;
             };
-            let sample: Vec<_> = sample.encode_utf16().chain([0]).collect();
+            let encoded: Vec<_> = sample.encode_utf16().chain([0]).collect();
             if GetDlgItem(Some(dialog), 610).is_ok()
-                && SetDlgItemTextW(dialog, 610, PCWSTR(sample.as_ptr())).is_ok()
+                && SetDlgItemTextW(dialog, 610, PCWSTR(encoded.as_ptr())).is_ok()
             {
-                SAMPLE.set(None);
                 if let Some(before_submit) = before_submit {
                     before_submit(owner);
                 }
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             } else {
+                SAMPLE.set(Some((title, Some(sample), before_submit)));
                 SendMessageW(dialog, WM_CLOSE, None, None);
             }
         }
     }
-    SAMPLE.set(Some((title, input, before_submit)));
+    SAMPLE.set(Some((title, input.map(str::to_owned), before_submit)));
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
     command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };

@@ -2255,6 +2255,18 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn cloneable_basic_numberings(&self) -> Result<Vec<u16>, DocumentError> {
+        self.editor.cloneable_basic_numberings(self.version)
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &mut self, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(), DocumentError> {
+        let (version, _) = self.editor.clone_basic_numbering(self.version, paragraph, source, level)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_outline(
         &self,
     ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {

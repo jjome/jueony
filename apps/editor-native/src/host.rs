@@ -189,6 +189,17 @@ impl Host {
         Ok(self.editing.basic_numbering_is_supported(self.current_document(version)?, paragraph))
     }
 
+    pub(crate) fn cloneable_basic_numberings(&self, version: DocumentVersion) -> Result<Vec<u16>, DocumentError> {
+        self.editing.cloneable_basic_numberings(self.current_document(version)?)
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clone_basic_numbering(document, version, paragraph, source, level)
+    }
+
     pub(crate) fn create_basic_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
     ) -> Result<(DocumentVersion, u16), DocumentError> {

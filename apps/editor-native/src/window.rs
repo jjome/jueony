@@ -768,6 +768,7 @@ impl WindowState {
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
             MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
+            MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {

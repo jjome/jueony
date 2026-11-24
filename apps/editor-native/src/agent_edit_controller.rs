@@ -111,6 +111,16 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_line_numbers(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::LineNumberTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_line_numbers(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::LineNumbers(target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -147,7 +157,7 @@ impl ModelSession {
     }
 
     pub(crate) fn apply_document_review(
-        &self, id: usize, preview: &RefCell<Preview>, blocked: impl FnOnce() -> bool,
+        &self, id: usize, preview: &RefCell<Preview>, tab: Option<u64>, blocked: impl FnOnce() -> bool,
     ) -> ReviewApplication {
         let Some(review) = self.take_review(id) else { return ReviewApplication::Ignored };
         if blocked() {
@@ -162,6 +172,8 @@ impl ModelSession {
             PendingDocumentEdit::SplitPrimary(review) => preview.apply_agent_split_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::JoinTables(review) => preview.apply_agent_join_tables(review.approve()).map(|()| true)
+                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::LineNumbers(target) => preview.apply_agent_line_numbers(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

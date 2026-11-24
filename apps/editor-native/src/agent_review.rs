@@ -23,6 +23,10 @@ mod agent_table_join;
 pub(crate) use agent_table_join::{ApprovedJoinTables, JoinTablesContext, JoinTablesReview, JoinTablesTarget};
 #[path = "agent_cell_subdivision.rs"]
 mod agent_cell_subdivision;
+#[path = "agent_line_numbers.rs"]
+mod agent_line_numbers;
+pub(crate) use agent_line_numbers::LineNumberTarget;
+
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_cell_width.rs"]
 pub(crate) mod agent_cell_width;

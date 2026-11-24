@@ -2,6 +2,27 @@ use super::*;
 use jueony_editor_native::{LineNumberRestart, SectionLineNumbers};
 
 impl WindowState {
+    pub(super) fn capture_agent_line_number_request(&self, hwnd: HWND)
+        -> std::result::Result<Option<crate::agent_review::LineNumberTarget>, &'static str> {
+        let captured = self.preview.borrow().current_section_line_numbers()
+            .map_err(|_| "지원되는 HWPX 일반 본문 구역에 캐럿을 놓으세요.")?;
+        let owner = self.preview.borrow().story_view_owner();
+        let tab = self.active_document_tab().map(|id| id.get());
+        let value = format!("{}, {}, {}, {}, {}", u8::from(captured.2.enabled), captured.2.restart as u8,
+            captured.2.start, captured.2.interval, captured.2.distance);
+        let label = format!("{}구역 · 표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 주기, 거리(HWPUNIT)", captured.1 + 1);
+        let Some(input) = crate::story_dialog::edit_single_line(hwnd, "줄 번호 제안 설정 (HWPX)", &label, &value)
+            .map_err(|_| "줄 번호 제안 설정 창을 열 수 없습니다.")? else { return Ok(None) };
+        let settings = parse_settings(&input).ok_or("지원되는 줄 번호 설정을 입력하세요.")?;
+        if settings == captured.2 { return Err("변경할 줄 번호 설정을 입력하세요."); }
+        let target = crate::agent_review::LineNumberTarget { owner, tab, current: captured, settings };
+        self.preview.borrow().check_agent_line_numbers(self.active_document_tab().map(|id| id.get()), &target)
+            .map_err(|_| "확인한 구역이나 문서가 바뀌었습니다.")?;
+        self.preview.borrow().preflight_agent_line_numbers(&target)
+            .map_err(|_| "현재 구역에 이 줄 번호 설정을 안전하게 적용할 수 없습니다.")?;
+        Ok(Some(target))
+    }
+
     pub(super) fn change_section_line_numbers(&self, hwnd: HWND) {
         let captured = self.preview.borrow().current_section_line_numbers();
         let Ok(captured) = captured else {

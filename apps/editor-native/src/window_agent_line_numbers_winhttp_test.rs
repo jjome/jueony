@@ -102,3 +102,140 @@ fn exercise_single_slot(rename: bool) {
             },
         );
 }
+
+unsafe extern "system" fn drive_line_number_settings(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+    let Some(dialog) = owned_popup(owner) else { return };
+    if unsafe { SetDlgItemTextW(dialog, 610, windows::core::w!("1, 2, 7, 1, 450")) }.is_err() { return; }
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+    }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a043_release_menu() {
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
+    on_test_desktop("OpenAiLineNumbersRelease", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        let policy = scratch.path().join("policy.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        fixture.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫째둘째",
+        }).unwrap();
+        fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
+        let bytes = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+
+        for scenario in ["deny-send", "policy", "decline", "stale-edit", "stale-tab", "apply"] {
+            let path = scratch.path().join(format!("{scenario}.hwpx"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let before = state.preview.borrow().current_section_line_numbers().unwrap();
+            assert_eq!(before.1, 0);
+            set_institutional_policy_fixture(Some(if scenario == "policy" {
+                scratch.path().join("missing.json").into_os_string()
+            } else {
+                policy.clone().into_os_string()
+            }));
+            let timer = unsafe { SetTimer(Some(owner), 149, 25, Some(drive_line_number_settings)) };
+            assert_ne!(timer, 0);
+            let invoke = || menu(owner, MenuCommand::ModelLineNumbers);
+            if matches!(scenario, "deny-send" | "policy") {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let port = listener.local_addr().unwrap().port();
+                OPENAI_WIRE.set(Some(port));
+                if scenario == "deny-send" {
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                } else {
+                    with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                }
+                assert_eq!(OPENAI_WIRE.take(), Some(port));
+                assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                assert!(!state.model_session.has_request());
+                assert_eq!(state.preview.borrow().current_section_line_numbers(), Ok(before));
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                continue;
+            }
+            let reply = json!({"status":"completed","output":[{
+                "type":"function_call","status":"completed","call_id":"release_line_numbers","name":TOOL,
+                "arguments":"{\"slot\":0}",
+            }]}).to_string();
+            let (port, wire, server) = openai_server(reply.into_bytes(), false);
+            OPENAI_WIRE.set(Some(port));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(payload["input"], PROMPT);
+            assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            if scenario == "stale-edit" {
+                state.preview.borrow_mut().committed_unit('x' as u16);
+            } else if scenario == "stale-tab" {
+                assert!(state.create_document_tab(owner, None));
+            }
+            REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+            let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+            assert_ne!(review_timer, 0);
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review_timer); }
+            let stale = scenario.starts_with("stale");
+            assert_eq!(REVIEW_ACTION.take().is_some(), stale);
+            if !stale {
+                let [_, old, new] = OBSERVED.take().unwrap();
+                assert!(old.contains("1구역"));
+                assert!(new.contains("시작 7"));
+            }
+            let mut msg = MSG::default();
+            let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+            assert_eq!(queued, scenario == "apply");
+            if queued {
+                unsafe { DispatchMessageW(&msg); }
+                let updated = state.preview.borrow().current_section_line_numbers().unwrap();
+                assert_eq!(updated.0.revision, before.0.revision + 1);
+                assert_eq!(updated.2.start, 7);
+                let output = scratch.path().join("saved.hwpx");
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let version = reopened.open_file(output).unwrap();
+                assert_eq!(reopened.section_line_numbers(version, 0), Ok(updated.2));
+                assert_eq!(reopened.section_line_numbers(version, 1), Ok(Default::default()));
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().current_section_line_numbers().unwrap().2, before.2);
+                let undo_path = scratch.path().join("undo.hwpx");
+                state.preview.borrow_mut().save_new_file(undo_path.clone()).unwrap();
+                let restored = reopened.open_file(undo_path).unwrap();
+                let original = reopened.open_file(path.clone()).unwrap();
+                assert_eq!(reopened.encode_document(restored, DocumentFormat::Hwpx).unwrap(),
+                    reopened.encode_document(original, DocumentFormat::Hwpx).unwrap());
+            } else if scenario != "stale-tab" {
+                assert_eq!(state.preview.borrow().current_section_line_numbers().unwrap().2, before.2);
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            println!("{scenario}: verified");
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}

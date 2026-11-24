@@ -528,6 +528,31 @@ impl Preview {
         Ok((version, section, self.editor.section_page_border_policy(version, section)?))
     }
 
+    pub(crate) fn check_agent_line_numbers(&self, tab: Option<u64>, target: &crate::agent_review::LineNumberTarget)
+        -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        if tab != target.tab || !Arc::ptr_eq(&self.story_view_owner(), &target.owner)
+            || self.current_section_line_numbers().ok() != Some(target.current)
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn preflight_agent_line_numbers(&self, target: &crate::agent_review::LineNumberTarget)
+        -> Result<(), crate::agent_review::AgentEditError>
+    {
+        target.preflight(&self.editor)
+    }
+
+    pub(crate) fn apply_agent_line_numbers(&mut self, tab: Option<u64>, target: crate::agent_review::LineNumberTarget)
+        -> Result<bool, String> {
+        self.check_agent_line_numbers(tab, &target).map_err(|error| error.to_string())?;
+        target.preflight(&self.editor).map_err(|error| error.to_string())?;
+        self.apply_section_line_numbers(target.current, target.settings)
+            .map_err(|_| "현재 구역에 줄 번호를 적용하지 못했습니다.".to_owned())
+    }
+
     pub(crate) fn apply_section_line_numbers(
         &mut self,
         captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),

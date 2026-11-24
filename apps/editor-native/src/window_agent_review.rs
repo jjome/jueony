@@ -199,6 +199,12 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn review_agent_line_numbers(&self, hwnd: HWND, target: crate::agent_review::LineNumberTarget) {
+        let tab = self.active_document_tab().map(|id| id.get());
+        let staged = self.model_session.prepare_line_numbers(&self.preview.borrow(), tab, target);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
         let (id, comparison) = match staged {
             Ok(staged) => staged,
@@ -225,7 +231,7 @@ impl WindowState {
     }
 
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
-        match self.model_session.apply_document_review(id, &self.preview, || {
+        match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             self.file_prompt.get() || self.tsf_is_composing()
         }) {
             ReviewApplication::Ignored => {}

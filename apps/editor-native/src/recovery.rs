@@ -22,6 +22,14 @@ impl DraftRecoveryError {
     pub fn is_missing_entry(&self) -> bool {
         self.0.kind() == RecoveryErrorKind::MissingEntry
     }
+
+    pub fn is_corrupt(&self) -> bool {
+        self.0.kind() == RecoveryErrorKind::Corrupt
+    }
+
+    pub fn is_unsupported_schema(&self) -> bool {
+        self.0.kind() == RecoveryErrorKind::UnsupportedSchema
+    }
 }
 
 impl fmt::Debug for DraftRecoveryError {
@@ -39,6 +47,14 @@ impl fmt::Display for DraftRecoveryError {
 impl std::error::Error for DraftRecoveryError {}
 
 pub struct DraftSnapshot(RecoverySnapshot);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DraftRecoveryMetadata {
+    pub workspace_id: Option<u64>,
+    pub display_name: String,
+    pub dirty: bool,
+    pub captured_at_ms: u64,
+}
 
 /// The range in a verified first-page body Rectangle text box.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,7 +141,7 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None }))
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }))
     }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
@@ -135,6 +151,15 @@ impl DraftSnapshot {
 
     pub fn text_box_selection(&self) -> Option<DraftTextBoxSelection> {
         self.0.text_box
+    }
+
+    pub fn with_metadata(mut self, metadata: DraftRecoveryMetadata) -> Self {
+        self.0.metadata = Some(metadata);
+        self
+    }
+
+    pub fn metadata(&self) -> Option<&DraftRecoveryMetadata> {
+        self.0.metadata.as_ref()
     }
 
     pub fn format(&self) -> DocumentFormat {

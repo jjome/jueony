@@ -1,5 +1,6 @@
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DraftRecovery, DraftSnapshot, FileError, Paragraph, ReplaceText, TextRange, open,
+    DocumentError, DocumentFormat, DraftRecovery, DraftRecoveryMetadata, DraftSnapshot, FileError, Paragraph,
+    ReplaceText, TextRange, open,
 };
 
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
@@ -21,12 +22,17 @@ fn verified_recovery_drafts_reopen_unbound_and_ignore_the_stored_revision() {
         let source = directory.path().join(format!("source.{extension}"));
         editor.save_new_file(authored, source.clone()).unwrap();
         let original_bytes = std::fs::read(&source).unwrap();
-        let snapshot = DraftSnapshot::capture(&editor, authored, format).unwrap();
+        let metadata = DraftRecoveryMetadata {
+            workspace_id: Some(31), display_name: format!("업무 초안.{extension}"),
+            dirty: true, captured_at_ms: 1_700_000_000_123,
+        };
+        let snapshot = DraftSnapshot::capture(&editor, authored, format).unwrap().with_metadata(metadata.clone());
         let id = store.publish(None, &snapshot).unwrap();
         let restarted_store = DraftRecovery::open(directory.path()).unwrap();
         assert_eq!(restarted_store.drafts().unwrap(), vec![id.clone()]);
         let recovered = restarted_store.read(&id).unwrap().unwrap();
         assert_eq!(recovered.format(), format);
+        assert_eq!(recovered.metadata(), Some(&metadata));
         let restored = recovered.restore(&mut editor).unwrap();
         assert_ne!(restored.document, authored.document);
         assert_eq!(restored.revision, 0);
@@ -37,7 +43,26 @@ fn verified_recovery_drafts_reopen_unbound_and_ignore_the_stored_revision() {
         editor.save_new_file(restored, saved.clone()).unwrap();
         assert!(saved.exists());
         assert!(store.read(&id).unwrap().is_some());
+        let record = std::fs::read_dir(directory.path()).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
+        let clean = std::fs::read(&record).unwrap();
+        for unknown_version in [false, true] {
+            let mut damaged = clean.clone();
+            if unknown_version {
+                damaged[8] = 99;
+            } else {
+                *damaged.last_mut().unwrap() ^= 1;
+            }
+            std::fs::write(&record, &damaged).unwrap();
+            let error = restarted_store.read(&id).err().expect("damaged recovery cannot be restored");
+            assert_eq!(error.is_corrupt(), !unknown_version);
+            assert_eq!(error.is_unsupported_schema(), unknown_version);
+            assert!(restarted_store.publish(Some(&id), &snapshot).is_err());
+            assert_eq!(std::fs::read(&record).unwrap(), damaged);
+            assert_eq!(std::fs::read(&source).unwrap(), original_bytes);
+        }
         assert!(store.discard(&id).unwrap());
+        assert!(store.publish(Some(&id), &snapshot).err().unwrap().is_missing_entry());
         assert!(saved.exists());
         assert_eq!(std::fs::read(source).unwrap(), original_bytes);
     }

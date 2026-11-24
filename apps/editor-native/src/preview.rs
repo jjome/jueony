@@ -3113,7 +3113,20 @@ impl Preview {
                 && self.text_box_focus == Some((version, 0, selection.owner()))
                 && self.supports_draft_text_box(selection.owner())
         }).map(|(_, selection)| selection);
-        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?.with_text_box_selection(selection))
+        let display_name = self.file_path().and_then(Path::file_name)
+            .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
+        let captured_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+            .unwrap_or_default();
+        let metadata = jueony_editor_native::DraftRecoveryMetadata {
+            workspace_id: None,
+            display_name,
+            dirty: self.has_unsaved_changes(),
+            captured_at_ms,
+        };
+        Ok(DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
+            .with_text_box_selection(selection).with_metadata(metadata))
     }
 
     pub fn file_path(&self) -> Option<&Path> {

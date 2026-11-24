@@ -409,6 +409,92 @@ mod tests {
     }
 
     #[test]
+    fn native_g042_equalizes_hwpx_and_refuses_hwp_without_mutation() {
+        on_test_desktop("EqualTableBothFormats", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let created = editor.insert_table_with_width(
+                blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(12000),
+            ).unwrap();
+            let cell = |row, column| CellParagraph { table: created.table, row, column, paragraph: 0 };
+            let seed = editor.set_table_cell_size(created.version, cell(1, 1), (PageLength(8000), PageLength(6000))).unwrap();
+            let seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell(1, 1), bytes: 0..0 }, replacement: "보존🙂",
+            }).unwrap().version;
+            let initial = [cell(0, 0), cell(1, 1)].map(|cell| editor.table_cell_size(seed, cell).unwrap());
+            let height = initial.iter().map(|size| size.1.0).sum();
+            let normalized = match_table_height_to_rows(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), height);
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let version = editor.open_document(&normalized).unwrap();
+                let bytes = editor.encode_document(version, format).unwrap();
+                let input = scratch.path().join(format!("input.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let bounds = || state.preview.borrow().page().unwrap().table_cells.clone();
+                let before = bounds();
+                let select = || {
+                    click_table_cell(&window, 0, 0, false);
+                    for key in [VK_F5, VK_RIGHT, VK_DOWN] {
+                        shortcut(state, hwnd, key.0, false, false);
+                    }
+                    assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 4);
+                };
+                if format == DocumentFormat::Hwp {
+                    let version = state.preview.borrow().page_with_version().unwrap().0;
+                    for menu in [MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns] {
+                        select();
+                        assert!(!edit_menu_enabled(hwnd, menu));
+                        command(hwnd, menu);
+                        command(hwnd, MenuCommand::Undo);
+                        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+                        assert_eq!(bounds(), before);
+                    }
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert!(std::fs::read(input).unwrap() == bytes);
+                    println!("{format:?}: both unsupported commands preserved geometry, history and input");
+                    continue;
+                }
+                for menu in [MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns] {
+                    select();
+                    assert!(edit_menu_enabled(hwnd, menu), "{format:?}");
+                    command(hwnd, menu);
+                    assert!(!edit_menu_enabled(hwnd, menu), "{format:?}: {:?}", state.preview.borrow().notice());
+                }
+                let after = bounds();
+                assert_ne!(before, after);
+                command(hwnd, MenuCommand::Undo);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(bounds(), before);
+                command(hwnd, MenuCommand::Redo);
+                command(hwnd, MenuCommand::Redo);
+                assert_eq!(bounds(), after);
+                let output = scratch.path().join(format!("equal.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output).unwrap();
+                let width = initial.iter().map(|size| size.0.0).sum::<u32>();
+                for row in 0..2 {
+                    for column in 0..2 {
+                        let expected = |total, index| PageLength(total / 2 + u32::from(index == 0) * (total % 2));
+                        assert_eq!(editor.table_cell_size(reopened, cell(row, column)),
+                            Ok((expected(width, column), expected(height, row))));
+                    }
+                }
+                assert_eq!(editor.cell_paragraph(reopened, cell(1, 1)), Ok("보존🙂"));
+                assert!(std::fs::read(input).unwrap() == bytes);
+                println!("{format:?}: both axes, Undo/Redo and same-format reopen passed");
+            }
+        });
+    }
+
+    #[test]
     fn native_hwpx_equal_rows_preserves_remainder_and_common_height_slack() {
         on_test_desktop("EqualTableRows", |_| {
             let window = Window::create().unwrap();

@@ -21,6 +21,22 @@ impl BodyStyleSelection {
 }
 
 impl Preview {
+    pub(crate) fn stored_body_styles(
+        &self,
+    ) -> Result<(DocumentVersion, Vec<(u8, String)>), DocumentError> {
+        Ok((self.version, self.editor.paragraph_style_declarations(self.version)?))
+    }
+
+    pub(crate) fn export_body_style(
+        &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_paragraph_style_copy(version, style, name, path)?;
+        Ok(())
+    }
+
     pub(crate) fn import_body_style(
         &mut self, version: DocumentVersion, source: &[u8], id: u8, name: &str,
     ) -> Result<(), DocumentError> {

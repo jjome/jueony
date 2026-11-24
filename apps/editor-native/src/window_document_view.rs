@@ -53,7 +53,7 @@ impl WindowState {
         preview.capture_footnote_view(fingerprint, version, address, (0, 0))?;
         let snapshot = binding.store.load_footnote_view().ok()?;
         let range = snapshot.value().and_then(|stored| preview.restore_footnote_view(stored, fingerprint, version, address));
-        Some(OpenFootnoteView { owner: preview.footnote_view_owner(), fingerprint, snapshot, range })
+        Some(OpenFootnoteView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
     }
 
     pub(super) fn persist_footnote_view(
@@ -62,7 +62,7 @@ impl WindowState {
         let binding = self.document_view.borrow();
         let Some(binding) = binding.as_ref() else { return };
         let preview = self.preview.borrow();
-        if !Arc::ptr_eq(&opened.owner, &preview.footnote_view_owner())
+        if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
             || binding.story_fingerprint(&preview) != Some(opened.fingerprint)
         {
             return;

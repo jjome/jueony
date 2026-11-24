@@ -60,7 +60,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, false)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, true)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -97,7 +97,7 @@ pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) ->
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>, note_view: bool,
+    selection: Option<(usize, usize)>, track_selection: bool,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -110,11 +110,11 @@ fn show_native_text(
     }
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
-        note_view,
-        note_selection: Cell::new(None),
-        selection: Cell::new(selection.and_then(|(a, b)| Some((
+        track_selection,
+        directed_selection: Cell::new(None),
+        initial_selection: selection.and_then(|(a, b)| Some((
             original.get(..a)?.encode_utf16().count(), original.get(..b)?.encode_utf16().count(),
-        )))),
+        ))),
     };
     let template = native_template(title, label, read_only);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(StoryDialogError::Windows)?;
@@ -126,7 +126,7 @@ fn show_native_text(
     if let Some(error) = state.failure.take() {
         return Err(StoryDialogError::Windows(error));
     }
-    let selection = if note_view { state.note_selection.get() } else { state.selection.get() };
+    let selection = state.directed_selection.get();
     match response {
         response if response == APPLY as isize => Ok((state.applied.into_inner(), selection)),
         response if response == CANCEL as isize => Ok((None, selection)),
@@ -138,9 +138,9 @@ struct DialogState {
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
-    note_view: bool,
-    note_selection: Cell<Option<(usize, usize)>>,
-    selection: Cell<Option<(usize, usize)>>,
+    track_selection: bool,
+    directed_selection: Cell<Option<(usize, usize)>>,
+    initial_selection: Option<(usize, usize)>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
@@ -151,10 +151,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let edit = unsafe { GetDlgItem(Some(window), EDIT.into())? };
             unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS + 1)), None) };
             unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr()))? };
-            if state.note_view && !unsafe { SetWindowSubclass(edit, Some(note_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
+            if state.track_selection && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
                 return Err(Error::from_thread());
             }
-            if state.selection.get().is_some() {
+            if state.initial_selection.is_some() {
                 unsafe { PostMessageW(Some(window), RESTORE_SELECTION, WPARAM(0), LPARAM(0))? };
             }
             Ok(())
@@ -165,11 +165,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let pointer = unsafe { GetWindowLongPtrW(window, STATE) } as *const DialogState;
     let state = unsafe { pointer.as_ref() };
     if message == RESTORE_SELECTION {
-        if let Some((anchor, focus)) = state.and_then(|state| state.selection.get()) {
+        if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
                 let _ = unsafe { SetFocus(Some(edit)) };
-                if state.is_some_and(|state| state.note_view) && anchor > focus {
-                    restore_reverse_note_selection(edit, anchor, focus);
+                if state.is_some_and(|state| state.track_selection) && anchor > focus {
+                    restore_reverse_directed_selection(edit, anchor, focus);
                 } else {
                     set_edit_selection(edit, anchor, focus);
                 }
@@ -214,7 +214,7 @@ fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
     unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
 }
 
-fn restore_reverse_note_selection(edit: HWND, anchor: usize, focus: usize) {
+fn restore_reverse_directed_selection(edit: HWND, anchor: usize, focus: usize) {
     // A standard Win32 EDIT normalizes reversed EM_SETSEL arguments. Extend from the
     // anchor with its own Shift+Left handling so the active endpoint is really on the left.
     set_edit_selection(edit, anchor, anchor);
@@ -243,29 +243,29 @@ fn restore_reverse_note_selection(edit: HWND, anchor: usize, focus: usize) {
     set_edit_selection(edit, focus, focus);
 }
 
-unsafe extern "system" fn note_edit_proc(
+unsafe extern "system" fn selection_edit_proc(
     edit: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, reference: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     if message == WM_KILLFOCUS {
         let state = unsafe { &*(reference as *const DialogState) };
-        remember_note_selection(edit, state);
+        remember_directed_selection(edit, state);
     }
     unsafe { DefSubclassProc(edit, message, word, data) }
 }
 
-fn remember_note_selection(edit: HWND, state: &DialogState) {
-    // The endpoints refer to the original note. An edited, cancelled input has different offsets.
+fn remember_directed_selection(edit: HWND, state: &DialogState) {
+    // The endpoints refer to the original story text. An edited, cancelled input has different offsets.
     let mut text = vec![0; state.initial.len()];
     if unsafe { GetWindowTextLengthW(edit) } as usize + 1 != text.len()
         || unsafe { GetWindowTextW(edit, &mut text) } as usize + 1 != text.len()
         || text != state.initial
     {
-        state.note_selection.set(None);
+        state.directed_selection.set(None);
         return;
     }
     let (start, end) = edit_selection(edit);
     if start == end {
-        state.note_selection.set(Some((start, end)));
+        state.directed_selection.set(Some((start, end)));
         return;
     }
     let position = |index| {
@@ -274,12 +274,12 @@ fn remember_note_selection(edit: HWND, state: &DialogState) {
     };
     let mut caret = POINT::default();
     if unsafe { GetCaretPos(&mut caret) }.is_err() {
-        state.note_selection.set(None);
+        state.directed_selection.set(None);
         return;
     }
     let start_active = position(start) == Some(caret.x);
     let end_active = position(end) == Some(caret.x);
-    state.note_selection.set(match (start_active, end_active) {
+    state.directed_selection.set(match (start_active, end_active) {
         (true, false) => Some((end, start)),
         (false, true) => Some((start, end)),
         _ => None,
@@ -296,15 +296,9 @@ fn edit_selection(edit: HWND) -> (usize, usize) {
 
 fn remember_selection(window: HWND, state: &DialogState) {
     let Ok(edit) = (unsafe { GetDlgItem(Some(window), EDIT.into()) }) else { return };
-    if state.note_view {
-        if unsafe { GetFocus() } == edit {
-            remember_note_selection(edit, state);
-        }
-        return;
+    if state.track_selection && unsafe { GetFocus() } == edit {
+        remember_directed_selection(edit, state);
     }
-    let (start, end) = edit_selection(edit);
-    let reversed = state.selection.get() == Some((end, start));
-    state.selection.set(Some(if reversed { (end, start) } else { (start, end) }));
 }
 
 fn valid_text(value: &str) -> bool {

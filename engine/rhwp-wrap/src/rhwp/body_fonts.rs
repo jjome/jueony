@@ -156,3 +156,108 @@ pub(super) fn effective_shape_ids(paragraph: &Paragraph) -> impl Iterator<Item =
 fn raw_shape_can_rebuild(shape: &CharShape) -> bool {
     shape.raw_data.as_deref().is_none_or(|raw| raw == serialize_char_shape(shape))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat,
+        EditDocumentError, EncodeDocumentError, NewDocument, TextPosition, TextRange,
+    };
+    use ::rhwp::model::style::FontTypeOrigin;
+
+    #[test]
+    fn g113_new_ttf_declarations_and_language_references_survive_both_formats() {
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "한A字あ📝 끝";
+        let selected = "한A字あ📝".len();
+        let at = |byte| TextPosition { paragraph, byte };
+        let range = || TextRange { paragraph, bytes: 0..selected };
+        source.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 },
+            replacement: text,
+        }).unwrap();
+        let original = source.body_font_ids_at(at(0)).unwrap();
+        let declarations = |document: &crate::Document| {
+            std::array::from_fn::<_, 7, _>(|slot| document.font_declarations(slot).unwrap())
+        };
+        let existing = declarations(&source);
+        let faces = ["G113 Synthetic A", "G113 Synthetic B"];
+        for name in faces {
+            let added = source.inner.core.find_or_create_font_id_native(name);
+            assert!(added >= 0);
+            assert_eq!(source.inner.core.find_or_create_font_id_native(name), added);
+        }
+        let all = declarations(&source);
+        let wanted = std::array::from_fn(|slot| {
+            assert!(all[slot].starts_with(&existing[slot]));
+            assert_eq!(all[slot].len(), existing[slot].len() + faces.len());
+            let added = &all[slot][existing[slot].len()..];
+            assert!(added.iter().map(|(_, name)| name.as_str()).eq(faces));
+            added[slot % faces.len()].0
+        });
+        let assert_declarations = |document: &crate::Document, format| {
+            assert_eq!(declarations(document), all);
+            for (slot, fonts) in document.inner.core.document().doc_info.font_faces.iter().enumerate() {
+                for font in &fonts[existing[slot].len()..] {
+                    assert_eq!(font.alt_type, 1);
+                    match format {
+                        DocumentFormat::Hwp => {
+                            assert_eq!(font.hwpx_type_origin, None);
+                            assert_eq!(font.raw_data.as_ref().unwrap()[0] & 3, 1);
+                        }
+                        DocumentFormat::Hwpx => {
+                            assert_eq!(font.hwpx_type_origin, Some(FontTypeOrigin::TrueType));
+                        }
+                    }
+                    assert!(!font.is_embedded);
+                    assert!(font.resolved_bin_data_id.is_none());
+                }
+            }
+        };
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let input = source.encode(format).unwrap();
+            let mut document = open_document(&input).unwrap();
+            assert_declarations(&document, format);
+            let before = document.encode(format).unwrap();
+            let resources = super::document_resource_state(document.inner.core.document());
+            let font_records = |document: &crate::Document| {
+                serde_json::to_value(&document.inner.core.document().doc_info.font_faces).unwrap()
+            };
+            let original_fonts = font_records(&document);
+            let mut invalid = wanted;
+            invalid[3] = u16::MAX;
+            assert_eq!(document.set_body_font_ids(range(), invalid), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert!(super::document_resource_state(document.inner.core.document()) == resources);
+
+            assert!(document.set_body_font_ids(range(), wanted).unwrap().changed);
+            assert!(!document.set_body_font_ids(range(), wanted).unwrap().changed);
+            let saved = document.encode(format).unwrap();
+            let reopened = open_document(&saved).unwrap();
+            assert_declarations(&reopened, format);
+            assert_eq!(font_records(&reopened), original_fonts);
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
+            for (byte, _) in text.char_indices() {
+                let expected = if byte < selected { wanted } else { original };
+                assert_eq!(reopened.body_font_ids_at(at(byte)).unwrap(), expected);
+            }
+            assert_eq!(source.encode(format).unwrap(), input);
+        }
+
+        // A pre-existing REP declaration can be copied as HWPX only.
+        let font = source.inner.core.document_mut().doc_info.font_faces[0].last_mut().unwrap();
+        font.alt_type = 0;
+        font.hwpx_type_origin = Some(FontTypeOrigin::Representative);
+        let hwpx = source.encode(DocumentFormat::Hwpx).unwrap();
+        let unsupported = open_document(&hwpx).unwrap();
+        assert!(matches!(unsupported.encode(DocumentFormat::Hwp), Err(EncodeDocumentError::ContentLoss)));
+        let copy = open_document(&unsupported.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(
+            copy.inner.core.document().doc_info.font_faces[0].last().unwrap().hwpx_type_origin,
+            Some(FontTypeOrigin::Representative),
+        );
+    }
+}

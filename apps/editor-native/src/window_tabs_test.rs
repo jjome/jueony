@@ -3187,6 +3187,7 @@ fn native_administrative_merged_and_single_cell_selection_is_read_only() {
 
 const PICTURE_BOUNDARY_ROOT: &str = "JUEONY_N015_SYNTHETIC_ROOT";
 const PICTURE_BOUNDARY_PROBE: &str = "window::window_tabs_test::picture_boundary_restart_probe";
+const PICTURE_BOUNDARY_PREFIX: &str = "jueony-g030-";
 
 fn picture_boundary_bounds(window: &Window) -> [jueony_editor_native::PageRect; 2] {
     let preview = window.state.preview.borrow();
@@ -3215,10 +3216,13 @@ fn picture_boundary_restarts_only_the_last_explicit_owner() {
     on_worker_desktop("picture_boundary_restarts_only_the_last_explicit_owner", || {
         use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};
         use jueony_editor_native::workspaces::WorkspaceCommand;
-        let root = tempfile::tempdir().unwrap();
+        let root = tempfile::Builder::new().prefix(PICTURE_BOUNDARY_PREFIX).tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.path().to_owned()));
         let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
-        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
-            .apply(WorkspaceCommand::CreateWorkspace { name: "단일 그림 선택 검사" }).unwrap();
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 그림 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "단일 그림 선택 검사" }).unwrap();
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, 1, 1);
         encoder.set_color(png::ColorType::Rgba);
@@ -3266,6 +3270,8 @@ fn picture_boundary_restarts_only_the_last_explicit_owner() {
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(result.status.success() && stdout.contains("1 passed"),
             "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        eprint!("{}", String::from_utf8_lossy(&result.stderr));
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
 
@@ -3274,8 +3280,15 @@ fn picture_boundary_restart_probe() {
     if std::env::var_os(PICTURE_BOUNDARY_ROOT).is_none() { return; }
     on_worker_desktop(PICTURE_BOUNDARY_PROBE, || {
         use jueony_editor_native::{DocumentFormat, PageLength};
-        let root = PathBuf::from(std::env::var_os(PICTURE_BOUNDARY_ROOT).unwrap());
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = PathBuf::from(std::env::var_os(PICTURE_BOUNDARY_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(PICTURE_BOUNDARY_PREFIX));
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let owning_workspace = workspaces.state().active_workspace().unwrap();
+        let other_workspace = workspaces.state().workspaces().iter().find(|workspace| workspace.id() != owning_workspace).unwrap().id();
         let window = Window::create().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
@@ -3288,6 +3301,7 @@ fn picture_boundary_restart_probe() {
             let path = root.join(format!("pictures.{ext}"));
             let bytes = std::fs::read(&path).unwrap();
             state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().file_path(), Some(path.as_path()));
             let [_, last] = picture_boundary_bounds(&window);
             assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
 
@@ -3296,12 +3310,26 @@ fn picture_boundary_restart_probe() {
             let original_tab = state.active_document_tab().unwrap();
             assert!(state.create_document_tab(hwnd, Some(sibling.clone())));
             assert_ne!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(picture_boundary_bounds(&window)[1], last);
             assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            shortcut(state, hwnd, VK_TAB.0, true, false);
+            assert_eq!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            shortcut(state, hwnd, VK_TAB.0, true, false);
             command(hwnd, MenuCommand::CloseTab);
             assert_eq!(state.active_document_tab(), Some(original_tab));
             assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
             assert_eq!(std::fs::read(&sibling).unwrap(), bytes);
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(picture_boundary_bounds(&window)[1], last);
+            assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owning_workspace }).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
 
             let original = editor.open_document(&bytes).unwrap();
             let other_owner = state.preview.borrow().page().unwrap().pictures[0].owner.unwrap();
@@ -3312,7 +3340,11 @@ fn picture_boundary_restart_probe() {
             assert_eq!(picture_boundary_bounds(&window)[1], last);
             assert!(state.preview.borrow().picture_selection_bounds().is_none());
             assert_eq!(std::fs::read(path).unwrap(), changed);
+            eprintln!("{format:?}: restart restored the last explicit same-PNG owner; Ctrl+Tab retained focus; sibling, foreign workspace and external replacement had no selection");
         }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
 

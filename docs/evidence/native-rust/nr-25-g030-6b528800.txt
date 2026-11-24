@@ -1,0 +1,15 @@
+
+running 1 test
+test window::window_tabs_test::picture_boundary_restarts_only_the_last_explicit_owner ...
+running 1 test
+Hwp: restart restored the last explicit same-PNG owner; Ctrl+Tab retained focus; sibling, foreign workspace and external replacement had no selection
+Hwpx: restart restored the last explicit same-PNG owner; Ctrl+Tab retained focus; sibling, foreign workspace and external replacement had no selection
+test window::window_tabs_test::picture_boundary_restarts_only_the_last_explicit_owner ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 392 filtered out; finished in 3.18s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 392 filtered out; finished in 3.43s
+
+Executable SHA-256 6be229c29719cb8e76ce8bdb8b3feef3a730f5ff915e31810d8204b4054229f2

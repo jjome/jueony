@@ -197,9 +197,6 @@ impl EngineDocument {
         }
         let anchor = address.anchor;
         let (owner, range, bytes) = self.supported_body_field(address)?;
-        if owner.text[bytes.clone()] == *value {
-            return Ok(false);
-        }
         let start = range.start_char_idx;
         let old_end = range.end_char_idx;
         let new_end = start + value.chars().count();
@@ -209,6 +206,9 @@ impl EngineDocument {
             return Err(BodyFieldError::UnsupportedContent);
         }
         let mut styles = character_shapes(owner).ok_or(BodyFieldError::UnsupportedContent)?;
+        if owner.text[bytes.clone()] == *value {
+            return Ok(false);
+        }
         let style_id = styles.get(start).copied().or_else(|| styles.last().copied())
             .or_else(|| owner.char_shapes.first().map(|shape| shape.char_shape_id))
             .ok_or(BodyFieldError::UnsupportedContent)?;
@@ -437,6 +437,14 @@ mod tests {
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.body_fields().unwrap(), vec![field]);
             let owner = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
+            let offsets = owner.char_offsets.clone();
+            owner.char_offsets[0] += 1;
+            assert_eq!(document.replace_body_field_value(changed.address, "기존"), Err(BodyFieldError::UnsupportedContent));
+            let owner = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
+            let mut malformed = offsets.clone();
+            malformed[0] += 1;
+            assert_eq!(owner.char_offsets, malformed);
+            owner.char_offsets = offsets;
             let overlapping = owner.field_ranges[0].clone();
             owner.field_ranges.push(overlapping);
             let before = document.inner.core.document().sections[0].paragraphs[0].field_ranges.len();

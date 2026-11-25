@@ -11,10 +11,11 @@ param(
     [string]$PdfInfo,
     [string]$SparsePdfFixture,
     [switch]$ReverseSparsePdf,
-    [ValidateSet(1641,1642,1643,1644,1645,1646,1702)][int]$ConsentMenu = 1702,
+    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
+    [int[]]$ConsentRectangleEndPoint,
     [switch]$SeedConsentMasterLine,
     [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
     [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
@@ -96,8 +97,11 @@ if ($Probe -eq 'Candidate') {
         if ([IO.Path]::GetExtension($ConsentDocument) -ine ".$format") { throw 'Synthetic document format differs from the probe.' }
         $fixture = $ConsentDocument
     }
-    if ($ConsentMenu -in 1642,1645,1646) {
+    if ($ConsentMenu -in 1642,1645,1646,1656) {
         if (!$ConsentCellPoint -or $ConsentCellPoint.Count -ne 2) { throw 'Supply the page-relative DIP coordinates of the synthetic cell caret.' }
+        if ($ConsentMenu -eq 1656 -and (!$ConsentRectangleEndPoint -or $ConsentRectangleEndPoint.Count -ne 2)) {
+            throw 'Supply the page-relative DIP coordinates of the ending cell.'
+        }
         $hitSource = Get-Content -LiteralPath "$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1" -Raw
         Add-Type -TypeDefinition ([regex]::Match($hitSource,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
     }
@@ -153,16 +157,44 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 End-Dialog $seedDialog 1
             }
             $selection = if ($ConsentSelection) { $ConsentSelection } elseif ($ConsentMenu -eq 1702) { '총사업비' }
-            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645,1646) {
+            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645,1646,1656) {
                 [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
+                if ($ConsentMenu -eq 1656) {
+                    $startId = [JueonyPortableQa.Menu]::CommandId($window,'병합 시작 셀 지정')
+                    if (![JueonyPortableQa.Menu]::IsCommandEnabled($window,$startId)) {
+                        throw 'The first point did not enable the installed mark-start menu.'
+                    }
+                    [JueonyPortableQa.Menu]::Invoke($window,'병합 시작 셀 지정')
+                    [PictureHit]::Select($window,$ConsentRectangleEndPoint[0],$ConsentRectangleEndPoint[1])
+                    $mergeId = [JueonyPortableQa.Menu]::CommandId($window,'셀 병합')
+                    if (![JueonyPortableQa.Menu]::IsCommandEnabled($window,$mergeId)) {
+                        throw 'The second point did not enable the installed merge menu.'
+                    }
+                }
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
+            }
+            $label = switch ($ConsentMenu) {
+                1654 { 'OpenAI 선택 본문 읽기 제안…' }
+                1655 { 'OpenAI 문단 스타일 생성 제안…' }
+                1656 { 'OpenAI 사각 셀 병합 제안…' }
+                1657 { 'OpenAI 문단 개요 수준 제안…' }
+            }
+            if ($label -and [JueonyPortableQa.Menu]::CommandId($window,$label) -ne $ConsentMenu) {
+                throw "The installed menu did not map '$label' to $ConsentMenu."
             }
             [JueonyPortableQa.Menu]::Command($window,$ConsentMenu)
             $settings = switch ($ConsentMenu) {
                 1641 { @{ title='AI 문단 스타일 새 이름'; value='합성 변경 이름' } }
                 1642 { @{ title='OpenAI 열 너비 제안'; value='44.097' } }
                 1643 { @{ title='AI 한 줄 바탕쪽'; value='합성 미리보기 문구' } }
+                1655 { @{ title='AI 새 문단 스타일'; value='합성 검수 새 스타일' } }
+                1657 { @{ title='AI 문단 개요 수준'; value='1' } }
+            }
+            if ($ConsentMenu -eq 1654) {
+                $read = Wait-EditorWindow $editor '문서 읽기 승인'
+                if ([JueonyPortableQa.Menu]::Owner($read) -ne $window -or
+                    ![InstalledLocalMenu]::ClickButton($read,1)) { throw 'Local selection read approval was unavailable.' }
             }
             if ($settings) {
                 $local = Wait-EditorWindow $editor $settings.title
@@ -202,6 +234,9 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 'EVIDENCE malformed policy returned from external consent without reaching the pre-dispatch key-storage prompt.'
             } else {
                 End-Dialog $review 2
+                if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'모델 키 저장') -ne [IntPtr]::Zero) {
+                    throw 'External consent cancellation unexpectedly reached key storage.'
+                }
                 "PASS command $ConsentMenu opened external consent without a local path; canceled with synthetic key."
             }
             if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {

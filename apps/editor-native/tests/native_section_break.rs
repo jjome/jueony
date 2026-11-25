@@ -32,7 +32,11 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
     ] {
-        let version = editor.open_document(&fixture.encode(engine_format).unwrap()).unwrap();
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let input_path = scratch.path().join(format!("split-input.{extension}"));
+        let input = fixture.encode(engine_format).unwrap();
+        std::fs::write(&input_path, &input).unwrap();
+        let version = editor.open_file(input_path.clone()).unwrap();
         let before = editor.encode_document(version, format).unwrap();
         let old_layout = editor.page_layout(version, 0..3).unwrap();
         let section_setup = editor.section_page_setup(version, 0).unwrap();
@@ -79,6 +83,11 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         assert!(matches!(editor.preview_section_break(columns, at), Err(DocumentError::Unsupported)));
 
 
+        for protected in [bookmarked, table, note, columns] {
+            let bytes = editor.encode_document(protected, format).unwrap();
+            assert_eq!(editor.insert_section_break(protected, at), Err(DocumentError::Unsupported));
+            assert_eq!(editor.encode_document(protected, format).unwrap(), bytes);
+        }
         let review = editor.preview_section_break(version, at).unwrap();
         let edit = editor.apply_section_break(review, version, at).unwrap();
         assert_eq!(edit.caret, next);
@@ -108,6 +117,10 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         assert_eq!(editor.caret_rect(reopened, existing).unwrap().page_index, 2);
         let result = editor.page_layout(reopened, 0..4).unwrap();
         assert_eq!(result.total_pages, 4);
+        for (section, index, text) in [(0, 0, "앞🙂"), (1, 0, "뒤"), (1, 1, "기존 쪽"), (2, 0, "이웃 구역")] {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index }), Ok(text));
+        }
+        assert_eq!(std::fs::read(&input_path).unwrap(), input);
         for (old, new) in [(1, 2), (2, 3)] {
             let mut expected = old_layout.pages[old].clone();
             expected.index = new as u32;

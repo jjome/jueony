@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 48.0%** · 기능별 실행 작업 완료 118/246 · 부분 120
+**전체 구현 완료율 48.4%** · 기능별 실행 작업 완료 119/246 · 부분 119
 
-검증 79/246 · 부분 158 · Agent 52/121 · 부분 23
+검증 79/246 · 부분 158 · Agent 53/121 · 부분 23
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 10/15 · 부분 5 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 11/25 · 부분 14 | 2/25 · 부분 23 | 6/16 · 부분 5 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 13/43 · 부분 30 | 11/43 · 부분 32 | 14/35 · 부분 4 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 14/43 · 부분 29 | 11/43 · 부분 32 | 15/35 · 부분 4 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 7/23 · 부분 16 | 3/23 · 부분 20 | 8/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -92,9 +92,9 @@
 
 **기본 표·셀·쪽 배치**
 
-기본 폭과 요청 너비 Windows 입력, 첫 셀·TSF·Tab·양형식 재열기 및 한 쪽 경계 롤백. 여러 쪽·복합 표와 한글 조판 비교 진행 중. 후보 `01c47f52`에서 분할 표의 원래 제목행 및 온전한 본문 셀 편집, 다음 쪽의 반복 제목행·잘린 셀 편집 거절을 실제 Win32와 HWP·HWPX로 검증했다. 후보 `3d9350e4`에서 분할 표 첫 쪽의 가로 병합 제목행은 선택하고, 다음 쪽 반복 표시 행은 클릭·분할에서 거절했다. 버전·Undo를 보존했다. 후보 `514e75dd`에서 첫 쪽 원본 중첩 제목행은 선택하고 반복 표시 행은 F5·편집에서 거절했다. 다음 쪽 일반 셀의 수식 미리보기는 작동했고 엔진 적용 실패 뒤 양형식 이력을 보존했다. 정규 26b3b61d의 합성 HWP/HWPX 두 쪽 표에서 실제 크기→쪽 맞춤→실제 크기 792→462→792px를 확인했다. 둘째 쪽 상태줄·접근성 텍스트·원본 지문을 유지했다. 양형식의 100% 복귀 화면은 같은 형식 시작 PNG와 바이트가 같았다. 쪽 맞춤 화면의 표 경계는 배율 환산 뒤 최대 1.286px 차이였다. 전체 내부 조판 좌표 비교는 후속이다. [설치 배율과 표시 쪽](evidence/native-rust/nr-05-26b3b61d-installed-zoom-page.md) 기존 실제 Win32 표 메뉴에서 HWP/HWPX 새 2×3 표의 취소·생성·같은 쪽 셀 원문·교체·재열기·Undo/Redo를 확인했다. 범위가 문자 중간인 경우와 낡은 문서/셀 주소는 거절됐다. A031/A032 Agent 연결은 남았다.
+기본 폭과 요청 너비 Windows 입력, 첫 셀·TSF·Tab·양형식 재열기 및 한 쪽 경계 롤백. 여러 쪽·복합 표와 한글 조판 비교 진행 중. 후보 `01c47f52`에서 분할 표의 원래 제목행 및 온전한 본문 셀 편집, 다음 쪽의 반복 제목행·잘린 셀 편집 거절을 실제 Win32와 HWP·HWPX로 검증했다. 후보 `3d9350e4`에서 분할 표 첫 쪽의 가로 병합 제목행은 선택하고, 다음 쪽 반복 표시 행은 클릭·분할에서 거절했다. 버전·Undo를 보존했다. 후보 `514e75dd`에서 첫 쪽 원본 중첩 제목행은 선택하고 반복 표시 행은 F5·편집에서 거절했다. 다음 쪽 일반 셀의 수식 미리보기는 작동했고 엔진 적용 실패 뒤 양형식 이력을 보존했다. 정규 26b3b61d의 합성 HWP/HWPX 두 쪽 표에서 실제 크기→쪽 맞춤→실제 크기 792→462→792px를 확인했다. 둘째 쪽 상태줄·접근성 텍스트·원본 지문을 유지했다. 양형식의 100% 복귀 화면은 같은 형식 시작 PNG와 바이트가 같았다. 쪽 맞춤 화면의 표 경계는 배율 환산 뒤 최대 1.286px 차이였다. 전체 내부 조판 좌표 비교는 후속이다. [설치 배율과 표시 쪽](evidence/native-rust/nr-05-26b3b61d-installed-zoom-page.md) 기존 실제 Win32 표 메뉴에서 HWP/HWPX 새 2×3 표의 취소·생성·같은 쪽 셀 원문·교체·재열기·Undo/Redo를 확인했다. 범위가 문자 중간인 경우와 낡은 문서/셀 주소는 거절됐다. A031/A032 Agent 연결은 남았다. A032 단순 셀에서 사용자가 전송 승인한 발췌만 보내고, 동일 탭·셀·범위의 평면 교체를 별도로 승인한다. 격리 Win32 HWP/HWPX에서 허용 범위·임의 주소 거절·취소·한 Undo·재열기를 확인했다. 18pt 직접 서식·원본 같은 바이트 교체와 늦은 잠금은 제품 서비스 시험을 통과했다.
 
-[Windows 표 만들기·너비 입력](../apps/editor-native/.dosa/insert_table_dialog.md) · [명시 너비 양형식·Undo](../apps/editor-native/.dosa/native_table_width.md) · [셀 이동과 입력](evidence/native-rust/nr-04-cell-input-window.md) · [Windows 셀 캐럿·적중](evidence/native-rust/nr-05-cell-geometry.md) · [새 단순 표와 셀 편집 양형식 Win32 통합 흐름](evidence/native-rust/nr-05-a031-a032-new-table-window.md)
+[Windows 표 만들기·너비 입력](../apps/editor-native/.dosa/insert_table_dialog.md) · [명시 너비 양형식·Undo](../apps/editor-native/.dosa/native_table_width.md) · [셀 이동과 입력](evidence/native-rust/nr-04-cell-input-window.md) · [Windows 셀 캐럿·적중](evidence/native-rust/nr-05-cell-geometry.md) · [새 단순 표와 셀 편집 양형식 Win32 통합 흐름](evidence/native-rust/nr-05-a031-a032-new-table-window.md) · [단순 셀 발췌·Agent 교체 양형식 Win32와 잠금 검증](evidence/native-rust/a032-simple-cell-local-review.md)
 
 #### NR-06
 
@@ -460,7 +460,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [A031](<features/08-tables.md#a031>) 새 단순 표 생성 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 새 표](../apps/editor-native/.dosa/insert_table_dialog.md) · [Windows 양형식 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [새 단순 표와 셀 편집 양형식 Win32 통합 흐름](evidence/native-rust/nr-05-a031-a032-new-table-window.md) |
-| [A032](<features/08-tables.md#a032>) 단순 셀 원문 검사·교체 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 단순 셀 전환과 입력](evidence/native-rust/nr-04-cell-input-window.md) · [새 단순 표와 셀 편집 양형식 Win32 통합 흐름](evidence/native-rust/nr-05-a031-a032-new-table-window.md) |
+| [A032](<features/08-tables.md#a032>) 단순 셀 원문 검사·교체 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [Windows 단순 셀 전환과 입력](evidence/native-rust/nr-04-cell-input-window.md) · [새 단순 표와 셀 편집 양형식 Win32 통합 흐름](evidence/native-rust/nr-05-a031-a032-new-table-window.md) · [단순 셀 발췌·Agent 교체 양형식 Win32와 잠금 검증](evidence/native-rust/a032-simple-cell-local-review.md) |
 | [A005](<features/08-tables.md#a005>) 사각형 셀 병합 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [2×2 편집 승인과 Undo](evidence/native-rust/nr-21-a005-rectangle-model-menu.md) · [정규 설치 두 형식의 동의창 취소](evidence/native-rust/nr-25-f2e8e6d9-installed-a005-cell-geometry.md) |
 | [A006](<features/08-tables.md#a006>) 연속 제목 행 지정·반복 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [양형식 제목행 반복과 Undo](evidence/native-rust/nr-21-a006-model-repeat-titles.md) · [정규 설치 동의창](evidence/native-rust/nr-23-installed-1661-1662-consent-prep.md) |
 | [A007](<features/08-tables.md#a007>) 표 쪽 나눔 none/cell/row | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [양형식 1665 쪽 나눔 사용자 승인](evidence/native-rust/a007-agent-table-page-break-menu.md) · [쪽 나눔 전용 서비스와 Agent 승인](evidence/native-rust/nr-12-a007-agent-page-break-service.md) · [본문과 함께 공통 승인된 표 쪽 나눔 Windows 검증](evidence/native-rust/nr-17-nr-21-approved-structure-history.md) |

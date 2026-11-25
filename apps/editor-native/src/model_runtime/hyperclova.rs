@@ -162,25 +162,32 @@ impl HyperClovaChatCompletions {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::HyperClovaChatCompletions)?;
-        let content = request.user_message_content(references)?;
-        let mut payload = json!({
-            "messages": [{ "role": "user", "content": content }],
-            "includeAiFilters": true,
-        });
-        match request.selection.name() {
-            "HCX-005" | "HCX-DASH-002" => payload["maxTokens"] = MAX_OUTPUT_TOKENS.into(),
-            "HCX-007" => {
-                payload["maxCompletionTokens"] = MAX_OUTPUT_TOKENS.into();
-                payload["thinking"] = json!({ "effort": "none" });
-            }
-            _ => return Err(ModelFailure::InvalidModel),
-        }
-        let payload = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&reference_request_payload(&request, references)?)
+            .map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+pub(super) fn reference_request_payload(
+    request: &GenerationRequest<'_>, references: Option<ModelReferenceData>,
+) -> Result<Value, ModelFailure> {
+    let content = request.user_message_content(references)?;
+    let mut payload = json!({
+        "messages": [{ "role": "user", "content": content }],
+        "includeAiFilters": true,
+    });
+    match request.selection.name() {
+        "HCX-005" | "HCX-DASH-002" => payload["maxTokens"] = MAX_OUTPUT_TOKENS.into(),
+        "HCX-007" => {
+            payload["maxCompletionTokens"] = MAX_OUTPUT_TOKENS.into();
+            payload["thinking"] = json!({ "effort": "none" });
+        }
+        _ => return Err(ModelFailure::InvalidModel),
+    }
+    Ok(payload)
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {

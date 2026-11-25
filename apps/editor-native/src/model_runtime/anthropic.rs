@@ -152,14 +152,19 @@ impl AnthropicMessages {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::AnthropicMessages)?;
-        let content = request.user_message_content(references)?;
-        let payload = serde_json::to_vec(&request_payload(&request, content))
+        let payload = serde_json::to_vec(&reference_request_payload(&request, references)?)
             .map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+pub(super) fn reference_request_payload(
+    request: &GenerationRequest<'_>, references: Option<ModelReferenceData>,
+) -> Result<Value, ModelFailure> {
+    Ok(request_payload(request, request.user_message_content(references)?))
 }
 
 fn request_payload(request: &GenerationRequest<'_>, content: Value) -> Value {

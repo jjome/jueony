@@ -208,6 +208,50 @@ pub(super) mod fixtures {
     }
 
     #[test]
+    fn offline_provider_payloads_keep_reference_text_out_of_role_and_tool_fields() {
+        use crate::model_runtime::{GenerationRequest, ProviderId, anthropic, gemini, hyperclova};
+        use serde_json::{Value, json};
+
+        const PROMPT: &str = "선택한 합성 문서의 근거만 보여 주세요.";
+        for (model, format) in [
+            (ModelSelection::anthropic("claude-synthetic".into()).unwrap(), DocumentFormat::Hwpx),
+            (ModelSelection::gemini("gemini-synthetic".into()).unwrap(), DocumentFormat::Hwp),
+            (ModelSelection::hyperclova("HCX-007".into()).unwrap(), DocumentFormat::Hwpx),
+        ] {
+            let request = GenerationRequest { selection: &model, prompt: PROMPT, consent: None };
+            let data = Some(approved_data(&model, format));
+            let (payload, messages, content) = match model.provider() {
+                ProviderId::AnthropicMessages =>
+                    (anthropic::reference_request_payload(&request, data).unwrap(), "messages", "content"),
+                ProviderId::GeminiGenerateContent =>
+                    (gemini::reference_request_payload(&request, data).unwrap(), "contents", "parts"),
+                ProviderId::HyperClovaChatCompletions =>
+                    (hyperclova::reference_request_payload(&request, data).unwrap(), "messages", "content"),
+                ProviderId::OpenAiResponses => unreachable!("covered by the existing OpenAI test"),
+            };
+            for key in ["system", "systemInstruction", "instructions", "tools", "tool_choice", "toolConfig"] {
+                assert!(payload.get(key).is_none(), "{:?} added {key}", model.provider());
+            }
+            let messages = payload[messages].as_array().unwrap();
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0]["role"], "user");
+            assert_eq!(messages[0].as_object().unwrap().len(), 2);
+            let parts = messages[0][content].as_array().unwrap();
+            assert_eq!(parts.len(), 2);
+            let text_part = |text: &str| if content == "parts" { json!({"text":text}) }
+                else { json!({"type":"text","text":text}) };
+            assert_eq!(parts[0], text_part(PROMPT));
+            let encoded = parts[1]["text"].as_str().unwrap();
+            assert_eq!(parts[1], text_part(encoded));
+            let references: Value = serde_json::from_str(encoded).unwrap();
+            assert_eq!(references, json!({"type":"jueony_reference_data","citations":[{
+                "label":LABEL,"location":{"kind":"body","section":0,"paragraph":1},
+                "bytes":{"start":PREFIX.len(),"end":PREFIX.len() + EXCERPT.len()},"excerpt":EXCERPT,
+            }]}));
+        }
+    }
+
+    #[test]
     fn stale_edit_like_citation_cannot_supply_reference_data() {
         use crate::{model_runtime::GenerationRequest, reference_transfer::ReferenceTransferError};
         use serde_json::{Value, json};

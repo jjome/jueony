@@ -179,16 +179,23 @@ impl GeminiGenerateContent {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::GeminiGenerateContent)?;
-        let mut parts = vec![json!({ "text": request.prompt })];
-        if let Some(data) = request.encode_references(references)? {
-            parts.push(json!({ "text": data }));
-        }
-        let payload = serde_json::to_vec(&request_payload(parts)).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&reference_request_payload(&request, references)?)
+            .map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+pub(super) fn reference_request_payload(
+    request: &GenerationRequest<'_>, references: Option<ModelReferenceData>,
+) -> Result<Value, ModelFailure> {
+    let mut parts = vec![json!({ "text": request.prompt })];
+    if let Some(data) = request.encode_references(references)? {
+        parts.push(json!({ "text": data }));
+    }
+    Ok(request_payload(parts))
 }
 
 fn request_payload(parts: Vec<Value>) -> Value {

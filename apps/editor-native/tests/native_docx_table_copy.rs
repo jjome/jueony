@@ -188,19 +188,26 @@ fn leading_paragraph_is_preserved_even_when_empty_and_keeps_save_protection() {
 }
 
 #[test]
-fn trailing_only_paragraph_still_uses_the_flattening_path() {
+fn trailing_only_paragraph_reopens_immediately_after_the_table() {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("trailing.docx");
     let target = scratch.path().join("copy.hwpx");
     let original = fixture(&source, Fixture::Trailing);
     let reviewed = docx_copy::Reviewed::load(&source).unwrap();
-    assert!(reviewed.losses().iter().any(|loss| loss.contains("flattened")));
+    assert_eq!(reviewed.paragraph_count(), 5);
+    assert!(reviewed.losses().iter().any(|loss| loss.contains("keeps its rows")));
     docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
     let mut editor = open();
     let version = editor.open_file(target).unwrap();
-    assert!(editor.page_layout(version, 0..1).unwrap().pages[0].tables.is_empty());
-    for (index, text) in CELL_VALUES.into_iter().chain(["뒤😀"]).enumerate() {
-        assert_eq!(editor.paragraph(version, Paragraph { section: 0, index }).unwrap(), text);
+    let [table] = editor.tables(version, Paragraph { section: 0, index: 0 }).unwrap()[..]
+    else { panic!("expected one table at the first paragraph"); };
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 1 }).unwrap(), "뒤😀");
+    let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+    assert_eq!(page.tables.len(), 1);
+    assert_eq!(page.table_cells.len(), CELL_VALUES.len());
+    for (index, text) in CELL_VALUES.iter().enumerate() {
+        let cell = CellParagraph { table, row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0 };
+        assert_eq!(editor.cell_paragraph(version, cell).unwrap(), *text);
     }
     assert_eq!(fs::read(source).unwrap(), original);
 }

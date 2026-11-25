@@ -1833,6 +1833,11 @@ fn explicit_v4_third_page_text_box_survives_forced_restart() {
     exercise_draft_text_box_process("3");
 }
 
+#[test]
+fn workspace_round_trip_between_v3_and_companion_preserves_only_fresh_selection() {
+    exercise_draft_text_box_process("4");
+}
+
 fn exercise_draft_text_box_process(mode: &str) {
     let root = tempfile::tempdir().unwrap();
     for (_, ext, _) in text_box_fixtures() {
@@ -1876,7 +1881,7 @@ fn draft_text_box_crash_writer() {
     if std::env::var_os(DRAFT_BOX_ROOT).is_none() { return; }
     on_caption_desktop(DRAFT_BOX_WRITER, || {
         use jueony_editor_native::DraftRecovery;
-        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
         use sha2::{Digest, Sha256};
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let requested = std::env::var("JUEONY_G091_FORMAT").unwrap();
@@ -1884,7 +1889,8 @@ fn draft_text_box_crash_writer() {
             .find(|(_, ext, _)| *ext == requested).unwrap();
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
-        let v4 = mode == "3";
+        let changes_workspace = mode == "4";
+        let v4 = mode == "3" || changes_workspace;
         let later = mode == "2" || v4;
         let page = if v4 { 2 } else { 1 };
         let bytes = if twin || later {
@@ -1901,12 +1907,12 @@ fn draft_text_box_crash_writer() {
         let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글상자 복구 업무" }).unwrap();
-        let location = profile.scope_recovery().unwrap();
+        let location = profile.clone().scope_recovery().unwrap();
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
-        let source = profile_root.join(format!("source.{ext}"));
+        let mut source = profile_root.join(format!("{}.{ext}", if changes_workspace { "earlier" } else { "source" }));
         std::fs::write(&source, &bytes).unwrap();
         window.state.open_document_path(hwnd, source.clone());
         {
@@ -1970,12 +1976,42 @@ fn draft_text_box_crash_writer() {
         drop(preview);
         let location_path = location.ensure().unwrap();
         let store = DraftRecovery::open(&location_path).unwrap();
-        window.state.start_recovery_timer(hwnd, location);
+        window.state.start_recovery_timer(hwnd, location.clone());
+        if changes_workspace {
+            let original_workspace = workspaces.state().active_workspace().unwrap();
+            let other = workspaces.state().workspaces().iter()
+                .find(|workspace| workspace.id() != original_workspace).unwrap().id();
+            let workspace_dir = workspaces.directory().to_owned();
+            window.state.recovery.borrow_mut().as_mut().unwrap().after_v3 = Some(Box::new(move || {
+                let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: original_workspace }).unwrap();
+            }));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+            while !window.state.recovery.borrow().as_ref().unwrap().has_published(dirty) {
+                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            let [old_id] = store.drafts().unwrap().try_into().unwrap();
+            let old = store.read(&old_id).unwrap().unwrap();
+            assert!(old.has_verified_integrity_envelope());
+            assert!(old.captured_text_box_selection().is_none());
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            source = profile_root.join(format!("source.{ext}"));
+            std::fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(hwnd, source.clone());
+            window.state.preview.borrow_mut().replace_all_search_matches("지", "미저장 본문");
+            for _ in 0..page { command(hwnd, MenuCommand::NextPage); }
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(edit(range), range);
+            window.state.start_recovery_timer(hwnd, profile.clone().scope_recovery().unwrap());
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         let id = loop {
             unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
-            if let Some(id) = store.drafts().unwrap().into_iter().next()
-                && (!v4 || store.read(&id).unwrap().unwrap().captured_text_box_selection().is_some())
+            if let Some(id) = store.drafts().unwrap().into_iter().find(|id|
+                !v4 || store.read(id).unwrap().unwrap().captured_text_box_selection().is_some())
             {
                 break id;
             }
@@ -2018,7 +2054,8 @@ fn draft_text_box_restart_probe() {
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
-        let v4 = mode == "3";
+        let changes_workspace = mode == "4";
+        let v4 = mode == "3" || changes_workspace;
         let later = mode == "2" || v4;
         let page = if v4 { 2 } else { 1 };
         for (format, ext, bytes) in text_box_fixtures() {
@@ -2029,7 +2066,9 @@ fn draft_text_box_restart_probe() {
             let selection_workspace = workspaces.state().active_workspace().unwrap();
             let location = profile.clone().scope_recovery().unwrap();
             let store = DraftRecovery::open(&location.ensure().unwrap()).unwrap();
-            let [id] = store.drafts().unwrap().try_into().unwrap();
+            let ids = store.drafts().unwrap();
+            assert_eq!(ids.len(), if changes_workspace { 2 } else { 1 });
+            let id = ids[0].clone();
             let snapshot = store.read(&id).unwrap().unwrap();
             assert!(snapshot.has_verified_integrity_envelope());
             let owner = if v4 {
@@ -2063,6 +2102,20 @@ fn draft_text_box_restart_probe() {
             let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
             unsafe { let _ = SetFocus(Some(hwnd)); }
             assert_eq!(textbox_p_range(&window, None, false), range);
+            if changes_workspace {
+                let previous = store.read(&ids[1]).unwrap().unwrap();
+                assert_eq!(previous.metadata().unwrap().display_name, format!("earlier.{ext}"));
+                assert!(previous.captured_text_box_selection().is_none());
+                let mut editor = jueony_editor_native::open();
+                let version = previous.restore(&mut editor).unwrap();
+                assert_eq!(editor.find_body_text(version, DRAFT_BOX_BODY.trim()).unwrap().ranges.len(), 1);
+                state.preview.borrow_mut().restore_untitled(&previous).unwrap();
+                assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+                assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+                assert_eq!(Sha256::digest(std::fs::read(profile_root.join(format!("earlier.{ext}"))).unwrap()).as_slice(),
+                    std::fs::read(profile_root.join("source.sha256")).unwrap());
+                state.preview.borrow_mut().restore_untitled(&snapshot).unwrap();
+            }
             assert_eq!(unsafe { GetFocus() }, hwnd);
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
@@ -2086,7 +2139,8 @@ fn draft_text_box_restart_probe() {
                     workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign_id }).unwrap();
                     let foreign_dir = profile.clone().scope_recovery().unwrap().ensure().unwrap();
                     let primary = std::fs::read_dir(&original_dir).unwrap().map(|entry| entry.unwrap().path())
-                        .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+                        .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")
+                            && path.with_extension("selection-v4").is_file()).unwrap();
                     let companion = primary.with_extension("selection-v4");
                     let copied = foreign_dir.join(primary.file_name().unwrap());
                     std::fs::copy(&primary, &copied).unwrap();

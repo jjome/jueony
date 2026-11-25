@@ -770,6 +770,7 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
     projected.tables.clear();
     projected.table_cells.clear();
     projected.merged_cells.clear();
+    projected.cell_backgrounds.clear();
     projected.paragraph_backgrounds.clear();
     projected.paragraph_borders.clear();
     let mut picture_budget = 0;

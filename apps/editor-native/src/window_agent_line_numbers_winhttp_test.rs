@@ -28,23 +28,75 @@ unsafe extern "system" fn choose_alignment_story(owner: HWND, _: u32, timer: usi
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a023_header_footer_alignment_menu() {
-    on_test_desktop("OpenAiStoryAlignment", |desktop| exercise_header_footer_format_wire(desktop, false));
+    on_test_desktop("OpenAiStoryAlignment", |desktop| exercise_header_footer_format_wire(desktop, StoryEdit::Center));
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a024_header_footer_bold_menu() {
-    on_test_desktop("OpenAiStoryBold", |desktop| exercise_header_footer_format_wire(desktop, true));
+    on_test_desktop("OpenAiStoryBold", |desktop| exercise_header_footer_format_wire(desktop, StoryEdit::Bold));
 }
 
-fn exercise_header_footer_format_wire(desktop: usize, bold: bool) {
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a025_header_footer_text_menu() {
+    on_test_desktop("OpenAiStoryText", |desktop| exercise_header_footer_format_wire(desktop, StoryEdit::Replace));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoryEdit { Center, Bold, Replace }
+
+fn mixed_story_zip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            output.raw_copy_file(entry).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let run = |text: &str| {
+            let at = xml.find(text).unwrap();
+            let start = xml[..at].rfind("<hp:run ").unwrap();
+            let end = at + xml[at..].find("</hp:run>").unwrap() + "</hp:run>".len();
+            &xml[start..end]
+        };
+        let header = run("LOCAL_HEADER");
+        let footer = run("LOCAL_FOOTER");
+        let header_mixed = format!("{header}{}", footer.replace("LOCAL_FOOTER", " MIXED_HEADER"));
+        let footer_mixed = format!("{footer}{}", header.replace("LOCAL_HEADER", " MIXED_FOOTER"));
+        let section = xml.replace(header, &header_mixed).replace(footer, &footer_mixed);
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        output.write_all(section.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
+unsafe extern "system" fn enter_story_replacement(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+    let Some(dialog) = owned_popup(owner) else { return };
+    let value = if timer == 154 { "Wrap ".repeat(180) } else { "LOCAL_REPLACEMENT".into() };
+    let value: Vec<_> = value.encode_utf16().chain([0]).collect();
+    if unsafe { SetDlgItemTextW(dialog, 610, windows::core::PCWSTR(value.as_ptr())) }.is_err() { return; }
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+    }
+}
+
+fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{DocumentFormat, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
-    let (task, command, tool, prompt) = if bold {
-        ("A024", MenuCommand::ModelHeaderFooterBold, "bold_header_footer_line", OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT)
-    } else {
-        ("A023", MenuCommand::ModelHeaderFooterAlignment, "center_header_footer_paragraph", OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT)
+    let (task, command, tool, prompt) = match operation {
+        StoryEdit::Bold => ("A024", MenuCommand::ModelHeaderFooterBold, "bold_header_footer_line", OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT),
+        StoryEdit::Center => ("A023", MenuCommand::ModelHeaderFooterAlignment, "center_header_footer_paragraph", OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT),
+        StoryEdit::Replace => ("A025", MenuCommand::ModelHeaderFooterText, "replace_header_footer_line", OpenAiResponses::HEADER_FOOTER_TEXT_PROMPT),
     };
+    let bold = operation == StoryEdit::Bold;
+    let replace = operation == StoryEdit::Replace;
     use windows::Win32::Foundation::HANDLE;
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
@@ -79,7 +131,28 @@ fn exercise_header_footer_format_wire(desktop: usize, bold: bool) {
 
     for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let bytes = fixture.encode_document(original, format).unwrap();
-        for scenario in ["deny-send", "wrong-value", "wrong-slot", "decline", "stale-revision", "stale-tab", "apply-header", "apply-footer"] {
+        if replace {
+            let mut mixed = jueony_editor_native::open();
+            let version = mixed.open_document(&fixture.encode_document(original, DocumentFormat::Hwpx).unwrap()).unwrap();
+            let footer = mixed.direct_page_header_footer(version, 0, HeaderFooterKind::Footer).unwrap().unwrap();
+            let version = mixed.bold_header_footer(version, footer).unwrap();
+            let mixed_zip = mixed_story_zip(&mixed.encode_document(version, DocumentFormat::Hwpx).unwrap());
+            let version = mixed.open_document(&mixed_zip).unwrap();
+            let mixed_bytes = mixed.encode_document(version, format).unwrap();
+            let path = scratch.path().join(format!("mixed.{ext}"));
+            std::fs::write(&path, &mixed_bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                assert!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().2.contains("MIXED_"));
+                assert!(matches!(state.preview.borrow().capture_header_footer_text_target(kind), Err(jueony_editor_native::DocumentError::Unsupported)));
+            }
+            menu(owner, command);
+            assert!(!state.model_session.has_request());
+            assert_eq!(std::fs::read(path).unwrap(), mixed_bytes);
+            println!("{task} {ext} mixed styles: verified");
+        }
+        for scenario in ["deny-send", "wrong-value", "wrong-slot", "decline", "stale-revision", "stale-tab", "wrap", "apply-header", "apply-footer"] {
+            if !replace && scenario == "wrap" { continue; }
             let path = scratch.path().join(format!("{scenario}.{ext}"));
             std::fs::write(&path, &bytes).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -93,6 +166,10 @@ fn exercise_header_footer_format_wire(desktop: usize, bold: bool) {
             let revision = state.preview.borrow().body_insertion().unwrap().0.revision;
             let timer_id = if kind == HeaderFooterKind::Header { 151 } else { 152 };
             assert_ne!(unsafe { SetTimer(Some(owner), timer_id, 20, Some(choose_alignment_story)) }, 0);
+            if replace {
+                let id = if scenario == "wrap" { 154 } else { 153 };
+                assert_ne!(unsafe { SetTimer(Some(owner), id, 20, Some(enter_story_replacement)) }, 0);
+            }
             let invoke = || menu(owner, command);
             if scenario == "deny-send" {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -109,6 +186,7 @@ fn exercise_header_footer_format_wire(desktop: usize, bold: bool) {
                 continue;
             }
             let args = match scenario {
+                "wrong-value" if replace => json!({"slot":0,"text":"injected","section":1}),
                 "wrong-value" if bold => json!({"slot":0,"bold":false,"section":1}),
                 "wrong-value" => json!({"slot":0,"alignment":"right","section":1}),
                 "wrong-slot" => json!({"slot":1}),
@@ -138,40 +216,54 @@ fn exercise_header_footer_format_wire(desktop: usize, bold: bool) {
                 assert!(state.create_document_tab(owner, Some(twin)));
             }
             let apply = scenario.starts_with("apply-");
-            REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+            let accept = apply || scenario == "wrap";
+            REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
             let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
-            let should_review = apply || scenario == "decline";
+            let should_review = accept || scenario == "decline";
             assert_eq!(REVIEW_ACTION.take().is_none(), should_review);
             if should_review {
                 let [_, old, new] = OBSERVED.take().unwrap();
                 let story = if kind == HeaderFooterKind::Header { "머리말" } else { "꼬리말" };
-                let expected = if bold { "굵게" } else { "가운데 정렬" };
+                let expected = match operation {
+                    StoryEdit::Bold => "굵게",
+                    StoryEdit::Center => "가운데 정렬",
+                    StoryEdit::Replace if scenario == "wrap" => "Wrap Wrap",
+                    StoryEdit::Replace => "LOCAL_REPLACEMENT",
+                };
                 assert!(old.contains(story) && !old.contains(expected));
                 assert!(new.contains(story) && new.contains(expected));
                 if bold { assert!(old.contains("보통")); }
+                if replace { assert!(old.contains(if kind == HeaderFooterKind::Header { "LOCAL_HEADER" } else { "LOCAL_FOOTER" })); }
             }
             let mut msg = MSG::default();
             let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-            assert_eq!(queued, apply);
+            assert_eq!(queued, accept);
             if queued {
                 unsafe { DispatchMessageW(&msg); }
+            }
+            if apply {
                 assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, revision + 1);
                 let output = scratch.path().join(format!("{scenario}-saved.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let version = fixture.open_file(output).unwrap();
                 for (story, text) in [(HeaderFooterKind::Header, "LOCAL_HEADER"), (HeaderFooterKind::Footer, "LOCAL_FOOTER")] {
                     let address = fixture.direct_page_header_footer(version, 0, story).unwrap().unwrap();
-                    let expected = if !bold && story == kind { ParagraphAlignment::Center } else { before.0 };
+                    let expected = if operation == StoryEdit::Center && story == kind { ParagraphAlignment::Center } else { before.0 };
                     assert_eq!(fixture.header_footer_alignment(version, address), Ok(expected));
                     assert_eq!(fixture.header_footer_bold(version, address), Ok(bold && story == kind));
-                    assert_eq!(fixture.header_footer_text(version, address), Ok(text));
+                    let expected_text = if replace && story == kind { "LOCAL_REPLACEMENT" } else { text };
+                    assert_eq!(fixture.header_footer_text(version, address), Ok(expected_text));
                 }
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(state.preview.borrow().review_header_footer_alignment(kind).unwrap().comparison(), before);
                 assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
             } else {
                 assert_eq!(state.preview.borrow().review_header_footer_alignment(kind).unwrap().comparison(), before);
+            }
+            if scenario == "wrap" {
+                assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, revision);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
             }
             if bold { check_bold_review(); }
             assert_eq!(std::fs::read(&path).unwrap(), bytes);

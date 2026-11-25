@@ -14,6 +14,8 @@ pub(super) struct NativeSources {
     revision: u64,
     folder: FolderId,
     slots: Vec<Source>,
+    #[cfg(test)]
+    decoded_count: usize,
 }
 
 struct Source {
@@ -32,8 +34,14 @@ impl NativeSources {
             return Err(ReferenceError::LimitReached);
         }
         let slots = paths.into_iter().map(|path| Source { path, digest: None, identity: None, reference: None }).collect();
-        Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots })
+        Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots,
+            #[cfg(test)]
+            decoded_count: 0,
+        })
     }
+
+    #[cfg(test)]
+    pub(super) fn decoded_count(&self) -> usize { self.decoded_count }
 
     pub(super) fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
         check_scope(&self.profile, self.workspace, self.revision, store)
@@ -73,6 +81,8 @@ impl NativeSources {
                 }
                 let mut editor = open();
                 let document = editor.open_document(bytes).ok()?;
+                #[cfg(test)]
+                { self.decoded_count += 1; }
                 Some((editor, document))
             });
             if let Some((editor, document)) = decoded {

@@ -1,6 +1,160 @@
 use super::*;
 use jueony_editor_native::{model_runtime::ModelSelection, workspaces::{WorkspaceChange, WorkspaceCommand}};
 
+#[test]
+fn mixed_reference_service_restart_rebuilds_only_selected_available_sources() {
+    use std::{fs, fs::{FileTimes, OpenOptions}, process::Command, time::{Duration, Instant}};
+    use jueony_editor_native::{Paragraph, TextPosition};
+
+    const PROFILE: &str = "JUEONY_N035_MIXED_RESTART_PROFILE";
+    const PHASE: &str = "JUEONY_N035_MIXED_RESTART_PHASE";
+    const QUERY: &str = "MIXED-COLD-RESTART";
+    const OLD: &str = "MIXED-COLD-RESTART OLD";
+    const NEW: &str = "MIXED-COLD-RESTART NEW";
+
+    fn wait(pending: &PendingSearch) -> Result<PreparedSearch, String> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(result) = pending.try_finish() { return result; }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let search = |profile: &Path, expected_native: usize, expected_cell: &str| {
+        let mut store = WorkspaceStore::open(profile).unwrap();
+        let state = store.state();
+        let workspace = state.active_workspace().unwrap();
+        let revision = state.revision();
+        let scope = state.workspace(workspace).unwrap();
+        assert_eq!(scope.name(), "합성 세 자료");
+        let [folder] = scope.linked_folders() else { panic!("expected one authorized folder") };
+        let folder = folder.id();
+        let selected = ["keep.hwp", "remove.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let workbook = FolderRelativePath::parse(Path::new("update.xlsx")).unwrap();
+        // A fresh application search starts from a new set of slots and no workbook cache.
+        let native = native::NativeSources::new(&store, workspace, revision, folder, selected.to_vec()).unwrap();
+        assert_eq!(native.decoded_count(), 0);
+        let requested = selected.clone();
+        let start = PendingSearch::start_with_excel(native, 1, QUERY.into(), false, None,
+            move |store, owner, root, path| {
+                assert_eq!((owner, root), (workspace, folder));
+                assert!(requested.contains(path), "read outside explicit selection");
+                store.read_linked_original_snapshot(owner, root, path)
+            }, Some(MixedSearch { paths: vec![workbook.clone()], cached: None })).unwrap();
+        let mut prepared = wait(&start).unwrap();
+        let mixed = prepared.mixed.take().unwrap();
+        let (native, hits, holds) = prepared.confirm(&mut store, 1).unwrap();
+        assert_eq!(native.decoded_count(), expected_native);
+        let names = hits.citations.iter().map(|hit| native.read(hit).unwrap().0).collect::<Vec<_>>();
+        assert_eq!(names.as_slice(), &["keep.hwp", "remove.hwpx"][..expected_native]);
+        assert_eq!(mixed.sources.documents.len(), 1);
+        let [(row, SearchCitation::Office(hit))] = mixed.rows.as_slice() else { panic!("one workbook cell") };
+        assert!(row.starts_with("update.xlsx · 현행!C1"), "{row}");
+        drop(holds);
+        let OriginalBinding::Excel(original) = mixed.sources.bind_original(&mut store, hit).unwrap()
+        else { panic!("Excel original") };
+        assert_eq!(original.open(&mut store).unwrap(), expected_cell);
+        assert_eq!(store.state().revision(), revision);
+        println!("fresh search: {} native decodes + 1 workbook attachment; {expected_cell}", native.decoded_count());
+
+        let pending = PendingSearch::start_with_excel(native, 2, QUERY.into(), false, None,
+            WorkspaceStore::read_linked_original_snapshot,
+            Some(MixedSearch { paths: vec![workbook], cached: Some(mixed.sources) })).unwrap();
+        let mut repeated = wait(&pending).unwrap();
+        let cached = repeated.mixed.take().unwrap();
+        let (native, repeated_hits, _) = repeated.confirm(&mut store, 2).unwrap();
+        assert_eq!(native.decoded_count(), expected_native);
+        assert!(hits.citations == repeated_hits.citations);
+        assert!(cached.rows == mixed.rows);
+        println!("same-session repeat: 0 additional native decodes; workbook cache retained");
+    };
+
+    if let Some(profile) = std::env::var_os(PROFILE) {
+        match std::env::var(PHASE).as_deref() {
+            Ok("initial") => search(Path::new(&profile), 2, OLD),
+            Ok("reopened") => search(Path::new(&profile), 1, NEW),
+            _ => panic!("expected a synthetic child phase"),
+        }
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let linked = scratch.path().join("linked");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir(&linked).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(other) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap()
+    else { panic!("other workspace") };
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 세 자료" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let doc = editor.paste_body(blank, at, at, QUERY).unwrap().version;
+    let retained = editor.encode_document(doc, DocumentFormat::Hwp).unwrap();
+    fs::write(linked.join("keep.hwp"), &retained).unwrap();
+    fs::write(linked.join("remove.hwpx"), editor.encode_document(doc, DocumentFormat::Hwpx).unwrap()).unwrap();
+    fs::write(linked.join("unselected.hwp"), &retained).unwrap();
+    let workbook = linked.join("update.xlsx");
+    let make = |text| date_fixture::fixture_with_text("worksheets/current.xml", "이전", "100", text);
+    let mut old = make(OLD);
+    let mut new = make(NEW);
+    let size = old.len().max(new.len());
+    old.resize(size, 0);
+    new.resize(size, 0);
+    fs::write(&workbook, &old).unwrap();
+    let registry = fs::read(profile.join("workspaces.json")).unwrap();
+    drop(store);
+    let run_child = |phase, expected| {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["mixed_reference_service_restart_rebuilds_only_selected_available_sources", "--nocapture", "--test-threads=1"])
+            .env(PROFILE, &profile).env(PHASE, phase).output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains(expected), "{stdout}");
+        assert!(stdout.contains("same-session repeat: 0 additional native decodes"), "{stdout}");
+        println!("{stdout}");
+    };
+    run_child("initial", "fresh search: 2 native decodes + 1 workbook attachment; MIXED-COLD-RESTART OLD");
+
+    let before = fs::metadata(&workbook).unwrap().modified().unwrap();
+    fs::write(&workbook, &new).unwrap();
+    OpenOptions::new().write(true).open(&workbook).unwrap().set_times(FileTimes::new().set_modified(before)).unwrap();
+    let info = fs::metadata(&workbook).unwrap();
+    assert_eq!((info.len(), info.modified().unwrap()), (size as u64, before));
+    fs::remove_file(linked.join("remove.hwpx")).unwrap();
+    run_child("reopened", "fresh search: 1 native decodes + 1 workbook attachment; MIXED-COLD-RESTART NEW");
+    assert_eq!(fs::read(profile.join("workspaces.json")).unwrap(), registry);
+    assert_eq!(fs::read(linked.join("keep.hwp")).unwrap(), retained);
+    assert_eq!(fs::read(&workbook).unwrap(), new);
+
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+    let selected = FolderRelativePath::parse(Path::new("keep.hwp")).unwrap();
+    let inactive = native::NativeSources::new(&store, workspace, store.state().revision(), folder, vec![selected.clone()]).unwrap();
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reader_reads = reads.clone();
+    let rejected = PendingSearch::start(inactive, 1, QUERY.into(), false, None,
+        move |store, owner, root, path| {
+            reader_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            store.read_linked_original_snapshot(owner, root, path)
+        }).unwrap();
+    assert!(wait(&rejected).is_err());
+    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    store.detach_folder(workspace, folder).unwrap();
+    drop(store);
+    let store = WorkspaceStore::open(&profile).unwrap();
+    assert!(store.read_linked_original_snapshot(workspace, folder, &selected).is_err());
+    assert!(store.state().workspace(workspace).unwrap().linked_folders().is_empty());
+    assert_eq!(fs::read(linked.join("keep.hwp")).unwrap(), retained);
+}
+
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
 #[path = "../tests/support/office_ranking_corpus.rs"]

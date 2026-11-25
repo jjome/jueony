@@ -41,7 +41,7 @@ pub struct LinkedFileIdentity {
 }
 
 impl LinkedFileIdentity {
-    fn read(file: &File) -> io::Result<Self> {
+    pub(crate) fn read(file: &File) -> io::Result<Self> {
         const FILE_ID_INFO_CLASS: i32 = 18;
         windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
             file: RawHandle, class: i32, info: *mut LinkedFileIdentity, size: u32,

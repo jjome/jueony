@@ -12,6 +12,11 @@ pub(crate) struct LayoutAuditRequest {
     pages: Range<u32>,
 }
 
+pub(crate) struct LayoutAuditTarget {
+    tab: Option<u64>,
+    request: LayoutAuditRequest,
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum CellWarningKind {
     Overlap { other: projected_cells::Cell },
@@ -36,6 +41,46 @@ pub(crate) struct LayoutAuditWarnings {
 }
 
 impl Preview {
+    pub(crate) fn prepare_model_layout_audit(&self, tab: Option<u64>) -> Result<(LayoutAuditTarget, String), DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let request = self.capture_agent_layout_audit(page..page + 1)?;
+        let warnings = self.read_agent_layout_audit(&request)?;
+        let mut cells = Vec::new();
+        let geometry = |rect: Rect| [rect.x, rect.y, rect.width, rect.height];
+        for warning in warnings.cells {
+            let CellWarningKind::TextOutside { bounds } = warning.kind else { continue };
+            let cell = warning.cell;
+            let owner = cell.owner;
+            let parents: Vec<_> = owner.ancestors.iter()
+                .map(|step| [step.control, step.cell, step.paragraph]).collect();
+            let cell_bounds = geometry(cell.bounds);
+            let overflow_bounds = geometry(bounds);
+            if !cell_bounds.iter().chain(&overflow_bounds).all(|value| value.is_finite()) {
+                return Err(DocumentError::EngineFailure);
+            }
+            cells.push(serde_json::json!({
+                "kind": "table_cell_text_overflow",
+                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph,
+                "parents": parents, "table": owner.control, "cell": cell.model_cell,
+                "rows": [cell.rows.start, cell.rows.end],
+                "columns": [cell.columns.start, cell.columns.end],
+                "cell_xywh_dip": cell_bounds, "overflow_xywh_dip": overflow_bounds,
+            }));
+        }
+        if cells.len() != 1 || warnings.cell_scan_limited {
+            return Err(DocumentError::InvalidRange);
+        }
+        let metadata = serde_json::json!({ "page_index": page, "warnings": cells });
+        let prompt = format!(
+            "현재 표시 쪽의 표 셀 넘침 경고와 숫자 주소·좌표만 전송합니다. 개선 방향을 짧은 일반 텍스트로 제안하세요. 도구 호출이나 문서 수정은 요청하지 않습니다.\n\n{metadata}"
+        );
+        Ok((LayoutAuditTarget { tab, request }, prompt))
+    }
+
+    pub(crate) fn model_layout_audit_is_current(&self, tab: Option<u64>, target: &LayoutAuditTarget) -> bool {
+        target.tab == tab && self.check_layout_audit_request(&target.request).is_ok()
+    }
+
     pub(crate) fn capture_agent_layout_audit(&self, pages: Range<u32>) -> Result<LayoutAuditRequest, DocumentError> {
         let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
         if pages != (page..page + 1) {
@@ -44,13 +89,18 @@ impl Preview {
         Ok(LayoutAuditRequest { editor: self.editor.review_identity(), version: self.version, pages })
     }
 
-    pub(crate) fn read_agent_layout_audit(&self, request: &LayoutAuditRequest) -> Result<LayoutAuditWarnings, DocumentError> {
+    fn check_layout_audit_request(&self, request: &LayoutAuditRequest) -> Result<(), DocumentError> {
         if request.version != self.version || !Arc::ptr_eq(&request.editor, &self.editor.review_identity()) {
             return Err(DocumentError::StaleVersion);
         }
         if self.page().map(|page| page.index) != Some(request.pages.start) {
             return Err(DocumentError::InvalidPageRange);
         }
+        Ok(())
+    }
+
+    pub(crate) fn read_agent_layout_audit(&self, request: &LayoutAuditRequest) -> Result<LayoutAuditWarnings, DocumentError> {
+        self.check_layout_audit_request(request)?;
         let (layout, projected) = self.current_cell_audit()?;
         if layout.version != request.version || layout.pages != request.pages
             || layout.issues.iter().any(|issue| issue.page_index != request.pages.start)

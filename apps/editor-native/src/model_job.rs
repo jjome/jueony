@@ -42,6 +42,7 @@ pub(crate) enum ModelOutput {
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
+    LayoutAudit(crate::preview::agent_layout_audit::LayoutAuditTarget, GenerationOutcome),
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     AnthropicRewrite(Vec<u8>),
@@ -336,6 +337,22 @@ impl ModelJob {
         let (_, ready) = mpsc::channel();
         job.candidate_dispatch = Some(CandidateDispatch { tab, ready, invalidated: Arc::new(Mutex::new(false)), summary: None });
         Ok(job)
+    }
+
+    pub(crate) fn spawn_openai_layout_audit(
+        target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing G125 loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)
+                .map(|result| ModelOutput::LayoutAudit(target, result))
+        })
     }
 
     pub(crate) fn check_candidate_dispatch(&self, grant: bool, validate: impl FnOnce(Option<u64>) -> Option<bool>) {

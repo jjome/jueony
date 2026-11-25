@@ -1181,10 +1181,10 @@ impl WindowState {
         let input = crate::story_dialog::edit_single_line(
             hwnd, "병합 셀 교체 범위", if single {
                 "문단 번호와 바꿀 한 글자를 입력하세요 (예: 2:둘). 확인한 글자만 전송합니다."
-            } else { "문단 번호와 바꿀 문구를 입력하세요 (예: 2:기존 문구). 이 입력은 전송되지 않습니다." }, "",
+            } else { "문단 번호와 바꿀 문구를 입력하세요 (예: 2:기존 문구). 빈 문단에 넣으려면 번호와 콜론만 입력하세요 (예: 2:). 이 입력은 전송되지 않습니다." }, "",
         ).map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
-        let (number, old) = input.split_once(':').filter(|(_, old)| !old.is_empty())
+        let (number, old) = input.split_once(':')
             .ok_or("문단 번호와 바꿀 문구를 콜론으로 구분하세요.")?;
         if single && (old.chars().count() != 1 || old.chars().any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\u{fffc}')) {
             return Err("바꿀 글자를 하나 입력하세요.".into());
@@ -1194,6 +1194,13 @@ impl WindowState {
         let preview = self.preview.borrow();
         let original = preview.merged_paragraph_original(&target, paragraph)
             .map_err(|_| "현재 병합 셀에서 지정한 문단을 편집할 수 없습니다.")?;
+        if old.is_empty() {
+            if !original.is_empty() {
+                return Err("문구를 생략한 입력은 빈 문단에만 사용할 수 있습니다.".into());
+            }
+            return preview.capture_agent_replace_primary(paragraph, 0..0)
+                .map(|target| Some((target, String::new()))).map_err(|error| error.to_string());
+        }
         let start = original.find(old).filter(|&start| !original[start + old.chars().next().unwrap().len_utf8()..].contains(old))
             .ok_or("지정한 문구가 문단에 정확히 한 번 있어야 합니다.")?;
         preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(|target| Some((target, old.to_owned()))).map_err(|error| error.to_string())

@@ -56,7 +56,7 @@ impl EngineDocument {
         &mut self, target: CellParagraph, original: &str, replacement: &str,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange};
-        if original.is_empty() || original == replacement || !valid_merged_paragraph_text(replacement) {
+        if original == replacement || !valid_merged_paragraph_text(replacement) {
             return Err(InvalidRange);
         }
         let address = target.table;
@@ -75,8 +75,10 @@ impl EngineDocument {
         }
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
-            core.delete_text_in_cell_native(section, host, control, index, target.paragraph, 0, count)
-                .map_err(|_| EditFailed)?;
+            if count != 0 {
+                core.delete_text_in_cell_native(section, host, control, index, target.paragraph, 0, count)
+                    .map_err(|_| EditFailed)?;
+            }
             if !replacement.is_empty() {
                 core.insert_text_in_cell_native(section, host, control, index, target.paragraph, 0, replacement)
                     .map_err(|_| EditFailed)?;

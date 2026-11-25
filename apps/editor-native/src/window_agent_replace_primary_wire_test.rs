@@ -11,7 +11,11 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
     use windows::{Win32::UI::WindowsAndMessaging::SetDlgItemTextW, core::w};
     let Some(dialog) = owned_popup(owner) else { return };
     let field = if unsafe { GetDlgItem(Some(dialog), 610) }.is_ok() {
-        Some((610, if timer == 138 { w!("2:둘째") } else { w!("2:둘") }))
+        Some((610, match timer {
+            138 => w!("2:둘째"),
+            140 => w!("2:"),
+            _ => w!("2:둘"),
+        }))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
         (timer != 139).then_some((102, w!("교체 문자열로 첫을 제안하세요.")))
     } else if unsafe { GetDlgItem(Some(dialog), 105) }.is_ok() {
@@ -68,28 +72,42 @@ fn native_openai_replace_primary_release_menu() {
             let original_layout = source.page_layout(readback, 0..1).unwrap();
             let target = CellParagraph { paragraph: 1, ..primary };
             let original_shapes = source.merged_primary_paragraph_shape_ids(readback, target).unwrap();
-            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty"] {
-                let filename = format!("{scenario}.{ext}");
+            let blank = source.open_document(&original).unwrap();
+            let blank = source.replace_merged_primary_paragraph(blank, target, "둘째", "").unwrap();
+            let blank_bytes = source.encode_document(blank, format).unwrap();
+            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty",
+                "blank-nonempty", "reentry-address", "reentry-decline", "reentry-decline-again", "reentry-stale", "reentry"] {
+                let reentry = scenario.starts_with("reentry");
+                let input_bytes = if reentry { &blank_bytes } else { &original };
+                let case = if scenario == "reentry-decline-again" { "reentry-decline" } else { scenario };
+                let filename = format!("{case}.{ext}");
                 let path = work.join(&filename);
-                std::fs::write(&path, &original).unwrap();
-                assert!(state.create_document_tab(owner, Some(path.clone())));
+                if scenario != "reentry-decline-again" {
+                    std::fs::write(&path, input_bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(path.clone())));
+                }
                 click_table_cell(&window, 0, 0, true);
                 let before = state.preview.borrow().document_version();
-                let timer = unsafe { SetTimer(Some(owner), 138, 25, Some(drive_release_request)) };
+                let timer_id = if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
+                let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
-                if scenario == "policy" {
+                if matches!(scenario, "policy" | "blank-nonempty") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
                     OPENAI_WIRE.set(Some(port));
-                    set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
+                    let rules = if scenario == "policy" { scratch.path().join("missing.json") } else { policy.clone() };
+                    set_institutional_policy_fixture(Some(rules.into_os_string()));
                     menu(owner, MenuCommand::ModelReplacePrimary);
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert!(listener.accept().is_err());
                     assert!(!state.model_session.has_request());
                     assert_eq!(state.preview.borrow().document_version(), before);
-                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    assert_eq!(&std::fs::read(&path).unwrap(), input_bytes);
+                    if scenario == "blank-nonempty" {
+                        assert_eq!(state.preview.borrow().notice(), Some("문구를 생략한 입력은 빈 문단에만 사용할 수 있습니다."));
+                    }
                     continue;
                 }
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
@@ -101,7 +119,7 @@ fn native_openai_replace_primary_release_menu() {
                     _ => "새말",
                 };
                 let mut arguments = json!({"slot":0,"replacement":replacement});
-                if scenario == "address" { arguments["paragraph"] = json!(0); }
+                if matches!(scenario, "address" | "reentry-address") { arguments["paragraph"] = json!(0); }
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"call_replace_release","name":TOOL,
                     "arguments":arguments.to_string()
@@ -117,23 +135,25 @@ fn native_openai_replace_primary_release_menu() {
                 server.join().unwrap();
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
-                if scenario == "address" {
+                if matches!(scenario, "address" | "reentry-address") {
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                     assert!(!state.model_session.has_review());
                     assert_eq!(state.preview.borrow().document_version(), before);
-                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    assert_eq!(&std::fs::read(&path).unwrap(), input_bytes);
                     continue;
                 }
-                let apply = scenario != "decline";
+                let apply = !matches!(scenario, "decline" | "reentry-decline" | "reentry-decline-again");
                 REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
                 let review = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(review, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
                 assert!(REVIEW_ACTION.take().is_none());
                 let [_, old, new] = OBSERVED.take().unwrap();
-                let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–6";
-                assert_eq!(old, format!("{location}\r\n둘째"));
+                let end = if reentry { 0 } else { 6 };
+                let location = format!("1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–{end}");
+                let before_text = if reentry { "(빈 문자열)" } else { "둘째" };
+                assert_eq!(old, format!("{location}\r\n{before_text}"));
                 let expected = match scenario {
                     "decline" => "첫\\u{202E}ABC🙂",
                     "empty" => "(빈 문자열)",
@@ -143,7 +163,7 @@ fn native_openai_replace_primary_release_menu() {
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, apply);
-                if scenario == "stale-selection" {
+                if matches!(scenario, "stale-selection" | "reentry-stale") {
                     click_table_cell(&window, 1, 0, false);
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version(), before);
@@ -159,7 +179,8 @@ fn native_openai_replace_primary_release_menu() {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
                     let mut reopened = jueony_editor_native::open();
-                    for (phase, expected) in [("changed", replacement), ("undo", "둘째")] {
+                    let undone = if reentry { "" } else { "둘째" };
+                    for (phase, expected) in [("changed", replacement), ("undo", undone)] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
                         let output = scratch.path().join(format!("{scenario}-{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -188,7 +209,7 @@ fn native_openai_replace_primary_release_menu() {
                 } else {
                     assert_eq!(state.preview.borrow().document_version(), before);
                 }
-                assert_eq!(std::fs::read(path).unwrap(), original);
+                assert_eq!(&std::fs::read(path).unwrap(), input_bytes);
                 println!("{ext}/{scenario}: verified");
             }
         }

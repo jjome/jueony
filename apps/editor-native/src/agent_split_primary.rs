@@ -246,7 +246,7 @@ impl ReplacePrimaryTarget {
     ) -> Result<Self, AgentEditError> {
         let paragraph = CellParagraph { paragraph, ..cell };
         let original = editor.merged_primary_paragraph(version, paragraph).map_err(document_error)?;
-        if range.is_empty() || original.get(range.clone()).is_none() {
+        if (range.is_empty() && !original.is_empty()) || original.get(range.clone()).is_none() {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(Self { context: SplitPrimaryTarget::seal(editor, version, page, cell, format)?, paragraph, range, original: original.into() })
@@ -266,7 +266,7 @@ impl ReplacePrimaryTarget {
         let selected = &self.original[self.range.clone()];
         let mut updated = self.original.clone();
         updated.replace_range(self.range.clone(), replacement);
-        if updated.chars().count() > 4000 {
+        if (self.original.is_empty() && updated.is_empty()) || updated.chars().count() > 4000 {
             return Err(AgentEditError::InvalidReplacement);
         }
         let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
@@ -330,7 +330,7 @@ impl ApprovedReplacePrimaryReview {
                 return Err(AgentEditError::PreflightReadback);
             }
             #[cfg(windows)]
-            if updated.is_empty() {
+            if target.original.is_empty() || updated.is_empty() {
                 let shapes = |document: &Jueony, version| {
                     document.merged_primary_paragraph_shape_ids(version, target.paragraph)
                         .map_err(|_| AgentEditError::PreflightReadback)

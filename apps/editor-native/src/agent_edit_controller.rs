@@ -11,6 +11,10 @@ use crate::preview::Preview;
 #[path = "agent_edit_controller_paragraph_tabs_test.rs"]
 mod paragraph_tabs_tests;
 
+#[cfg(test)]
+#[path = "agent_edit_controller_paragraph_background_test.rs"]
+mod paragraph_background_tests;
+
 pub(crate) enum ReviewDecision {
     Ignored,
     Queue,
@@ -366,6 +370,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_paragraph_background(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        color: [u8; 3],
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let target = preview.prepare_paragraph_background_review(scope, color).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::ParagraphBackground(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_paragraph_tabs(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         tabs: jueony_editor_native::ParagraphTabs,
@@ -588,6 +603,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::ParagraphBackground(target) => next_style_scope()
+                .and_then(|scope| preview.apply_paragraph_background_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::ParagraphTabs(target) => next_style_scope()
                 .and_then(|scope| preview.apply_paragraph_tabs_review(target, scope).map_err(|error| error.to_string()))

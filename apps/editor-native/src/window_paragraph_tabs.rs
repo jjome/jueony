@@ -20,6 +20,48 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
+    pub(super) fn review_local_paragraph_background(&self, hwnd: HWND) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let staged = (|| {
+            if !self.close_find_dialog() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
+                return Err("한글 입력 조합이나 열린 대화상자를 마친 뒤 검토하세요.".to_owned());
+            }
+            if self.model_session.has_request() || self.model_session.has_review() {
+                return Err("이미 진행 중인 AI 요청이 있습니다.".to_owned());
+            }
+            let scope = self.next_style_scope()?;
+            let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+            let old = {
+                let preview = self.preview.borrow();
+                preview.agent_body_insert_position().map_err(|error| error.to_string())?;
+                preview.paragraph_decoration_target(false).map_err(|_| "일반 본문 문단의 배경을 확인하세요.")?.1
+            };
+            let initial = old.map_or_else(String::new, |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
+            let input = crate::story_dialog::edit_single_line(
+                hwnd, "문단 단색 배경 검토", "색상 (#RRGGBB)", &initial,
+            ).map_err(|error| error.to_string())?;
+            let Some(input) = input else { return Ok(None) };
+            let Ok(Some(color)) = super::parse_solid_background(&input) else {
+                return Err("색상을 #RRGGBB 형식으로 입력하세요.".to_owned());
+            };
+            let preview = self.preview.borrow();
+            if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
+                return Err("서식을 열었을 때의 대상이 변경되었습니다.".to_owned());
+            }
+            self.model_session.prepare_paragraph_background(&preview, scope, color).map(Some)
+        })();
+        match staged {
+            Ok(Some(review)) => self.confirm_staged_agent_review(hwnd, Ok(review)),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
+    }
+
     pub(super) fn change_paragraph_decoration(&self, hwnd: HWND, border: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

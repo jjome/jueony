@@ -1,0 +1,133 @@
+use crate::agent_review::{AgentEditError, paragraph_background::ParagraphBackgroundReview};
+use jueony_editor_native::{DocumentFormat, Jueony, TextPosition};
+
+#[test]
+fn a016_paragraph_background_require_one_review_and_round_trip() {
+    use crate::{document_tabs::DocumentTabId, model_session::{ModelSession, PendingDocumentEdit}};
+    use jueony_editor_native::{DocumentError, Paragraph, ParagraphAlignment, open};
+    use std::fs;
+
+    let first = Paragraph { section: 0, index: 0 };
+    let neighbor = Paragraph { index: 1, ..first };
+    let caret = TextPosition { paragraph: first, byte: 0 };
+    let scope = (DocumentTabId::new(1), None);
+    let other_tab = (DocumentTabId::new(2), None);
+    let wanted = [0x12, 0x34, 0x56];
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let fixture = seed.paste_body(blank, caret, caret, "첫 문단🙂\n이웃 문단").unwrap().version;
+    let fixture = seed.set_paragraph_alignment(fixture, first, ParagraphAlignment::Center).unwrap();
+    let border = [22, 48, 80];
+    let fixture = seed.set_paragraph_solid_border(fixture, first, border).unwrap();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("original.{extension}"));
+        let source_bytes = seed.encode_document(fixture, format).unwrap();
+        fs::write(&source, &source_bytes).unwrap();
+        let mut editor = open();
+        let initial = editor.open_file(source.clone()).unwrap();
+        let original_background = editor.paragraph_solid_background(initial, first).unwrap();
+        let neighbor_background = editor.paragraph_solid_background(initial, neighbor).unwrap();
+        let prepare = |editor: &Jueony, version| {
+            ParagraphBackgroundReview::prepare(editor, version, caret, scope, format, wanted).unwrap()
+        };
+        let session = ModelSession::default();
+
+        // Modal or IME state can change after the user has already confirmed.
+        let mut live_preview = crate::preview::Preview::new().unwrap();
+        live_preview.open_file(source.clone()).unwrap();
+        let live_preview = std::cell::RefCell::new(live_preview);
+        let live_version = live_preview.borrow().document_version();
+        let (blocked, _) = session.prepare_paragraph_background(&live_preview.borrow(), scope, wanted).unwrap();
+        session.confirm_review(blocked).unwrap().unwrap();
+        let apply = |blocked_now| {
+            session.apply_document_review(blocked, &live_preview, Some(1), || blocked_now,
+                || panic!("blocked application resolved the target"),
+                || panic!("blocked application accessed document history"))
+        };
+        assert!(matches!(apply(true), crate::agent_edit_controller::ReviewApplication::Notice(_)));
+        assert!(matches!(apply(false), crate::agent_edit_controller::ReviewApplication::Ignored));
+        assert_eq!(live_preview.borrow().document_version(), live_version);
+
+        use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
+        let stage = || session.prepare_paragraph_background(&live_preview.borrow(), scope, wanted).unwrap().0;
+        let consume = |id, active| {
+            session.apply_document_review(id, &live_preview, Some(1), || false, || Ok(active), || Ok(None))
+        };
+        let cancelled_id = stage();
+        assert!(matches!(session.resolve_document_review(cancelled_id, Ok(false)), ReviewDecision::Notice(_)));
+        assert!(matches!(consume(cancelled_id, scope), ReviewApplication::Ignored));
+        let wrong_tab = stage();
+        assert!(matches!(session.resolve_document_review(wrong_tab, Ok(true)), ReviewDecision::Queue));
+        assert!(matches!(consume(wrong_tab, other_tab), ReviewApplication::Notice(_)));
+        assert_eq!(live_preview.borrow().document_version(), live_version);
+
+        let confirmed = stage();
+        assert!(matches!(session.resolve_document_review(confirmed, Ok(true)), ReviewDecision::Queue));
+        assert!(matches!(consume(confirmed, scope), ReviewApplication::Changed));
+        assert!(matches!(consume(confirmed, scope), ReviewApplication::Ignored));
+        let live_copy = scratch.path().join(format!("controller.{extension}"));
+        live_preview.borrow_mut().save_new_file(live_copy.clone()).unwrap();
+        let mut live_readback = open();
+        let saved = live_readback.open_file(live_copy).unwrap();
+        assert_eq!(live_readback.paragraph_solid_background(saved, first), Ok(Some(wanted)));
+        live_preview.borrow_mut().restore_history(false);
+        assert_eq!(live_preview.borrow().paragraph_decoration_target(false).unwrap().1, original_background);
+
+        let cancelled = prepare(&editor, initial);
+        let comparison = cancelled.comparison();
+        assert!(comparison.before.contains("구역 1 · 문단 1 · 리비전 0"));
+        assert!(comparison.after.contains("#123456"));
+        let id = session.stage_review(PendingDocumentEdit::ParagraphBackground(cancelled)).unwrap();
+        assert!(session.take_review(id).is_none());
+        session.cancel_review();
+        assert!(session.confirm_review(id).is_none());
+        assert_eq!(prepare(&editor, initial).approve().apply(&mut editor, initial, caret, other_tab),
+            Err(AgentEditError::ChangedContext));
+
+        assert_eq!(prepare(&editor, initial).approve().apply(&mut editor, initial,
+            TextPosition { paragraph: neighbor, byte: 0 }, scope), Err(AgentEditError::ChangedContext));
+        let mut unsupported = open();
+        let reopened = unsupported.open_document(&source_bytes).unwrap();
+        let container = unsupported.insert_table(reopened, caret, 2, 2).unwrap();
+        let host = (0..4).map(|index| Paragraph { index, ..first }).find(|&paragraph|
+            unsupported.tables(container, paragraph).is_ok_and(|tables| !tables.is_empty())).unwrap();
+        let protected = TextPosition { paragraph: host, byte: 0 };
+        assert!(matches!(ParagraphBackgroundReview::prepare(&unsupported, container, protected, scope, format, wanted),
+            Err(AgentEditError::ProtectedRange)));
+
+        let late = prepare(&editor, initial);
+        fs::write(&source, b"external replacement").unwrap();
+        assert_eq!(late.approve().apply(&mut editor, initial, caret, scope), Err(AgentEditError::SourceChanged));
+        assert_eq!(fs::read(&source).unwrap(), b"external replacement");
+        fs::write(&source, &source_bytes).unwrap();
+        assert_eq!(editor.undo(initial), Err(DocumentError::HistoryUnavailable));
+
+        let stale = prepare(&editor, initial);
+        let id = session.stage_review(PendingDocumentEdit::ParagraphBackground(prepare(&editor, initial))).unwrap();
+        session.confirm_review(id).unwrap().unwrap();
+        let Some(PendingDocumentEdit::ParagraphBackground(approved)) = session.take_review(id) else {
+            panic!("missing confirmed paragraph-tabs review");
+        };
+        assert!(session.take_review(id).is_none());
+        let next = approved.approve().apply(&mut editor, initial, caret, scope).unwrap();
+        assert_eq!(next.revision, initial.revision + 1);
+        assert_eq!(stale.approve().apply(&mut editor, next, caret, scope), Err(AgentEditError::StaleRevision));
+
+        let output = scratch.path().join(format!("approved.{extension}"));
+        editor.save_new_file(next, output.clone()).unwrap();
+        let mut copy = open();
+        let readback = copy.open_file(output).unwrap();
+        assert_eq!(copy.paragraph_solid_background(readback, first), Ok(Some(wanted)));
+        assert_eq!(copy.paragraph_solid_border(readback, first), Ok(Some(border)));
+        assert_eq!(copy.paragraph_solid_background(readback, neighbor), Ok(neighbor_background));
+        assert_eq!(copy.paragraph(readback, first), Ok("첫 문단🙂"));
+        assert_eq!(copy.paragraph(readback, neighbor), Ok("이웃 문단"));
+        assert_eq!(copy.paragraph_alignment(readback, first), Ok(ParagraphAlignment::Center));
+        let undo = editor.undo(next).unwrap();
+        assert_eq!(editor.paragraph_solid_background(undo, first), Ok(original_background));
+        assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(fs::read(source).unwrap(), source_bytes);
+        println!("{extension}: local review, stale guards, exact background and border readback, and one Undo");
+    }
+}

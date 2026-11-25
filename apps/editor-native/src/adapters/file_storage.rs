@@ -186,7 +186,7 @@ fn path_format(path: &Path) -> Option<DocumentFormat> {
     }
 }
 
-fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
+pub(crate) fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
     if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
         Some(DocumentFormat::Hwp)
     } else if bytes.starts_with(b"PK\x03\x04") {

@@ -7,6 +7,10 @@ pub use jueony_document_history_gix::{Version, VersionId};
 use std::{fmt, path::Path};
 pub use crate::automatic_history::ApprovedEditHistory;
 
+#[path = "history_version_compare.rs"]
+mod version_compare;
+pub use version_compare::{HistoryVersionComparison, HistoryVersionCompareError, compare_workspace_versions};
+
 #[derive(Debug)]
 pub enum HistoryError {
     Workspace(WorkspaceStoreError),

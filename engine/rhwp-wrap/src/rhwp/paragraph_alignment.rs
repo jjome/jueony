@@ -808,12 +808,51 @@ impl EngineDocument {
 
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         let (para_shape_id, char_shape_id) = style_shapes(&self.core.document().doc_info, source)?;
-        self.add_paragraph_style(name, para_shape_id, char_shape_id)
+        self.add_paragraph_style(name, para_shape_id, char_shape_id, None)
     }
 
     pub(crate) fn import_paragraph_style(
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
+        let (para, chars) = self.imported_style_shapes(source, style)?;
+        let from = &source.core.document().doc_info;
+        let next = from.styles[usize::from(style)].next_style_id;
+        let next = if next == style {
+            None
+        } else {
+            Some(self.resolve_imported_next_style(source, next)?)
+        };
+        self.add_paragraph_style(name, para, chars, next)
+    }
+
+    fn resolve_imported_next_style(&self, source: &Self, next: u8) -> Result<u8, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let from = &source.core.document().doc_info;
+        let style = from.styles.get(usize::from(next)).ok_or(unsupported)?;
+        if style.style_type != 0 || style.next_style_id != next || !valid_style_name(&style.local_name)
+            || style.lock_form || style.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(style))
+        {
+            return Err(unsupported);
+        }
+        let target = &self.core.document().doc_info;
+        let mut candidates = target.styles.iter().enumerate().filter(|(_, candidate)| {
+            candidate.local_name == style.local_name || candidate.english_name == style.local_name
+        });
+        let (id, candidate) = candidates.next().ok_or(unsupported)?;
+        let id = u8::try_from(id).map_err(|_| unsupported)?;
+        if candidates.next().is_some() || candidate.local_name != style.local_name
+            || candidate.style_type != 0 || candidate.next_style_id != id
+            || candidate.english_name != style.english_name || candidate.lang_id != style.lang_id
+            || candidate.lock_form
+            || candidate.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(candidate))
+            || self.imported_style_shapes(source, next)? != (candidate.para_shape_id, candidate.char_shape_id)
+        {
+            return Err(unsupported);
+        }
+        Ok(id)
+    }
+
+    fn imported_style_shapes(&self, source: &Self, style: u8) -> Result<(u16, u16), EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
         let cross_format = source.opened_format.zip(self.opened_format)
@@ -873,11 +912,11 @@ impl EngineDocument {
                 shape.raw_data = None;
             }
         })?;
-        self.add_paragraph_style(name, para, chars)
+        Ok((para, chars))
     }
 
     fn add_paragraph_style(
-        &mut self, name: &str, para_shape_id: u16, char_shape_id: u16,
+        &mut self, name: &str, para_shape_id: u16, char_shape_id: u16, next: Option<u8>,
     ) -> Result<u8, EditDocumentError> {
         if !valid_style_name(name) {
             return Err(EditDocumentError::InvalidRange);
@@ -896,7 +935,7 @@ impl EngineDocument {
             local_name: name.to_owned(),
             english_name: String::new(),
             style_type: 0,
-            next_style_id: id,
+            next_style_id: next.unwrap_or(id),
             lang_id: 1042,
             para_shape_id,
             char_shape_id,
@@ -1580,6 +1619,69 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn n011_import_maps_unique_terminal_next_style_from_hwp() {
+        let mut seed = crate::new_document(NewDocument::default()).unwrap();
+        let a = seed.create_paragraph_style(0, "합성 A").unwrap();
+        let b = seed.create_paragraph_style(0, "합성 B").unwrap();
+        seed.set_next_paragraph_style(a, b).unwrap();
+        let bytes = seed.encode(DocumentFormat::Hwp).unwrap();
+        let source = crate::open_document(&bytes).unwrap();
+        for format in FORMATS {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            let mapped = seed.create_paragraph_style(0, "합성 B").unwrap();
+            assert_ne!(mapped, b);
+            seed.set_body_paragraph_style(BODY, mapped).unwrap();
+            let target_bytes = seed.encode(format).unwrap();
+            let mut target = crate::open_document(&target_bytes).unwrap();
+            let before = target.encode(format).unwrap();
+            let section = section_model_digest(&target.inner.core.document().sections[0]);
+            for case in ["cycle", "type", "font", "different"] {
+                let mut invalid = crate::open_document(&bytes).unwrap();
+                let info = &mut invalid.inner.core.document_mut().doc_info;
+                info.styles[usize::from(b)].raw_data = None;
+                match case {
+                    "cycle" => info.styles[usize::from(b)].next_style_id = a,
+                    "type" => info.styles[usize::from(b)].style_type = 1,
+                    "font" => {
+                        let chars = info.styles[usize::from(b)].char_shape_id;
+                        let mut different = info.char_shapes[usize::from(chars)].clone();
+                        let mut face = info.font_faces[0][usize::from(different.font_ids[0])].clone();
+                        face.name = "Synthetic missing N011 face".into();
+                        face.raw_data = None;
+                        different.font_ids[0] = info.font_faces[0].len() as u16;
+                        different.raw_data = None;
+                        info.font_faces[0].push(face);
+                        info.styles[usize::from(b)].char_shape_id = info.char_shapes.len() as u16;
+                        info.char_shapes.push(different);
+                    }
+                    _ => {
+                        let chars = info.styles[usize::from(b)].char_shape_id;
+                        let mut different = info.char_shapes[usize::from(chars)].clone();
+                        different.base_size += 100;
+                        different.raw_data = None;
+                        info.styles[usize::from(b)].char_shape_id = info.char_shapes.len() as u16;
+                        info.char_shapes.push(different);
+                    }
+                }
+                assert_eq!(target.import_paragraph_style(&invalid, a, "거절"), Err(EditDocumentError::UnsupportedContent), "{case}");
+                assert!(target.encode(format).unwrap() == before);
+            }
+            let mut ambiguous = crate::open_document(&target_bytes).unwrap();
+            let info = &mut ambiguous.inner.core.document_mut().doc_info;
+            let duplicate = info.styles[usize::from(mapped)].clone();
+            info.styles.push(duplicate);
+            assert_eq!(ambiguous.import_paragraph_style(&source, a, "거절"), Err(EditDocumentError::UnsupportedContent));
+
+            let imported = target.import_paragraph_style(&source, a, "가져온 A").unwrap();
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.next_paragraph_style(imported), Ok(Some(mapped)));
+            assert_eq!(reopened.next_paragraph_style(mapped), Ok(Some(mapped)));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(mapped));
+            assert_eq!(section_model_digest(&reopened.inner.core.document().sections[0]), section);
+        }
+    }
 
     #[test]
     fn n011_hwp_style_self_link_and_fonts_survive_both_destination_formats() {

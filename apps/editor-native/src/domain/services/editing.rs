@@ -1183,6 +1183,15 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn insert_simple_table_row_with_recording<P>(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, row: u16,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(doc, version, |engine, document| {
+            engine.insert_simple_table_row(document, table, row).map(|_| true)
+        }, publish)
+    }
+
     pub(crate) fn preview_table_formulas(
         &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {

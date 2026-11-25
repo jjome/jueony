@@ -54,7 +54,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1932,6 +1932,64 @@ fn native_rectangle_axis_macro_records_and_replays_both_formats() {
             assert_eq!(version(), undone);
             assert_eq!(fs::read(&source).unwrap(), bytes);
             assert_eq!(fs::read(&sidecar).unwrap(), stored);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_simple_row_macro_records_replays_and_undoes() {
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+    on_test_desktop("SimpleRowMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(&profiles).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "표 빈 행 합성" }).unwrap()
+            else { panic!("workspace creation") };
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/narrow-table.hwpx")).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            macros.save(workspace, ext, "old", "new").unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let choose = || super::window_tabs_test::click_table_cell(&window, 0, 0, false);
+            choose();
+            let version = || window.state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            let run = |record, approved| {
+                MACRO_INDEX.set(usize::from(ext == "hwpx"));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", if record { 653 } else { 654 }),
+                    ("표 빈 행 삽입 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize),
+                ]), None, true);
+                let (_, after) = MASTER_REVIEW.take().unwrap();
+                assert!(after.contains("2행 위치"));
+            };
+            run(true, false);
+            assert_eq!(version(), before);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+            run(true, true);
+            assert_eq!(version().revision, before.revision + 1);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_some());
+            window.state.preview.borrow_mut().restore_history(false);
+            choose();
+            let replay = version();
+            run(false, false);
+            assert_eq!(version(), replay);
+            run(false, true);
+            assert_eq!(version().revision, replay.revision + 1);
+            window.state.preview.borrow_mut().restore_history(false);
+            let undone = version();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(version(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
         }
     });
 }

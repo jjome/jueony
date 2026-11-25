@@ -971,6 +971,14 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row, true)
     }
 
+    pub(crate) fn insert_simple_table_row_with_recording<P>(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_simple_table_row_with_recording(doc, version, table, row, publish)
+    }
+
     pub(crate) fn preview_table_formulas(
         &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {

@@ -41,6 +41,12 @@ impl CellBoldReview {
         }))
     }
 
+    pub(crate) fn proposed_bold(&self) -> bool { self.bold }
+
+    pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
+        self.owner.verify(editor, selection.version, selection.page, Some(selection.cell), selection.format)
+    }
+
     pub(crate) fn apply_after_confirmation(
         self, confirmed: bool, editor: &mut Jueony, selection: Selection,
     ) -> Result<DocumentVersion, AgentEditError> {

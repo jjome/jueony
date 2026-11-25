@@ -260,6 +260,18 @@ impl OpenAiResponses {
             "Propose the locally specified row height at slot 0.")
     }
 
+    pub const CELL_BOLD_PROMPT: &'static str = "로컬에서 확정한 셀 굵기 변경을 제안하세요.";
+
+    pub fn generate_cell_bold(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::CELL_BOLD_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_simple_cell_bold",
+            "Propose the locally fixed cell weight change at slot 0.")
+    }
+
     pub const CELL_PADDING_PROMPT: &'static str = "로컬에서 지정한 셀 안 여백 변경을 제안하세요.";
 
     pub fn generate_cell_padding(

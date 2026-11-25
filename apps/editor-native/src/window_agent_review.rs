@@ -447,6 +447,33 @@ impl WindowState {
         });
     }
 
+    pub(super) fn capture_agent_cell_bold_request(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::preview::table_cell_size::PreparedCellBold>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        if !self.active_document_allows_cell_edit() {
+            return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        let (target, review, comparison) = self.preview.borrow().prepare_agent_cell_bold()
+            .map_err(|error| error.to_string())?;
+        let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 굵기 제안",
+            "변경할 값으로 굵게 또는 보통을 입력하세요.", "");
+        let Some(choice) = choice.map_err(|error| error.to_string())? else { return Ok(None) };
+        let requested = match choice.trim() {
+            "굵게" => true,
+            "보통" => false,
+            _ => return Err("굵게 또는 보통을 입력하세요.".into()),
+        };
+        if requested != review.proposed_bold() {
+            return Err("현재 셀 굵기와 같은 값입니다.".into());
+        }
+        if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
+            return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
+        }
+        self.preview.borrow().verify_agent_cell_bold(&target, &review).map_err(|error| error.to_string())?;
+        Ok(Some((tab, target, review, comparison)))
+    }
+
     pub(super) fn review_local_cell_bold(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
             || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)
@@ -456,12 +483,23 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "현재 문서의 편집 잠금을 확인하세요.");
         }
-        let tab = self.active_document_tab();
+        let Some(tab) = self.active_document_tab() else { return };
         let prepared = self.preview.borrow().prepare_agent_cell_bold();
-        let (target, review, comparison) = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
+        match prepared {
+            Ok((target, review, comparison)) => self.confirm_prepared_cell_bold(hwnd, (tab, target, review, comparison)),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
+    pub(super) fn confirm_prepared_cell_bold(
+        &self, hwnd: HWND, (tab, target, review, comparison): crate::preview::table_cell_size::PreparedCellBold,
+    ) {
+        if self.file_prompt.get() || self.tsf_is_composing() || self.active_document_tab() != Some(tab)
+            || !self.active_document_allows_cell_edit()
+            || self.preview.borrow().verify_agent_cell_bold(&target, &review).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
         let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
@@ -475,7 +513,7 @@ impl WindowState {
             Ok(false) => return self.set_notice(hwnd, "셀 글자 굵기 변경을 취소했습니다."),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         }
-        if self.active_document_tab() != tab || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         self.run_edit_key(hwnd, |preview| match preview.apply_agent_cell_bold(target, review) {

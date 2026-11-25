@@ -24,6 +24,7 @@ pub(crate) enum ModelOutput {
     OpenAiEmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     OpenAiEmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
+    OpenAiCellBold(crate::preview::table_cell_size::PreparedCellBold),
     OpenAiCellPadding(crate::preview::table_cell_size::PreparedCellPadding),
     OpenAiRowHeight(crate::preview::table_cell_size::PreparedRowHeight),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
@@ -79,6 +80,7 @@ pub(crate) enum OpenAiEditRequest {
     EmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
+    CellBold(crate::preview::table_cell_size::PreparedCellBold),
     CellPadding(crate::preview::table_cell_size::PreparedCellPadding),
     RowHeight(crate::preview::table_cell_size::PreparedRowHeight),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
@@ -126,6 +128,7 @@ impl OpenAiEditRequest {
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
+            Self::CellBold(_) => OpenAiResponses::CELL_BOLD_PROMPT,
             Self::CellPadding(_) => OpenAiResponses::CELL_PADDING_PROMPT,
             Self::RowHeight(_) => OpenAiResponses::ROW_HEIGHT_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
@@ -293,6 +296,7 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiEmptyColumnDelete(target)),
                 OpenAiEditRequest::SimpleColumn(target) => provider.generate_simple_column(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleColumn(target)),
+                OpenAiEditRequest::CellBold(target) => provider.generate_cell_bold(request, &key, cancellation, REQUEST_TIMEOUT).map(|()| ModelOutput::OpenAiCellBold(target)),
                 OpenAiEditRequest::CellPadding(target) => provider.generate_cell_padding(request, &key, cancellation, REQUEST_TIMEOUT).map(|()| ModelOutput::OpenAiCellPadding(target)),
                 OpenAiEditRequest::RowHeight(target) => provider.generate_row_height(request, &key, cancellation, REQUEST_TIMEOUT).map(|()| ModelOutput::OpenAiRowHeight(target)),
                 OpenAiEditRequest::CellWidth(target) => provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT)

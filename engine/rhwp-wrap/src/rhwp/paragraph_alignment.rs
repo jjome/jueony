@@ -1329,7 +1329,7 @@ fn shift_line_positions(section: &mut Section, first: usize, delta: i32) -> Resu
     Ok(())
 }
 
-fn basic_numbering_formats(pattern: BasicNumberingPattern) -> [String; 7] {
+pub(super) fn basic_numbering_formats(pattern: BasicNumberingPattern) -> [String; 7] {
     std::array::from_fn(|index| {
         let slot = index + 1;
         match pattern {
@@ -1340,7 +1340,7 @@ fn basic_numbering_formats(pattern: BasicNumberingPattern) -> [String; 7] {
     })
 }
 
-fn is_basic_numbering(definition: &Numbering) -> bool {
+pub(super) fn is_basic_numbering(definition: &Numbering) -> bool {
     use BasicNumberingPattern::*;
     definition.heads.iter().all(|head| head.number_format == 0)
         && definition.level_start_numbers.iter().all(|start| (1..=65535).contains(start))

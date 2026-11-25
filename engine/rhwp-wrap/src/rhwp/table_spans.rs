@@ -1,10 +1,11 @@
 use ::rhwp::model::{
     document::Section,
-    paragraph::Paragraph,
+    paragraph::{NumberingMarker, Paragraph},
     raw_provenance::{record_digest, section_model_digest},
+    style::{HeadType, ParaShape},
     table::{Table, TablePageBreak},
 };
-use ::rhwp::DocumentCore;
+use ::rhwp::{DocumentCore, renderer::render_tree::{RenderNode, RenderNodeType}};
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::cell_geometry::{caret_in_region, parse_cell_caret};
@@ -30,7 +31,10 @@ impl EngineDocument {
             && cell.field_name.is_none() && cell.text_direction == 0)
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
+        let shape = self.core.document().doc_info.para_shapes.get(usize::from(source.para_shape_id))
+            .ok_or(UnsupportedContent)?;
         if !valid_merged_paragraph_text(&source.text)
+            || has_numbering(shape) || source.numbering_restart.is_some()
             || !source.tab_extended.is_empty()
             || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
             || super::has_unmapped_annotations(paragraph))
@@ -75,7 +79,7 @@ impl EngineDocument {
         if !replacement.is_empty() {
             paragraph.insert_text_at(0, replacement);
         }
-        let siblings = tab_sibling_evidence(&self.core, target, index, original_page)?;
+        let siblings = sibling_evidence(&self.core, target, index, original_page)?;
         let format = self.opened_format;
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
@@ -92,7 +96,7 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             if !siblings.is_empty() {
-                if tab_sibling_evidence(core, target, index, original_page)? != siblings {
+                if sibling_evidence(core, target, index, original_page)? != siblings {
                     return Err(EditFailed);
                 }
                 let encoded = match format {
@@ -107,7 +111,7 @@ impl EngineDocument {
                 let table = body_table(&reopened.core, address).ok_or(EditFailed)?;
                 let reopened_index = table.cell_index_at(target.row, target.column).ok_or(EditFailed)?;
                 if grid_page(&reopened.core, address, table)? != Some(original_page)
-                    || tab_sibling_evidence(&reopened.core, target, reopened_index, original_page)? != siblings
+                    || sibling_evidence(&reopened.core, target, reopened_index, original_page)? != siblings
                 {
                     return Err(EditFailed);
                 }
@@ -228,47 +232,93 @@ impl EngineDocument {
 }
 
 #[derive(PartialEq)]
-struct TabSiblingEvidence {
+struct SiblingEvidence {
     paragraph: usize,
     text: String,
-    tab_extensions: Vec<[u16; 7]>,
-    definition: ::rhwp::model::style::TabDef,
+    kind: SiblingKind,
     carets: Vec<CaretRect>,
 }
 
-fn tab_sibling_evidence(
+#[derive(PartialEq)]
+enum SiblingKind {
+    Tab(Vec<[u16; 7]>, ::rhwp::model::style::TabDef),
+    Number { id: u16, level: u8, definition: [u8; 32], marker: String, bounds: crate::Rect, baseline: f64 },
+}
+
+fn has_numbering(shape: &ParaShape) -> bool {
+    shape.head_type != HeadType::None || shape.numbering_id != 0 || shape.para_level != 0
+}
+
+fn sibling_evidence(
     core: &DocumentCore, target: CellParagraph, index: usize, page: u32,
-) -> Result<Vec<TabSiblingEvidence>, EditDocumentError> {
+) -> Result<Vec<SiblingEvidence>, EditDocumentError> {
     use EditDocumentError::{EditFailed, UnsupportedContent};
     let address = target.table;
     let table = body_table(core, address).ok_or(EditFailed)?;
     let cell = table.cells.get(index).ok_or(EditFailed)?;
-    if !cell.paragraphs.iter().any(|paragraph| paragraph.text.contains('\t')) {
+    let document = core.document();
+    let shapes: Vec<_> = cell.paragraphs.iter().map(|paragraph| {
+        document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id)).ok_or(UnsupportedContent)
+    }).collect::<Result<_, _>>()?;
+    if !cell.paragraphs.iter().zip(&shapes).any(|(paragraph, shape)| {
+        paragraph.text.contains('\t') || has_numbering(shape) || paragraph.numbering_restart.is_some()
+    }) {
         return Ok(Vec::new());
     }
-    use ::rhwp::renderer::render_tree::RenderNodeType;
     let tree = core.build_page_render_tree(page).map_err(|_| EditFailed)?;
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
     let mut root = None;
     super::table_rows::inspect_table_layout(&tree.root, address, super::page_rect(tree.root.bbox),
         table.row_count, table.col_count, &coordinates, &mut root).map_err(|_| UnsupportedContent)?;
-    let bounds = root.ok_or(UnsupportedContent)?.children.iter().find_map(|node| match &node.node_type {
-        RenderNodeType::TableCell(cell) if cell.row == target.row && cell.col == target.column =>
-            Some(super::page_rect(node.bbox)),
-        _ => None,
+    let cell_node = root.ok_or(UnsupportedContent)?.children.iter().find(|node| {
+        matches!(&node.node_type, RenderNodeType::TableCell(cell) if cell.row == target.row && cell.col == target.column)
     }).ok_or(UnsupportedContent)?;
+    let bounds = super::page_rect(cell_node.bbox);
     let mut evidence = Vec::new();
-    for (paragraph_index, paragraph) in cell.paragraphs.iter().enumerate() {
-        if paragraph_index == target.paragraph || !paragraph.text.contains('\t') {
+    let mut numbered = false;
+    for (paragraph_index, (paragraph, shape)) in cell.paragraphs.iter().zip(shapes).enumerate() {
+        if paragraph_index == target.paragraph {
             continue;
         }
-        let document = core.document();
-        let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id)).ok_or(UnsupportedContent)?;
-        let definition = document.doc_info.tab_defs.get(usize::from(shape.tab_def_id)).ok_or(UnsupportedContent)?;
+        if paragraph.numbering_restart.is_some() {
+            return Err(UnsupportedContent);
+        }
+        let kind = if has_numbering(shape) {
+            if numbered || paragraph.text.contains('\t') || !paragraph.tab_extended.is_empty() {
+                return Err(UnsupportedContent);
+            }
+            numbered = true;
+            let id = shape.numbering_id;
+            let definition = id.checked_sub(1)
+                .and_then(|index| document.doc_info.numberings.get(usize::from(index))).ok_or(UnsupportedContent)?;
+            if shape.head_type != HeadType::Number || shape.para_level != 0
+                || !super::paragraph_alignment::is_basic_numbering(definition) || definition.level_formats[0] != "^1."
+            {
+                return Err(UnsupportedContent);
+            }
+            let NumberingMarker::Text(marker, _) = &paragraph.numbering_marker else { return Err(UnsupportedContent); };
+            let mut runs = Vec::new();
+            number_marker_runs(cell_node, address, index, paragraph_index, marker, &mut runs);
+            let [(marker_bounds, baseline)] = runs.as_slice() else { return Err(UnsupportedContent); };
+            let mut definition = definition.clone();
+            definition.raw_data = None;
+            definition.raw_para_heads = None;
+            definition.raw_para_heads_namespaces = None;
+            SiblingKind::Number { id, level: shape.para_level, definition: record_digest(&definition),
+                marker: marker.clone(), bounds: *marker_bounds, baseline: *baseline }
+        } else if paragraph.text.contains('\t') {
+            let definition = document.doc_info.tab_defs.get(usize::from(shape.tab_def_id)).ok_or(UnsupportedContent)?;
+            if paragraph.tab_extended.len() != paragraph.text.matches('\t').count()
+                || definition.tabs.iter().any(|tab| tab.tab_type != 0)
+            {
+                return Err(UnsupportedContent);
+            }
+            SiblingKind::Tab(paragraph.tab_extended.clone(), definition.clone())
+        } else {
+            continue;
+        };
         let count = paragraph.text.chars().count();
         if count > 512 || paragraph.text.chars().any(|ch| ch != '\t' && ch.is_control())
-            || paragraph.tab_extended.len() != paragraph.text.matches('\t').count()
-            || definition.tabs.iter().any(|tab| tab.tab_type != 0)
         {
             return Err(UnsupportedContent);
         }
@@ -280,12 +330,36 @@ fn tab_sibling_evidence(
                 .filter(|caret| caret.page_index == page && caret_in_region(*caret, bounds))
                 .ok_or(UnsupportedContent)
         }).collect::<Result<_, _>>()?;
-        evidence.push(TabSiblingEvidence {
-            paragraph: paragraph_index, text: paragraph.text.clone(),
-            tab_extensions: paragraph.tab_extended.clone(), definition: definition.clone(), carets,
+        evidence.push(SiblingEvidence {
+            paragraph: paragraph_index, text: paragraph.text.clone(), kind, carets,
         });
     }
     Ok(evidence)
+}
+
+fn number_marker_runs(
+    node: &RenderNode, address: TableAddress, cell: usize, paragraph: usize,
+    marker: &str, runs: &mut Vec<(crate::Rect, f64)>,
+) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    if let RenderNodeType::TextRun(run) = &node.node_type {
+        if run.char_start.is_none() && run.display_or_text() == marker
+            && run.section_index == Some(address.anchor.section)
+            && run.cell_context.as_ref().is_some_and(|context| {
+                context.parent_para_index == address.anchor.paragraph
+                    && matches!(context.path.as_slice(), [owner]
+                        if (owner.control_index, owner.cell_index, owner.cell_para_index)
+                            == (address.control, cell, paragraph))
+            })
+        {
+            runs.push((super::page_rect(node.bbox), run.baseline));
+        }
+    }
+    for child in &node.children {
+        number_marker_runs(child, address, cell, paragraph, marker, runs);
+    }
 }
 
 fn preserves_split_axis(
@@ -373,9 +447,9 @@ mod tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
             let original = document.encode(format).unwrap();
-            let before = tab_sibling_evidence(&document.inner.core, plain, 0, 0).unwrap();
+            let before = sibling_evidence(&document.inner.core, plain, 0, 0).unwrap();
             assert_eq!(before[0].text, "A\tB");
-            assert_eq!(before[0].definition.tabs[0].position, 7200);
+            assert!(matches!(&before[0].kind, SiblingKind::Tab(_, def) if def.tabs[0].position == 7200));
             assert_eq!(before[0].carets.len(), 4);
             assert_eq!(document.replace_merged_primary_paragraph(tab, "A\tB", "X"), Err(EditDocumentError::UnsupportedContent));
             let checkpoint = document.inner.checkpoint().unwrap();
@@ -383,7 +457,56 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
             let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.merged_primary_paragraph(plain), Ok("변경"));
-            assert!(tab_sibling_evidence(&reopened.inner.core, plain, 0, 0).unwrap() == before);
+            assert!(sibling_evidence(&reopened.inner.core, plain, 0, 0).unwrap() == before);
+            document.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn n004_preserves_read_only_number_sibling_in_both_formats() {
+        use ::rhwp::model::style::{Numbering, NumberingHead, ParaShapeMods};
+        let mut seed = crate::open_document(include_bytes!(
+            "../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx"
+        )).unwrap();
+        let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        seed.merge_table_cells(address, (0, 0), (0, 1)).unwrap();
+        let mut model = seed.inner.core.document().clone();
+        model.doc_info.numberings.push(Numbering {
+            heads: [NumberingHead { attr: 8, text_distance: 50, ..Default::default() }; 7],
+            level_formats: super::super::paragraph_alignment::basic_numbering_formats(crate::BasicNumberingPattern::Decimal),
+            start_number: 1,
+            level_start_numbers: [1; 7],
+            ..Default::default()
+        });
+        let id = model.doc_info.numberings.len() as u16;
+        let Control::Table(table) = &mut model.sections[0].paragraphs[0].controls[address.control] else {
+            panic!("expected table");
+        };
+        let numbered = &mut table.cells[0].paragraphs[0];
+        let shapes = &mut model.doc_info.para_shapes;
+        let shape = ParaShapeMods { head_type: Some(HeadType::Number), numbering_id: Some(id),
+            para_level: Some(0), ..Default::default() }.apply_to(&shapes[usize::from(numbered.para_shape_id)]);
+        numbered.para_shape_id = shapes.len() as u16;
+        shapes.push(shape);
+        seed.inner.core.set_document(model);
+        let plain = CellParagraph { table: address, row: 0, column: 0, paragraph: 1 };
+        let numbered = CellParagraph { paragraph: 0, ..plain };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let original = document.encode(format).unwrap();
+            let before = sibling_evidence(&document.inner.core, plain, 0, 0)
+                .unwrap_or_else(|error| panic!("{format:?} evidence: {error:?}"));
+            assert!(matches!(&before[0].kind, SiblingKind::Number { marker, id: actual, level: 0, .. }
+                if marker == "1." && *actual == id));
+            assert_eq!(before[0].carets.len(), 3);
+            assert_eq!(document.replace_merged_primary_paragraph(numbered, "앞🙂", "X"), Err(EditDocumentError::UnsupportedContent));
+            let checkpoint = document.inner.checkpoint().unwrap();
+            document.replace_merged_primary_paragraph(plain, "상단", "변경")
+                .unwrap_or_else(|error| panic!("{format:?} edit: {error:?}"));
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.merged_primary_paragraph(plain), Ok("변경"));
+            assert!(sibling_evidence(&reopened.inner.core, plain, 0, 0).unwrap() == before);
             document.inner.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.encode(format).unwrap(), original);
         }

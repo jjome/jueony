@@ -141,6 +141,10 @@ pub struct Preview {
 #[path = "preview_cell_search.rs"]
 mod cell_search;
 
+#[cfg(windows)]
+#[path = "preview_history_restore.rs"]
+mod history_restore;
+
 #[derive(PartialEq, Eq)]
 pub(crate) struct SelectedCaptionEdit {
     version: DocumentVersion,

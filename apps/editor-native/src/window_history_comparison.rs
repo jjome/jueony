@@ -8,6 +8,9 @@ use crate::workspace_session::WorkspaceSession;
 use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore}};
 use windows::Win32::Foundation::HWND;
 
+#[path = "window_history_restore.rs"]
+mod restore;
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_history_pair_test.rs"]
 mod tests;
@@ -92,6 +95,10 @@ impl WindowState {
         let Some(scope) = SummaryScope::capture(tab, current, store) else { return };
         let (name, bytes) = match selection {
             HistoryComparison::Current { name, bytes } => (name, bytes),
+            HistoryComparison::Restore { name, id } => {
+                self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
+                return;
+            }
             HistoryComparison::Saved { before, after, comparison } => {
                 let (left, right) = comparison_text(comparison.report());
                 if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {

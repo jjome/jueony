@@ -510,6 +510,31 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn stored_character_styles(&self) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.editor.character_style_declarations(self.version)
+    }
+
+    pub(crate) fn export_character_style(
+        &self, version: DocumentVersion, id: u8, name: &str, path: std::path::PathBuf,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_character_style_copy(version, id, name, path)?;
+        Ok(())
+    }
+
+    pub(crate) fn import_character_style(
+        &mut self, version: DocumentVersion, source: &[u8], id: u8, name: &str,
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, _) = self.editor.import_character_style(version, source, id, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn export_body_style(
         &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
     ) -> Result<(), jueony_editor_native::FileError> {

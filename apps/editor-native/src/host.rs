@@ -193,6 +193,13 @@ impl Host {
         self.editing.import_paragraph_style(doc, version, source_bytes, style, name)
     }
 
+    pub(crate) fn import_character_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_character_style(doc, version, source_bytes, style, name)
+    }
+
     pub(crate) fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1831,6 +1838,18 @@ impl Host {
             return Err(FileError::FormatMismatch);
         }
         let (bytes, id) = self.editing.paragraph_style_copy(source, style, name).map_err(FileError::Document)?;
+        Ok((target.save(version, &bytes)?, id))
+    }
+
+    pub(crate) fn export_character_style_copy(
+        &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
+    ) -> Result<(SaveReceipt, u8), FileError> {
+        let source = self.current_document(version).map_err(FileError::Document)?;
+        let mut target = FileBinding::new_target(path)?;
+        if target.format() != DocumentFormat::Hwpx {
+            return Err(FileError::FormatMismatch);
+        }
+        let (bytes, id) = self.editing.character_style_copy(source, style, name).map_err(FileError::Document)?;
         Ok((target.save(version, &bytes)?, id))
     }
 

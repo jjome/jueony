@@ -29,6 +29,71 @@ fn sample() -> Document {
 }
 
 #[test]
+fn n011_character_definition_keeps_dotted_paragraph_border_in_four_transfers() {
+    use rhwp::model::style::BorderLineType;
+    let fixture = open_document(&sample().encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+    for from in FORMATS {
+        let source_bytes = fixture.encode(from).unwrap();
+        let fixture_directory = std::env::var_os("JUEONY_N011_SYNTHETIC_FIXTURES").map(std::path::PathBuf::from);
+        let extension = |format| if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        if let Some(directory) = &fixture_directory {
+            std::fs::write(directory.join(format!("source.{}", extension(from))), &source_bytes).unwrap();
+        }
+        let source = open_document(&source_bytes).unwrap();
+        let style = source.character_style_declarations()[0].0;
+        for to in FORMATS {
+            let core_bytes = fixture.encode(to).unwrap();
+            let mut core = rhwp::DocumentCore::from_bytes(&core_bytes).unwrap();
+            let model = core.document_mut();
+            let resource = &mut model.doc_info;
+            let mut border = resource.border_fills[0].clone();
+            border.raw_data = None;
+            for line in &mut border.borders { line.line_type = BorderLineType::Dot; }
+            resource.border_fills.push(border);
+            let mut shape = resource.para_shapes[usize::from(model.sections[0].paragraphs[0].para_shape_id)].clone();
+            shape.raw_data = None;
+            shape.border_fill_id = resource.border_fills.len() as u16;
+            let id = resource.para_shapes.len() as u16;
+            resource.para_shapes.push(shape);
+            resource.raw_stream_dirty = true;
+            core.set_para_shape_id_native(0, 0, id).unwrap();
+            let original = match to {
+                DocumentFormat::Hwp => core.export_hwp_native().unwrap(),
+                DocumentFormat::Hwpx => core.export_hwpx_native().unwrap(),
+            };
+            if let Some(directory) = &fixture_directory {
+                std::fs::write(directory.join(format!("dotted-target.{}", extension(to))), &original).unwrap();
+            }
+            let mut target = open_document(&original).unwrap();
+            let baseline = target.layout(rhwp_wrap::PageRange(0..1)).unwrap();
+            let checkpoint = target.checkpoint().unwrap();
+                        let added = target.import_character_style(&source, style, "합성 글자 전송").unwrap_or_else(|error| panic!("{from:?} -> {to:?}: {error:?}"));
+            let edited = target.encode(to).unwrap();
+            let reopened = open_document(&edited).unwrap();
+            assert_eq!(reopened.layout(rhwp_wrap::PageRange(0..1)).unwrap(), baseline);
+            assert_eq!(reopened.paragraph_text(FIRST), Ok(FIRST_TEXT));
+            assert_eq!(reopened.paragraph_text(SECOND), Ok(SECOND_TEXT));
+            assert!(reopened.character_style_declarations().contains(&(added, "합성 글자 전송".into())));
+            let decoded = rhwp::DocumentCore::from_bytes(&edited).unwrap();
+            let model = decoded.document();
+            let definition = &model.doc_info.styles[usize::from(added)];
+            let baseline_model = rhwp::DocumentCore::from_bytes(&original).unwrap();
+            let baseline_info = &baseline_model.document().doc_info;
+            assert_eq!(model.doc_info.char_shapes.len(), baseline_info.char_shapes.len());
+            assert!(usize::from(definition.char_shape_id) < baseline_info.char_shapes.len());
+            assert_eq!(model.doc_info.border_fills.len(), baseline_info.border_fills.len());
+            let paragraph = &model.sections[0].paragraphs[0];
+            let border_id = model.doc_info.para_shapes[usize::from(paragraph.para_shape_id)].border_fill_id;
+            assert_eq!(model.doc_info.border_fills[usize::from(border_id) - 1].borders[0].line_type, BorderLineType::Dot);
+            assert_eq!(target.import_character_style(&source, style, "합성 글자 전송"), Err(EditDocumentError::InvalidRange));
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(target.encode(to).unwrap(), open_document(&original).unwrap().encode(to).unwrap());
+            println!("{from:?} -> {to:?}: dotted border and resource reuse verified");
+        }
+    }
+}
+
+#[test]
 fn percent_line_spacing_moves_wrapped_lines_and_roundtrips() {
     let text = "줄 간격 한글🙂 ".repeat(21);
     let mut source = new_document(NewDocument::default()).unwrap();

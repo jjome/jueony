@@ -324,6 +324,12 @@ impl Jueony {
         self.host.import_paragraph_style(version, source_bytes, style, name)
     }
 
+    pub fn import_character_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_character_style(version, source_bytes, style, name)
+    }
+
     pub fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1986,6 +1992,12 @@ impl Jueony {
         &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         self.host.export_paragraph_style_copy(version, style, name, path)
+    }
+
+    pub fn export_character_style_copy(
+        &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
+    ) -> Result<(SaveReceipt, u8), FileError> {
+        self.host.export_character_style_copy(version, style, name, path)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

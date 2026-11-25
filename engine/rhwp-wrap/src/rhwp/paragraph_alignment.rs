@@ -817,7 +817,7 @@ impl EngineDocument {
                 return Err(EditDocumentError::InvalidRange);
             }
         }
-        self.add_paragraph_style(&name, para_shape_id, char_shape_id, None)
+        self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None)
     }
 
     pub(crate) fn import_paragraph_style(
@@ -831,7 +831,24 @@ impl EngineDocument {
         } else {
             Some(self.resolve_imported_next_style(source, next)?)
         };
-        self.add_paragraph_style(name, para, chars, next)
+        self.add_style_definition(name, 0, para, chars, next)
+    }
+
+    pub(crate) fn import_character_style(&mut self, source: &Self, style: u8, name: &str) -> Result<u8, EditDocumentError> {
+        let from = &source.core.document().doc_info;
+        let to = &self.core.document().doc_info;
+        let declaration = from.styles.get(usize::from(style)).filter(|entry| entry.style_type == 1)
+            .ok_or(EditDocumentError::InvalidRange)?;
+        if declaration.lock_form || declaration.para_shape_id != 0
+            || (declaration.next_style_id != 0 && declaration.next_style_id != style)
+            || declaration.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(declaration))
+            || to.para_shapes.is_empty()
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let cross_format = source.opened_format.zip(self.opened_format).is_some_and(|(from, to)| from != to);
+        let chars = imported_character_shape(from, to, declaration.char_shape_id, cross_format)?;
+        self.add_style_definition(name, 1, 0, chars, Some(0))
     }
 
     fn resolve_imported_next_style(&self, source: &Self, next: u8) -> Result<u8, EditDocumentError> {
@@ -868,45 +885,22 @@ impl EngineDocument {
             .is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
-        let mut chars = from.char_shapes[usize::from(chars)].clone();
         if para.head_type != HeadType::None || para.numbering_id != 0
             || !matching_border(from, to, para.border_fill_id, cross_format)
-            || !matching_border(from, to, chars.border_fill_id, cross_format)
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let source_tab = from.tab_defs.get(usize::from(para.tab_def_id))
             .ok_or(EditDocumentError::UnsupportedContent)?;
         if cross_format {
-            if !raw_shape_can_rebuild(&para)
-                || chars.raw_data.as_ref().is_some_and(|raw| *raw != serialize_char_shape(&chars))
-            {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
+            if !raw_shape_can_rebuild(&para) { return Err(EditDocumentError::UnsupportedContent); }
             para.raw_data = None;
-            chars.raw_data = None;
         }
         para.tab_def_id = existing_shape(&to.tab_defs, source_tab, |tab| {
             if !cross_format || tab.raw_data.as_ref().is_some_and(|raw| *raw == serialize_tab_def(tab)) {
                 tab.raw_data = None;
             }
         })?;
-        for (slot, id) in chars.font_ids.iter_mut().enumerate() {
-            let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
-                .ok_or(EditDocumentError::UnsupportedContent)?;
-            if font.is_embedded || font.resolved_bin_data_id.is_some() || !font.bin_item_id_ref.is_empty()
-                || font.subst_font.as_ref().is_some_and(|substitute| {
-                    substitute.is_embedded || substitute.resolved_bin_data_id.is_some()
-                        || !substitute.bin_item_id_ref.is_empty()
-                })
-            {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            let fonts = to.font_faces.get(slot).ok_or(EditDocumentError::UnsupportedContent)?;
-            *id = existing_shape(fonts, font, |font| {
-                if cross_format { normalize_cross_format_font(font); }
-            })?;
-        }
         let para = existing_shape(&to.para_shapes, &para, |shape| {
             if !cross_format || raw_shape_can_rebuild(shape) {
                 shape.raw_data = None;
@@ -916,16 +910,12 @@ impl EngineDocument {
                 shape.break_latin_word = Some("KEEP_WORD".to_owned());
             }
         })?;
-        let chars = existing_shape(&to.char_shapes, &chars, |shape| {
-            if !cross_format || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
-                shape.raw_data = None;
-            }
-        })?;
+        let chars = imported_character_shape(from, to, chars, cross_format)?;
         Ok((para, chars))
     }
 
-    fn add_paragraph_style(
-        &mut self, name: &str, para_shape_id: u16, char_shape_id: u16, next: Option<u8>,
+    fn add_style_definition(
+        &mut self, name: &str, style_type: u8, para_shape_id: u16, char_shape_id: u16, next: Option<u8>,
     ) -> Result<u8, EditDocumentError> {
         if !valid_style_name(name) {
             return Err(EditDocumentError::InvalidRange);
@@ -943,7 +933,7 @@ impl EngineDocument {
             raw_data: None,
             local_name: name.to_owned(),
             english_name: String::new(),
-            style_type: 0,
+            style_type,
             next_style_id: next.unwrap_or(id),
             lang_id: 1042,
             para_shape_id,
@@ -1422,6 +1412,40 @@ fn existing_shape<T: Clone + serde::Serialize>(
     entries.iter().position(|entry| fingerprint(entry) == wanted)
         .and_then(|id| u16::try_from(id).ok())
         .ok_or(EditDocumentError::UnsupportedContent)
+}
+
+fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
+    let mut chars = from.char_shapes.get(usize::from(shape)).ok_or(EditDocumentError::UnsupportedContent)?.clone();
+    if !matching_border(from, to, chars.border_fill_id, cross_format) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    if cross_format {
+        if chars.raw_data.as_ref().is_some_and(|raw| *raw != serialize_char_shape(&chars)) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        chars.raw_data = None;
+    }
+    for (slot, id) in chars.font_ids.iter_mut().enumerate() {
+        let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        if font.is_embedded || font.resolved_bin_data_id.is_some() || !font.bin_item_id_ref.is_empty()
+            || font.subst_font.as_ref().is_some_and(|substitute| {
+                substitute.is_embedded || substitute.resolved_bin_data_id.is_some()
+                    || !substitute.bin_item_id_ref.is_empty()
+            })
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let fonts = to.font_faces.get(slot).ok_or(EditDocumentError::UnsupportedContent)?;
+        *id = existing_shape(fonts, font, |font| {
+            if cross_format { normalize_cross_format_font(font); }
+        })?;
+    }
+    existing_shape(&to.char_shapes, &chars, |shape| {
+        if !cross_format || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
+            shape.raw_data = None;
+        }
+    })
 }
 
 fn normalize_cross_format_font(font: &mut Font) {

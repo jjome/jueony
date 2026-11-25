@@ -437,6 +437,35 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             assert_eq!(encoded, editor.encode_document(baseline, format).unwrap());
             assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
             assert_eq!(std::fs::read(input).unwrap(), source);
+            for (text, expected_width, expected_height) in [
+                ("7500, 3600", 100.0, 48.0),
+                ("7200, 3900", 96.0, 52.0),
+            ] {
+                let selected_at = point_for_bounds(&window, rectangle.bounds).0;
+                click(hwnd, selected_at);
+                let (before_resize, _) = state.preview.borrow().page_with_version().unwrap();
+                drive_object_modal(&window, Action::Apply, Some(text), || {
+                    assert!(state.route_object_properties_key(hwnd, &key));
+                });
+                let selected = || state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+                let changed = selected();
+                assert_eq!((changed.bounds.width, changed.bounds.height), (expected_width, expected_height));
+                assert_eq!((changed.owner, changed.fill, changed.stroke), (rectangle.owner, rectangle.fill, rectangle.stroke));
+                assert_eq!((changed.bounds.x, changed.bounds.y), (rectangle.bounds.x, rectangle.bounds.y));
+                let (after_resize, _) = state.preview.borrow().page_with_version().unwrap();
+                assert_eq!(after_resize.revision, before_resize.revision + 1);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(selected(), rectangle);
+                command(hwnd, MenuCommand::Redo);
+                assert_eq!(selected(), changed);
+                let edited_copy = scratch.path().join(format!("resized-{expected_width}.{ext}"));
+                state.preview.borrow_mut().save_new_file(edited_copy.clone()).unwrap();
+                let reopened = editor.open_document(&std::fs::read(edited_copy).unwrap()).unwrap();
+                assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(changed));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(selected(), rectangle);
+            }
+            state.preview.borrow_mut().save_new_file(scratch.path().join(format!("restored.{ext}"))).unwrap();
             click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
             assert!(state.preview.borrow().selected_rectangle().is_some());
             command(hwnd, MenuCommand::New);
@@ -446,7 +475,7 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             assert_eq!(body().3, "p");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(body().3, "");
-            println!("{format:?}: rectangle pixels, click/owner, P size dialog cancel/focus, tab/page guards, Undo and reopen passed");
+            println!("{format:?}: rectangle pixels, click/owner, P size dialog axes and cancel/focus, tab/page guards, Undo/Redo and reopen passed");
             drop(window);
             clear_quit();
         }

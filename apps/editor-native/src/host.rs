@@ -65,6 +65,12 @@ impl Host {
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
         Ok(self.current_document(version)?.engine_document())
     }
+    #[cfg(windows)]
+    pub(crate) fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {
+        self.current_document(version)?.engine_document()
+            .verify_table_title_layout(crate::adapters::engine_table(table), page)
+            .map_err(|_| DocumentError::Unsupported)
+    }
     pub(crate) fn open() -> Self {
         Self {
             editing: Editing::new(factory::give()),

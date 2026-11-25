@@ -27,7 +27,7 @@ impl Preview {
         Some((TablePaginationTarget { version: self.version, page, table, selection }, options))
     }
 
-    fn repeat_titles_context(&self, tab: u64) -> Result<crate::agent_review::agent_repeat_titles::RepeatTitlesContext, AgentEditError> {
+    pub(crate) fn repeat_titles_context(&self, tab: u64) -> Result<crate::agent_review::agent_repeat_titles::RepeatTitlesContext, AgentEditError> {
         use crate::agent_review::agent_repeat_titles::RepeatTitlesContext;
         let (target, _) = self.table_pagination_target().ok_or(AgentEditError::ChangedContext)?;
         let CellViewLocation::Caret { cell, paragraph, byte } = target.selection else {
@@ -47,6 +47,15 @@ impl Preview {
         crate::agent_review::agent_repeat_titles::RepeatTitlesTarget::capture(&self.editor, self.repeat_titles_context(tab)?)
     }
 
+    pub(crate) fn capture_agent_assign_titles(
+        &self, context: crate::agent_review::agent_repeat_titles::RepeatTitlesContext, options: TablePagination,
+    ) -> Result<crate::agent_review::agent_repeat_titles::RepeatTitlesTarget, AgentEditError> {
+        if self.repeat_titles_context(context.tab)? != context {
+            return Err(AgentEditError::ChangedContext);
+        }
+        crate::agent_review::agent_repeat_titles::RepeatTitlesTarget::capture_assignment(&self.editor, context, options)
+    }
+
     pub(crate) fn check_agent_repeat_titles(
         &self, tab: u64, target: &crate::agent_review::agent_repeat_titles::RepeatTitlesTarget,
     ) -> Result<(), AgentEditError> {
@@ -63,7 +72,12 @@ impl Preview {
         &mut self, tab: u64, approved: crate::agent_review::agent_repeat_titles::ApprovedRepeatTitles,
     ) -> Result<(), AgentEditError> {
         let context = self.repeat_titles_context(tab)?;
+        let assignment = approved.is_assignment();
         let version = approved.apply(&mut self.editor, context)?;
+        if assignment {
+            self.publish_cell_caret(version, CellTextPosition { paragraph: context.cell, byte: context.byte as usize });
+            return Ok(());
+        }
         let caret = TextPosition { paragraph: context.cell.table.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())

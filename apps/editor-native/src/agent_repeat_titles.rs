@@ -16,6 +16,7 @@ pub(crate) struct RepeatTitlesTarget {
     seal: SplitPrimaryTarget,
     context: RepeatTitlesContext,
     before: TablePagination,
+    assignment: Option<TablePagination>,
 }
 
 pub(crate) struct RepeatTitlesReview(RepeatTitlesTarget);
@@ -23,9 +24,23 @@ pub(crate) struct ApprovedRepeatTitles(RepeatTitlesTarget);
 
 impl RepeatTitlesTarget {
     pub(crate) fn capture(editor: &Jueony, context: RepeatTitlesContext) -> Result<Self, AgentEditError> {
+        Self::capture_target(editor, context, None)
+    }
+
+    pub(crate) fn capture_assignment(
+        editor: &Jueony, context: RepeatTitlesContext, after: TablePagination,
+    ) -> Result<Self, AgentEditError> {
+        let target = Self::capture_target(editor, context, Some(after))?;
+        target.preflight(editor, context)?;
+        Ok(target)
+    }
+
+    pub(crate) fn is_assignment(&self) -> bool { self.assignment.is_some() }
+
+    fn capture_target(editor: &Jueony, context: RepeatTitlesContext, assignment: Option<TablePagination>) -> Result<Self, AgentEditError> {
         let RepeatTitlesContext { version, page, cell, format, .. } = context;
         let before = editor.table_pagination(version, cell.table).map_err(document_error)?;
-        if before.page_break != TablePageBreak::Row || !matches!(before.header_rows, 1 | 2)
+        if (assignment.is_none() && (before.page_break != TablePageBreak::Row || !matches!(before.header_rows, 1 | 2)))
             || editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: context.byte as usize })
                 .ok().is_none_or(|caret| caret.page_index != page)
         {
@@ -41,8 +56,15 @@ impl RepeatTitlesTarget {
             return Err(AgentEditError::ProtectedRange);
         }
         editor.cell_paragraph(version, cell).map_err(document_error)?;
+        if let Some(after) = assignment {
+            editor.check_document_edit_policy(version).map_err(document_error)?;
+            if after == before || (after.repeat_header && (after.header_rows == 0 || after.page_break != TablePageBreak::Row)) {
+                return Err(AgentEditError::InvalidRange);
+            }
+            editor.verify_table_title_layout(version, cell.table, page).map_err(document_error)?;
+        }
         let seal = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
-        Ok(Self { seal, context, before })
+        Ok(Self { seal, context, before, assignment })
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
@@ -53,22 +75,56 @@ impl RepeatTitlesTarget {
         if editor.table_pagination(live.version, live.cell.table).map_err(document_error)? != self.before {
             return Err(AgentEditError::ChangedContext);
         }
+        if self.is_assignment() {
+            editor.check_document_edit_policy(live.version).map_err(document_error)?;
+        }
         Ok(())
     }
 
     fn after(&self) -> TablePagination {
-        TablePagination { repeat_header: !self.before.repeat_header, ..self.before }
+        self.assignment.unwrap_or(TablePagination { repeat_header: !self.before.repeat_header, ..self.before })
     }
 
     pub(crate) fn propose(self, editor: &Jueony, live: RepeatTitlesContext)
         -> Result<(RepeatTitlesReview, AgentReviewText), AgentEditError>
     {
         self.verify(editor, live)?;
+        if !self.is_assignment() {
+            self.preflight(editor, live)?;
+        }
+        let after = self.after();
+        let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
+        let describe = |settings: TablePagination| {
+            let mode = match settings.page_break {
+                TablePageBreak::None => "나누지 않음",
+                TablePageBreak::Cell => "셀 단위 나눔",
+                TablePageBreak::Row => "행 단위 나눔",
+            };
+            format!("연속 제목행 {}개 · {} · {mode}", settings.header_rows, state(settings.repeat_header))
+        };
+        let text = AgentReviewText {
+            before: format!("{}쪽 · {}행 {}열 · {}", u64::from(live.page) + 1,
+                u32::from(live.cell.row) + 1, u32::from(live.cell.column) + 1, describe(self.before)),
+            after: if self.is_assignment() { describe(after) } else {
+                format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header))
+            },
+            changed: 1,
+        };
+        Ok((RepeatTitlesReview(self), text))
+    }
+
+    fn preflight(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
         let after = self.after();
         let table = live.cell.table;
         // The pagination port checks the full raw table, its section and resources.
         preflight_document(editor, live.version, live.format,
-            |copy, version| copy.set_table_pagination(version, table, after).map_err(document_error),
+            |copy, version| {
+                let edited = copy.set_table_pagination(version, table, after).map_err(document_error)?;
+                if self.is_assignment() {
+                    copy.verify_table_title_layout(edited, table, live.page).map_err(|_| AgentEditError::PreflightReadback)?;
+                }
+                Ok(edited)
+            },
             |copy, edited, path| copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             |before, version, reopened, saved| {
                 verify_copy(before, version, reopened, saved)?;
@@ -77,17 +133,13 @@ impl RepeatTitlesTarget {
                 {
                     return Err(AgentEditError::PreflightReadback);
                 }
+                if self.is_assignment() {
+                    reopened.verify_table_title_layout(saved, table, live.page)
+                        .map_err(|_| AgentEditError::PreflightReadback)?;
+                }
                 Ok(())
             },
-        )?;
-        let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
-        let text = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열 · 연속 제목 {}행 · {}", u64::from(live.page) + 1,
-                u32::from(live.cell.row) + 1, u32::from(live.cell.column) + 1, self.before.header_rows, state(self.before.repeat_header)),
-            after: format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header)),
-            changed: 1,
-        };
-        Ok((RepeatTitlesReview(self), text))
+        )
     }
 }
 
@@ -96,6 +148,8 @@ impl RepeatTitlesReview {
 }
 
 impl ApprovedRepeatTitles {
+    pub(crate) fn is_assignment(&self) -> bool { self.0.is_assignment() }
+
     pub(crate) fn apply(self, editor: &mut Jueony, live: RepeatTitlesContext) -> Result<DocumentVersion, AgentEditError> {
         self.0.verify(editor, live)?;
         editor.set_table_pagination(live.version, live.cell.table, self.0.after()).map_err(document_error)

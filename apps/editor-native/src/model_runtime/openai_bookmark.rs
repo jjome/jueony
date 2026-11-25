@@ -202,6 +202,16 @@ impl OpenAiResponses {
             "Propose the locally verified table page-break mode change at slot 0.")
     }
 
+    pub const ASSIGN_TITLES_PROMPT: &'static str = "로컬에서 확인한 연속 제목행 지정을 제안하세요.";
+
+    pub fn generate_assign_titles(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::ASSIGN_TITLES_PROMPT { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_table_header",
+            "Propose the locally reviewed heading rows and repeat setting at slot 0.")
+    }
+
     pub fn generate_repeat_titles(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

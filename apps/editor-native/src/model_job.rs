@@ -130,6 +130,7 @@ impl OpenAiEditRequest {
             Self::RowHeight(_) => OpenAiResponses::ROW_HEIGHT_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::RectangleMerge(..) => OpenAiResponses::RECTANGLE_MERGE_PROMPT,
+            Self::RepeatTitles(_, target) if target.is_assignment() => OpenAiResponses::ASSIGN_TITLES_PROMPT,
             Self::RepeatTitles(..) => OpenAiResponses::REPEAT_TITLES_PROMPT,
             Self::TablePageBreak(..) => OpenAiResponses::TABLE_PAGE_BREAK_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
@@ -297,6 +298,9 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiCellWidth(target)),
                 OpenAiEditRequest::RectangleMerge(tab, target) => provider.generate_rectangle_merge(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiRectangleMerge(tab, target)),
+                OpenAiEditRequest::RepeatTitles(tab, target) if target.is_assignment() =>
+                    provider.generate_assign_titles(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|()| ModelOutput::OpenAiRepeatTitles(tab, target)),
                 OpenAiEditRequest::RepeatTitles(tab, target) => provider.generate_repeat_titles(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiRepeatTitles(tab, target)),
                 OpenAiEditRequest::TablePageBreak(tab, review, text) => provider.generate_table_page_break(request, &key, cancellation, REQUEST_TIMEOUT)

@@ -5,6 +5,28 @@ use jueony_editor_native::{TablePageBreak, TablePagination};
 mod dialog;
 
 impl WindowState {
+    pub(super) fn prepare_model_assign_titles(&self, hwnd: HWND)
+        -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String>
+    {
+        let id = self.active_document_tab().ok_or("설정할 문서 탭이 없습니다.")?;
+        let (context, options) = {
+            let preview = self.preview.borrow();
+            let context = preview.repeat_titles_context(id.get()).map_err(|error| error.to_string())?;
+            let (_, options) = preview.table_pagination_target().ok_or("설정할 본문 표의 셀을 선택하세요.")?;
+            (context, options)
+        };
+        let Some(options) = dialog::choose(hwnd, options).map_err(|error| error.to_string())? else { return Ok(None) };
+        if self.active_document_tab() != Some(id) { return Err("설정 중 문서 탭이 바뀌었습니다.".into()); }
+        let target = self.preview.borrow().capture_agent_assign_titles(context, options).map_err(|error| {
+            if matches!(error, crate::agent_review::AgentEditError::InvalidRange) {
+                "제목행 설정을 바꾸세요. 반복하려면 제목행과 본문 행을 남기고 행 단위 나눔을 선택하세요.".to_owned()
+            } else {
+                error.to_string()
+            }
+        })?;
+        Ok(Some(crate::model_job::OpenAiEditRequest::RepeatTitles(id.get(), target)))
+    }
+
     pub(super) fn prepare_model_table_page_break(&self, hwnd: HWND)
         -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String>
     {

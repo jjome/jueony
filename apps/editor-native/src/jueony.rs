@@ -1594,6 +1594,11 @@ impl Jueony {
         self.host.table_pagination(version, table)
     }
 
+    #[cfg(windows)]
+    pub fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {
+        self.host.verify_table_title_layout(version, table, page)
+    }
+
     pub fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
         self.host.set_table_pagination(version, table, options)
     }

@@ -1798,6 +1798,11 @@ impl Document {
         self.inner.table_pagination(table)
     }
 
+    /// Verify physical title fragments without changing the editable cell projection.
+    pub fn verify_table_title_layout(&self, table: TableAddress, origin_page: u32) -> Result<(), TableStructureError> {
+        self.inner.verify_table_title_layout(table, origin_page)
+    }
+
     /// Set the page-break policy and leading heading rows of a flat table.
     pub fn set_table_pagination(
         &mut self, table: TableAddress, options: TablePagination,

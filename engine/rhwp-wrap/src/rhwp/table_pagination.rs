@@ -5,10 +5,77 @@ use ::rhwp::model::{
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::table_rows::{simple_table_anchor, supports_simple_table, take_table};
-use super::{body_table, EngineDocument};
+use super::{body_table, page_rect, EngineDocument, RenderNode, RenderNodeType};
 use crate::{EditDocumentError, TableAddress, TablePageBreak, TablePagination, TableStructureError};
 
 impl EngineDocument {
+    pub(crate) fn verify_table_title_layout(
+        &self, address: TableAddress, origin_page: u32,
+    ) -> Result<(), TableStructureError> {
+        use TableStructureError::{TableNotFound, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(TableNotFound)?;
+        let options = self.table_pagination(address)?;
+        let rows = usize::from(table.row_count);
+        let columns = usize::from(table.col_count);
+        if rows == 0 || columns == 0 || rows * columns > 200
+            || table.cells.len() != rows * columns || !simple_table_anchor(&self.core, address)
+            || (options.repeat_header && options.page_break != TablePageBreak::Row)
+        {
+            return Err(UnsupportedContent);
+        }
+        let heading_count = usize::from(options.header_rows) * columns;
+        if heading_count > table.cells.len() || (options.repeat_header && (heading_count == 0 || heading_count == table.cells.len())) {
+            return Err(UnsupportedContent);
+        }
+        let mut seen = vec![false; table.cells.len()];
+        for index in origin_page..self.core.page_count() {
+            let tree = self.core.build_page_render_tree(index).map_err(|_| UnsupportedContent)?;
+            let page = page_rect(tree.root.bbox);
+            let mut fragments = Vec::new();
+            collect_direct_table_nodes(&tree.root, address, &mut fragments);
+            if fragments.is_empty() { break; }
+            for fragment in fragments {
+                let mut headings = vec![false; heading_count];
+                let mut body = false;
+                for node in &fragment.children {
+                    let RenderNodeType::TableCell(cell) = &node.node_type else { continue };
+                    if !node.visible || node.editor_only { continue; }
+                    let model_index = usize::from(cell.row) * columns + usize::from(cell.col);
+                    if usize::from(cell.col) >= columns || model_index >= seen.len()
+                        || cell.row_span != 1 || cell.col_span != 1
+                        || cell.model_cell_index.is_some_and(|index| index as usize != model_index)
+                    {
+                        return Err(UnsupportedContent);
+                    }
+                    let Some(source) = table.cells.get(model_index) else { return Err(UnsupportedContent) };
+                    if source.row != cell.row || source.col != cell.col || source.cell_protect() {
+                        return Err(UnsupportedContent);
+                    }
+                    seen[model_index] = true;
+                    if model_index >= heading_count {
+                        body = true;
+                    } else if options.repeat_header {
+                        let rect = page_rect(node.bbox);
+                        const TOLERANCE: f64 = 0.2;
+                        if cell.page_fragment || !(rect.width > 0.0 && rect.height > 0.0
+                            && rect.x >= page.x - TOLERANCE && rect.y >= page.y - TOLERANCE
+                            && rect.x + rect.width <= page.x + page.width + TOLERANCE
+                            && rect.y + rect.height <= page.y + page.height + TOLERANCE)
+                        {
+                            return Err(UnsupportedContent);
+                        }
+                        headings[model_index] = true;
+                    }
+                }
+                if options.repeat_header && (!body || headings.contains(&false)) {
+                    return Err(UnsupportedContent);
+                }
+            }
+        }
+        if seen.contains(&false) { return Err(UnsupportedContent); }
+        Ok(())
+    }
+
     pub(crate) fn table_pagination(&self, address: TableAddress) -> Result<TablePagination, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
         let header_rows = table.cells.iter().filter(|cell| cell.is_header)
@@ -121,5 +188,20 @@ impl EngineDocument {
             EditDocumentError::RecoveryFailed => TableStructureError::RecoveryFailed,
             _ => UpdateFailed,
         })
+    }
+}
+
+fn collect_direct_table_nodes<'a>(node: &'a RenderNode, address: TableAddress, matches: &mut Vec<&'a RenderNode>) {
+    if !node.visible || node.editor_only { return; }
+    if let RenderNodeType::Table(table) = &node.node_type {
+        if table.cell_context.is_none() && table.section_index == Some(address.anchor.section)
+            && table.para_index == Some(address.anchor.paragraph) && table.control_index == Some(address.control)
+        {
+            matches.push(node);
+        }
+        return;
+    }
+    for child in &node.children {
+        collect_direct_table_nodes(child, address, matches);
     }
 }

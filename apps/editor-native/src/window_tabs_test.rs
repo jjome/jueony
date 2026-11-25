@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "window_body_draft_test.rs"]
+mod window_body_draft_test;
+
 type DocxApproval = fn(&std::path::Path, &std::path::Path, &str) -> bool;
 thread_local! {
     pub(super) static DOCX_APPROVAL: Cell<Option<DocxApproval>> = const { Cell::new(None) };

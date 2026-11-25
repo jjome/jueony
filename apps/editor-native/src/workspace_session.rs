@@ -53,6 +53,11 @@ impl WorkspaceSession {
         Some((workspace, workspace.active_thread()))
     }
 
+    pub(crate) fn active_generation(&self) -> Option<(jueony_editor_native::workspaces::WorkspaceId, ThreadId, u64)> {
+        let (workspace, thread) = self.active_chat()?;
+        Some((workspace.id(), thread, self.store.state().revision()))
+    }
+
     pub(crate) fn model_context(directory: Option<PathBuf>) -> Result<Option<ChatModelContext>, Box<dyn Error>> {
         let Some(session) = Self::existing(directory)? else { return Ok(None) };
         Ok(ChatModelContext::from_store(session.directory, session.store)?)

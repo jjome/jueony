@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{IDOK, IsWindow, MB_DEFBUTTON2, MB_OKCANCEL, MessageBoxW};
+use windows::core::{PCWSTR, w};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 use crate::auto_recovery::AutoRecovery;
@@ -97,6 +99,48 @@ impl WindowState {
             return false;
         }
         self.persist_document_view();
+        self.publish_document_tab(hwnd, preview)
+    }
+
+    /// Opens an untitled document only after the shown body and active work are approved.
+    pub(super) fn review_new_body_draft(&self, hwnd: HWND, text: &str) -> bool {
+        if text.trim().is_empty() || text.chars().count() > 1024 || text.chars().any(char::is_control) {
+            self.set_notice(hwnd, "1~1,024자의 일반 본문 한 문단을 준비하세요.");
+            return false;
+        }
+        let scope = || super::WorkspaceSession::existing(super::workspace_session_fixture())
+            .ok().flatten().and_then(|session| session.active_generation());
+        let Some(generation) = scope() else {
+            self.set_notice(hwnd, "새 본문 초안을 열 업무와 채팅을 선택하세요.");
+            return false;
+        };
+        if self.file_prompt.replace(true) { return false; }
+        let displayed: Vec<_> = format!("이 본문으로 제목 없는 새 탭을 열까요?\r\n\r\n{text}")
+            .encode_utf16().chain([0]).collect();
+        let accepted = unsafe { MessageBoxW(Some(hwnd), PCWSTR(displayed.as_ptr()),
+            w!("새 본문 초안 승인"), MB_OKCANCEL | MB_DEFBUTTON2) } == IDOK;
+        self.file_prompt.set(false);
+        if !accepted || !unsafe { IsWindow(Some(hwnd)) }.as_bool() { return false; }
+        let ready = self.tsf.try_borrow().is_ok_and(|tsf| {
+            tsf.as_ref().is_none_or(|tsf| !tsf.lock_is_active() && tsf.document_change_ready())
+        });
+        if !ready {
+            self.set_notice(hwnd, "현재 입력을 마친 뒤 새 본문 초안을 여세요.");
+            return false;
+        }
+        let prepared = self.new_document_defaults().ok().and_then(|defaults| Preview::new_body_draft(defaults, text).ok());
+        let Some(preview) = prepared else {
+            self.set_notice(hwnd, "새 본문 초안을 준비할 수 없습니다.");
+            return false;
+        };
+        if scope() != Some(generation) {
+            self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 열지 않았습니다.");
+            return false;
+        }
+        self.publish_document_tab(hwnd, preview)
+    }
+
+    fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
         let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {

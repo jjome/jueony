@@ -312,6 +312,16 @@ impl Preview {
         self.page.as_ref()
     }
 
+    pub(crate) fn new_body_draft(
+        defaults: jueony_editor_native::view_preferences::NewDocumentDefaults, text: &str,
+    ) -> Result<Self, DocumentError> {
+        let mut preview = Self::new_with_defaults(defaults)?;
+        let receipt = preview.editor.paste_body(preview.version, START, START, text)?;
+        let page = first_page(&preview.editor, receipt.version)?;
+        preview.publish_body_edit(receipt, Ok(page));
+        Ok(preview)
+    }
+
     pub(crate) fn page_with_version(&self) -> Option<(DocumentVersion, &DocumentPage)> {
         self.page().map(|page| (self.version, page))
     }

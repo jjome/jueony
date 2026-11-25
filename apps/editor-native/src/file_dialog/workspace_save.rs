@@ -40,6 +40,11 @@ pub(crate) fn save_first_workspace_document<T>(
     let Some((scope, initial_root)) = start else {
         return save_new_document(owner, format).map(|target| target.map(write));
     };
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(target) = super::modal_test::WORKSPACE_FIRST_SAVE_RESULT.take() {
+        drop(initial_root);
+        return target.map(|path| write_checked(scope, path, write)).transpose();
+    }
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_save_dialog(format)?;
     set_start_folder(&dialog, initial_root.path())?;

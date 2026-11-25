@@ -1403,6 +1403,13 @@ impl Jueony {
         self.host.insert_table_column_with_recording(version, table, column, publish)
     }
 
+    pub(crate) fn delete_empty_table_column_with_recording<P>(
+        &mut self, version: DocumentVersion, table: TableAddress, column: u16,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.delete_empty_table_column_with_recording(version, table, column, publish)
+    }
+
     /// Preview the resolved expressions without writing any formula fields.
     pub fn preview_table_formulas(
         &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

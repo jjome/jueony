@@ -4957,10 +4957,12 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "빈 행을 삽입하고 업무에 기록했습니다." } else { "빈 행 기록을 실행했습니다." }))
                 }
-                MacroLibraryAction::RecordSimpleColumn(index) | MacroLibraryAction::RunSimpleColumn(index) => {
+                MacroLibraryAction::RecordSimpleColumn(index) | MacroLibraryAction::RunSimpleColumn(index)
+                    | MacroLibraryAction::RecordEmptyColumnDelete(index) | MacroLibraryAction::RunEmptyColumnDelete(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
-                    let record = matches!(action, MacroLibraryAction::RecordSimpleColumn(_));
+                    let record = matches!(action, MacroLibraryAction::RecordSimpleColumn(_) | MacroLibraryAction::RecordEmptyColumnDelete(_));
+                    let delete = matches!(action, MacroLibraryAction::RecordEmptyColumnDelete(_) | MacroLibraryAction::RunEmptyColumnDelete(_));
                     let saved = store.load_recording(workspace, definition.name())?;
                     match (record, saved.is_some()) {
                         (true, true) => return Ok(Some("이 이름에 이미 업무 기록이 있습니다.")),
@@ -4971,14 +4973,14 @@ impl WindowState {
                         .map_err(|_| "한 쪽의 단순 본문 표에서 셀을 선택하세요.")?;
                     let tab = self.active_document_tab();
                     let format = self.preview.borrow().preferred_format();
-                    let review = self.preview.borrow().review_simple_column_macro(version, cell, saved.as_ref())
+                    let review = self.preview.borrow().review_simple_column_macro(version, cell, saved.as_ref(), delete)
                         .map_err(|_| "기록과 같은 단순 표와 삽입 위치를 확인하세요.")?;
                     let (source, column, dimensions) = review.review();
                     let table = source.table;
                     let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {} · {}행 {}열",
                         active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
-                    let before = format!("{target}\n{}행 × {}열", dimensions.rows, dimensions.columns - 1);
-                    let after = format!("{target}\n{}열 위치에 빈 열 삽입 · {}행 × {}열", u32::from(column) + 1, dimensions.rows, dimensions.columns);
+                    let before = format!("{target}\n{}행 × {}열", dimensions.rows, if delete { dimensions.columns + 1 } else { dimensions.columns - 1 });
+                    let after = format!("{target}\n{}열 위치에 빈 열 {} · {}행 × {}열", u32::from(column) + 1, if delete { "삭제" } else { "삽입" }, dimensions.rows, dimensions.columns);
                     if !crate::model_dialog::confirm_simple_column_macro(hwnd, &before, &after)? {
                         return Ok(None);
                     }
@@ -4996,11 +4998,11 @@ impl WindowState {
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
                         store.insert_recording(workspace, definition.name(), recipe)
                     });
-                    self.preview.borrow_mut().apply_simple_column_macro(version, cell, review.approve(), publish)
-                        .map_err(|_| "선택한 표가 바뀌었거나 빈 열을 삽입할 수 없습니다.")??;
+                    self.preview.borrow_mut().apply_simple_column_macro(version, cell, review.approve(), delete, publish)
+                        .map_err(|_| "선택한 표가 바뀌었거나 빈 열 편집을 완료할 수 없습니다.")??;
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some(if record { "빈 열을 삽입하고 업무에 기록했습니다." } else { "빈 열 기록을 실행했습니다." }))
+                    Ok(Some(if record { "빈 열 편집을 업무에 기록했습니다." } else { "빈 열 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordHeadingRepeat(index) | MacroLibraryAction::RunHeadingRepeat(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

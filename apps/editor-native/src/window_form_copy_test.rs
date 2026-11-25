@@ -55,7 +55,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -2114,6 +2114,86 @@ fn native_simple_column_macro_records_replays_and_undoes() {
             let saved = editor.open_file(target).unwrap();
             let page = editor.page_layout(saved, 0..1).unwrap();
             assert!(page.pages[0].table_cells.iter().any(|cell| cell.column == 2));
+            window.state.preview.borrow_mut().restore_history(false);
+            let undone = version();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(version(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_empty_column_delete_macro_records_replays_and_undoes() {
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+    on_test_desktop("EmptyColumnDeleteMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(&profiles).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "빈 열 삭제 합성" }).unwrap()
+            else { panic!("workspace creation") };
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let hwp_seed = editor.insert_table_with_width(blank, jueony_editor_native::TextPosition {
+            paragraph: Paragraph { section: 0, index: 0 }, byte: 0,
+        }, 2, 2, jueony_editor_native::PageLength(18000)).unwrap().version;
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            macros.save(workspace, ext, "old", "new").unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(hwp_seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let choose = || super::window_tabs_test::click_table_cell(&window, 0, 0, false);
+            choose();
+            let version = || window.state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            let run = |record, approved| {
+                MACRO_INDEX.set(usize::from(ext == "hwpx"));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", if record { 662 } else { 663 }),
+                    ("표 빈 열 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize),
+                ]), None, true);
+                let (_, after) = MASTER_REVIEW.take().unwrap();
+                assert!(after.contains("1열 위치"));
+            };
+            run(true, false);
+            assert_eq!(version(), before);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(true, true);
+            assert_eq!(version(), before);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("original"), &source).unwrap();
+            let gate = directory.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            use std::os::windows::fs::OpenOptionsExt;
+            let locked = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+            run(true, true);
+            assert_eq!(version(), before);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+            drop(locked);
+            run(true, true);
+            assert_eq!(version().revision, before.revision + 1);
+            assert!(macros.load_recording(workspace, ext).unwrap().is_some());
+            window.state.preview.borrow_mut().restore_history(false);
+            choose();
+            let replay = version();
+            run(false, false);
+            assert_eq!(version(), replay);
+            run(false, true);
+            assert_eq!(version().revision, replay.revision + 1);
+            let target = scratch.path().join(format!("approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
+            let saved = editor.open_file(target).unwrap();
+            let page = editor.page_layout(saved, 0..1).unwrap();
+            assert!(page.pages[0].table_cells.iter().all(|cell| cell.column == 0));
             window.state.preview.borrow_mut().restore_history(false);
             let undone = version();
             window.state.preview.borrow_mut().restore_history(false);

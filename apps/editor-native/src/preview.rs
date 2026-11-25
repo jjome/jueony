@@ -3869,14 +3869,16 @@ impl Preview {
     }
 
     pub(crate) fn review_simple_column_macro(
-        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>,
+        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>, delete: bool,
     ) -> Result<jueony_editor_native::macro_replay::SimpleTableColumnReview, ReplayError> {
         if self.current_table_row_break_macro()? != (version, cell) {
             return Err(ReplayError::ChangedTableTarget);
         }
         let format = self.preferred_format();
         match saved {
+            Some(recipe) if delete => recipe.preview_delete_empty_table_column_macro(&self.editor, version, cell, format),
             Some(recipe) => recipe.preview_simple_table_column(&self.editor, version, cell, format),
+            None if delete => jueony_editor_native::macro_replay::SimpleTableColumnRecipe::capture_delete(&self.editor, version, cell, format),
             None => jueony_editor_native::macro_replay::SimpleTableColumnRecipe::capture(
                 &self.editor, version, cell, format,
             ),
@@ -3885,22 +3887,27 @@ impl Preview {
 
     pub(crate) fn apply_simple_column_macro(
         &mut self, version: DocumentVersion, cell: CellParagraph,
-        approved: jueony_editor_native::macro_replay::ApprovedSimpleTableColumn,
+        approved: jueony_editor_native::macro_replay::ApprovedSimpleTableColumn, delete: bool,
         publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
     ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
         if self.current_table_row_break_macro()? != (version, cell) {
             return Err(ReplayError::ChangedTableTarget);
         }
-        let caret = self.cell_focus.ok_or(ReplayError::ChangedTableTarget)?.caret;
+        let mut caret = self.cell_focus.ok_or(ReplayError::ChangedTableTarget)?.caret;
+        if delete {
+            caret.paragraph.column = approved.result_caret_column();
+            caret.byte = 0;
+        }
         let format = self.preferred_format();
         let updated = match publish {
             Some(publish) => match approved.apply_with_publication(&mut self.editor, version, cell, format, publish)? {
                 Ok(updated) => updated,
                 Err(error) => return Ok(Err(error)),
             },
+            None if delete => approved.apply_delete(&mut self.editor, version, cell, format)?,
             None => approved.apply(&mut self.editor, version, cell, format)?.version,
         };
-        self.finish_table_structure(updated, caret, "표에 빈 열을 넣었습니다.");
+        self.finish_table_structure(updated, caret, if delete { "표의 빈 열을 삭제했습니다." } else { "표에 빈 열을 넣었습니다." });
         Ok(Ok(()))
     }
 

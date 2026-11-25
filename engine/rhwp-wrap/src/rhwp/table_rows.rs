@@ -724,7 +724,7 @@ fn complete_table_on_one_page(
     Ok(simple_grid_page(core, address, rows, columns)?.is_some())
 }
 
-fn simple_grid_page(
+pub(super) fn simple_grid_page(
     core: &DocumentCore, address: TableAddress, rows: u16, columns: u16,
 ) -> Result<Option<u32>, EditDocumentError> {
     let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).collect();

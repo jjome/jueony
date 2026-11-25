@@ -5,13 +5,21 @@ use super::preservation::{
     character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
     other_section_state, raw_section_can_rebuild, resource_state,
 };
+use super::table_rows::{simple_grid_page, simple_table_anchor, supports_simple_table};
 use super::{EngineDocument, supports_plain_body_edit};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TableAddress, TextPosition};
+
+#[derive(Clone, Copy)]
+struct MergeTable {
+    address: TableAddress,
+    rows: u16,
+    columns: u16,
+}
 
 impl EngineDocument {
     pub(crate) fn section_merge_fingerprint(&self, right: usize) -> Result<[u8; 32], EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let (left_model, right_model) = self.section_merge_pair(right)?;
+        let (left_model, right_model, _) = self.section_merge_pair(right)?;
         let index = left_model.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
         let byte = left_model.paragraphs[index].text.len();
         if byte == 0 || right_model.paragraphs.first().is_none_or(|p| p.text.is_empty()) {
@@ -29,7 +37,7 @@ impl EngineDocument {
             ::rhwp::model::raw_provenance::section_model_digest(&right_model))))
     }
 
-    fn section_merge_pair(&self, right: usize) -> Result<(Section, Section), EditDocumentError> {
+    fn section_merge_pair(&self, right: usize) -> Result<(Section, Section, Option<MergeTable>), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let left = right.checked_sub(1).ok_or(EditDocumentError::InvalidRange)?;
         let document = self.core.document();
@@ -37,10 +45,14 @@ impl EngineDocument {
         let left_model = &document.sections[left];
         let expected = copy_section_model(left_model);
         let right_copy = copy_section_model(right_model);
-        if [left_model, right_model].into_iter().any(|section| {
+        let table = self.section_merge_table(right, right_model)?;
+        if [(left, left_model), (right, right_model)].into_iter().any(|(index, section)| {
             let definition = &section.section_def;
             definition.text_direction != 0 || !definition.master_pages.is_empty() || definition.line_numbers.enabled
-                || !definition.extra_child_records.is_empty() || !section.paragraphs.iter().all(supports_plain_body_edit)
+                || !definition.extra_child_records.is_empty()
+                || !section.paragraphs.iter().enumerate().all(|(paragraph, body)| {
+                    (index == right && paragraph == 1 && table.is_some()) || supports_plain_body_edit(body)
+                })
                 || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
                     matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
                 })
@@ -51,13 +63,29 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
-        Ok((expected, right_copy))
+        Ok((expected, right_copy, table))
+    }
+
+    fn section_merge_table(&self, right: usize, section: &Section) -> Result<Option<MergeTable>, EditDocumentError> {
+        let Some(anchor) = section.paragraphs.get(1) else { return Ok(None) };
+        let [Control::Table(table)] = anchor.controls.as_slice() else { return Ok(None) };
+        let address = TableAddress { anchor: BodyParagraph { section: right, paragraph: 1 }, control: 0 };
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table) {
+            return Err(unsupported);
+        }
+        let owner_start = TextPosition { paragraph: BodyParagraph { section: right, paragraph: 0 }, byte: 0 };
+        let page = self.caret_rect(owner_start).map_err(|_| unsupported)?.page_index;
+        if simple_grid_page(&self.core, address, table.row_count, table.col_count)? != Some(page) {
+            return Err(unsupported);
+        }
+        Ok(Some(MergeTable { address, rows: table.row_count, columns: table.col_count }))
     }
 
     pub(crate) fn merge_section_boundary(&mut self, right: usize) -> Result<AppliedEdit, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
-        let (mut expected, right_copy) = self.section_merge_pair(right)?;
+        let (mut expected, right_copy, table) = self.section_merge_pair(right)?;
         let left = right - 1;
         let document = self.core.document();
         let paragraph = expected.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
@@ -113,6 +141,15 @@ impl EngineDocument {
                 || document_resource_state(document) != resources
             {
                 return Err(failed);
+            }
+            if let Some(table) = table {
+                let address = TableAddress {
+                    anchor: BodyParagraph { section: left, paragraph: paragraph + 1 },
+                    ..table.address
+                };
+                if simple_grid_page(core, address, table.rows, table.columns)?.is_none() {
+                    return Err(unsupported);
+                }
             }
             Ok(())
         })?;

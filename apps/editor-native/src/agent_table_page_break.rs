@@ -86,20 +86,24 @@ impl PageBreakReview {
     pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedPageBreak> {
         accepted.then_some(ApprovedPageBreak(self))
     }
+
+    pub(crate) fn verify(&self, editor: &Jueony, live: PageBreakContext) -> Result<(), AgentEditError> {
+        if self.context != live {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let RepeatTitlesContext { version, page, cell, format, .. } = live.table;
+        self.seal.verify(editor, version, page, Some(cell), format)?;
+        live.check_page(editor, version)?;
+        if editor.table_pagination(version, cell.table).map_err(document_error)? != self.before {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
 }
 
 impl ApprovedPageBreak {
     pub(crate) fn apply(self, editor: &mut Jueony, live: PageBreakContext) -> Result<DocumentVersion, AgentEditError> {
-        let review = self.0;
-        if review.context != live {
-            return Err(AgentEditError::ChangedContext);
-        }
-        let RepeatTitlesContext { version, page, cell, format, .. } = live.table;
-        review.seal.verify(editor, version, page, Some(cell), format)?;
-        live.check_page(editor, version)?;
-        if editor.table_pagination(version, cell.table).map_err(document_error)? != review.before {
-            return Err(AgentEditError::ChangedContext);
-        }
-        editor.set_table_pagination(version, cell.table, review.after).map_err(document_error)
+        self.0.verify(editor, live)?;
+        editor.set_table_pagination(live.table.version, live.table.cell.table, self.0.after).map_err(document_error)
     }
 }

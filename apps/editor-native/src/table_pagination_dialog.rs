@@ -13,15 +13,28 @@ const STATUS: i32 = 645;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 pub(super) fn choose(owner: HWND, current: TablePagination) -> Result<Option<TablePagination>> {
-    let mut options = current;
-    let template = template();
+    choose_options(owner, current, false)
+}
+
+pub(super) fn choose_break(owner: HWND, current: TablePagination) -> Result<Option<TablePageBreak>> {
+    choose_options(owner, current, true).map(|options| options.map(|options| options.page_break))
+}
+
+struct Choice {
+    options: TablePagination,
+    break_only: bool,
+}
+
+fn choose_options(owner: HWND, current: TablePagination, break_only: bool) -> Result<Option<TablePagination>> {
+    let mut choice = Choice { options: current, break_only };
+    let template = template(break_only);
     let module = unsafe { GetModuleHandleW(None)? };
     let result = unsafe {
         DialogBoxIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), Some(owner),
-            Some(dialog_proc), LPARAM((&mut options as *mut TablePagination) as isize))
+            Some(dialog_proc), LPARAM((&mut choice as *mut Choice) as isize))
     };
     match result {
-        value if value == IDOK.0 as isize => Ok(Some(options)),
+        value if value == IDOK.0 as isize => Ok(Some(choice.options)),
         value if value == IDCANCEL.0 as isize => Ok(None),
         _ => Err(Error::from_thread()),
     }
@@ -29,7 +42,8 @@ pub(super) fn choose(owner: HWND, current: TablePagination) -> Result<Option<Tab
 
 unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
     if message == WM_INITDIALOG {
-        let Some(options) = (unsafe { (data.0 as *const TablePagination).as_ref() }) else { return 0 };
+        let Some(choice) = (unsafe { (data.0 as *const Choice).as_ref() }) else { return 0 };
+        let options = choice.options;
         unsafe {
             SetWindowLongPtrW(hwnd, STATE, data.0);
             let _ = SetDlgItemInt(hwnd, ROWS, u32::from(options.header_rows), false);
@@ -44,6 +58,16 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
         return 1;
     }
     if message != WM_COMMAND || word.0 != IDOK.0 as usize { return 0; }
+    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut Choice;
+    let Some(choice) = (unsafe { pointer.as_mut() }) else { return 1 };
+    let page_break = if checked(hwnd, CELL) { TablePageBreak::Cell }
+        else if checked(hwnd, ROW) { TablePageBreak::Row }
+        else { TablePageBreak::None };
+    if choice.break_only {
+        choice.options.page_break = page_break;
+        let _ = unsafe { EndDialog(hwnd, IDOK.0 as isize) };
+        return 1;
+    }
     let mut text = [0; 7];
     let count = unsafe { GetDlgItemTextW(hwnd, ROWS, &mut text) } as usize;
     let header_rows = (1..=5).contains(&count)
@@ -59,14 +83,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
         invalid(hwnd);
         return 1;
     }
-    let page_break = if checked(hwnd, CELL) { TablePageBreak::Cell }
-        else if checked(hwnd, ROW) { TablePageBreak::Row }
-        else { TablePageBreak::None };
-    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut TablePagination;
-    if let Some(options) = unsafe { pointer.as_mut() } {
-        *options = TablePagination { page_break, header_rows, repeat_header };
-        let _ = unsafe { EndDialog(hwnd, IDOK.0 as isize) };
-    }
+    choice.options = TablePagination { page_break, header_rows, repeat_header };
+    let _ = unsafe { EndDialog(hwnd, IDOK.0 as isize) };
     1
 }
 
@@ -84,7 +102,7 @@ fn set_checked(hwnd: HWND, id: i32) {
     }
 }
 
-fn template() -> Vec<u32> {
+fn template(break_only: bool) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const EDIT: u16 = 0x81;
     const STATIC: u16 = 0x82;
@@ -102,11 +120,13 @@ fn template() -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 244, 133, 0, 0];
-    units.extend("표 제목행 및 쪽 나눔".encode_utf16().chain([0, 9]));
+    let title = if break_only { "AI 표 쪽 나눔 모드 선택" } else { "표 제목행 및 쪽 나눔" };
+    units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {
         if units.len() % 2 != 0 { units.push(0); }
-        let style = style | (WS_CHILD | WS_VISIBLE).0;
+        let disabled = if break_only && (id == ROWS as u16 || id == REPEAT as u16) { WS_DISABLED.0 } else { 0 };
+        let style = style | disabled | (WS_CHILD | WS_VISIBLE).0;
         units.extend([style as u16, (style >> 16) as u16, 0, 0]);
         units.extend(bounds);
         units.extend([id, 0xffff, class]);

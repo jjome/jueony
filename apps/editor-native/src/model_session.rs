@@ -38,6 +38,7 @@ pub(crate) enum PendingDocumentEdit {
     ReplacePrimary(ReplacePrimaryReview),
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesReview),
+    TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
@@ -169,6 +170,7 @@ impl ModelSession {
             | PendingDocumentEdit::RectangleMerge(..)
             | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)
+            | PendingDocumentEdit::TablePageBreak(..)
             | PendingDocumentEdit::JoinTables(_)
             | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
         };

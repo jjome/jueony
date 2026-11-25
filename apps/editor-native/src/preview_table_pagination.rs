@@ -69,16 +69,13 @@ impl Preview {
         Ok(())
     }
 
-    fn agent_page_break_context(&self, tab: u64) -> Result<PageBreakContext, AgentEditError> {
+    pub(crate) fn agent_page_break_context(&self, tab: u64) -> Result<PageBreakContext, AgentEditError> {
         let table = self.repeat_titles_context(tab)?;
-        let (_, CellViewLocation::Caret { byte, .. }) = self.cell_view_location()
-            .ok_or(AgentEditError::ChangedContext)? else {
-                return Err(AgentEditError::ChangedContext);
-            };
-        if self.cell_focus.is_some_and(|focus| focus.anchor.is_some()) {
-            return Err(AgentEditError::ChangedContext);
-        }
-        Ok(PageBreakContext { table, byte: byte as usize })
+        Ok(PageBreakContext { table, byte: table.byte as usize })
+    }
+
+    pub(crate) fn check_agent_table_page_break(&self, tab: u64, review: &PageBreakReview) -> Result<(), AgentEditError> {
+        review.verify(&self.editor, self.agent_page_break_context(tab)?)
     }
 
     pub(crate) fn prepare_agent_table_page_break(&self, tab: u64, mode: TablePageBreak)

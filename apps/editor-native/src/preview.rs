@@ -3915,16 +3915,17 @@ impl Preview {
         if let DocumentSourceLocation::Cell(paragraph) = edit.paragraph {
             let result = self.editor.replace_cell_text(ReplaceCellText {
                 version: edit.expected,
-                range: CellTextRange { paragraph, bytes: edit.bytes },
+                range: CellTextRange { paragraph, bytes: edit.bytes.clone() },
                 replacement: &edit.replacement,
             });
             self.apply_cell_edit(result, Some(edit.caret));
+            self.restore_tsf_anchor(&edit);
             return;
         }
         let DocumentSourceLocation::Body(paragraph) = edit.paragraph else { return };
         let request = ReplaceText {
             version: edit.expected,
-            range: TextRange { paragraph, bytes: edit.bytes },
+            range: TextRange { paragraph, bytes: edit.bytes.clone() },
             replacement: &edit.replacement,
         };
         let result = self.editor.replace_text(request).map(|version| EditReceipt {
@@ -3932,6 +3933,29 @@ impl Preview {
             caret: TextPosition { paragraph, byte: edit.caret },
         });
         self.apply_edit(result);
+        self.restore_tsf_anchor(&edit);
+    }
+
+    fn restore_tsf_anchor(&mut self, edit: &LocatedPendingEdit) {
+        let Some(anchor) = edit.restored_anchor.filter(|&anchor| anchor > edit.caret) else { return };
+        if !self.text_snapshot().is_ok_and(|snapshot| {
+            snapshot.version.document == edit.expected.document
+                && snapshot.version != edit.expected
+                && snapshot.paragraph == edit.paragraph && snapshot.caret == edit.caret
+                && snapshot.text.is_char_boundary(edit.caret) && snapshot.text.is_char_boundary(anchor)
+        }) {
+            return;
+        }
+        match edit.paragraph {
+            DocumentSourceLocation::Body(paragraph) => {
+                self.set_body_selection(
+                    TextPosition { paragraph, byte: edit.caret }, TextPosition { paragraph, byte: anchor }, false,
+                );
+            }
+            DocumentSourceLocation::Cell(paragraph) => {
+                self.set_cell_selection(CellTextPosition { paragraph, byte: edit.caret }, anchor);
+            }
+        }
     }
 
     pub fn notice_tsf_error(&mut self) {
@@ -5579,12 +5603,12 @@ mod tests {
         let version = preview.version;
         preview.apply_tsf_edit(LocatedPendingEdit {
             expected: version, paragraph: DocumentSourceLocation::Cell(neighbor), bytes: 3..7,
-            replacement: "다른 셀 변경".into(), caret: 6,
+            replacement: "다른 셀 변경".into(), caret: 6, restored_anchor: None,
         });
         assert_eq!(preview.version, version);
         preview.apply_tsf_edit(LocatedPendingEdit {
             expected: version, paragraph: DocumentSourceLocation::Cell(target), bytes: 3..7,
-            replacement: "한글".into(), caret: 9,
+            replacement: "한글".into(), caret: 9, restored_anchor: None,
         });
         assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
         assert!(preview.committed_unit(13));

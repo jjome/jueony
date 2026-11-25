@@ -44,6 +44,7 @@ pub struct PendingEdit<T = Paragraph> {
     pub bytes: Range<usize>,
     pub replacement: String,
     pub caret: usize,
+    pub restored_anchor: Option<usize>,
 }
 
 pub struct Preedit<T = Paragraph> {
@@ -110,6 +111,7 @@ pub struct TextStore {
     units: Vec<u16>,
     selection: Selection,
     composition_start: Option<CompositionStart>,
+    restored_reverse_selection: bool,
 }
 
 impl TextStore {
@@ -124,6 +126,7 @@ impl TextStore {
             units,
             selection,
             composition_start: None,
+            restored_reverse_selection: false,
         })
     }
 
@@ -142,6 +145,7 @@ impl TextStore {
     pub fn set_selection(&mut self, selection: Selection) -> Result<(), StoreError> {
         self.edit_range(selection.start, selection.end)?;
         self.selection = selection;
+        self.restored_reverse_selection = false;
         Ok(())
     }
 
@@ -168,6 +172,7 @@ impl TextStore {
         }
         self.units.splice(start as usize..end as usize, replacement.iter().copied());
         self.selection = Selection::caret(change.new_end);
+        self.restored_reverse_selection = false;
         Ok(change)
     }
 
@@ -177,6 +182,7 @@ impl TextStore {
         }
         let staged_units = (!self.units.iter().copied().eq(self.committed.encode_utf16()))
             .then(|| self.units.clone());
+        self.restored_reverse_selection = false;
         self.composition_start = Some(CompositionStart { selection: self.selection, staged_units });
         true
     }
@@ -226,6 +232,8 @@ impl TextStore {
         };
         if unchanged && self.selection != start.selection {
             self.selection = start.selection;
+            self.restored_reverse_selection = start.selection.active == ActiveEnd::Start
+                && start.selection.start < start.selection.end && !start.selection.interim;
             return true;
         }
         false
@@ -262,6 +270,8 @@ impl TextStore {
             bytes: start..self.committed.len() - suffix,
             replacement: staged[start..staged.len() - suffix].to_owned(),
             caret: byte_at_acp(&staged, self.caret())?,
+            restored_anchor: self.restored_reverse_selection
+                .then(|| byte_at_acp(&staged, self.selection.end)).transpose()?,
         }))
     }
 
@@ -287,6 +297,7 @@ impl TextStore {
         self.version = snapshot.version;
         self.location = snapshot.paragraph;
         self.composition_start = None;
+        self.restored_reverse_selection = false;
         self.selection = selection;
         Ok(change)
     }
@@ -425,7 +436,7 @@ mod tests {
         assert!(text.pending_edit(version, FIRST).unwrap().is_none());
         text.end_composition();
         assert_eq!(text.pending_edit(version, FIRST).unwrap(), Some(PendingEdit {
-            expected: version, paragraph: FIRST, bytes: 3..7, replacement: "가".into(), caret: 6,
+            expected: version, paragraph: FIRST, bytes: 3..7, replacement: "가".into(), caret: 6, restored_anchor: None,
         }));
         let other_paragraph = Paragraph { section: 0, index: 1 };
         assert_eq!(text.pending_edit(version, other_paragraph), Err(StoreError::StaleVersion));
@@ -483,6 +494,9 @@ mod tests {
         assert_eq!(pending.bytes, 10..10);
         assert_eq!(pending.replacement, "나");
         assert_eq!(pending.caret, 3);
+        assert_eq!(pending.restored_anchor, Some(7));
+        text.set_selection(Selection::caret(1)).unwrap();
+        assert_eq!(text.pending_edit(version, FIRST).unwrap().unwrap().restored_anchor, None);
     }
 
     #[test]
@@ -521,7 +535,7 @@ mod tests {
         assert_eq!(store.pending_edit_at(version, next_cell), Err(StoreError::StaleVersion));
         assert_eq!(store.pending_edit(version, FIRST), Err(StoreError::StaleVersion));
         assert_eq!(store.pending_edit_at(version, target).unwrap(), Some(LocatedPendingEdit {
-            expected: version, paragraph: target, bytes: 7..7, replacement: "가".into(), caret: 10,
+            expected: version, paragraph: target, bytes: 7..7, replacement: "가".into(), caret: 10, restored_anchor: None,
         }));
 
         let next = TextSnapshot { paragraph: next_cell, text: "한📝가", caret: 10, ..initial };

@@ -171,7 +171,26 @@ fn g019_cell_focus_moves_only_after_the_original_cell_commit() {
         assert_eq!(committed.location, DocumentSourceLocation::Cell(left));
         assert_eq!(committed.text, "가🙂글");
         assert_eq!(committed.version, neighbor.version);
-        println!("Pointer focus: composing cell blocks retargeting; a later click commits only to the source cell");
+        key(&window, VK_RIGHT.0, false, false);
+        key(&window, VK_RIGHT.0, false, false);
+        key(&window, VK_LEFT.0, false, true);
+        let selected = snapshot(&window);
+        assert_eq!(selected.selection, (3, Some(7)));
+        service.cancel_after_prior_write(4, "나", 1..3, "하", "🙂").unwrap();
+        assert!(dispatch_tsf_updates(&window) > 0);
+        let after = snapshot(&window);
+        assert_eq!(after.text, "가🙂글나");
+        assert_eq!(after.location, DocumentSourceLocation::Cell(left));
+        assert_eq!(after.selection, selected.selection);
+        assert_eq!(after.version.revision, selected.version.revision + 1);
+        assert_eq!(window.state.tsf.borrow().as_ref().unwrap().staging_view().1, Selection {
+            start: 1, end: 3, active: ActiveEnd::Start, interim: false,
+        });
+        key(&window, b'Z' as u16, true, false);
+        assert_eq!(snapshot(&window).text, selected.text);
+        click_caret(&window, right_rect);
+        assert_eq!(snapshot(&window).text, "이웃");
+        println!("Cell ownership and reverse selection preserved through cancellation; Undo removed only the prior write");
     });
 }
 
@@ -220,5 +239,41 @@ fn g019_tab_switch_drains_source_commit_and_late_updates_cannot_cross_documents(
         assert_eq!(snapshot(&window), new);
         assert_eq!(window.state.tsf.borrow().as_ref().unwrap().staging_view(), (Vec::new(), Selection::caret(0)));
         println!("Ctrl+Tab drains old commit before rebinding; delayed stale-document callback cannot write to the new document");
+    });
+}
+
+#[test]
+fn g019_cancellation_with_prior_write() {
+    on_test_desktop("G019PriorWriteCancel", |_| {
+        let window = show_window();
+        type_committed(&window, "한🙂글");
+        key(&window, VK_LEFT.0, false, false);
+        key(&window, VK_LEFT.0, false, true);
+        let before = snapshot(&window);
+        assert_eq!(before.selection, (3, Some(7)));
+        let service = window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+        service.cancel_after_prior_write(4, "나", 1..3, "가", "🙂").unwrap();
+
+        let staging = || window.state.tsf.borrow().as_ref().unwrap().staging_view();
+        // Composition end restored the reverse selection in the COM projection.
+        assert_eq!(staging(), ("한🙂글나".encode_utf16().collect(), Selection {
+            start: 1, end: 3, active: ActiveEnd::Start, interim: false,
+        }));
+        assert_eq!(snapshot(&window), before);
+        assert!(dispatch_tsf_updates(&window) > 0);
+
+        let applied = snapshot(&window);
+        assert_eq!(applied.version.revision, before.version.revision + 1);
+        assert_eq!(applied.location, before.location);
+        assert_eq!(applied.text, "한🙂글나");
+        assert_eq!(applied.selection, before.selection);
+        assert_eq!(staging(), ("한🙂글나".encode_utf16().collect(), Selection {
+            start: 1, end: 3, active: ActiveEnd::Start, interim: false,
+        }));
+        key(&window, b'Z' as u16, true, false);
+        let undone = snapshot(&window);
+        assert_eq!(undone.text, before.text);
+        assert_eq!(undone.location, before.location);
+        println!("Prior write applied once; reverse ACP selection survives HWND apply and Undo removes only the prior write");
     });
 }

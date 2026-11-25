@@ -9,3 +9,9 @@
 ```powershell
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native excel_original_button -- --test-threads=1
 ```
+
+## Windows 읽기 전용 포트 실행
+
+구현 `9f92100465533544a86e1d6d4d5017f25a623456`에서 기존 256패치 래퍼와 의존성을 사용해 현재 라이브러리와 작은 독립 하니스만 빌드했다. 링크 직전 가용 물리 메모리는 4,930,808 KiB였다. 합성 `ranked_fixture`를 실제 XLSX로 기록하고 `ExcelReference::attach_registered`, `find`, `bind_original`, `ExcelOriginal::open`을 실행했다. `현행!C10`의 전체 값 `열째 CITE-48000`, 동일 바이트 교체 상태의 확인 거절, 연결 해제 후 확인 거절과 원본 바이트 보존을 확인했다.
+
+`build/nr22-xlsx-original-runtime/harness.exe registered_original_c10 --test-threads=1 --nocapture`는 1건 통과, 0건 실패, 0.08초였다. `test.log` SHA-256 `9a660a32d278f52e813b897fd4165ea3470b80d47847eeb23da14201407c6d73`. Win32 원본 확인 버튼과 설치 UI, 외부 앱은 이 실행에 포함되지 않았다.

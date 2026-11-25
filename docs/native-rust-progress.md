@@ -4,7 +4,7 @@
 
 **전체 구현 완료율 67.9%** · 기능별 실행 작업 완료 167/246 · 부분 71
 
-검증 82/246 · 부분 155 · Agent 66/121 · 부분 20
+검증 82/246 · 부분 155 · Agent 67/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -24,7 +24,7 @@
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 4/4 | 3/4 · 부분 1 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 10/21 · 부분 6 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 9/11 · 부분 2 | 5/11 · 부분 6 | 1/7 · 부분 4 | [NR-22](#nr-22) |
-| [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 2/6 | [NR-23](#nr-23) |
+| [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 3/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
@@ -359,7 +359,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [G087](<features/04-macros-and-business.md#g087>) 업무별 반복 명령 저장·변수·재실행 | [NR-23](#nr-23) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [빈 표 레시피](evidence/native-rust/nr-23-blank-table-recipe.md) · [다른 업무와 변수 입력의 실제 반복 검사](evidence/native-rust/nr-23-workspace-recipe-review.md) |
-| [G088](<features/04-macros-and-business.md#g088>) 구역·쪽·바탕쪽 반복 recipe 확장 | [NR-23](#nr-23) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [바탕쪽 레시피 승인과 문서 형식](evidence/native-rust/nr-23-g088-approval-format.md) · [바탕쪽 레시피 승인 후 보호 거절과 다시 실행](evidence/native-rust/nr-23-g088-master-position-protection.md) · [구역 용지·단색 배경 기록 실패 원복과 멱등 재기록](evidence/native-rust/nr-23-g088-reviewed-section-record-idempotency.md) |
+| [G088](<features/04-macros-and-business.md#g088>) 구역·쪽·바탕쪽 반복 recipe 확장 | [NR-23](#nr-23) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [바탕쪽 레시피 승인과 문서 형식](evidence/native-rust/nr-23-g088-approval-format.md) · [바탕쪽 레시피 승인 후 보호 거절과 다시 실행](evidence/native-rust/nr-23-g088-master-position-protection.md) · [구역 용지·단색 배경 기록 실패 원복과 멱등 재기록](evidence/native-rust/nr-23-g088-reviewed-section-record-idempotency.md) · [구역 용지의 AI 승인 재생·선택적 기록·다른 구역 보존](evidence/native-rust/nr-23-g088-masked-section-paper.md) |
 | [G089](<features/04-macros-and-business.md#g089>) 공문·계획·결과 보고 기본 초안 | [NR-23](#nr-23) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현과 검증 근거](evidence/native-rust/nr-23-basic-drafts.md) |
 | [G133](<features/04-macros-and-business.md#g133>) 변수를 채운 기본 업무 양식 사본 | [NR-23](#nr-23) | ☑ 완료 | ☑ 완료 | — | [격리 Windows 근거](evidence/native-rust/nr-23-file-template.md) |
 | [N038](<features/04-macros-and-business.md#n038>) 반복 작업의 표·개체 명령 확장 | [NR-23](#nr-23) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [실제 임시 파일의 이름 변경 추적](evidence/native-rust/nr-26-b3d52ebc-movefile-first-publish.md) · [정규 설치 게시 Win32 5](evidence/native-rust/nr-26-b3d52ebc-installed-publication-diagnostics.md) · [Win32 빈 행 승인·취소·Undo](evidence/native-rust/nr-23-n038-simple-table-row-macro-ui.md#6aee1d42-실행-검증) · [사각형 기록·재생](evidence/native-rust/nr-23-n038-rectangle-axis-macro-ui.md) · [기존 설치 기록 재생](evidence/native-rust/nr-23-n038-installed-rectangle-replay.md) · [단순 표 오른쪽 빈 열 매크로 승인·재열기](evidence/native-rust/nr-23-n038-simple-table-column.md) · [빈 표 열 삭제 기록·재생 양형식 Windows](evidence/native-rust/nr-23-n038-empty-column-delete.md) · [빈 표 행 삭제의 매크로 승인 재생 양형식](evidence/native-rust/nr-23-n038-empty-row-delete.md) · [표 빈 행·열 삽입의 가린 AI 승인 재생](evidence/native-rust/nr-23-n038-masked-table-insert.md) · [빈 행·열 삭제 AI 재생과 늦은 잠금 양형식 Windows](evidence/native-rust/nr-23-n038-masked-table-delete.md) · [AI 빈 행·열 편집과 별도 업무 기록 저장](evidence/native-rust/nr-23-n038-masked-table-save-ui.md) · [AI 단일 셀 치환·별도 저장, 원본 보호와 롤백](evidence/native-rust/nr-23-n038-masked-cell-replace.md) · [인라인 PNG 크기 조정 AI 재생·별도 저장](evidence/native-rust/nr-23-n038-masked-inline-png.md) · [사각형 한 축 AI 재생과 선택적 기록 저장](evidence/native-rust/nr-23-n038-masked-rectangle-axis.md) · [표 쪽나눔 AI 재생·기록·추가 호출 없는 반복](evidence/native-rust/nr-23-n038-masked-table-row-break.md) · [제목 행 반복의 AI 재생·별도 저장·수동 재실행](evidence/native-rust/nr-23-n038-masked-heading-repeat.md) · [셀 굵기 기록·로컬 재실행·마스킹 AI에서 별도 저장](evidence/native-rust/nr-23-n038-cell-bold-recording.md) |

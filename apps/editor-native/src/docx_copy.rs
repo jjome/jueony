@@ -48,6 +48,7 @@ const TABLE_LOSSES: &[&str] = &[
 struct PlainTable {
     rows: u16,
     columns: u16,
+    first_cell: usize,
 }
 
 pub struct Reviewed {
@@ -98,13 +99,22 @@ impl Reviewed {
     }
 }
 
-// Limit the first structured import to a body containing one small, unmerged table
-// with one plain paragraph per cell. All other documents use the existing extractor.
+// Preserve a small, unmerged table either by itself or between two plain paragraphs.
 fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Option<PlainTable> {
-    let body_content = |node: &roxmltree::Node<'_, '_>| node.is_element() && !node.has_tag_name((ns, "sectPr"));
-    let mut blocks = body.children().filter(body_content);
-    let table = blocks.next().filter(|node| node.has_tag_name((ns, "tbl")))?;
-    if blocks.next().is_some() || !has_only(table, ns, &["tblPr", "tblGrid", "tr"]) {
+    let mut blocks = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr")));
+    let first = blocks.next()?;
+    let (table, first_cell, body_paragraphs) = if first.has_tag_name((ns, "tbl")) {
+        (first, 0, 0)
+    } else {
+        let table = blocks.next()?;
+        if !is_plain_paragraph(first, ns) || !is_plain_paragraph(blocks.next()?, ns) {
+            return None;
+        }
+        (table, 1, 2)
+    };
+    if blocks.next().is_some() || !table.has_tag_name((ns, "tbl"))
+        || !has_only(table, ns, &["tblPr", "tblGrid", "tr"])
+    {
         return None;
     }
     let rows: Vec<_> = table.children().filter(|node| node.has_tag_name((ns, "tr"))).collect();
@@ -123,11 +133,7 @@ fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Op
             } else {
                 first
             };
-            if content.next().is_some() || !paragraph.has_tag_name((ns, "p"))
-                || !has_only(paragraph, ns, &["pPr", "r"])
-                || paragraph.children().filter(|node| node.has_tag_name((ns, "r")))
-                    .any(|run| !has_only(run, ns, &["rPr", "t"]))
-            {
+            if content.next().is_some() || !is_plain_paragraph(paragraph, ns) {
                 return None;
             }
             width += 1;
@@ -145,8 +151,14 @@ fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Op
             return None;
         }
     }
-    if usize::from(row_count * columns) != paragraphs { return None; }
-    Some(PlainTable { rows: row_count, columns })
+    if usize::from(row_count * columns) + body_paragraphs != paragraphs { return None; }
+    Some(PlainTable { rows: row_count, columns, first_cell })
+}
+
+fn is_plain_paragraph(node: roxmltree::Node<'_, '_>, ns: &str) -> bool {
+    node.has_tag_name((ns, "p")) && has_only(node, ns, &["pPr", "r"])
+        && node.children().filter(|child| child.has_tag_name((ns, "r")))
+            .all(|run| has_only(run, ns, &["rPr", "t"]))
 }
 
 fn has_only(node: roxmltree::Node<'_, '_>, ns: &str, names: &[&str]) -> bool {
@@ -223,10 +235,30 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
     let mut version = editor.create_document().map_err(DocxCopyError::Edit)?;
     let mut position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
     if let Some(table) = reviewed.table {
+        let end_cell = table.first_cell + usize::from(table.rows * table.columns);
+        if table.first_cell != 0 {
+            let before = &reviewed.paragraphs[0];
+            version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: position.paragraph, bytes: 0..0 }, replacement: before,
+            }).map_err(DocxCopyError::Edit)?;
+            position.byte = before.len();
+            // Leave a blank anchor between the body paragraphs for the table to replace.
+            let anchor = editor.split_paragraph(version, position).map_err(DocxCopyError::Edit)?;
+            position = anchor.caret;
+            version = anchor.version;
+        }
         let created = editor.insert_table_with_width(version, position, table.rows, table.columns, PageLength(32_000))
             .map_err(DocxCopyError::Edit)?;
         version = created.version;
-        for (index, text) in reviewed.paragraphs.iter().enumerate().filter(|(_, text)| !text.is_empty()) {
+        if table.first_cell != 0 {
+            // Table creation supplies the empty paragraph immediately after its host.
+            let after = Paragraph { index: created.table.anchor.index + 1, ..created.table.anchor };
+            version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: after, bytes: 0..0 },
+                replacement: &reviewed.paragraphs[end_cell],
+            }).map_err(DocxCopyError::Edit)?;
+        }
+        for (index, text) in reviewed.paragraphs[table.first_cell..end_cell].iter().enumerate().filter(|(_, text)| !text.is_empty()) {
             let index = index as u16;
             let paragraph = CellParagraph {
                 table: created.table, row: index / table.columns, column: index % table.columns, paragraph: 0,

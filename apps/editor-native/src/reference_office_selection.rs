@@ -259,7 +259,17 @@ pub(super) fn select_registered_excel(
             .read_citation(&mut store.borrow_mut(), citation).map(str::to_owned).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, false, false, Some(&find), &preview, None, None)? {
+    let bind = |hit: &SearchCitation| match hit {
+        SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) }) => reference
+            .bind_original(&mut store.borrow_mut(), citation).map(OriginalBinding::Excel),
+        _ => Err(WrongFormat.to_string()),
+    };
+    let reopen = |binding: &OriginalBinding| match binding {
+        OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
+        _ => Err(WrongFormat.to_string()),
+    };
+    let original = OriginalActions { bind: &bind, open: &reopen };
+    match search_citation(owner, 1, false, false, Some(&find), &preview, Some(original), None)? {
         Some(SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) })) =>
             Ok(Some(SelectedReference::Excel { reference, citation })),
         Some(_) => Err(WrongFormat),

@@ -22,6 +22,7 @@ pub struct ExcelReference {
     sheets: BTreeMap<String, Sheet>,
 }
 
+#[derive(Clone, Copy)]
 struct RegisteredWorkbook {
     id: LinkedFileId,
     revision: u64,
@@ -44,13 +45,23 @@ impl ExcelCitation {
 
 /// A read-only view of one explicitly selected linked workbook cell.
 pub struct ExcelOriginal {
-    file: LinkedFileSnapshot,
+    file: ExcelOriginalFile,
     text: String,
+}
+
+enum ExcelOriginalFile {
+    Folder(LinkedFileSnapshot),
+    Registered { profile: PathBuf, workspace: WorkspaceId, source: RegisteredWorkbook, fingerprint: [u8; 32] },
 }
 
 impl ExcelOriginal {
     pub fn open(&self, store: &mut WorkspaceStore) -> Result<&str, String> {
-        self.file.open(store).map_err(|error| error.to_string())?;
+        match &self.file {
+            ExcelOriginalFile::Folder(file) => { file.open(store).map_err(|error| error.to_string())?; }
+            ExcelOriginalFile::Registered { profile, workspace, source, fingerprint } => {
+                source.verified_bytes(store, profile, *workspace, *fingerprint).map_err(|error| error.to_string())?;
+            }
+        }
         Ok(&self.text)
     }
 }
@@ -222,11 +233,17 @@ impl ExcelReference {
     ) -> Result<ExcelOriginal, String> {
         let scope = self.scope.checked_index(store).map_err(|error| error.to_string())?.identity();
         self.excerpt(scope, citation).map_err(|error| error.to_string())?;
-        let (folder, path, identity) = self.linked.as_ref().ok_or("연결된 XLSX 원본만 확인할 수 있습니다.")?;
-        let revision = store.state().revision();
-        let (file, bytes) = LinkedFileSnapshot::bind(
-            store, self.scope.workspace, revision, *folder, path.clone(), self.source.fingerprint, Some(*identity),
-        ).map_err(|error| error.to_string())?;
+        let (file, bytes) = if let Some(source) = self.registered {
+            let bytes = self.verified_bytes(store).map_err(|error| error.to_string())?;
+            (ExcelOriginalFile::Registered { profile: self.scope.profile.clone(), workspace: self.scope.workspace,
+                source, fingerprint: self.source.fingerprint }, bytes)
+        } else {
+            let (folder, path, identity) = self.linked.as_ref().ok_or("연결된 XLSX 원본만 확인할 수 있습니다.")?;
+            let (file, bytes) = LinkedFileSnapshot::bind(
+                store, self.scope.workspace, store.state().revision(), *folder, path.clone(), self.source.fingerprint, Some(*identity),
+            ).map_err(|error| error.to_string())?;
+            (ExcelOriginalFile::Folder(file), bytes)
+        };
         workbook::check_original_package(&bytes)?;
         let text = self.sheets[&citation.sheet][&citation.cell].clone();
         Ok(ExcelOriginal { file, text })
@@ -274,16 +291,7 @@ impl ExcelReference {
 
     fn verified_bytes(&self, store: &mut WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
         if let Some(registered) = &self.registered {
-            if store.state().revision() != registered.revision {
-                return Err(TemporaryReferenceError::SourceChanged);
-            }
-            let (bytes, identity) = store.read_reference_file(self.scope.workspace, registered.id)
-                .map_err(|_| TemporaryReferenceError::SourceChanged)?;
-            if store.state().revision() != registered.revision || identity != registered.identity {
-                return Err(TemporaryReferenceError::SourceChanged);
-            }
-            check_fingerprint(&self.source, &bytes)?;
-            return Ok(bytes);
+            return registered.verified_bytes(store, &self.scope.profile, self.scope.workspace, self.source.fingerprint);
         }
         let Some((folder, path, expected_identity)) = &self.linked else { return verified_source(&self.source) };
         let (bytes, identity) = store.read_linked_original_snapshot(self.scope.workspace, *folder, path)
@@ -292,6 +300,25 @@ impl ExcelReference {
             return Err(TemporaryReferenceError::SourceChanged);
         }
         check_fingerprint(&self.source, &bytes)?;
+        Ok(bytes)
+    }
+}
+
+impl RegisteredWorkbook {
+    fn verified_bytes(&self, store: &mut WorkspaceStore, profile: &Path, workspace: WorkspaceId, fingerprint: [u8; 32])
+        -> Result<Vec<u8>, TemporaryReferenceError> {
+        let changed = TemporaryReferenceError::SourceChanged;
+        store.refresh().map_err(|_| TemporaryReferenceError::SourceChanged)?;
+        if store.directory() != profile || store.state().revision() != self.revision {
+            return Err(changed);
+        }
+        let (bytes, identity) = store.read_reference_file(workspace, self.id)
+            .map_err(|_| TemporaryReferenceError::SourceChanged)?;
+        if store.state().revision() != self.revision || identity != self.identity
+            || <[u8; 32]>::from(Sha256::digest(&bytes)) != fingerprint
+        {
+            return Err(changed);
+        }
         Ok(bytes)
     }
 }

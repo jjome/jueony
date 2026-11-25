@@ -290,6 +290,15 @@ fn excel_original_rejects_macro_and_external_packages_without_exposing_formula_r
 
 #[test]
 fn excel_original_button_displays_the_selected_sheet_and_cell() {
+    exercise_excel_original(false);
+}
+
+#[test]
+fn registered_excel_original_button_displays_cell_and_rejects_replacement_or_detach() {
+    exercise_excel_original(true);
+}
+
+fn exercise_excel_original(registered: bool) {
     use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
         WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}};
 
@@ -304,18 +313,34 @@ fn excel_original_button_displays_the_selected_sheet_and_cell() {
         store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 셀 원본" }).unwrap()
     else { panic!("workspace") };
     let folder = store.attach_folder(workspace, &linked).unwrap();
+    let linked_id = registered.then(|| store.attach_reference_file(workspace, &file, "합성 예산").unwrap());
     let revision = store.state().revision();
     let path = FolderRelativePath::parse(Path::new("sample.xlsx")).unwrap();
     let sources = RefCell::new(Sources::attach(&mut store, folder, vec![path], None, revision).unwrap());
+    let workbook = linked_id.map(|id| ExcelReference::attach_registered(&mut store, id).unwrap());
     let store = RefCell::new(store);
-    let find = |query: &str, _| sources.borrow_mut().search(&mut store.borrow_mut(), query, folder, None, revision)
-        .map(|(rows, more)| (rows, more, 0)).map_err(|error| error.to_string());
+    let find = |query: &str, _| {
+        if let Some(workbook) = &workbook {
+            let (hits, more) = workbook.find(&mut store.borrow_mut(), query).map_err(|error| error.to_string())?;
+            let rows = hits.into_iter().map(|citation| (format!("{}!{}", citation.sheet(), citation.cell()),
+                SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) }))).collect();
+            return Ok((rows, more, 0));
+        }
+        sources.borrow_mut().search(&mut store.borrow_mut(), query, folder, None, revision)
+            .map(|(rows, more)| (rows, more, 0)).map_err(|error| error.to_string())
+    };
     let preview = |hit: &SearchCitation| {
         let SearchCitation::Office(hit) = hit else { panic!("office hit") };
+        if let (Some(workbook), Hit::Excel(citation)) = (&workbook, &hit.hit) {
+            return workbook.read_citation(&mut store.borrow_mut(), citation).map(str::to_owned).map_err(|error| error.to_string());
+        }
         sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string())
     };
     let bind = |hit: &SearchCitation| {
         let SearchCitation::Office(hit) = hit else { panic!("office hit") };
+        if let (Some(workbook), Hit::Excel(citation)) = (&workbook, &hit.hit) {
+            return workbook.bind_original(&mut store.borrow_mut(), citation).map(OriginalBinding::Excel);
+        }
         sources.borrow().bind_original(&mut store.borrow_mut(), hit)
     };
     let open = |binding: &OriginalBinding| {
@@ -358,12 +383,22 @@ fn excel_original_button_displays_the_selected_sheet_and_cell() {
         assert_eq!(text(EXCERPT_LABEL)?, "원본 읽기 전용 · 현행!C10");
         assert_eq!(text(EXCERPT)?, "열째 CITE-48000");
         let parked = file.with_extension("parked");
-        std::fs::rename(&file, parked).unwrap();
+        std::fs::rename(&file, &parked).unwrap();
         std::fs::write(&file, &original).unwrap();
         assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
         assert!(text(EXCERPT)?.is_empty());
         assert!(text(STATUS)?.contains("바뀌었습니다"));
         assert!(search.selected.borrow().is_none());
+        if let Some(id) = linked_id {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::rename(parked, &file).unwrap();
+            search.handle(window, MATCHES, LBN_SELCHANGE)?;
+            assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+            store.borrow_mut().detach_reference_file(workspace, id).unwrap();
+            search.handle(window, OPEN_ORIGINAL, 0)?;
+            assert!(text(EXCERPT)?.is_empty());
+            assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+        }
         Ok(())
     })();
     unsafe { DestroyWindow(window) }.unwrap();

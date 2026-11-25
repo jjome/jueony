@@ -14,6 +14,10 @@ use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDo
 
 pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 
+#[cfg(test)]
+#[path = "rectangle_fragment_probe.rs"]
+mod rectangle_fragment_probe;
+
 pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),
     Pair([PageBasicRectangle; 2]),

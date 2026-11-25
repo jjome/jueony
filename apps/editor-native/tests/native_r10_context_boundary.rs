@@ -605,3 +605,88 @@ fn body_rtl_shape(bytes: &[u8]) -> (String, String) {
     assert_eq!(shape.attribute("textDir"), Some("RTL"));
     (paragraph.attribute("styleIDRef").unwrap().to_owned(), header.input_text()[shape.range()].to_owned())
 }
+
+#[test]
+fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
+    use document_tabs::DocumentTabId;
+    use reference_approval::citation_edit::CitationBodyEdit;
+    let tab = DocumentTabId::new(1).unwrap();
+    let other_tab = DocumentTabId::new(2).unwrap();
+    let model = ModelSelection::openai("synthetic-citation-edit".into()).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        for case in ["approval-cancel", "replacement", "detach", "tab", "revision", "success"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let profile = tmp.path().join("profile");
+            let folder = tmp.path().join("linked");
+            fs::create_dir(&profile).unwrap();
+            fs::create_dir(&folder).unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            let WorkspaceChange::WorkspaceCreated(id) = store.apply(WorkspaceCommand::CreateWorkspace { name: "synthetic" }).unwrap()
+                else { panic!("workspace") };
+            let folder_id = store.attach_folder(id, &folder).unwrap();
+            let name = format!("reference.{ext}");
+            let path = folder.join(&name);
+            let target = tmp.path().join(format!("target.{ext}"));
+            let mut editor = open();
+            let reference = fixture(&mut editor, REFERENCE);
+            let source_bytes = editor.encode_document(reference, format).unwrap();
+            fs::write(&path, &source_bytes).unwrap();
+            let mut index = ReferenceIndex::new(id).unwrap();
+            let doc = index.attach(id, name.clone(), &editor, reference).unwrap();
+            let citation = index.find(id, &[doc], EXCERPT).unwrap().citations.remove(0);
+            let relative = FolderRelativePath::parse(Path::new(&name)).unwrap();
+            let (_, identity) = store.read_linked_original_snapshot(id, folder_id, &relative).unwrap();
+            let source = SelectedWorkspaceCitation {
+                profile: store.directory().to_owned(), workspace: id, workspace_revision: store.state().revision(),
+                origin: WorkspaceCitationOrigin::Folder(folder_id, relative), source_identity: identity,
+                source_sha256: Sha256::digest(&source_bytes).into(), index, citation,
+            };
+            let seed = fixture(&mut editor, DOCUMENT);
+            let expected = editor.encode_document(seed, format).unwrap();
+            fs::write(&target, &expected).unwrap();
+            let version = editor.open_file(target.clone()).unwrap();
+            let start = DOCUMENT.find("APPROVED_SELECTION").unwrap();
+            let range = TextRange { paragraph: PARAGRAPH, bytes: start..start + "APPROVED_SELECTION".len() };
+            let (pending, _) = CitationBodyEdit::approve_transfer::<std::io::Error>(
+                &mut store, source, &model, &editor, tab, version, range.clone(),
+                |review| Ok(Some(review.approve())),
+            ).unwrap().unwrap();
+            let (proposal, comparison) = pending.receive(&mut store, "확인한 변경".into()).unwrap();
+            assert_eq!(comparison.changed, 1);
+            let approved = proposal.respond(case != "approval-cancel").unwrap();
+            if let Some(approved) = approved {
+                if case == "replacement" {
+                    fs::rename(&path, folder.join("parked")).unwrap();
+                    fs::write(&path, &source_bytes).unwrap();
+                }
+                if case == "detach" { store.detach_folder(id, folder_id).unwrap(); }
+                let current = if case == "revision" {
+                    editor.replace_text(jueony_editor_native::ReplaceText {
+                        version, range: TextRange { paragraph: PARAGRAPH, bytes: 0..0 }, replacement: "X",
+                    }).unwrap()
+                } else { version };
+                let result = approved.apply(&mut store, &mut editor, if case == "tab" { other_tab } else { tab },
+                    current, Some(range), format, 0, preview::validate_page);
+                if case == "success" {
+                    let (receipt, _) = result.unwrap();
+                    assert_eq!(editor.paragraph(receipt.version, PARAGRAPH).unwrap(), DOCUMENT.replace("APPROVED_SELECTION", "확인한 변경"));
+                    let undone = editor.undo(receipt.version).unwrap();
+                    assert_eq!(editor.paragraph(undone, PARAGRAPH), Ok(DOCUMENT));
+                    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                } else {
+                    assert!(result.is_err(), "{ext}/{case}");
+                    if case != "revision" {
+                        assert_eq!(editor.paragraph(version, PARAGRAPH), Ok(DOCUMENT));
+                        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                    }
+                }
+            } else {
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            }
+            assert_eq!(fs::read(&target).unwrap(), expected);
+            assert_eq!(fs::read(&path).unwrap(), source_bytes);
+            println!("{ext}/{case}: verified");
+        }
+    }
+}

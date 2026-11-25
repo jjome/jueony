@@ -190,3 +190,6 @@ mod tests {
         assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
     }
 }
+
+#[path = "reference_citation_edit.rs"]
+pub(crate) mod citation_edit;

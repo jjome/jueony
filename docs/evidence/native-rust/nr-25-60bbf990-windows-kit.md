@@ -1,5 +1,7 @@
 # NR-25 60bbf990 Windows 오프라인 키트
 
+검증한 키트와 빌드 영수증은 주 작업 폴더의 `build/nr25/release-60bbf990`에 보존한다. 복사본에서 패키지 매니페스트와 전체 페이로드 해시를 다시 검증했다.
+
 제품 60bbf9906dd7527616fc995d59b880a5834b6f1b. 릴리스 입력 트리는 고정 기준과 동일하다. Cargo.lock SHA-256 49d531626da4d68f5f50e99c9497513d38614d12fb39e122fb942097cb7186d7와 공식 256패치 rhwp 2d33cc40da36477e 준비 매니페스트 SHA-256 f7b313c66ec97ef58b208dbf281af11678a204301c2455f8d123234d16ae3539는 직전 릴리스와 같다.
 
 `build/nr25/release-60bbf990/build.ps1`에서 기존 전용 target과 cargo-home을 재사용해 `cargo build --release --locked --offline --jobs 1`로 GUI·문서 CLI·업무 CLI를 빌드했다. 같은 폴더의 receipt.json, kit, release.log, workspace-smoke.log가 근거다. 이전 21a9bf25 키트는 별도 경로에 보존했다.

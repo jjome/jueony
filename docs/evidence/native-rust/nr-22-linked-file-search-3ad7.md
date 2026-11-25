@@ -9,3 +9,9 @@ Windows GNU, Rust 1.93.1 및 기존 오프라인 의존성에서 네이티브 �
 ```powershell
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native linked_file_search_rejects_old_hits_on_edit_replacement_switch_and_detach -- --test-threads=1
 ```
+
+## 실행 준비
+
+합성 원본 HWP와 HWPX를 편집 전 버전에서 각각 저장하고, 그 뒤 편집본을 만든다. 편집 후 오래된 엔진 버전으로 다시 저장하는 상황을 피했다.
+
+기존 256패치 Windows 엔진과 의존성으로 기준 래퍼 및 네이티브 라이브러리 rlib를 직렬 컴파일했다. 링크 직전 가용 메모리 1,636,244 KiB, 준비된 rlib를 사용하는 재시도 1,344,848 KiB, 약 50초 재확인 종료 시 967,800 KiB였다. 다른 링크와의 경합을 피하기 위해 2 GiB 아래에서 검색 하니스 링크를 진행하지 않았다. 따라서 양형식 실행 결과는 아직 없다. 준비된 rlib를 유지한 상태에서 `build/nr22-linked-file-search/link-target.ps1`은 승인·검색·클립보드 모듈만 포함하는 하니스를 링크하고 위 표적 한 건을 실행한다.

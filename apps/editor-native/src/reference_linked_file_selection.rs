@@ -33,10 +33,11 @@ mod tests {
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
         let document = editor.paste_body(blank, at, at, "합성 근거 101").unwrap().version;
+        let formats = [("single.hwp", DocumentFormat::Hwp), ("single.hwpx", DocumentFormat::Hwpx)];
+        let originals = formats.map(|(_, format)| editor.encode_document(document, format).unwrap());
         let changed = editor.paste_body(document, at, at, "수정 ").unwrap().version;
-        for (name, format) in [("single.hwp", DocumentFormat::Hwp), ("single.hwpx", DocumentFormat::Hwpx)] {
+        for ((name, format), bytes) in formats.into_iter().zip(originals) {
             let path = external.join(name);
-            let bytes = editor.encode_document(document, format).unwrap();
             let changed_bytes = editor.encode_document(changed, format).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             let id = store.attach_reference_file(workspace, &path, "합성 원본").unwrap();

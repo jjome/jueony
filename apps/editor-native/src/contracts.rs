@@ -772,6 +772,10 @@ pub(crate) trait DocumentEngine {
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
+    fn preview_pdf_pages(&self, _document: &Self::Document, _pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_line_numbers(&self, document: &Self::Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError>;
 
     fn section_page_border_policy(&self, document: &Self::Document, section: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError>;

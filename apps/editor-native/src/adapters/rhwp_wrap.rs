@@ -1689,10 +1689,11 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
-        document.export_pdf(PageRange(pages)).map_err(|error| match error {
-            rhwp_wrap::PdfExportError::InvalidPageRange => DocumentError::InvalidPageRange,
-            rhwp_wrap::PdfExportError::RenderFailed => DocumentError::EngineFailure,
-        })
+        document.export_pdf(PageRange(pages)).map_err(pdf_export_error)
+    }
+
+    fn preview_pdf_pages(&self, document: &Document, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
+        document.preview_pdf_pages(pages).map_err(pdf_export_error)
     }
 
     fn caret_rect(&self, document: &Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
@@ -1794,6 +1795,13 @@ impl DocumentEngine for RhwpWrap {
             bytes: range.bytes.clone(),
         }).collect();
         document.replace_body_text_ranges(&original_ranges, replacement).map_err(edit_error)
+    }
+}
+
+fn pdf_export_error(error: rhwp_wrap::PdfExportError) -> DocumentError {
+    match error {
+        rhwp_wrap::PdfExportError::InvalidPageRange => DocumentError::InvalidPageRange,
+        rhwp_wrap::PdfExportError::RenderFailed => DocumentError::EngineFailure,
     }
 }
 

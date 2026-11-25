@@ -4046,6 +4046,10 @@ impl Preview {
         self.editor.pdf_bytes(self.version, pages)
     }
 
+    pub fn print_preview_pdf(&self, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
+        self.editor.preview_pdf_pages(self.version, pages)
+    }
+
     pub fn show_notice(&mut self, message: impl Into<String>) {
         self.notice = Some(message.into());
     }

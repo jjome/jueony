@@ -1459,6 +1459,12 @@ impl Host {
         self.editing.pdf(self.current_document(version)?, pages)
     }
 
+    pub(crate) fn preview_pdf_pages(
+        &self, version: DocumentVersion, pages: &[u32],
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.editing.preview_pdf_pages(self.current_document(version)?, pages)
+    }
+
     pub(crate) fn caret_rect(&self, version: DocumentVersion, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
         self.editing.caret_rect(self.current_document(version)?, at)
     }

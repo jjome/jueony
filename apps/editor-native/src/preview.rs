@@ -203,6 +203,14 @@ struct CellViewFocus {
     page: u32,
     caret: Option<BodyCaretRect>,
     block: Vec<jueony_editor_native::PageRect>,
+    input_field: Option<CellInputFieldFocus>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CellInputFieldFocus {
+    token: Arc<()>,
+    pub(crate) address: jueony_editor_native::field_editing::CellInputFieldAddress,
+    pub(crate) range: (usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2363,6 +2371,7 @@ impl Preview {
             } else {
                 self.publish_cell_view(CellViewFocus {
                     version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+                    input_field: None,
                 })?;
             }
             PointerPosition::CellView
@@ -2379,6 +2388,16 @@ impl Preview {
             let path = CellTablePath::new(region.table, &[]).ok()?;
             let cell = CellCoordinate { row: region.row, column: region.column };
             self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell })?;
+            let focus = self.editor.cell_view_resolver(version).ok()
+                .and_then(|resolver| {
+                    let (field, byte) = resolver.input_field_hit(self.page()?.index, x, y)?;
+                    let owner = field.address.paragraph;
+                    (owner.table == region.table && owner.row == cell.row && owner.column == cell.column)
+                        .then_some(CellInputFieldFocus {
+                            token: Arc::new(()), address: field.address, range: (byte, byte),
+                        })
+                });
+            self.cell_view.as_mut()?.input_field = focus;
             PointerPosition::CellView
         } else {
             let caret = self.body_hit(x, y)?;
@@ -2514,6 +2533,33 @@ impl Preview {
         self.cell_view.as_ref().filter(|focus| focus.version == self.version && self.page().is_some_and(|page| page.index == focus.page))
     }
 
+    pub(crate) fn cell_input_field_view(&self) -> Option<(CellInputFieldFocus, &str)> {
+        let focus = self.active_cell_view()?.input_field.as_ref()?;
+        let field = self.editor.cell_input_field(self.version, focus.address).ok()?;
+        Some((focus.clone(), field.value))
+    }
+
+    pub(crate) fn clear_cell_input_field_focus(&mut self) {
+        if let Some(focus) = self.cell_view.as_mut() {
+            focus.input_field = None;
+        }
+    }
+
+    pub(crate) fn capture_cell_input_field_view(
+        &mut self, opened: &CellInputFieldFocus, original: &str, range: (usize, usize),
+    ) -> bool {
+        let Some((current, value)) = self.cell_input_field_view() else { return false };
+        if !Arc::ptr_eq(&opened.token, &current.token) || value != original
+            || !value.is_char_boundary(range.0) || !value.is_char_boundary(range.1)
+        {
+            return false;
+        }
+        if let Some(field) = self.cell_view.as_mut().and_then(|focus| focus.input_field.as_mut()) {
+            field.range = range;
+        }
+        true
+    }
+
     pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
 
     pub(crate) fn selected_merged_cell(&self) -> Option<CellParagraph> {
@@ -2557,6 +2603,7 @@ impl Preview {
         else { return false };
         self.publish_cell_view(CellViewFocus {
             version: self.version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+            input_field: None,
         }).is_some()
     }
 
@@ -2587,7 +2634,7 @@ impl Preview {
                 (page, None, bounds)
             }
         };
-        self.publish_cell_view(CellViewFocus { version, path, location, text_anchor: None, page, caret, block })
+        self.publish_cell_view(CellViewFocus { version, path, location, text_anchor: None, page, caret, block, input_field: None })
     }
 
     pub(crate) fn toggle_cell_block(&mut self) -> bool {

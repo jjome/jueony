@@ -2398,6 +2398,7 @@ impl WindowState {
         let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 preview.clear_rectangle_focus();
+                preview.clear_cell_input_field_focus();
             }
             invalidate(hwnd);
             return false;
@@ -3468,6 +3469,23 @@ impl WindowState {
     }
 
     fn edit_body_input_field(&self, hwnd: HWND) {
+        let cell = self.preview.borrow().cell_input_field_view()
+            .map(|(focus, value)| (focus, value.to_owned()));
+        if let Some((focus, value)) = cell {
+            let tab = self.active_document_tab();
+            let selected = crate::story_dialog::inspect_cell_input_field(hwnd, &value, focus.range);
+            if self.active_document_tab() == tab {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                match selected {
+                    Ok(Some(range)) => {
+                        self.preview.borrow_mut().capture_cell_input_field_view(&focus, &value, range);
+                    }
+                    Ok(None) => {}
+                    Err(_) => self.set_notice(hwnd, "표 셀 누름틀 값 보기 창을 열 수 없습니다."),
+                }
+            }
+            return;
+        }
         let target = self.preview.borrow().input_field_at_caret();
         let Ok(Some((version, field))) = target else {
             return self.set_notice(hwnd, "편집할 하나의 본문 누름틀에 캐럿을 놓으세요.");

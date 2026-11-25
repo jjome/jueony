@@ -32,6 +32,19 @@ pub(crate) struct CreateStyleReview {
 pub(crate) struct ApprovedCreateStyle(CreateStyleReview);
 
 impl CreateStyleReview {
+    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, tab: DocumentTabId) -> Result<(), AgentEditError> {
+        if !Arc::ptr_eq(&self.editor, &editor.review_identity()) || self.version.document != version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if self.version != version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if self.tab != tab || !catalog(editor, version)?.contains(&self.source) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        verify_bound_source(editor, version)
+    }
+
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, source: u8, name: &str, format: DocumentFormat,
     ) -> Result<(Self, AgentReviewText), AgentEditError> {
@@ -79,16 +92,7 @@ impl ApprovedCreateStyle {
         self, editor: &mut Jueony, version: DocumentVersion, tab: DocumentTabId,
     ) -> Result<(DocumentVersion, u8), AgentEditError> {
         let review = self.0;
-        if !Arc::ptr_eq(&review.editor, &editor.review_identity()) || review.version.document != version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if review.version != version {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if review.tab != tab || !catalog(editor, version)?.contains(&review.source) {
-            return Err(AgentEditError::ChangedContext);
-        }
-        verify_bound_source(editor, version)?;
+        review.check(editor, version, tab)?;
         editor.create_paragraph_style(version, review.source.id, &review.name).map_err(document_error)
     }
 }

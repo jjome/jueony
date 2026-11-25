@@ -240,6 +240,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_style_create(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        target: crate::agent_review::style_create::CreateStyleReview, comparison: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let tab = tab.ok_or("현재 문서 탭이 없습니다.")?;
+            preview.check_style_creation(tab, &target).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::StyleCreate(target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -326,6 +337,10 @@ impl ModelSession {
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::NextStyle(target) => next_style_scope()
                 .and_then(|scope| preview.apply_next_style_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::StyleCreate(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
+                .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
+                .and_then(|tab| preview.apply_style_creation(tab, target).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())

@@ -83,6 +83,8 @@ fn native_agent_a051_subdivision_approval() {
 mod join_wire;
 
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_cell_alignment_wire_test.rs"]
+mod cell_alignment_wire;
 #[path = "window_agent_cell_bold_wire_test.rs"]
 mod cell_bold_wire;
 #[path = "window_agent_cell_bold_test.rs"]

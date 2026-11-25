@@ -877,6 +877,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_cell_bold(engine_cell(cell), bold).map_err(edit_error)
     }
 
+    fn cell_centered(&self, document: &Document, cell: CellParagraph) -> Result<bool, DocumentError> {
+        document.cell_centered(engine_cell(cell)).map_err(edit_error)
+    }
+
+    fn center_cell_paragraph(&self, document: &mut Document, cell: CellParagraph) -> Result<bool, DocumentError> {
+        document.center_cell_paragraph(engine_cell(cell)).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
     }

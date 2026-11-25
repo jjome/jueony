@@ -1371,6 +1371,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn cell_centered(
+        &self, document: &EngineDocument<E>, cell: CellParagraph,
+    ) -> Result<bool, DocumentError> {
+        self.engine.cell_centered(&document.document, cell)
+    }
+
+    pub(crate) fn center_cell_paragraph(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.center_cell_paragraph(document, cell).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_cell_padding(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
     ) -> Result<DocumentVersion, DocumentError> {

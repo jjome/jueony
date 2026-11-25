@@ -19,7 +19,7 @@ impl EngineDocument {
         Ok(self.core.document().doc_info.char_shapes[shape as usize].bold)
     }
 
-    fn simple_cell_bold_source(&self, target: CellParagraph) -> Result<(u32, usize), EditDocumentError> {
+    pub(super) fn simple_cell_bold_source(&self, target: CellParagraph) -> Result<(u32, usize), EditDocumentError> {
         let resolved = resolve_cell_paragraph(&self.core, target)?;
         let paragraph = resolved.paragraph;
         let table = body_table(&self.core, target.table).ok_or(EditDocumentError::UnsupportedContent)?;

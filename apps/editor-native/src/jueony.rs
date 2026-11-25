@@ -1573,6 +1573,16 @@ impl Jueony {
         self.host.set_cell_bold(version, cell, bold)
     }
 
+    pub fn cell_centered(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
+        self.host.cell_centered(version, cell)
+    }
+
+    pub fn center_cell_paragraph(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.center_cell_paragraph(version, cell)
+    }
+
     pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.host.table_cell_padding(version, cell)
     }

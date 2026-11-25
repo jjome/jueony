@@ -42,6 +42,8 @@ pub(crate) mod section_paper;
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_row_height.rs"]
 pub(crate) mod agent_row_height;
+#[path = "agent_cell_alignment.rs"]
+pub(crate) mod agent_cell_alignment;
 #[path = "agent_cell_bold.rs"]
 pub(crate) mod agent_cell_bold;
 #[path = "agent_cell_width.rs"]

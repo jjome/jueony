@@ -1150,6 +1150,17 @@ impl Host {
         self.editing.set_cell_bold(document, version, cell, bold)
     }
 
+    pub(crate) fn cell_centered(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
+        self.editing.cell_centered(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn center_cell_paragraph(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.center_cell_paragraph(document, version, cell)
+    }
+
     pub(crate) fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.editing.table_cell_padding(self.current_document(version)?, cell)
     }

@@ -272,6 +272,18 @@ impl OpenAiResponses {
             "Propose the locally fixed cell weight change at slot 0.")
     }
 
+    pub const CELL_ALIGNMENT_PROMPT: &'static str = "로컬에서 확정한 셀 문단 가운데 정렬 변경을 제안하세요.";
+
+    pub fn generate_cell_alignment(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::CELL_ALIGNMENT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "center_simple_cell_paragraph",
+            "Propose the locally fixed cell paragraph alignment at slot 0.")
+    }
+
     pub const CELL_PADDING_PROMPT: &'static str = "로컬에서 지정한 셀 안 여백 변경을 제안하세요.";
 
     pub fn generate_cell_padding(

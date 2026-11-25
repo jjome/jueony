@@ -43,6 +43,7 @@ mod preview {
         }
     }
     pub(crate) mod table_cell_size {
+        pub(crate) enum PreparedCellAlignment {}
         pub(crate) enum PreparedCellBold {}
         pub(crate) enum PreparedCellPadding {}
         pub(crate) enum TableRowSplitReview {}

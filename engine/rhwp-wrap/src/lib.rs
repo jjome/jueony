@@ -2061,6 +2061,14 @@ impl Document {
         self.inner.insert_inline_png(at, width, height, png)
     }
 
+    pub fn cell_centered(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.cell_centered(target)
+    }
+
+    pub fn center_cell_paragraph(&mut self, target: CellParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.center_cell_paragraph(target)
+    }
+
     pub fn cell_bold(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {
         self.inner.cell_bold(target)
     }

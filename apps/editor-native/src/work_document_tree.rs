@@ -30,6 +30,7 @@ use windows::{
     },
     core::{Error, PWSTR, w},
 };
+use jueony_editor_native::workspaces::WorkTreeItemKind;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Scope {
@@ -94,6 +95,8 @@ impl fmt::Display for WorkTreeError {
         }
     }
 }
+
+impl std::error::Error for WorkTreeError {}
 
 /// One owner-thread TreeView. The parent owns profile lookup and document opening.
 pub(crate) struct WorkDocumentTree {
@@ -236,16 +239,49 @@ impl WorkDocumentTree {
 
     fn double_click_on_caret(&self) -> bool {
         let position = unsafe { GetMessagePos() };
+        let point = POINT { x: i32::from(position as i16), y: i32::from((position >> 16) as i16) };
+        self.hit_item(point).is_some_and(|item| item == self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0)))
+    }
+
+    fn hit_item(&self, point: POINT) -> Option<isize> {
         let mut hit = TVHITTESTINFO {
-            pt: POINT { x: i32::from(position as i16), y: i32::from((position >> 16) as i16) },
+            pt: point,
             ..Default::default()
         };
         if !unsafe { ScreenToClient(self.window, &mut hit.pt) }.as_bool() {
-            return false;
+            return None;
         }
         let item = self.send(TVM_HITTEST, WPARAM(0), LPARAM((&mut hit as *mut TVHITTESTINFO) as isize));
-        item != 0 && hit.flags.0 & TVHT_ONITEM.0 != 0
-            && item == self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0))
+        (item != 0 && hit.flags.0 & TVHT_ONITEM.0 != 0).then_some(item)
+    }
+
+    pub(crate) fn select_context_row(&self, point: POINT) -> bool {
+        let Some(item) = self.hit_item(point) else { return false };
+        item == self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0))
+            || self.send(windows::Win32::UI::Controls::TVM_SELECTITEM, WPARAM(TVGN_CARET as usize), LPARAM(item)) != 0
+    }
+
+    pub(crate) fn protection_row(
+        &self, store: &WorkspaceStore,
+    ) -> Result<Option<(isize, FolderRelativePath, WorkTreeItemKind, Option<OpenedWorkspaceFile>)>, WorkTreeError> {
+        self.scope(store)?;
+        let item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));
+        if item == 0 { return Ok(None) }
+        let mut info = TVITEMW { mask: TVIF_PARAM, hItem: HTREEITEM(item), ..Default::default() };
+        if self.send(TVM_GETITEMW, WPARAM(0), LPARAM((&mut info as *mut TVITEMW) as isize)) == 0 {
+            return Err(WorkTreeError::StaleItem);
+        }
+        let token = info.lParam.0;
+        let row = self.row(token)?;
+        if row.path.as_path().as_os_str().is_empty() { return Ok(None) }
+        let (kind, held) = if row.kind == FolderEntryKind::File {
+            // Check the file identity captured when the TreeView selected this row.
+            let WorkTreeEvent::Open(file) = self.activate(store)? else { return Err(WorkTreeError::StaleItem) };
+            (WorkTreeItemKind::Document, Some(file))
+        } else {
+            (WorkTreeItemKind::Folder, None)
+        };
+        Ok(Some((token, row.path, kind, held)))
     }
 
     pub(crate) fn activate(&self, store: &WorkspaceStore) -> Result<WorkTreeEvent, WorkTreeError> {

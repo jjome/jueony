@@ -1,8 +1,13 @@
 use super::*;
 
 use crate::work_document_tree::WorkTreeEvent;
-use jueony_editor_native::workspaces::OpenedWorkspaceFile;
-use windows::Win32::UI::Controls::{NM_DBLCLK, NM_RETURN, NMHDR, TVN_ITEMEXPANDINGW, TVN_SELCHANGEDW};
+use jueony_editor_native::workspaces::{OpenedWorkspaceFile, WorkspaceMutations, WorkTreeProtection};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::Controls::{NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, TVN_ITEMEXPANDINGW, TVN_SELCHANGEDW};
+use windows::Win32::UI::WindowsAndMessaging::GetMessagePos;
+
+#[path = "window_work_tree_popup.rs"]
+mod protection_popup;
 
 const WORK_TREE_ID: u16 = 1705;
 
@@ -23,6 +28,38 @@ impl WindowState {
             let _ = unsafe { SetFocus(Some(owner)) };
         }
         drop(tree);
+    }
+
+    fn work_tree_protection_menu(&self, owner: HWND, point: POINT) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let session = || WorkspaceSession::existing(workspace_session_fixture());
+        let Some(current) = session()? else { return Ok(()) };
+        let store = current.store();
+        let Some(workspace) = store.state().active_workspace().and_then(|id| store.state().workspace(id))
+            else { return Ok(()) };
+        let Some(root) = workspace.work_root() else { return Ok(()) };
+        let row = {
+            let tree = self.chat_pane.work_tree.borrow();
+            let Some(tree) = tree.as_ref() else { return Ok(()) };
+            if !tree.select_context_row(point) { return Ok(()) }
+            tree.protection_row(store)?
+        };
+        let Some((token, path, kind, held)) = row else { return Ok(()) };
+        let service = WorkspaceMutations::for_workspace(root, store.directory(), workspace.id())?;
+        let selected = service.select_protection_item(path, kind)?;
+        drop(held);
+        let status = service.item_protection(&selected)?;
+        let action = protection_popup::show(owner, point, status.directly_locked, status.protected_ancestor.as_deref())?;
+        let Some(protect) = action else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let fresh = session()?.ok_or("업무가 바뀌었습니다.")?;
+        let store = fresh.store();
+        let tree = self.chat_pane.work_tree.borrow();
+        let (_, _, _, _held) = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?
+            .protection_row(store)?.filter(|(current, ..)| *current == token)
+            .ok_or("선택한 작업 항목이 바뀌었습니다.")?;
+        let status = service.set_item_protection(&selected, protect)?;
+        self.set_notice(owner, protection_label(&status));
+        Ok(())
     }
 
     pub(super) fn reload_work_document_tree(&self, session: Option<&WorkspaceSession>) {
@@ -58,6 +95,18 @@ impl WindowState {
             if tree.as_ref()?.hwnd() != header.hwndFrom {
                 return None;
             }
+        }
+        if header.code == NM_RCLICK {
+            let position = unsafe { GetMessagePos() };
+            let point = POINT { x: i32::from(position as i16), y: i32::from((position >> 16) as i16) };
+            if !self.file_prompt.replace(true) {
+                let result = self.work_tree_protection_menu(owner, point);
+                self.file_prompt.set(false);
+                if let Err(error) = result {
+                    self.set_notice(owner, format!("수정 금지 상태를 확인하거나 변경할 수 없습니다. {error}"));
+                }
+            }
+            return Some(LRESULT(1));
         }
         if !matches!(header.code, TVN_ITEMEXPANDINGW | TVN_SELCHANGEDW | NM_DBLCLK | NM_RETURN) {
             return Some(LRESULT(0));
@@ -121,6 +170,16 @@ impl WindowState {
         if unsafe { IsWindow(Some(owner)).as_bool() } {
             self.tsf_update(owner);
         }
+    }
+}
+
+fn protection_label(status: &WorkTreeProtection) -> String {
+    if let Some(path) = &status.protected_ancestor {
+        format!("상위 폴더 수정 금지: {}", path.display())
+    } else if status.directly_locked {
+        "수정 금지".to_owned()
+    } else {
+        "수정 금지 해제됨".to_owned()
     }
 }
 

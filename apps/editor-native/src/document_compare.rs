@@ -1,6 +1,9 @@
 use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
-use crate::{CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, TableAddress};
+use crate::{
+    CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
+    ParagraphAlignment, TableAddress,
+};
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
 const MAX_SOURCE_LOCATIONS: usize = 16_384;
@@ -99,7 +102,16 @@ pub struct DocumentComparison {
     before: Snapshot,
     after: Snapshot,
     hunks: Vec<ParagraphChange>,
+    paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
     table: Option<FlatTableComparison>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphAlignmentChange {
+    pub before_address: Paragraph,
+    pub after_address: Paragraph,
+    pub before_alignment: ParagraphAlignment,
+    pub after_alignment: ParagraphAlignment,
 }
 
 pub struct ComparedCell {
@@ -133,6 +145,12 @@ impl DocumentComparison {
 
     pub fn hunks(&self) -> &[ParagraphChange] {
         &self.hunks
+    }
+
+    /// Alignment differences in body paragraphs matched by identical text.
+    /// A paragraph whose alignment cannot be read is outside this comparison.
+    pub fn paragraph_alignment_changes(&self) -> &[ParagraphAlignmentChange] {
+        &self.paragraph_alignment_changes
     }
 
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
@@ -193,12 +211,35 @@ fn compare_with_text_budget(
     let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before, text_budget)?;
     let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After, text_budget)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
+    let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
         None
     };
-    Ok(DocumentComparison { before, after, hunks, table })
+    Ok(DocumentComparison { before, after, hunks, paragraph_alignment_changes, table })
+}
+
+fn compare_paragraph_alignment(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+    hunks: &[ParagraphChange],
+) -> Vec<ParagraphAlignmentChange> {
+    let mut changes = Vec::new();
+    for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+        for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
+            let (Ok(before_alignment), Ok(after_alignment)) = (
+                before_editor.paragraph_alignment(before.version, left.address),
+                after_editor.paragraph_alignment(after.version, right.address),
+            ) else { continue };
+            if before_alignment != after_alignment {
+                changes.push(ParagraphAlignmentChange {
+                    before_address: left.address, after_address: right.address,
+                    before_alignment, after_alignment,
+                });
+            }
+        }
+    }
+    changes
 }
 
 struct Snapshot {
@@ -416,6 +457,38 @@ mod tests {
             }).unwrap();
         }
         version
+    }
+
+    #[test]
+    fn reports_same_text_body_alignment_changes_in_both_formats() {
+        let mut editor = open();
+        let seed = author(&mut editor, &["표지", "같은 문장🙂", "끝"]);
+        let target = Paragraph { section: 0, index: 1 };
+        let original = editor.set_paragraph_alignment(seed, target, ParagraphAlignment::Left).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let before_bytes = editor.encode_document(original, format).unwrap();
+            let before = editor.open_document(&before_bytes).unwrap();
+            let draft = editor.open_document(&before_bytes).unwrap();
+            let edited = editor.set_paragraph_alignment(draft, target, ParagraphAlignment::Right).unwrap();
+            let after_bytes = editor.encode_document(edited, format).unwrap();
+            let after = editor.open_document(&after_bytes).unwrap();
+            let before_snapshot = editor.encode_document(before, format).unwrap();
+            let after_snapshot = editor.encode_document(after, format).unwrap();
+            let report = compare_documents_with_flat_table(&editor, before, &editor, after).unwrap();
+            assert_eq!(report.hunks(), &[ParagraphChange {
+                kind: ParagraphChangeKind::Equal, before: 0..3, after: 0..3, scalar_change: None,
+            }]);
+            assert_eq!(report.paragraph_alignment_changes(), &[ParagraphAlignmentChange {
+                before_address: target, after_address: target,
+                before_alignment: ParagraphAlignment::Left, after_alignment: ParagraphAlignment::Right,
+            }]);
+            assert!(matches!(report.flat_table(), Some(FlatTableComparison::Unavailable)));
+            assert_eq!(report.validate_current(&editor, &editor), Ok(()));
+            assert!(editor.encode_document(before, format).unwrap() == before_snapshot);
+            assert!(editor.encode_document(after, format).unwrap() == after_snapshot);
+            assert_eq!(editor.undo(before), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.undo(after), Err(DocumentError::HistoryUnavailable));
+        }
     }
 
     #[test]

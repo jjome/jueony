@@ -100,8 +100,19 @@ impl DocumentReadLoop {
         &mut self, editor: &Jueony, cancelled: &AtomicBool, active_tab: u64, approval: ModelPlanApproval,
         plan: impl FnOnce(&Observation) -> Result<ReadAction, ModelFailure>,
     ) -> Result<Progress, ReadLoopError> {
+        self.prepare_model_plan(editor, cancelled, active_tab, approval)?;
+        self.advance(editor, cancelled, |observation| plan(observation).map_err(Into::into))
+    }
+
+    /// Recheck before starting a worker, and again when consuming its result.
+    /// A successful preflight does not spend the observation or any tool budget.
+    pub fn prepare_model_plan(
+        &mut self, editor: &Jueony, cancelled: &AtomicBool, active_tab: u64, approval: ModelPlanApproval,
+    ) -> Result<&Observation, ReadLoopError> {
         if self.observation.is_none() { return Err(ReadLoopError::Closed); }
-        if let Err(error) = check_cancelled(cancelled) {
+        let current = check_cancelled(cancelled)
+            .and_then(|()| self.context.check_current(editor).map_err(ReadLoopError::Context));
+        if let Err(error) = current {
             self.observation = None;
             return Err(error);
         }
@@ -110,19 +121,13 @@ impl DocumentReadLoop {
             return Err(ReadLoopError::TabChanged);
         }
         if self.retry_pending && approval != ModelPlanApproval::Replan {
-            let current = check_cancelled(cancelled)
-                .and_then(|()| self.context.check_current(editor).map_err(ReadLoopError::Context));
-            if let Err(error) = current {
-                self.observation = None;
-                return Err(error);
-            }
             return Err(ReadLoopError::ReplanApprovalRequired);
         }
         if !self.retry_pending && approval == ModelPlanApproval::Replan {
             self.observation = None;
             return Err(ReadLoopError::InvalidSequence);
         }
-        self.advance(editor, cancelled, |observation| plan(observation).map_err(Into::into))
+        self.observation.as_ref().ok_or(ReadLoopError::Closed)
     }
 
     pub fn step(

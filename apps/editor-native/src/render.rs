@@ -12,7 +12,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
     IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -141,6 +141,7 @@ impl Renderer {
         content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
+            self.text_formats.clear_body_layouts();
             self.surface = Some(Surface::new(
                 &self.factory, hwnd, size, dpi,
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -609,7 +610,6 @@ impl TextSpan {
 
     fn with_formats(formats: &mut TextFormats, run: &PageTextRun, page: &Page) -> Result<Self> {
         let family = if run.font_family.is_empty() { "Segoe UI" } else { &run.font_family };
-        let text: Vec<_> = run.text.encode_utf16().collect();
         let size = (run.font_size as f32 * page.zoom).max(1.0);
         let weight = match run.font_weight {
             FontWeight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
@@ -620,19 +620,18 @@ impl TextSpan {
             FontSlant::Italic => DWRITE_FONT_STYLE_ITALIC,
         };
         unsafe {
-            let layout = formats.layout(
-                &text,
+            let layout = formats.body_layout(
+                &run.text,
                 family,
                 size,
                 (weight, style),
                 (
                     (page.right - page.left).max(1.0),
                     (page.bottom - page.top).max(1.0),
+                    page.zoom,
                 ),
+                run.underline == BodyUnderline::Single,
             )?;
-            if run.underline == BodyUnderline::Single && !text.is_empty() {
-                layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 })?;
-            }
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
             layout.GetLineMetrics(Some(&mut line), &mut line_count)?;

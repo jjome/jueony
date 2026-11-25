@@ -1,13 +1,15 @@
 use std::collections::VecDeque;
 
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{PCWSTR, Result, w};
 
 const MAX_FORMATS: usize = 64;
 const MAX_CACHED_FAMILY_BYTES: usize = 512;
+const MAX_BODY_LAYOUTS: usize = 128;
+const MAX_BODY_TEXT_BYTES: usize = 512;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct FontStyle {
@@ -22,9 +24,24 @@ struct CachedFormat {
     format: IDWriteTextFormat,
 }
 
+#[derive(Eq, PartialEq)]
+struct BodyLayoutStyle {
+    font: FontStyle,
+    geometry: [u32; 3],
+    underline: bool,
+}
+
+struct CachedBodyLayout {
+    text: String,
+    family: String,
+    style: BodyLayoutStyle,
+    layout: IDWriteTextLayout,
+}
+
 /// Holds immutable DirectWrite formats on the same UI thread and factory as their layouts.
 pub(super) struct TextFormats {
     entries: VecDeque<CachedFormat>,
+    body_layouts: VecDeque<CachedBodyLayout>,
     system_fonts: Option<IDWriteFontCollection>,
     factory: IDWriteFactory,
     #[cfg(test)]
@@ -37,6 +54,7 @@ impl TextFormats {
     pub(super) fn new(factory: IDWriteFactory) -> Self {
         Self {
             entries: VecDeque::new(),
+            body_layouts: VecDeque::new(),
             system_fonts: None,
             factory,
             #[cfg(test)]
@@ -54,8 +72,52 @@ impl TextFormats {
         }
         if current != self.system_fonts {
             self.entries.clear();
+            self.clear_body_layouts();
             self.system_fonts = current;
         }
+    }
+
+    pub(super) fn clear_body_layouts(&mut self) {
+        self.body_layouts.clear();
+    }
+
+    /// Returned body layouts are read-only after setup. Selection and paint position
+    /// are computed by the caller with the current page origin.
+    pub(super) fn body_layout(
+        &mut self, text: &str, family: &str, size: f32,
+        (weight, slant): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
+        (width, height, zoom): (f32, f32, f32), underline: bool,
+    ) -> Result<IDWriteTextLayout> {
+        let style = BodyLayoutStyle {
+            font: FontStyle { size_bits: size.to_bits(), weight, slant },
+            geometry: [width.to_bits(), height.to_bits(), zoom.to_bits()],
+            underline,
+        };
+        let cacheable = self.system_fonts.is_some()
+            && text.len() <= MAX_BODY_TEXT_BYTES && family.len() <= MAX_CACHED_FAMILY_BYTES;
+        if cacheable && let Some(index) = self.body_layouts.iter().position(|entry| {
+            entry.style == style && entry.family == family && entry.text == text
+        }) {
+            if index != 0 {
+                let entry = self.body_layouts.remove(index).expect("matched body layout");
+                self.body_layouts.push_front(entry);
+            }
+            return Ok(self.body_layouts[0].layout.clone());
+        }
+        let wide: Vec<_> = text.encode_utf16().collect();
+        let layout = self.layout(&wide, family, size, (weight, slant), (width, height))?;
+        if underline && !wide.is_empty() {
+            unsafe { layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })? };
+        }
+        if cacheable {
+            if self.body_layouts.len() == MAX_BODY_LAYOUTS {
+                self.body_layouts.pop_back();
+            }
+            self.body_layouts.push_front(CachedBodyLayout {
+                text: text.to_owned(), family: family.to_owned(), style, layout: layout.clone(),
+            });
+        }
+        Ok(layout)
     }
 
     pub(super) fn layout(
@@ -238,8 +300,9 @@ mod tests {
         }
         let formats = &renderer.text_formats;
         assert!(formats.system_fonts.is_some());
-        assert_eq!((formats.layouts, formats.formats_created), (64, 4));
-        let avoided = formats.layouts - formats.formats_created;
+        assert!(formats.layouts <= 16);
+        assert_eq!(formats.formats_created, 4);
+        let before_zoom = formats.layouts;
         let mut dpi = (0.0, 0.0);
         unsafe { renderer.surface.as_ref().unwrap().target.GetDpi(&mut dpi.0, &mut dpi.1) };
         assert_eq!(dpi, (144.0, 144.0));
@@ -249,13 +312,12 @@ mod tests {
         let logical = view.page(width, height, sheet);
         let zoomed = renderer.draw(window.0, size, 144, &frame(view))?;
         assert_eq!(zoomed[0].bounds.top, logical.top + caret.y as f32 * logical.zoom);
-        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (72, 8));
+        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (before_zoom + 8, 8));
 
         renderer.surface = None;
         let new_target = renderer.draw(window.0, size, 144, &frame(view))?;
         assert_eq!(new_target[0].bounds, zoomed[0].bounds);
-        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (80, 8));
-        println!("8 real HWND scroll paints: 64 layouts, 4 native formats, {avoided} format creations avoided; zoom created 4 formats and a new target reused them");
+        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (before_zoom + 16, 8));
         Ok(())
     }
 

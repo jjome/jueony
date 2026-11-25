@@ -1073,6 +1073,15 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_empty_table_row(document, table, row))
     }
 
+    pub(crate) fn delete_empty_table_column(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, column: u16,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_empty_table_column(document, table, column))
+    }
+
     pub(crate) fn can_join_table_with_next(
         &self, document: &EngineDocument<E>, front: TableAddress, rear: TableAddress,
     ) -> bool {

@@ -105,17 +105,30 @@ impl EngineDocument {
     pub(crate) fn delete_empty_table_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
+        self.delete_empty_table_strip(address, index, true)
+    }
+
+    pub(crate) fn delete_empty_table_column(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        self.delete_empty_table_strip(address, index, false)
+    }
+
+    fn delete_empty_table_strip(
+        &mut self, address: TableAddress, index: u16, by_row: bool,
+    ) -> Result<(u16, u16), EditDocumentError> {
         use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         if !supports_simple_table(table) {
             return Err(UnsupportedContent);
         }
-        if index >= table.row_count.saturating_sub(1) {
+        let count = if by_row { table.row_count } else { table.col_count };
+        if index >= count.saturating_sub(1) {
             return Err(InvalidRange);
         }
         let shapes = &self.core.document().doc_info.para_shapes;
-        if table.cells.iter().filter(|cell| cell.row == index).any(|cell| {
+        if table.cells.iter().filter(|cell| (if by_row { cell.row } else { cell.col }) == index).any(|cell| {
             cell.editable_in_form() || cell.paragraphs.iter().any(|paragraph| {
                 !paragraph.text.is_empty() || paragraph.char_count > 1
                     || !paragraph.ctrl_data_records.is_empty() || !paragraph.tab_extended.is_empty()
@@ -129,7 +142,7 @@ impl EngineDocument {
         }
         let page = simple_grid_page(&self.core, address, table.row_count, table.col_count)?
             .ok_or(UnsupportedContent)?;
-        self.delete_table_strip_checked(address, index, true, Some((page, self.core.page_count())))
+        self.delete_table_strip_checked(address, index, by_row, Some((page, self.core.page_count())))
     }
 
     fn delete_table_strip_checked(

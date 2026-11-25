@@ -530,6 +530,37 @@ impl Host {
         }
     }
 
+    pub(crate) fn preview_body_page_paper_paste(
+        &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
+    ) -> Result<rhwp_wrap::BodyPagePaperPaste, DocumentError> {
+        let source = origin.current_document(source)?.engine_document();
+        self.current_document(target)?.engine_document()
+            .preview_body_page_paper_paste(source, source_page, target_page)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
+    pub(crate) fn apply_body_page_paper_paste(
+        &mut self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
+        approved: &rhwp_wrap::BodyPagePaperPaste,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.current_document(source)?;
+        self.current_document(target)?;
+        let [Some(source), Some(target)] = self.documents.get_disjoint_mut([&source.document, &target.document]) else {
+            return Err(DocumentError::DocumentNotFound);
+        };
+        self.editing.apply_body_page_paper_paste(target, source.engine_document(), source_page, approved)
+    }
+
+    pub(crate) fn apply_body_page_paper_paste_from(
+        &mut self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
+        approved: &rhwp_wrap::BodyPagePaperPaste,
+    ) -> Result<EditReceipt, DocumentError> {
+        let source = origin.current_document(source)?.engine_document();
+        self.current_document(target)?;
+        let target = self.documents.get_mut(&target.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_body_page_paper_paste(target, source, source_page, approved)
+    }
+
     pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
         self.editing.preview_body_page_removal(self.current_document(version)?, page)
     }

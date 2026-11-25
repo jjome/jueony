@@ -1697,6 +1697,35 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn review_parked_body_page_paper_paste(
+        &self, origin: &Preview, source: DocumentVersion, page: u32,
+    ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPagePaperPastePreview), DocumentError> {
+        if !origin.is_current_version(source) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let target = self.body_page_text_insertion()?;
+        let target_page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        let approval = self.editor.preview_body_page_paper_paste_from(
+            &origin.editor, source, page, target.0, target_page,
+        )?;
+        Ok((target, approval))
+    }
+
+    pub(crate) fn apply_parked_body_page_paper_paste(
+        &mut self, origin: &Preview, source: DocumentVersion, target: (DocumentVersion, TextPosition),
+        approval: jueony_editor_native::BodyPagePaperPastePreview,
+    ) -> Result<(), DocumentError> {
+        if !origin.is_current_version(source)
+            || self.body_page_text_insertion()? != target
+            || self.page().map(|page| page.index) != Some(approval.target().1)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.apply_body_page_paper_paste_from(&origin.editor, approval)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn review_parked_png_page(
         &self, origin: &Preview, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::PngBodyPageTransferPreview), DocumentError> {

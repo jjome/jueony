@@ -19,6 +19,8 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 
 mod rhwp;
 
+pub use rhwp::page_paper_paste::BodyPagePaperPaste;
+
 pub use rhwp::table_projection::{
     ProjectedCellText, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
@@ -2077,6 +2079,20 @@ impl Document {
         self.inner.set_page_hide_flags(page, target, flags)
     }
 
+
+    /// Preview insertion of a different-paper body page after the exact target page.
+    pub fn preview_body_page_paper_paste(
+        &self, source: &Self, source_page: u32, target_page: u32,
+    ) -> Result<BodyPagePaperPaste, EditDocumentError> {
+        self.inner.preview_body_page_paper_paste(&source.inner, source_page, target_page)
+    }
+
+    /// Revalidate the full preview and apply the insertion atomically.
+    pub fn apply_body_page_paper_paste(
+        &mut self, source: &Self, source_page: u32, approved: &BodyPagePaperPaste,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.apply_body_page_paper_paste(&source.inner, source_page, approved)
+    }
     pub fn preview_body_page_removal(&self, page: u32) -> Result<BodyPageRemoval, EditDocumentError> {
         self.inner.preview_body_page_removal(page)
     }

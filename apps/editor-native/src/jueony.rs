@@ -73,6 +73,23 @@ impl BodyPageRemovalPreview {
 
 /// Read-only proof of one complete body paragraph and the exact paste destination.
 #[derive(Debug)]
+pub struct BodyPagePaperPastePreview {
+    owner: Arc<()>,
+    source_owner: Arc<()>,
+    source: DocumentVersion,
+    source_page: u32,
+    target: DocumentVersion,
+    plan: rhwp_wrap::BodyPagePaperPaste,
+}
+
+impl BodyPagePaperPastePreview {
+    pub fn source(&self) -> (DocumentVersion, u32) { (self.source, self.source_page) }
+    pub fn target(&self) -> (DocumentVersion, u32) { (self.target, self.plan.target_page()) }
+    pub fn source_text(&self) -> &str { self.plan.source_text() }
+}
+
+/// Read-only proof of one complete body paragraph and the exact paste destination.
+#[derive(Debug)]
 pub struct BodyPageTextCopyPreview {
     owner: Arc<()>,
     source: DocumentVersion,
@@ -612,6 +629,48 @@ impl Jueony {
             return Err(DocumentError::InvalidRange);
         }
         self.host.remove_body_page(version, page, &approved.plan)
+    }
+
+    /// Review insertion of a complete page with its original paper.
+    pub fn preview_body_page_paper_paste(
+        &self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
+    ) -> Result<BodyPagePaperPastePreview, DocumentError> {
+        self.preview_body_page_paper_paste_from(self, source, source_page, target, target_page)
+    }
+
+    /// Review a source page held by another open tab's editing host.
+    pub fn preview_body_page_paper_paste_from(
+        &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
+    ) -> Result<BodyPagePaperPastePreview, DocumentError> {
+        if Arc::ptr_eq(&self.identity, &origin.identity) && source.document == target.document {
+            return Err(DocumentError::InvalidRange);
+        }
+        let plan = self.host.preview_body_page_paper_paste(&origin.host, source, source_page, target, target_page)?;
+        Ok(BodyPagePaperPastePreview {
+            owner: self.host_identity(), source_owner: origin.host_identity(), source, source_page, target, plan,
+        })
+    }
+
+    /// Consume approval for the exact source and target revisions.
+    pub fn apply_body_page_paper_paste(
+        &mut self, approved: BodyPagePaperPastePreview,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) || !Arc::ptr_eq(&approved.source_owner, &self.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.apply_body_page_paper_paste(approved.source, approved.source_page, approved.target, &approved.plan)
+    }
+
+    /// Apply a plan bound to the two independent hosts and their current revisions.
+    pub fn apply_body_page_paper_paste_from(
+        &mut self, origin: &Self, approved: BodyPagePaperPastePreview,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) || !Arc::ptr_eq(&approved.source_owner, &origin.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.apply_body_page_paper_paste_from(
+            &origin.host, approved.source, approved.source_page, approved.target, &approved.plan,
+        )
     }
 
     /// Review a plain-text copy from one fully owned interior page to a different

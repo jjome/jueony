@@ -41,7 +41,58 @@ impl WindowState {
         self.body_page_text.set(Some(CapturedBodyPageText {
             tab: self.active_document_tab(), version, page, len,
         }));
-        self.set_notice(hwnd, "쪽 본문을 기억했습니다. 같은 문서의 다른 문단에서 앱 전용 삽입 메뉴를 사용하세요.");
+        self.set_notice(hwnd, "쪽 본문을 기억했습니다. 같은 탭에서는 텍스트를, 다른 탭에서는 원본 용지를 유지해 붙일 수 있습니다.");
+    }
+
+    pub(super) fn paste_body_page_paper(&self, hwnd: HWND) {
+        let Some(captured) = self.body_page_text.get() else {
+            return self.set_notice(hwnd, "먼저 현재 쪽 본문을 앱 전용으로 복사하세요.");
+        };
+        let (Some(source_tab), Some(target_tab)) = (captured.tab, self.active_document_tab()) else {
+            return self.set_notice(hwnd, "원본과 대상 문서를 서로 다른 탭에 여세요.");
+        };
+        if source_tab == target_tab {
+            return self.set_notice(hwnd, "다른 문서의 중간 쪽 뒤에만 원본 용지를 유지해 붙일 수 있습니다.");
+        }
+        let review = (|| {
+            let tabs = self.tabs.borrow();
+            let session = &tabs.as_ref().ok_or(DocumentError::StaleVersion)?.session;
+            let origin = session.parked_preview(source_tab).ok_or(DocumentError::StaleVersion)?;
+            let label = |id| session.entries().iter().find(|entry| entry.id == id)
+                .map(|entry| entry.label.clone()).ok_or(DocumentError::StaleVersion);
+            let (target, approval) = self.preview.borrow()
+                .review_parked_body_page_paper_paste(origin, captured.version, captured.page)?;
+            Ok::<_, DocumentError>((label(source_tab)?, label(target_tab)?, target, approval))
+        })();
+        let Ok((source_label, target_label, target, approval)) = review else {
+            return self.set_notice(hwnd, "원본 복사 상태를 확인하고 같은 형식의 다른 용지 문서에서 중간 쪽의 일반 본문에 캐럿을 놓으세요.");
+        };
+        let prompt = format!(
+            "원본: {source_label} ({}쪽)\n대상: {target_label} ({}쪽 뒤)\n\n원본 용지로 새 구역을 만들고 뒤쪽 본문에는 대상 용지를 유지할까요?\n\n{}",
+            captured.page + 1, approval.target().1 + 1, approval.source_text(),
+        );
+        let prompt: Vec<_> = prompt.encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("원본 용지 유지 붙이기"), MB_YESNO | MB_DEFBUTTON2)
+        };
+        if answer != IDYES {
+            return;
+        }
+        if self.active_document_tab() != Some(target_tab) || self.body_page_text.get() != Some(captured) {
+            return self.set_notice(hwnd, "확인한 복사 상태나 대상 탭이 바뀌었습니다.");
+        }
+        let result = (|| {
+            let tabs = self.tabs.borrow();
+            let origin = tabs.as_ref().and_then(|tabs| tabs.session.parked_preview(source_tab))
+                .ok_or(DocumentError::StaleVersion)?;
+            self.preview.borrow_mut().apply_parked_body_page_paper_paste(origin, captured.version, target, approval)
+        })();
+        if result.is_err() {
+            return self.set_notice(hwnd, "확인한 원본 또는 대상이 바뀌었거나 새 쪽을 검증할 수 없습니다.");
+        }
+        self.body_page_text.set(None);
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
     }
 
     pub(super) fn paste_body_page_text(&self, hwnd: HWND, keep_weight: bool) {
@@ -135,6 +186,112 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         });
+    }
+
+    #[test]
+    fn original_paper_paste_menu_binds_two_open_tabs() {
+        on_test_desktop("OriginalPaperPaste", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(exercise_original_paper);
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    fn exercise_original_paper() {
+        let scratch = tempfile::tempdir().unwrap();
+        let fixture = |texts: [&str; 3]| {
+            let mut document = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            document.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph, bytes: 0..0 }, replacement: &texts.concat(),
+            }).unwrap();
+            for (paragraph, text) in texts[..2].iter().enumerate() {
+                document.insert_page_break(rhwp_wrap::TextPosition {
+                    paragraph: BodyParagraph { section: 0, paragraph }, byte: text.len(),
+                }).unwrap();
+            }
+            document
+        };
+        let source = fixture(["원본첫", "복사본문", "원본끝"]);
+        let mut target = fixture(["대상첫", "대상가운데", "대상끝"]);
+        let mut paper = target.section_page_setup(0).unwrap();
+        paper.orientation = rhwp_wrap::PageOrientation::Landscape;
+        paper.paper_height = rhwp_wrap::PageLength(paper.paper_height.0 + 8_000);
+        target.set_section_page_setup(0, paper).unwrap();
+
+        for (wire, format, ext) in [
+            (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+            (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+        ] {
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.enable_document_tabs(hwnd).unwrap();
+            let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+            let command = MenuCommand::PasteBodyPagePaper;
+            assert_eq!(command as u32, 1668);
+            assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(edit)) })
+                .any(|index| unsafe { GetMenuItemID(edit, index) } == command as u32));
+            let source_path = scratch.path().join(format!("source.{ext}"));
+            let target_path = scratch.path().join(format!("target.{ext}"));
+            let source_bytes = source.encode(wire).unwrap();
+            let target_bytes = target.encode(wire).unwrap();
+            std::fs::write(&source_path, &source_bytes).unwrap();
+            std::fs::write(&target_path, &target_bytes).unwrap();
+            state.preview.borrow_mut().open_file(source_path.clone()).unwrap();
+            let source_version = place_caret(state, "복사본문");
+            let source_tab = state.active_document_tab();
+            dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+            assert_eq!(state.body_page_text.get().map(|capture| capture.version), Some(source_version));
+
+            assert!(state.create_document_tab(hwnd, None));
+            let target_tab = state.active_document_tab();
+            assert_ne!(target_tab, source_tab);
+            state.preview.borrow_mut().open_file(target_path.clone()).unwrap();
+            let before = place_caret(state, "대상가운데");
+            answer_for(hwnd, Reply::Cancel, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            answer_for(hwnd, Reply::MoveCaret, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            place_caret(state, "대상가운데");
+            answer_for(hwnd, Reply::ChangeTab, command);
+            assert_eq!(state.active_document_tab(), source_tab);
+            assert!(state.preview.borrow().is_current_version(source_version));
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), target_tab);
+            assert!(state.preview.borrow().is_current_version(before));
+
+            place_caret(state, "대상가운데");
+            answer_for(hwnd, Reply::Approve, command);
+            let applied = state.preview.borrow().body_insertion().unwrap().0;
+            assert_eq!(applied.revision, before.revision + 1);
+            let output = scratch.path().join(format!("paper.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut editor = open();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+            let original_source = editor.open_file(source_path.clone()).unwrap();
+            assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original_source, 0));
+            assert_eq!(editor.section_page_setup(reopened, 0), editor.section_page_setup(reopened, 2));
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 2, index: 0 }).unwrap(), "대상끝");
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                let version = preview.page_with_version().unwrap().0;
+                preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
+            };
+            let pristine = editor.open_file(target_path.clone()).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
+            assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+        }
     }
 
     fn exercise_rowless_hwpx() {

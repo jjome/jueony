@@ -117,6 +117,26 @@ impl BasicListCreateReview {
         }
     }
 
+    pub(crate) fn check(
+        &self, editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        let review = self;
+        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if version != review.version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if scope != review.scope || caret != review.caret {
+            return Err(AgentEditError::ChangedContext);
+        }
+        editor.check_body_format_source(version, caret).map_err(document_error)?;
+        if !review.list.supported(editor, version, caret.paragraph)? {
+            return Err(AgentEditError::OutsideScope);
+        }
+        verify_bound_source(editor, version)
+    }
+
     pub(crate) fn approve(self) -> ApprovedBasicListCreate {
         ApprovedBasicListCreate(self)
     }
@@ -127,15 +147,7 @@ impl ApprovedBasicListCreate {
         self, editor: &mut Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
     ) -> Result<DocumentVersion, AgentEditError> {
         let review = self.0;
-        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if version != review.version {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if scope != review.scope || caret != review.caret {
-            return Err(AgentEditError::ChangedContext);
-        }
+        review.check(editor, version, caret, scope)?;
         let paragraph = caret.paragraph;
         let list = review.list;
         let text = editor.paragraph(version, paragraph).map_err(document_error)?;

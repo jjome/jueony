@@ -465,6 +465,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn stage_basic_list_create(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::basic_list_create::BasicListCreateReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_basic_list_create_review(&target, scope).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::BasicListCreate(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_numbering_clone(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         target: crate::agent_review::numbering_clone::NumberingCloneReview,

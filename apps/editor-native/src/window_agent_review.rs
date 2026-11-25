@@ -76,27 +76,11 @@ impl WindowState {
     }
 
     pub(super) fn review_local_numbering_creation(&self, hwnd: HWND) {
-        use crate::agent_review::basic_list_create::BasicListCreation;
-        self.review_local_list_creation(hwnd, || {
-            if self.preview.borrow().basic_numbering_target().is_none() {
-                return Err("목록이 없는 일반 본문 문단에 캐럿을 놓으세요.");
-            }
-            super::window_paragraph_tabs::choose_basic_numbering(hwnd)
-                .map(|choice| choice.map(BasicListCreation::Numbering))
-        });
+        self.review_local_list_creation(hwnd, || self.choose_basic_list_creation(hwnd, false));
     }
 
     pub(super) fn review_local_bullet_creation(&self, hwnd: HWND) {
-        use crate::agent_review::basic_list_create::BasicListCreation;
-        self.review_local_list_creation(hwnd, || {
-            let (_, choices) = self.preview.borrow().basic_bullet_target()
-                .map_err(|_| "목록이 없는 일반 본문 문단과 글머리표 정의를 확인하세요.")?;
-            if choices.is_empty() {
-                return Err("기본 문자가 이미 저장되어 있습니다. 문단 글머리표 메뉴를 사용하세요.");
-            }
-            super::window_paragraph_tabs::choose_basic_bullet(hwnd, &choices)
-                .map(|choice| choice.map(BasicListCreation::Bullet))
-        });
+        self.review_local_list_creation(hwnd, || self.choose_basic_list_creation(hwnd, true));
     }
 
     fn review_local_list_creation(

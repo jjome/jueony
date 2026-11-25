@@ -46,6 +46,7 @@ pub(crate) enum ModelOutput {
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     OpenAiApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
+    OpenAiBasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiNumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
@@ -97,6 +98,7 @@ pub(crate) enum OpenAiEditRequest {
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
+    BasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
     NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
@@ -139,6 +141,7 @@ impl OpenAiEditRequest {
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
             Self::ApplyStyle(_) => OpenAiResponses::APPLY_STYLE_PROMPT,
+            Self::BasicListCreate(_) => OpenAiResponses::BASIC_LIST_CREATE_PROMPT,
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
@@ -328,6 +331,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
                 OpenAiEditRequest::ApplyStyle(target) => provider.generate_apply_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiApplyStyle(target)),
+                OpenAiEditRequest::BasicListCreate(target) => provider.generate_basic_list_create(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiBasicListCreate(target)),
                 OpenAiEditRequest::Outline(target) => provider.generate_outline(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiOutline(target)),
                 OpenAiEditRequest::NumberingClone(target) => provider.generate_numbering_clone(request, &key, cancellation, REQUEST_TIMEOUT)

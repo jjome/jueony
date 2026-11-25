@@ -383,10 +383,7 @@ impl WindowState {
 }
 
 pub(super) fn choose_basic_bullet(hwnd: HWND, available: &[char]) -> Result<Option<char>, &'static str> {
-    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
-
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) }.map_err(|_| "글머리표 메뉴 위치를 확인할 수 없습니다.")?;
+    let point = super::window_body_style::style_menu_position()?;
     let choices: Vec<_> = available.iter().enumerate()
         .map(|(index, character)| (index as u16, character.to_string())).collect();
     crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &choices, None)

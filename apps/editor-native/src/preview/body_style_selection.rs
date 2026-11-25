@@ -420,6 +420,14 @@ impl Preview {
         )
     }
 
+    pub(crate) fn check_basic_list_create_review(
+        &self, target: &crate::agent_review::basic_list_create::BasicListCreateReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        target.check(&self.editor, version, caret, scope)
+    }
+
     pub(crate) fn apply_basic_list_create_review(
         &mut self, target: crate::agent_review::basic_list_create::BasicListCreateReview,
         scope: crate::agent_review::next_paragraph_style::NextStyleScope,

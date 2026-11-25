@@ -381,6 +381,7 @@ impl OpenAiResponses {
 
     pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
     pub const APPLY_STYLE_PROMPT: &str = "로컬 슬롯의 기존 문단 스타일 적용을 제안하세요.";
+    pub const BASIC_LIST_CREATE_PROMPT: &str = "로컬 슬롯에서 확인한 기본 목록 생성을 제안하세요.";
     pub const OUTLINE_PROMPT: &str = "로컬 슬롯의 구역 개요 수준 변경을 제안하세요.";
     pub const NUMBERING_CLONE_PROMPT: &str = "로컬 슬롯의 문단 번호 모양 복제를 제안하세요.";
 
@@ -434,6 +435,16 @@ impl OpenAiResponses {
         }
         self.send_single_slot_tool(request, key, cancellation, timeout, "set_columns",
             "Propose applying the locally chosen section columns at slot 0.")
+    }
+
+    pub fn generate_basic_list_create(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::BASIC_LIST_CREATE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "create_basic_paragraph_list",
+            "Propose the locally configured basic paragraph list creation at slot 0.")
     }
 
     pub const SECTION_BREAK_PROMPT: &'static str = "로컬에서 확인한 본문 구역 나누기를 제안하세요.";

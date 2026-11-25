@@ -207,6 +207,10 @@ mod next_style_winhttp_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_apply_style_winhttp_test.rs"]
 mod apply_style_winhttp_test;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_basic_list_winhttp_test.rs"]
+mod basic_list_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_body_insert_winhttp_test.rs"]
 mod window_agent_body_insert_winhttp_test;

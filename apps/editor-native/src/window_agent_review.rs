@@ -15,6 +15,15 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
+    pub(super) fn show_candidate_progress(&self, hwnd: HWND, id: usize) {
+        let Some(summary) = self.model_session.candidate_summary(id) else { return };
+        if summary.end.is_some() || summary.calls.is_empty() { return; }
+        let message = format!("AI 본문 후보 요청 {}/{}회 시작 · Ctrl+Shift+M으로 취소", summary.calls.len(), summary.limit);
+        if self.preview.borrow().notice() != Some(message.as_str()) {
+            self.set_notice(hwnd, message);
+        }
+    }
+
     pub(super) fn review_local_cell_width(&self, hwnd: HWND, millimeters: &str) {
         if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
             || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)

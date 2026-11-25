@@ -207,6 +207,7 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 enum FileCommand {
     ImportDocxCopy,
     ImportPdfCopy,
+    ImportPdfOcrCopy,
     New,
     Open,
     NewTab,
@@ -733,6 +734,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
+            MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
@@ -2751,6 +2753,34 @@ impl WindowState {
         }
     }
 
+    fn import_pdf_ocr_copy(&self, hwnd: HWND) {
+        use crate::pdf_ocr_copy_dialog::{self, ImportError};
+        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
+            let Some(source) = file_dialog::open_pdf_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let Some(selection) = crate::story_dialog::edit_single_line(
+                hwnd, "PDF OCR 쪽과 언어", "쪽 번호와 설치된 OCR 언어를 입력하세요 (예: 1 ko).", "",
+            ).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let mut fields = selection.split_whitespace();
+            let (Some(page), Some(language), None) = (fields.next(), fields.next(), fields.next()) else {
+                return Err("쪽 번호와 설치된 OCR 언어 태그를 입력하세요.".into());
+            };
+            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let saved = pdf_ocr_copy_dialog::import(hwnd, &source, &target, page, language)
+                .map_err(|error| match error {
+                    ImportError::Window(message) => message.into(),
+                    ImportError::Worker(message) => format!("PDF OCR: {message}"),
+                })?;
+            Ok(saved.then_some(target))
+        })();
+        self.finish_text_import(hwnd, result);
+    }
+
     fn finish_text_import(&self, hwnd: HWND, result: std::result::Result<Option<PathBuf>, String>) {
         match result {
             Ok(Some(target)) => {
@@ -2799,6 +2829,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
+            FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
             FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),

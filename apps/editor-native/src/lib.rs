@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphTabStop, ParagraphTabs};

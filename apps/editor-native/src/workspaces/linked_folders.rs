@@ -130,6 +130,12 @@ impl LinkedFolder {
     pub(super) fn read_document_held(
         &self, relative: &FolderRelativePath, identify: bool,
     ) -> Result<(Vec<u8>, Option<LinkedFileIdentity>, LinkedDocumentHold), LinkedFolderError> {
+        self.read_document_held_with_budget(relative, identify, None)
+    }
+
+    pub(super) fn read_document_held_with_budget(
+        &self, relative: &FolderRelativePath, identify: bool, budget: Option<&mut u64>,
+    ) -> Result<(Vec<u8>, Option<LinkedFileIdentity>, LinkedDocumentHold), LinkedFolderError> {
         let path = relative.as_path();
         let supported = path.extension().and_then(OsStr::to_str)
             .is_some_and(|ext| ["hwp", "hwpx", "pdf", "docx", "xlsx"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
@@ -153,17 +159,30 @@ impl LinkedFolder {
         if !metadata.is_file() || metadata.len() == 0 {
             return Err(LinkedFolderError::UnsupportedDocument);
         }
-        if metadata.len() > MAX_LINKED_DOCUMENT_BYTES {
-            return Err(LinkedFolderError::DocumentTooLarge);
-        }
+        let limit = document_read_limit(metadata.len(), budget)?;
         let identity = identify.then(|| LinkedFileIdentity::read(&file)).transpose()?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        (&mut file).take(MAX_LINKED_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
+        (&mut file).take(limit).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != metadata.len() {
             return Err(LinkedFolderError::Io(io::Error::new(io::ErrorKind::InvalidData, "document length changed")));
         }
         Ok((bytes, identity, LinkedDocumentHold { _file: file, _directory: directory }))
     }
+}
+
+fn document_read_limit(len: u64, budget: Option<&mut u64>) -> Result<u64, LinkedFolderError> {
+    if let Some(remaining) = budget {
+        if len > MAX_LINKED_DOCUMENT_BYTES.min(*remaining) {
+            return Err(LinkedFolderError::AutomaticReadBudgetExceeded);
+        }
+        // Charge before reading so even a failed or partial read stays within the budget.
+        *remaining -= len;
+        return Ok(len);
+    }
+    if len > MAX_LINKED_DOCUMENT_BYTES {
+        return Err(LinkedFolderError::DocumentTooLarge);
+    }
+    Ok(MAX_LINKED_DOCUMENT_BYTES + 1)
 }
 
 /// Keeps the verified document and its ancestors open without write or delete sharing.
@@ -238,6 +257,7 @@ pub enum LinkedFolderError {
     TooManyEntries,
     UnsupportedDocument,
     DocumentTooLarge,
+    AutomaticReadBudgetExceeded,
     Io(io::Error),
 }
 
@@ -259,6 +279,7 @@ impl fmt::Display for LinkedFolderError {
             TooManyEntries => "한 폴더에 표시할 수 있는 항목 수를 초과했습니다.",
             UnsupportedDocument => "내용이 있는 HWP·HWPX, PDF, DOCX 또는 XLSX 파일을 선택하세요.",
             DocumentTooLarge => "32MB 이하의 참고 문서를 선택하세요.",
+            AutomaticReadBudgetExceeded => "자동 갱신 읽기 한도를 초과했습니다. 검색 또는 선택 파일 새로고침으로 다시 확인하세요.",
             Io(_) => "연결된 폴더를 읽을 수 없습니다.",
         })
     }

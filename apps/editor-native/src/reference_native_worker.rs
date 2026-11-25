@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in super::super) struct FileStamp(LinkedFileIdentity, [u8; 32]);
 
 impl FileStamp {
@@ -14,7 +14,13 @@ impl FileStamp {
     }
 }
 
-pub(in super::super) type SelectionStamp = [Option<FileStamp>; 2];
+pub(in super::super) const MAX_AUTO_SOURCES: usize = 3;
+const AUTO_READ_BYTES: u64 = 64 * 1024 * 1024;
+pub(in super::super) type SelectionStamp = [Option<FileStamp>; MAX_AUTO_SOURCES];
+
+fn automatic_budget(count: usize) -> Option<u64> {
+    (count == MAX_AUTO_SOURCES).then_some(AUTO_READ_BYTES)
+}
 
 pub(in super::super) struct PendingProbe {
     receiver: Receiver<Result<SelectionStamp, String>>,
@@ -23,13 +29,13 @@ pub(in super::super) struct PendingProbe {
 
 impl PendingProbe {
     pub(in super::super) fn start(sources: &NativeSources) -> Result<(Self, SelectionStamp), String> {
-        if !(1..=2).contains(&sources.slots.len()) {
+        if !(1..=MAX_AUTO_SOURCES).contains(&sources.slots.len()) {
             return Err(ReferenceError::UnknownReference.to_string());
         }
         let profile = sources.profile.clone();
         let (workspace, revision, folder) = (sources.workspace, sources.revision, sources.folder);
         let paths: Vec<_> = sources.slots.iter().map(|source| source.path.clone()).collect();
-        let mut indexed = [None; 2];
+        let mut indexed = [None; MAX_AUTO_SOURCES];
         for (stamp, source) in indexed.iter_mut().zip(&sources.slots) {
             *stamp = source.identity.zip(source.digest).map(|(identity, digest)| FileStamp(identity, digest));
         }
@@ -39,12 +45,16 @@ impl PendingProbe {
         thread::Builder::new().name("linked-reference-probe".into()).spawn(move || {
             let result = (|| {
                 let mut store = WorkspaceStore::open(&profile).map_err(|error| error.to_string())?;
-                let mut stamps = [None; 2];
+                let mut stamps = [None; MAX_AUTO_SOURCES];
+                let mut budget = automatic_budget(paths.len());
                 for (stamp, path) in stamps.iter_mut().zip(&paths) {
                     super::check_scope(&profile, workspace, revision, &mut store)?;
                     if stop.load(Ordering::Acquire) { return Ok(stamps); }
-                    *stamp = store.read_linked_original_snapshot(workspace, folder, path).ok()
-                        .map(|(bytes, identity)| FileStamp::from_bytes(&bytes, identity));
+                    *stamp = match store.read_linked_original_held_with_budget(workspace, folder, path, budget.as_mut()) {
+                        Ok((bytes, identity, _)) => Some(FileStamp::from_bytes(&bytes, identity)),
+                        Err(error @ LinkedFolderError::AutomaticReadBudgetExceeded) => return Err(error.to_string()),
+                        Err(_) => None,
+                    };
                 }
                 super::check_scope(&profile, workspace, revision, &mut store)?;
                 Ok(stamps)
@@ -93,7 +103,7 @@ impl PendingSearch {
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
     ) -> Result<Self, String> {
         let count = sources.slots.len();
-        if count == 0 || (stable.is_some() && count > 2) {
+        if count == 0 || (stable.is_some() && count > MAX_AUTO_SOURCES) {
             return Err(ReferenceError::UnknownReference.to_string());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -104,11 +114,22 @@ impl PendingSearch {
                 let mut store = WorkspaceStore::open(&sources.profile).map_err(|error| error.to_string())?;
                 let position = Cell::new(0);
                 let unstable = Cell::new(false);
+                let exhausted = Cell::new(false);
+                let budget = RefCell::new(stable.and_then(|_| automatic_budget(count)));
                 let mut matches = sources.search(&mut store, &|store, scope, folder, path| {
-                    if stop.load(Ordering::Acquire) {
+                    if stop.load(Ordering::Acquire) || exhausted.get() {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
-                    let snapshot = reader(store, scope, folder, path);
+                    let snapshot = if let Some(remaining) = budget.borrow_mut().as_mut() {
+                        store.read_linked_original_held_with_budget(scope, folder, path, Some(remaining))
+                            .map(|(bytes, identity, _)| (bytes, identity))
+                    } else {
+                        reader(store, scope, folder, path)
+                    };
+                    if matches!(snapshot, Err(LinkedFolderError::AutomaticReadBudgetExceeded)) {
+                        exhausted.set(true);
+                        return snapshot;
+                    }
                     if stop.load(Ordering::Acquire) {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
@@ -122,7 +143,9 @@ impl PendingSearch {
                     }
                     snapshot
                 }, &query, question)?;
+                if exhausted.get() { return Err(LinkedFolderError::AutomaticReadBudgetExceeded.to_string()); }
                 if unstable.get() { return Err(ReferenceError::StaleCitation.to_string()); }
+                let mut budget = stable.and_then(|_| automatic_budget(count));
                 let mut holds = Vec::with_capacity(count);
                 let mut withdrawn = false;
                 for position in 0..count {
@@ -134,7 +157,8 @@ impl PendingSearch {
                     if count > 1 && source.reference.is_none() {
                         continue;
                     }
-                    let verified = store.read_linked_original_held(sources.workspace, sources.folder, &source.path)
+                    let verified = store.read_linked_original_held_with_budget(sources.workspace, sources.folder,
+                        &source.path, budget.as_mut())
                         .map_err(|error| error.to_string()).and_then(|(bytes, identity, hold)| {
                             let digest = Sha256::digest(bytes).into();
                             if source.identity != Some(identity) || source.digest != Some(digest) {
@@ -263,6 +287,40 @@ mod tests {
         let pending = start(sources, 6);
         assert!(finish(&pending).unwrap().confirm(&mut store, 7).is_err());
         std::fs::write(&first, &hwp).unwrap();
+
+        let third = root.join("third.hwpx");
+        std::fs::write(&third, std::fs::read(&second).unwrap()).unwrap();
+        let mut paths = paths.to_vec();
+        paths.push(FolderRelativePath::parse(Path::new("third.hwpx")).unwrap());
+        let sources = NativeSources::new(&store, workspace, store.state().revision(), folder, paths).unwrap();
+        let probe = |sources: &NativeSources| {
+            let (pending, _) = PendingProbe::start(sources).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(result) = pending.try_finish() { break result; }
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let observed = probe(&sources).unwrap();
+        assert!(observed.iter().all(Option::is_some));
+        assert!(probe(&sources).is_ok_and(|second| second == observed));
+        let autosearch = PendingSearch::start(sources, 8, "47000".into(), false, Some(observed),
+            |_, _, _, _| panic!("three-source automatic search must use the bounded reader")).unwrap();
+        let (sources, matches, holds) = finish(&autosearch).unwrap().confirm(&mut store, 8).unwrap();
+        assert_eq!(matches.citations.len(), 3);
+        drop(holds);
+        std::fs::rename(&third, root.join("original-third.hwpx")).unwrap();
+        std::fs::copy(&second, &third).unwrap();
+        let replaced = probe(&sources).unwrap();
+        assert!(replaced[..2] == observed[..2] && replaced[2] != observed[2]);
+        for path in [&second, &first, &third] {
+            std::fs::OpenOptions::new().write(true).open(path).unwrap()
+                .set_len(22 * 1024 * 1024).unwrap();
+        }
+        assert_eq!(probe(&sources).unwrap_err(), LinkedFolderError::AutomaticReadBudgetExceeded.to_string());
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap();
+        assert!(probe(&sources).unwrap_err().contains("업무"));
     }
 
     #[test]

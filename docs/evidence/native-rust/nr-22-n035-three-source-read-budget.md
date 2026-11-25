@@ -12,3 +12,15 @@
 세 파일 지원에 필요한 최소 경계는 `LinkedFolder::read_document_held`의 기존 핸들에서 크기를 읽은 다음, 본문 할당 및 읽기 전에 작업별 남은 예산을 적용하는 것이다. 같은 연결·경로 검사를 재사용하고 예산 초과를 읽기 실패와 구별해 자동 확인만 정지해야 한다. 세 파일에 대한 예산은 기존 두 파일의 최대 읽기량 이하여야 하며, 확인과 재검색 및 게시 전 재검증 모두에 적용해야 한다. 예산을 넘으면 수동 검색을 제공한다. 파일 ID와 SHA, 두 번 연속 관측, 요청 세대와 업무 범위는 기존 방식으로 대조한다.
 
 `build/n035-three-budget/source-budget.log`는 기준 Rust 소스에서 파일 한도, 길이 확인, 5초 간격, 대기 플래그 및 텍스트 한도를 확인하고 위 상한을 계산한 결과다. SHA-256은 `efcca6d4866410a11ce52acb4afeba8136ad9945342481b12e755b9cc098fb22`이다. 제품 동작은 건드리지 않았다. 세 파일 실제 엔진·선택 포트와 UI 응답, 교체 및 이웃 원문 보존은 이 예산 경계를 구현한 뒤 검증할 항목이다.
+
+## 예산 적용 후보
+
+세 파일 자동 확인, 자동 검색 읽기, 게시 전 재검증에 64 MiB 예산을 각각 부여했다. 기존 제한 공유 핸들에서 얻은 크기가 32 MiB와 남은 예산 중 작은 값을 넘으면 할당과 읽기 전에 중단한다. 예약한 길이만큼만 읽으며 실패한 읽기도 당초 예약량을 사용한다. 예산 초과 시 기존 결과를 비우고 자동 갱신을 중지한다. 검색과 선택 파일 새로고침은 기존 수동 한도로 실행한다. 한두 파일의 자동 예산과 수동 읽기 동작은 기존과 같다.
+
+Windows GNU Rust 1.93.1로 제품의 `document_read_limit` 함수를 추출한 작은 독립 표적을 실행했다. 22+22+20 MiB 경계, 추가 1바이트, 파일당 한도 초과, 기존 수동 읽기 한도를 확인해 1건 성공, 0건 실패였다. `build/n035-three-budget/implementation.log` SHA-256은 `7dfc10451683503aa3b5802f357fd639a50dddc138313f36f24a9e21a945be1a`다.
+
+기존 작업자 회귀에 세 HWP/HWPX, 같은 바이트 교체, 22 MiB씩 세 파일의 합계 초과, 다른 업무를 추가했다. 전체 타입 검사 및 이 엔진 표적과 실제 UI는 미실행이며 다음 명령이 재개 표적이다.
+
+```powershell
+cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native linked_worker_preserves_two_file_order_and_withdraws_only_unverified_source -- --test-threads=1
+```

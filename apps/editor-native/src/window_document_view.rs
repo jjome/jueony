@@ -134,7 +134,7 @@ impl WindowState {
 
     pub(super) fn persist_cell_input_field_view(
         &self, opened: OpenCellInputFieldView, focus: &CellInputFieldFocus, range: (usize, usize),
-    ) -> Result<(), ViewPreferencesError> {
+    ) -> std::result::Result<(), ViewPreferencesError> {
         let binding = self.document_view.borrow();
         let Some(binding) = binding.as_ref() else { return Ok(()) };
         let preview = self.preview.borrow();
@@ -381,8 +381,8 @@ fn report_cell_input_field_view_error(operation: &str, error: &ViewPreferencesEr
 }
 
 fn cell_input_field_publication_result(
-    result: Result<(), ViewPreferencesError>,
-) -> Result<(), ViewPreferencesError> {
+    result: std::result::Result<(), ViewPreferencesError>,
+) -> std::result::Result<(), ViewPreferencesError> {
     match result {
         // A newer snapshot owns the selection; the older modal has nothing to write.
         Ok(()) | Err(ViewPreferencesError::Conflict) => Ok(()),

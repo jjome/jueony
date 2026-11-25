@@ -160,7 +160,11 @@ fn put_query(dialog: HWND, value: &str) -> bool {
 unsafe extern "system" fn poll_search(dialog: HWND, _: u32, timer: usize, _: u32) {
     let rows = unsafe { SendMessageW(control(dialog, 109), LB_GETCOUNT, None, None) }.0;
     let timed_out = SEARCH_DEADLINE.get().is_none_or(|deadline| Instant::now() >= deadline);
-    if rows == 0 && !timed_out {
+    let no_answer_ready = rows == 0 && DRIVE.with_borrow(|driver| {
+        driver.as_ref().is_some_and(|(scenario, _)| scenario.hits == 0
+            && scenario.insufficient_status.is_some_and(|status| text(control(dialog, 100)).contains(status)))
+    });
+    if rows == 0 && !no_answer_ready && !timed_out {
         return;
     }
     unsafe { let _ = KillTimer(Some(dialog), timer); }

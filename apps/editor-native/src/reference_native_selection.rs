@@ -921,8 +921,13 @@ mod tests {
         let latest = "전시관 환기 공사 최신 완료 예정일";
         let current = all.search(&mut store, &reader, latest, true).unwrap().citations.remove(0);
         assert_eq!(all.read(&current).unwrap(), (files[0].0, files[0].2));
+        let unqualified = all.search(&mut store, &reader, "전시관 환기 공사 완료 예정일", true).unwrap();
+        assert_eq!(all.read(&unqualified.citations[0]).unwrap(), (files[0].0, files[0].2));
+        assert!(unqualified.citations.iter().all(|hit| all.read(hit).unwrap().0 != files[1].0));
         let old = all.search(&mut store, &reader, "전시관 환기 공사 이전 완료 예정일", true).unwrap().citations.remove(0);
         assert_eq!(all.read(&old).unwrap(), (files[1].0, files[1].2));
+        assert!(all.search(&mut store, &reader, "수장고 소방 공사 최신 완료 예정일", true)
+            .unwrap().citations.is_empty());
         let mut draft = NativeSources::new(&store, workspace, revision, folder, vec![paths[2].clone()]).unwrap();
         assert!(draft.search(&mut store, &reader, latest, true).unwrap().citations.is_empty());
         assert_eq!(draft.search(&mut store, &reader, "완료 예정일", false).unwrap().citations.len(), 1);

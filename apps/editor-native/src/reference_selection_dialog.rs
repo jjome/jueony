@@ -1444,6 +1444,8 @@ mod original_preview_tests {
         drop(state);
         assert_eq!(selected_folder, folder);
         assert_eq!(paths.len(), 3);
+        assert!(!supported_mixed_selection(paths.iter().map(FolderRelativePath::as_path)
+            .chain(std::iter::once(Path::new("same.pdf")))));
         let identities: Vec<_> = paths.iter().map(|path| {
             store.read_linked_original_snapshot(workspace, folder, path).unwrap().1
         }).collect();

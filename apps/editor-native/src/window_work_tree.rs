@@ -110,6 +110,7 @@ impl WindowState {
                     && file.identity().is_ok_and(|current| current == identity) =>
                 {
                     let _ = unsafe { SetFocus(Some(owner)) };
+                    // Ordinary file binding applies the same workspace edit policy as File > Open.
                     self.open_document_path(owner, path);
                     drop(file);
                 }
@@ -127,13 +128,13 @@ impl WindowState {
 mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
-    use jueony_editor_native::workspaces::WorkspaceCommand;
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
     use windows::Win32::UI::Controls::{TVE_EXPAND, TVGN_CARET, TVGN_CHILD, TVGN_ROOT, TVM_EXPAND,
         TVM_GETNEXTITEM, TVM_SELECTITEM};
 
     #[test]
-    fn workspace_work_tree_opens_hwp_hwpx_and_rejects_an_old_workspace_row() {
-        window_tabs_test::on_worker_desktop("workspace_work_tree_opens_hwp_hwpx_and_rejects_an_old_workspace_row", || {
+    fn workspace_work_tree_opens_protected_hwp_hwpx_and_rejects_old_rows() {
+        window_tabs_test::on_worker_desktop("workspace_work_tree_opens_protected_hwp_hwpx_and_rejects_old_rows", || {
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -158,8 +159,15 @@ mod tests {
                 std::fs::write(&path, editor.encode_document(edited, format).unwrap()).unwrap();
                 path.canonicalize().unwrap()
             };
-            let first_path = create(&mut editor, alpha.join("첫 문서.hwp"), DocumentFormat::Hwp, "첫 문서");
-            let second_path = create(&mut editor, beta.join("둘째 문서.hwpx"), DocumentFormat::Hwpx, "둘째 문서");
+            let protected = FolderRelativePath::parse(Path::new("수정 금지")).unwrap();
+            for (workspace, root) in [(first, &alpha), (second, &beta)] {
+                std::fs::create_dir(root.join(protected.as_path())).unwrap();
+                let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap()
+                    .protect_directory(&protected, true).unwrap();
+            }
+            let first_path = create(&mut editor, alpha.join(protected.as_path()).join("첫 문서.hwp"), DocumentFormat::Hwp, "첫 문서");
+            let second_path = create(&mut editor, beta.join(protected.as_path()).join("둘째 문서.hwpx"), DocumentFormat::Hwpx, "둘째 문서");
             let sources = [std::fs::read(&first_path).unwrap(), std::fs::read(&second_path).unwrap()];
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
 
@@ -175,7 +183,9 @@ mod tests {
             let select_first_document = || {
                 let root = message(TVM_GETNEXTITEM, TVGN_ROOT as usize, 0);
                 assert_ne!(message(TVM_EXPAND, TVE_EXPAND.0 as usize, root), 0);
-                let row = message(TVM_GETNEXTITEM, TVGN_CHILD as usize, root);
+                let folder = message(TVM_GETNEXTITEM, TVGN_CHILD as usize, root);
+                assert_ne!(message(TVM_EXPAND, TVE_EXPAND.0 as usize, folder), 0);
+                let row = message(TVM_GETNEXTITEM, TVGN_CHILD as usize, folder);
                 assert_ne!(message(TVM_SELECTITEM, TVGN_CARET as usize, row), 0);
             };
             let press_enter = || message(WM_KEYDOWN, VK_RETURN.0 as usize, 1);
@@ -184,16 +194,29 @@ mod tests {
                 assert_eq!(preview.file_path(), Some(path));
                 assert_eq!(preview.text_snapshot().unwrap().text, token);
             };
+            let check_protection = |token: &str| {
+                let version = state.preview.borrow().text_snapshot().unwrap().version;
+                unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+                let preview = state.preview.borrow();
+                let current = preview.text_snapshot().unwrap();
+                assert_eq!(current.version, version);
+                assert_eq!(current.text, token);
+                assert!(!preview.has_unsaved_changes());
+                assert!(preview.notice().is_some_and(|notice| notice.contains("수정 금지")));
+            };
             select_first_document();
             press_enter();
             check(&first_path, "첫 문서");
+            check_protection("첫 문서");
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
             press_enter();
             check(&first_path, "첫 문서");
+            check_protection("첫 문서");
             state.refresh_workspace_pane_label();
             select_first_document();
             press_enter();
             check(&second_path, "둘째 문서");
+            check_protection("둘째 문서");
             assert_eq!(std::fs::read(&first_path).unwrap(), sources[0]);
             assert_eq!(std::fs::read(&second_path).unwrap(), sources[1]);
             unsafe { SendMessageW(owner, WM_CLOSE, None, None); }

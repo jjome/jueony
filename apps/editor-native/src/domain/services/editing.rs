@@ -795,6 +795,22 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.extract_plain_table_fragment(&document.document, table)
     }
 
+    pub(crate) fn prepare_plain_table_cut(&self, document: &EngineDocument<E>, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        self.engine.prepare_plain_table_cut(&document.document, table)
+    }
+
+    pub(crate) fn remove_plain_table_for_cut(&self, document: &mut EngineDocument<E>,
+        version: DocumentVersion, table: TableAddress, fragment: &rhwp_wrap::PlainTableFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.remove_plain_table_for_cut(document, table, fragment)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_plain_table_fragment(&self, document: &mut EngineDocument<E>,
         version: DocumentVersion, at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {

@@ -516,6 +516,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn prepare_plain_table_cut(&self, _: &Self::Document, _: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn remove_plain_table_for_cut(&self, _: &mut Self::Document, _: TableAddress, _: &rhwp_wrap::PlainTableFragment)
+        -> Result<TextPosition, DocumentError>
+    {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_plain_table_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &rhwp_wrap::PlainTableFragment)
         -> Result<(), DocumentError>
     {

@@ -985,6 +985,20 @@ impl Jueony {
         self.host.extract_plain_table_fragment(version, table)
     }
 
+    #[cfg(windows)]
+    pub fn prepare_plain_table_cut(&self, version: DocumentVersion, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        self.host.prepare_plain_table_cut(version, table)
+    }
+
+    #[cfg(windows)]
+    pub fn remove_plain_table_for_cut(&mut self, version: DocumentVersion, table: TableAddress,
+        fragment: &rhwp_wrap::PlainTableFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_plain_table_for_cut(version, table, fragment)
+    }
+
     pub fn insert_plain_table_fragment(&mut self, version: DocumentVersion, at: TextPosition,
         fragment: &rhwp_wrap::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {

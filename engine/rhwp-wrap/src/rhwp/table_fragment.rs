@@ -1,3 +1,6 @@
+use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
+use super::table_rows::complete_grid_on_one_page;
+use ::rhwp::model::raw_provenance::section_model_digest;
 use super::{body_table, table_rows::{simple_table_anchor, supports_simple_table}};
 use crate::{
     BodyParagraph, CellParagraph, CellTextRange, CellVerticalAlignment, Document, EditDocumentError,
@@ -243,6 +246,63 @@ fn verify_saved(document: &Document, address: TableAddress, fragment: &PlainTabl
     Ok(())
 }
 
+fn stage_hwp_table_removal(source: &Document, address: TableAddress) -> Result<Document, EditDocumentError> {
+    let core = &source.inner.core;
+    let original = core.document();
+    let [section] = original.sections.as_slice() else {
+        return Err(EditDocumentError::UnsupportedContent);
+    };
+    if source.inner.opened_format != Some(DocumentFormat::Hwp)
+        || core.page_count() != 1 || address.anchor.section != 0
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let mut expected = copy_section_model(section);
+    if !raw_section_can_rebuild(section, &expected)
+        || !complete_grid_on_one_page(core, address, 2, 2, &SLOTS)?
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let host = expected.paragraphs.get_mut(address.anchor.paragraph)
+        .ok_or(EditDocumentError::InvalidRange)?;
+    if address.control != 0 || host.controls.len() != 1 || host.char_count < 8
+        || !host.text.is_empty() || !host.char_offsets.is_empty()
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    host.controls.clear();
+    host.ctrl_data_records.clear();
+    host.char_count -= 8;
+    host.control_mask &= !0x800;
+    host.has_para_text = false;
+
+    let mut staged = canonical_blank(DocumentFormat::Hwp)?;
+    staged.inner.core.set_document(original.clone());
+    staged.inner.core.delete_table_control_native(0, address.anchor.paragraph, address.control)
+        .map_err(unsupported)?;
+    let host = &mut staged.inner.core.document_mut().sections[0].paragraphs[address.anchor.paragraph];
+    host.control_mask &= !0x800;
+    host.has_para_text = false;
+    let reopened = open_document(&staged.encode(DocumentFormat::Hwp).map_err(unsupported)?)
+        .map_err(unsupported)?;
+    let actual = reopened.inner.core.document();
+    let [reopened_section] = actual.sections.as_slice() else {
+        return Err(EditDocumentError::EditFailed);
+    };
+    for (before, after) in expected.paragraphs.iter_mut().zip(&reopened_section.paragraphs) {
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+    if section_model_digest(&expected) != section_model_digest(reopened_section)
+        || document_resource_state(original) != document_resource_state(actual)
+        || reopened.inner.core.page_count() != 1
+    {
+        return Err(EditDocumentError::EditFailed);
+    }
+    Ok(staged)
+}
+
 impl Document {
     /// Extracts a simple 2×2 body table after proving that its modeled contents
     /// and resources round-trip through the canonical same-format template.
@@ -254,6 +314,33 @@ impl Document {
         let (copy, address) = restore_on_copy(&blank, START, format, &fragment.grid)?;
         verify_saved(&copy, address, &fragment)?;
         Ok(fragment)
+    }
+
+    /// Verifies that a supported HWP table can be removed before publication.
+    pub fn prepare_plain_table_cut(&self, address: TableAddress) -> Result<PlainTableFragment, EditDocumentError> {
+        if self.inner.opened_format != Some(DocumentFormat::Hwp) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let fragment = self.extract_plain_table_fragment(address)?;
+        stage_hwp_table_removal(self, address)?;
+        Ok(fragment)
+    }
+
+    /// Removes only the table matching the fragment that was published.
+    pub fn remove_plain_table_for_cut(&mut self, address: TableAddress, published: &PlainTableFragment)
+        -> Result<TextPosition, EditDocumentError>
+    {
+        if self.inner.opened_format != Some(DocumentFormat::Hwp)
+            || published.format != DocumentFormat::Hwp
+            || extract(self, address)? != published.grid || seal(self, address)? != published.seal
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let staged = stage_hwp_table_removal(self, address)?;
+        self.inner.atomic_edit(|core| {
+            core.set_document(staged.inner.core.document().clone());
+            Ok(TextPosition { paragraph: address.anchor, byte: 0 })
+        })
     }
 
     /// Inserts a verified fragment into an empty body paragraph of a compatible
@@ -311,6 +398,27 @@ mod tests {
             let source_bytes = source.encode(format).unwrap();
             let source = open_document(&source_bytes).unwrap();
             let fragment = source.extract_plain_table_fragment(table).unwrap();
+            let mut checked = open_document(&source_bytes).unwrap();
+            let before_checked = checked.encode(format).unwrap();
+            if format == DocumentFormat::Hwp {
+                assert_eq!(checked.prepare_plain_table_cut(table), Ok(fragment.clone()));
+                let mut stale = fragment.clone();
+                stale.seal = [0; 32];
+                assert!(checked.remove_plain_table_for_cut(table, &stale).is_err());
+                assert_eq!(checked.encode(format).unwrap(), before_checked);
+                let checkpoint = checked.checkpoint().unwrap();
+                assert_eq!(checked.remove_plain_table_for_cut(table, &fragment), Ok(blank));
+                let removed = checked.encode(format).unwrap();
+                assert!(open_document(&removed).unwrap().tables_in_paragraph(blank.paragraph).unwrap().is_empty());
+                assert!(checked.remove_plain_table_for_cut(table, &fragment).is_err());
+                assert_eq!(checked.encode(format).unwrap(), removed);
+                checked.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(checked.encode(format).unwrap(), before_checked);
+            } else {
+                assert!(checked.prepare_plain_table_cut(table).is_err());
+                assert!(checked.remove_plain_table_for_cut(table, &fragment).is_err());
+                assert_eq!(checked.encode(format).unwrap(), before_checked);
+            }
             let mut scratch = open_document(&source_bytes).unwrap();
             scratch.inner.core.delete_table_control_native(
                 table.anchor.section, table.anchor.paragraph, table.control,

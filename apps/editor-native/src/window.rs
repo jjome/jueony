@@ -935,7 +935,13 @@ impl WindowState {
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
-            MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::Cut => {
+                if self.preview.borrow().selected_whole_table_for_copy().is_some() {
+                    self.set_notice(hwnd, "전체 표를 잘라내려면 Ctrl+X를 사용하세요.");
+                } else {
+                    self.run_clipboard(hwnd, ClipboardCommand::Cut);
+                }
+            }
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),

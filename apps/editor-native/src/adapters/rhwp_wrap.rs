@@ -1455,6 +1455,19 @@ impl DocumentEngine for RhwpWrap {
         document.extract_plain_table_fragment(engine_table(table)).map_err(edit_error)
     }
 
+    fn prepare_plain_table_cut(&self, document: &Document, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        document.prepare_plain_table_cut(engine_table(table)).map_err(edit_error)
+    }
+
+    fn remove_plain_table_for_cut(&self, document: &mut Document, table: TableAddress, fragment: &rhwp_wrap::PlainTableFragment)
+        -> Result<TextPosition, DocumentError>
+    {
+        let at = document.remove_plain_table_for_cut(engine_table(table), fragment).map_err(edit_error)?;
+        Ok(TextPosition { paragraph: table.anchor, byte: at.byte })
+    }
+
     fn insert_plain_table_fragment(&self, document: &mut Document, at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment)
         -> Result<(), DocumentError>
     {

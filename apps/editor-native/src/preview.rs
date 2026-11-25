@@ -4177,12 +4177,13 @@ impl Preview {
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
-        if !cut {
-            if let Some(table) = self.selected_whole_table_for_copy() {
-                let fragment = self.editor.extract_plain_table_fragment(self.version, table)
-                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
-                return clipboard.write_table_fragment(&fragment);
+        if let Some(table) = self.selected_whole_table_for_copy() {
+            if cut {
+                return self.cut_whole_table(clipboard, table);
             }
+            let fragment = self.editor.extract_plain_table_fragment(self.version, table)
+                .map_err(|_| ClipboardError::UnsupportedTarget)?;
+            return clipboard.write_table_fragment(&fragment);
         }
 
         if cut && self.cell_view.is_some() {
@@ -4228,6 +4229,29 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_confirmed_text_cut(&target.text, &bold)?;
         self.finish_text_cut(target)
+    }
+
+    fn cut_whole_table(&mut self, clipboard: &mut impl TextClipboard, table: TableAddress)
+        -> Result<(), ClipboardError>
+    {
+        let version = self.version;
+        let selection = self.cell_view_location();
+        let source = self.editor.view_source(version).map_err(|_| ClipboardError::UnsupportedTarget)?;
+        let fragment = self.editor.prepare_plain_table_cut(version, table)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_table_fragment(&fragment)?;
+        if self.version != version || self.cell_view_location() != selection
+            || self.selected_whole_table_for_copy() != Some(table)
+            || self.editor.view_source(version).ok().as_ref() != Some(&source)
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        let receipt = self.editor.remove_plain_table_for_cut(version, table, &fragment)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        self.cancel_pending_input();
+        self.cell_view = None;
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     fn finish_text_cut(&mut self, target: TextCut) -> Result<(), ClipboardError> {

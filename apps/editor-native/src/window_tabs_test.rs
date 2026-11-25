@@ -4581,7 +4581,25 @@ fn native_protected_tabs_follow_path_owner_after_workspace_switch() {
 
 #[test]
 fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
-    use crate::clipboard::{ClipboardError, SYNTHETIC_TABLE_PASTE, SYNTHETIC_TABLE_WRITE};
+    use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, SYNTHETIC_TABLE_PASTE, SYNTHETIC_TABLE_WRITE, SYNTHETIC_TEXT_CUT};
+    struct ReplaceSourceAfterPublication<'a> {
+        path: &'a std::path::Path,
+        backup: &'a std::path::Path,
+        replacement: &'a [u8],
+        published: bool,
+    }
+
+    impl TextClipboard for ReplaceSourceAfterPublication<'_> {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
+        fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
+
+        fn write_table_fragment(&mut self, _: &rhwp_wrap::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
+            self.published = true;
+            std::fs::rename(self.path, self.backup).unwrap();
+            std::fs::write(self.path, self.replacement).unwrap();
+            Ok(())
+        }
+    }
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition};
 
     on_test_desktop("G114TableClipboard", |_| {
@@ -4597,7 +4615,12 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             let blank = author.create_document().unwrap();
             let target_bytes = author.encode_document(blank, format).unwrap();
             let blank = author.open_document(&target_bytes).unwrap();
-            let created = author.insert_table_with_width(blank, at, 2, 2, PageLength(21_500)).unwrap();
+            let body = author.replace_text(jueony_editor_native::ReplaceText {
+                version: blank, range: jueony_editor_native::TextRange { paragraph: first, bytes: 0..0 },
+                replacement: "앞 문단🙂",
+            }).unwrap();
+            let split = author.split_paragraph(body, TextPosition { byte: "앞 문단🙂".len(), ..at }).unwrap();
+            let created = author.insert_table_with_width(split.version, split.caret, 2, 2, PageLength(21_500)).unwrap();
             let mut version = created.version;
             for (row, column, text) in [(0, 0, "한🙂"), (0, 1, "둘"), (1, 0, "셋"), (1, 1, "넷")] {
                 let paragraph = CellParagraph { table: created.table, row, column, paragraph: 0 };
@@ -4612,17 +4635,44 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             let target = scratch.path().join(format!("target.{extension}"));
             std::fs::write(&source, &source_bytes).unwrap();
             std::fs::write(&target, &target_bytes).unwrap();
+            if format == DocumentFormat::Hwp {
+                let bound = author.open_file(source.clone()).unwrap();
+                let fragment = author.prepare_plain_table_cut(bound, created.table).unwrap();
+                let changed = author.replace_text(jueony_editor_native::ReplaceText {
+                    version: bound, range: jueony_editor_native::TextRange { paragraph: first, bytes: 0..0 },
+                    replacement: "새 ",
+                }).unwrap();
+                assert_eq!(
+                    author.remove_plain_table_for_cut(bound, created.table, &fragment),
+                    Err(jueony_editor_native::DocumentError::StaleVersion),
+                );
+                author.bind_workspace_edit_policy(changed, None, source.clone());
+                assert_eq!(
+                    author.prepare_plain_table_cut(changed, created.table),
+                    Err(jueony_editor_native::DocumentError::ProtectedDocument),
+                );
+                assert_eq!(
+                    author.remove_plain_table_for_cut(changed, created.table, &fragment),
+                    Err(jueony_editor_native::DocumentError::ProtectedDocument),
+                );
+                assert_eq!(author.tables(changed, created.table.anchor).unwrap(), vec![created.table]);
+            }
             state.open_document_path(hwnd, source.clone());
             window.draw_initial_frame().unwrap();
             let version = || state.preview.borrow().page_with_version().unwrap().0;
             let copy = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0, true, false);
             let paste = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0, true, false);
+            let cut = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_X.0, true, false);
             click_table_cell(&window, 0, 0, false);
             let source_version = version();
             shortcut(state, hwnd, VK_F5.0, false, false);
             SYNTHETIC_TABLE_WRITE.set(Some(Ok(())));
             copy();
             assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(Ok(())));
+            SYNTHETIC_TABLE_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(Ok(())));
+            assert_eq!(version(), source_version);
             for key in [VK_RIGHT, VK_DOWN] { shortcut(state, hwnd, key.0, false, false); }
             assert_eq!(state.preview.borrow().selected_whole_table_for_copy(), Some(created.table));
             SYNTHETIC_TABLE_WRITE.set(Some(Err(ClipboardError::TransferFailed)));
@@ -4635,6 +4685,63 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             let wire = SYNTHETIC_TABLE_PASTE.take().unwrap();
             assert_eq!(version(), source_version);
             assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+
+            let publication_failure = Err(ClipboardError::TransferFailed);
+            SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
+            command(hwnd, MenuCommand::Cut);
+            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(publication_failure));
+            assert_eq!(version(), source_version);
+            SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
+            cut();
+            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), (format == DocumentFormat::Hwpx).then_some(publication_failure));
+            assert_eq!(version(), source_version);
+            assert!(SYNTHETIC_TABLE_PASTE.take().is_none());
+            if format == DocumentFormat::Hwp {
+                let backup = scratch.path().join("external-replacement-original.hwp");
+                std::fs::rename(&source, &backup).unwrap();
+                std::fs::write(&source, &target_bytes).unwrap();
+                SYNTHETIC_TABLE_WRITE.set(Some(Ok(())));
+                cut();
+                assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(Ok(())));
+                assert_eq!(version(), source_version);
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(&backup, &source).unwrap();
+
+                let mut late = ReplaceSourceAfterPublication {
+                    path: &source, backup: &backup, replacement: &target_bytes, published: false,
+                };
+                state.preview.borrow_mut().clipboard(ClipboardCommand::Cut, &mut late);
+                assert!(late.published);
+                assert_eq!(version(), source_version);
+                assert_eq!(state.preview.borrow().selected_whole_table_for_copy(), Some(created.table));
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(&backup, &source).unwrap();
+
+                SYNTHETIC_TABLE_WRITE.set(Some(Ok(())));
+                cut();
+                assert!(SYNTHETIC_TABLE_WRITE.take().is_none());
+                assert_eq!(SYNTHETIC_TABLE_PASTE.take().unwrap(), wire);
+                assert_eq!(version().revision, source_version.revision + 1);
+                SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
+                SYNTHETIC_TEXT_CUT.set(Some(publication_failure));
+                cut();
+                assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(publication_failure));
+                assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(publication_failure));
+                assert_eq!(version().revision, source_version.revision + 1);
+                for (label, expected) in [("cut", false), ("cut-undo", true), ("cut-redo", false)] {
+                    match label {
+                        "cut-undo" => command(hwnd, MenuCommand::Undo),
+                        "cut-redo" => command(hwnd, MenuCommand::Redo),
+                        _ => (),
+                    }
+                    let saved = scratch.path().join(format!("{label}.{extension}"));
+                    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                    let reopened = author.open_file(saved).unwrap();
+                    assert_eq!(author.paragraph(reopened, first), Ok("앞 문단🙂"));
+                    assert_eq!(author.tables(reopened, created.table.anchor).unwrap().len(), usize::from(expected));
+                }
+                assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+            }
 
             state.open_document_path(hwnd, target.clone());
             let before = version();

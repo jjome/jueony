@@ -975,6 +975,64 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
 }
 
 #[test]
+fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
+    use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE, SYNTHETIC_TEXT_CUT};
+
+    on_test_desktop("G114RectangleCutBoundary", |_| {
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap();
+        let fixtures = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")]
+            .map(|(format, extension)| (format, extension, editor.encode_document(seed, format).unwrap()));
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+
+        for (format, extension, bytes) in fixtures {
+            let input = scratch.path().join(format!("source.{extension}"));
+            std::fs::write(&input, &bytes).unwrap();
+            let baseline = editor.open_document(&bytes).unwrap();
+            let canonical = editor.encode_document(baseline, format).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            window.draw_initial_frame().unwrap();
+            let (version, rectangle) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                (version, page.basic_rectangle.unwrap())
+            };
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            assert_eq!(state.preview.borrow().selected_rectangle().map(|(shape, _)| shape), Some(rectangle));
+
+            // A format fallback is detected without opening the system clipboard.
+            for publication in [Ok(()), Err(ClipboardError::TransferFailed)] {
+                SYNTHETIC_PNG_WRITE.set(Some(publication));
+                SYNTHETIC_TEXT_CUT.set(Some(publication));
+                shortcut(state, hwnd, VK_X.0, true, false);
+                assert_eq!(SYNTHETIC_PNG_WRITE.take(), Some(publication));
+                assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(publication));
+                let preview = state.preview.borrow();
+                assert!(preview.is_current_version(version));
+                assert_eq!(preview.selected_rectangle().map(|(shape, _)| shape), Some(rectangle));
+                assert_eq!(preview.page().unwrap().basic_rectangle, Some(rectangle));
+                assert_eq!(preview.notice(), Some("현재 선택은 이 클립보드 명령을 지원하지 않습니다."));
+            }
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            command(hwnd, MenuCommand::Redo);
+            assert!(state.preview.borrow().is_current_version(version));
+
+            let output = scratch.path().join(format!("preserved.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            assert_eq!(std::fs::read(&output).unwrap(), canonical);
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            println!("{extension}: pure rectangle selected, no publication or edit, history empty and same-format rectangle preserved");
+        }
+    });
+}
+#[test]
 fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
     use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE};
     use jueony_editor_native::{ReplaceText, TextRange};

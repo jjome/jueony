@@ -175,6 +175,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             if ([JueonyPortableQa.Menu]::Owner($review) -ne $window -or
                 [JueonyPortableQa.Menu]::DialogText($review,107) -cne 'https://api.openai.com/v1/responses' -or
                 [string]::IsNullOrWhiteSpace($disclosure) -or
+                $disclosure -match '(?i)(?:\b[a-z]:[\\/]|\\\\|file://)' -or
                 ($ConsentMenu -eq 1702 -and !$disclosure.TrimEnd().EndsWith($selection,[StringComparison]::Ordinal))) {
                 throw 'External review did not show the expected proposal disclosure and destination.'
             }
@@ -193,7 +194,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 'EVIDENCE malformed policy returned from external consent without reaching the pre-dispatch key-storage prompt.'
             } else {
                 End-Dialog $review 2
-                "PASS command $ConsentMenu opened external consent; canceled with synthetic key."
+                "PASS command $ConsentMenu opened external consent without a local path; canceled with synthetic key."
             }
             if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
                 throw 'External consent cancellation unexpectedly showed a response.'

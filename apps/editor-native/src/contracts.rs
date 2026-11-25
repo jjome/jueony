@@ -548,6 +548,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn header_footer_bold(&self, _document: &Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn bold_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

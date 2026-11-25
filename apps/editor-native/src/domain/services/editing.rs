@@ -1025,6 +1025,12 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn header_footer_bold(
+        &self, document: &EngineDocument<E>, address: HeaderFooterAddress,
+    ) -> Result<bool, DocumentError> {
+        self.engine.header_footer_bold(&document.document, address)
+    }
+
     pub(crate) fn bold_header_footer(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

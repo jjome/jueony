@@ -1614,6 +1614,10 @@ impl DocumentEngine for RhwpWrap {
         document.center_header_footer(engine_footer(address)).map_err(footer_error)
     }
 
+    fn header_footer_bold(&self, document: &Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        document.header_footer_bold(engine_footer(address)).map_err(footer_error)
+    }
+
     fn bold_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         document.bold_header_footer(engine_footer(address)).map_err(footer_error)
     }

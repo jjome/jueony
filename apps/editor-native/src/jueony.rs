@@ -1033,6 +1033,10 @@ impl Jueony {
         self.host.center_header_footer(version, address)
     }
 
+    pub fn header_footer_bold(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        self.host.header_footer_bold(version, address)
+    }
+
     pub fn bold_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

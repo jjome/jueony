@@ -850,6 +850,12 @@ impl Host {
         self.editing.center_header_footer(document, version, address)
     }
 
+    pub(crate) fn header_footer_bold(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<bool, DocumentError> {
+        self.editing.header_footer_bold(self.current_document(version)?, address)
+    }
+
     pub(crate) fn bold_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

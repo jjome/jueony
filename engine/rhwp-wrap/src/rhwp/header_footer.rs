@@ -258,29 +258,18 @@ impl EngineDocument {
         Ok(true)
     }
 
+    pub(crate) fn header_footer_bold(&self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        Ok(supported_story_character_shape(&self.core, address)?.1.bold)
+    }
+
     pub(crate) fn bold_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
-        let paragraph = plain_paragraph(&self.core, address)?;
-        let [run] = paragraph.char_shapes.as_slice() else { return Err(HeaderFooterError::UnsupportedContent) };
-        if paragraph.text.is_empty() || run.start_pos != 0 || paragraph.line_segs.len() > 1 {
-            return Err(HeaderFooterError::UnsupportedContent);
-        }
+        let (paragraph, shape) = supported_story_character_shape(&self.core, address)?;
         let index = address.anchor.section;
         let header = address.kind == HeaderFooterKind::Header;
         let marker = page_marker(address.pages);
-        self.core.stored_style_hf_state(index, header, marker)
-            .map_err(|_| HeaderFooterError::UnsupportedContent)?;
-        if !story_renders_in_one_line(&self.core, address) {
-            return Err(HeaderFooterError::UnsupportedContent);
-        }
         let document = self.core.document();
         let section = &document.sections[index];
         let info = &document.doc_info;
-        let shape = info.char_shapes.get(run.char_shape_id as usize).ok_or(HeaderFooterError::UnsupportedContent)?;
-        if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
-            || shape.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(shape))
-        {
-            return Err(HeaderFooterError::UnsupportedContent);
-        }
         if shape.bold {
             return Ok(false);
         }
@@ -288,7 +277,7 @@ impl EngineDocument {
         let mut expected_model = EngineModel::default();
         expected_model.doc_info = info.clone();
         let mods = CharShapeMods { bold: Some(true), ..CharShapeMods::default() };
-        let shape_id = expected_model.find_or_create_char_shape(run.char_shape_id, &mods);
+        let shape_id = expected_model.find_or_create_char_shape(paragraph.char_shapes[0].char_shape_id, &mods);
         if expected_model.doc_info.char_shapes.len() != info.char_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(HeaderFooterError::UnsupportedContent);
         }
@@ -526,6 +515,33 @@ fn direct_stories(section: &Section, index: usize) -> impl Iterator<Item = (Head
             Some((address, story))
         })
     })
+}
+
+fn supported_story_character_shape(
+    core: &DocumentCore, address: HeaderFooterAddress,
+) -> Result<(&Paragraph, &::rhwp::model::style::CharShape), HeaderFooterError> {
+    let paragraph = plain_paragraph(core, address)?;
+    let [run] = paragraph.char_shapes.as_slice() else { return Err(HeaderFooterError::UnsupportedContent) };
+    if paragraph.text.is_empty() || run.start_pos != 0 || paragraph.line_segs.len() > 1 {
+        return Err(HeaderFooterError::UnsupportedContent);
+    }
+    let index = address.anchor.section;
+    let header = address.kind == HeaderFooterKind::Header;
+    let marker = page_marker(address.pages);
+    core.stored_style_hf_state(index, header, marker)
+        .map_err(|_| HeaderFooterError::UnsupportedContent)?;
+    if !story_renders_in_one_line(core, address) {
+        return Err(HeaderFooterError::UnsupportedContent);
+    }
+    let document = core.document();
+    let section = &document.sections[index];
+    let shape = document.doc_info.char_shapes.get(run.char_shape_id as usize).ok_or(HeaderFooterError::UnsupportedContent)?;
+    if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+        || shape.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(shape))
+    {
+        return Err(HeaderFooterError::UnsupportedContent);
+    }
+    Ok((paragraph, shape))
 }
 
 fn supported_story_shape(
@@ -790,6 +806,7 @@ mod tests {
             let before = document.encode(format).unwrap();
             let header = document.section_header_footers(0).unwrap()[0];
             assert_eq!(plain_paragraph(&document.inner.core, header).unwrap().char_shapes.len(), 1);
+            assert_eq!(document.header_footer_bold(header), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.bold_header_footer(header), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.encode(format).unwrap(), before);
         }
@@ -805,6 +822,8 @@ mod tests {
             let (header, _, _) = assert_current_declarations(&document);
             assert_eq!(document.header_footer_text(header).unwrap(), "가🙂다");
             let before = document.encode(format).unwrap();
+            assert!(plain_paragraph(&document.inner.core, header).unwrap().char_shapes.len() > 1);
+            assert_eq!(document.header_footer_bold(header), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.bold_header_footer(header), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.encode(format).unwrap(), before);
             let applied = document.replace_header_footer_text(header, "가".len().."가🙂".len(), "한글😀").unwrap();

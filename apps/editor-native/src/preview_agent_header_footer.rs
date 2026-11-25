@@ -230,6 +230,60 @@ mod tests {
     }
 
     #[test]
+    fn nr14_equal_story_text_does_not_authorize_another_section() {
+        let mut seed = two_section_story_fixture();
+        for address in seed.section_header_footers(1).unwrap() {
+            let (original, shared) = match address.kind {
+                rhwp_wrap::HeaderFooterKind::Header => ("Other section", "Header target"),
+                rhwp_wrap::HeaderFooterKind::Footer => ("Other footer", "Footer target"),
+            };
+            seed.replace_header_footer_text(address, 0..original.len(), shared).unwrap();
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let tab = DocumentTabId::new(1).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode(format).unwrap();
+            let path = scratch.path().join(format!("source.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let mut view = Preview::new().unwrap();
+                view.open_file(path.clone()).unwrap();
+                let (version, first, original) = view.header_footer_for_edit(kind).unwrap().unwrap();
+                let stale = view.review_header_footer_text(tab, kind, "Stale".into()).unwrap().respond(true).unwrap();
+                assert!(view.browse_page(PageDirection::Next).unwrap());
+                assert!(view.browse_page(PageDirection::Next).unwrap());
+                let (_, second, same_text) = view.header_footer_for_edit(kind).unwrap().unwrap();
+                assert_eq!(same_text, original);
+                assert_eq!((first.anchor.section, second.anchor.section), (0, 1));
+                let body = jueony_editor_native::TextPosition {
+                    paragraph: jueony_editor_native::Paragraph { section: 1, index: 0 }, byte: 0,
+                };
+                view.return_from_story(body);
+                assert_eq!(view.apply_header_footer_text(version, first, &original, "Stale"), Err(DocumentError::StaleVersion));
+                assert_eq!(view.apply_header_footer_text_review(Some(tab), stale), Err(DocumentError::StaleVersion));
+                assert_eq!(view.body_insertion(), Ok((version, body)));
+                assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(view.apply_header_footer_text(version, second, &same_text, "New text"), Ok(true));
+                assert_eq!(view.body_insertion(), Ok((view.version, body)));
+                assert_eq!(view.page().unwrap().index, 2);
+                let copy = scratch.path().join(format!("copy-{kind:?}.{ext}"));
+                view.save_new_file(copy.clone()).unwrap();
+                let mut reader = open();
+                let saved = reader.open_file(copy).unwrap();
+                assert_eq!(reader.page_header_footer(saved, 0, kind), Ok(Some(first)));
+                assert_eq!(reader.page_header_footer(saved, 2, kind), Ok(Some(second)));
+                assert_eq!(reader.header_footer_text(saved, first), Ok(original.as_str()));
+                assert_eq!(reader.header_footer_text(saved, second), Ok("New text"));
+                let undone = view.editor.undo(view.version).unwrap();
+                assert_eq!(view.editor.header_footer_text(undone, second), Ok(original.as_str()));
+                assert_eq!(view.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("{ext}/{kind:?}: stale owner rejected, body caret preserved, exact saved owner and one Undo");
+            }
+        }
+    }
+
+    #[test]
     fn a025_text_review_preserves_the_exact_story_and_undo_in_both_formats() {
         let mut seed = two_section_story_fixture();
         let footer = seed.section_header_footers(0).unwrap().into_iter()

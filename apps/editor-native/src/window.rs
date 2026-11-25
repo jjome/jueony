@@ -314,6 +314,7 @@ enum ModelCommand {
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
+    BodyDraft,
     LayoutAudit,
     WithReference,
     Bookmark,
@@ -948,6 +949,7 @@ impl WindowState {
             MenuCommand::ModelRepeatTitles => self.run_model_command(hwnd, ModelCommand::RepeatTitles, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelBodyDraft => self.run_model_command(hwnd, ModelCommand::BodyDraft, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLayoutAudit => self.run_model_command(hwnd, ModelCommand::LayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
@@ -1043,6 +1045,12 @@ impl WindowState {
     }
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
+        let draft = if command == ModelCommand::BodyDraft {
+            let Some(generation) = self.body_draft_generation() else {
+                return self.set_notice(hwnd, "새 본문 초안을 열 업무와 채팅을 선택하세요.");
+            };
+            Some(generation)
+        } else { None };
         let candidates = command == ModelCommand::BodyCandidates;
         let reading = matches!(command, ModelCommand::ReadSuggestion { .. });
         let read_tab = self.active_document_tab();
@@ -1057,7 +1065,7 @@ impl WindowState {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let candidate_rounds = candidates.then_some(3);
         let edit = match command {
-            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
+            ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -1297,6 +1305,9 @@ impl WindowState {
             session_model.as_deref()
         };
         let supported = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        if draft.is_some() && (provider != ProviderId::OpenAiResponses || preferred != Some(supported)) {
+            return self.set_notice(hwnd, "새 본문 초안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        }
         if reading && (provider != ProviderId::OpenAiResponses || preferred != Some(supported)) {
             return self.set_notice(hwnd, "본문 읽기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
         }
@@ -1373,6 +1384,9 @@ impl WindowState {
             if provider != ProviderId::OpenAiResponses || &prompt != fixed_prompt {
                 return self.set_notice(hwnd, "표 넘침 제안은 OpenAI와 확인한 현재 쪽의 고정 전송 자료만 사용합니다.");
             }
+        }
+        if draft.is_some() && selection.name() != supported {
+            return self.set_notice(hwnd, "새 본문 초안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
         }
         if reading && (selection.name() != supported || read_prompt.as_deref() != Some(prompt.as_str())) {
             return self.set_notice(hwnd, "본문 읽기 제안에는 확인한 선택 본문과 지정 모델만 사용할 수 있습니다.");
@@ -1549,14 +1563,14 @@ impl WindowState {
         } else {
             None
         };
-        let (selection, consent) = match chat.as_mut() {
+        let (selection, consent) = match chat.as_mut().filter(|_| draft.is_none()) {
             Some(chat) => match chat.confirm(selection) {
                 Ok(verified) => verified,
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             },
             None => (selection, consent),
         };
-        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none()).map(|chat| chat.recording(&prompt));
+        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some();
         if candidates && edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
@@ -1577,6 +1591,9 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 표 범위나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
+        if draft.is_some_and(|generation| self.body_draft_generation() != Some(generation)) {
+            return self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 요청하지 않았습니다.");
+        }
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
@@ -1589,6 +1606,9 @@ impl WindowState {
                 None if reading => ModelJob::spawn_openai_read_suggestion(
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
+                ),
+                None if draft.is_some() => ModelJob::spawn_openai_body_draft(
+                    draft.unwrap(), selection, prompt, consent, Arc::clone(&key),
                 ),
                 None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
@@ -1667,6 +1687,10 @@ impl WindowState {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
+            Ok(Ok(ModelOutput::OpenAiBodyDraft(generation, text))) => {
+                self.file_prompt.set(false);
+                self.review_current_body_draft(hwnd, generation, &text);
+            }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
             Ok(Ok(ModelOutput::ReadSuggestion { retry, result })) => {
                 if let Some(edit) = edit.filter(|edit| self.body_candidate_target_is_current(edit)) {

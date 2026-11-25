@@ -102,18 +102,29 @@ impl WindowState {
         self.publish_document_tab(hwnd, preview)
     }
 
+    pub(super) fn body_draft_generation(&self) -> Option<crate::model_job::BodyDraftGeneration> {
+        super::WorkspaceSession::existing(super::workspace_session_fixture())
+            .ok().flatten().and_then(|session| session.active_generation())
+    }
+
+    #[cfg(test)]
     /// Opens an untitled document only after the shown body and active work are approved.
     pub(super) fn review_new_body_draft(&self, hwnd: HWND, text: &str) -> bool {
-        if text.trim().is_empty() || text.chars().count() > 1024 || text.chars().any(char::is_control) {
+        let Some(generation) = self.body_draft_generation() else { return false };
+        self.review_current_body_draft(hwnd, generation, text)
+    }
+
+    pub(super) fn review_current_body_draft(
+        &self, hwnd: HWND, generation: crate::model_job::BodyDraftGeneration, text: &str,
+    ) -> bool {
+        if !jueony_editor_native::model_runtime::valid_body_draft(text) {
             self.set_notice(hwnd, "1~1,024자의 일반 본문 한 문단을 준비하세요.");
             return false;
         }
-        let scope = || super::WorkspaceSession::existing(super::workspace_session_fixture())
-            .ok().flatten().and_then(|session| session.active_generation());
-        let Some(generation) = scope() else {
-            self.set_notice(hwnd, "새 본문 초안을 열 업무와 채팅을 선택하세요.");
+        if self.body_draft_generation() != Some(generation) {
+            self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 열지 않았습니다.");
             return false;
-        };
+        }
         if self.file_prompt.replace(true) { return false; }
         let displayed: Vec<_> = format!("이 본문으로 제목 없는 새 탭을 열까요?\r\n\r\n{text}")
             .encode_utf16().chain([0]).collect();
@@ -133,7 +144,7 @@ impl WindowState {
             self.set_notice(hwnd, "새 본문 초안을 준비할 수 없습니다.");
             return false;
         };
-        if scope() != Some(generation) {
+        if self.body_draft_generation() != Some(generation) {
             self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 열지 않았습니다.");
             return false;
         }

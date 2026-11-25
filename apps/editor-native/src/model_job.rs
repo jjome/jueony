@@ -12,6 +12,8 @@ use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub(crate) type BodyDraftGeneration = (jueony_editor_native::workspaces::WorkspaceId, jueony_editor_native::workspaces::ThreadId, u64);
+
 pub(crate) enum ModelOutput {
     OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
     OpenAiBookmarkRename(crate::agent_review::RenameBookmarkTarget, String),
@@ -41,6 +43,7 @@ pub(crate) enum ModelOutput {
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
+    OpenAiBodyDraft(BodyDraftGeneration, String),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
@@ -347,6 +350,22 @@ impl ModelJob {
         let (_, ready) = mpsc::channel();
         job.candidate_dispatch = Some(CandidateDispatch { tab, ready, invalidated: Arc::new(Mutex::new(false)), summary: None });
         Ok(job)
+    }
+
+    pub(crate) fn spawn_openai_body_draft(
+        generation: BodyDraftGeneration,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing A001 loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            provider.generate_body_draft(request, &key, cancellation, REQUEST_TIMEOUT)
+                .map(|text| ModelOutput::OpenAiBodyDraft(generation, text))
+        })
     }
 
     pub(crate) fn spawn_openai_layout_audit(

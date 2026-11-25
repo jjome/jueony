@@ -2239,6 +2239,12 @@ impl Document {
     }
 
     /// Require matching existing paragraph-shape and named-style references in this document.
+    pub fn matching_cross_document_body_weight_copy_format(
+        &self, source: &Self, origin: BodyParagraph, target: BodyParagraph,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.matching_cross_document_body_weight_copy_format(&source.inner, origin, target)
+    }
+
     pub fn matching_body_weight_copy_format(
         &self, source: BodyParagraph, target: BodyParagraph,
     ) -> Result<bool, EditDocumentError> {

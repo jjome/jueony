@@ -1788,6 +1788,31 @@ impl Preview {
         Ok((version, page, text.len()))
     }
 
+    pub(crate) fn review_parked_body_page_weight(
+        &self, origin: &Self, source: DocumentVersion, page: u32, len: usize,
+    ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageWeightCopyPreview), DocumentError> {
+        if !origin.is_current_version(source) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let target = self.body_page_text_insertion()?;
+        let approval = self.editor.preview_body_page_weight_copy_from(
+            &origin.editor, source, page, 0..len, target.0, target.1,
+        )?;
+        Ok((target, approval))
+    }
+
+    pub(crate) fn apply_parked_body_page_weight(
+        &mut self, origin: &Self, source: DocumentVersion, target: (DocumentVersion, TextPosition),
+        approval: jueony_editor_native::BodyPageWeightCopyPreview,
+    ) -> Result<(), DocumentError> {
+        if !origin.is_current_version(source) || self.body_page_text_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.paste_body_page_weight_from(&origin.editor, approval)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn review_body_page_text_paste(
         &self, source: DocumentVersion, page: u32,
     ) -> Result<jueony_editor_native::BodyPageTextCopyPreview, DocumentError> {

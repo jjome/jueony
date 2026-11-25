@@ -528,6 +528,20 @@ impl Host {
         self.editing.set_page_hide_flags(doc, page, target, flags)
     }
 
+    pub(crate) fn require_cross_document_body_weight_copy_format(
+        &self, origin: &Self, source: DocumentVersion, source_paragraph: Paragraph,
+        target: DocumentVersion, target_paragraph: Paragraph,
+    ) -> Result<(), DocumentError> {
+        let source = origin.current_document(source)?.engine_document();
+        let target = self.current_document(target)?.engine_document();
+        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
+        if target.matching_cross_document_body_weight_copy_format(source, body(source_paragraph), body(target_paragraph)) == Ok(true) {
+            Ok(())
+        } else {
+            Err(DocumentError::Unsupported)
+        }
+    }
+
     pub(crate) fn require_matching_body_weight_copy_format(
         &self, version: DocumentVersion, source: Paragraph, target: Paragraph,
     ) -> Result<(), DocumentError> {

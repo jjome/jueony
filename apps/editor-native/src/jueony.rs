@@ -111,6 +111,7 @@ impl BodyPageTextCopyPreview {
 #[derive(Debug)]
 pub struct BodyPageWeightCopyPreview {
     page: BodyPageTextCopyPreview,
+    target_owner: Arc<()>,
     text: String,
     bold: Vec<Range<usize>>,
 }
@@ -747,29 +748,77 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, selection: Range<usize>, at: TextPosition,
     ) -> Result<BodyPageWeightCopyPreview, DocumentError> {
         let approved = self.preview_body_page_text_copy(version, page, version, at)?;
-        let source = approved.source_paragraph;
-        let text = approved.text().get(selection.clone()).filter(|text| !text.is_empty())
-            .ok_or(DocumentError::InvalidRange)?.to_owned();
-        self.host.require_matching_body_weight_copy_format(version, source, at.paragraph)?;
+        self.host.require_matching_body_weight_copy_format(version, approved.source_paragraph, at.paragraph)?;
+        self.review_body_page_weight_runs(self, approved, selection)
+    }
 
-        let target_len = self.paragraph(version, at.paragraph)?.len();
-        // The proven clipboard path compares all non-weight character attributes
-        // against this document's default, including font references and raw flags.
-        self.text_cut_bold_runs(version, DocumentSourceLocation::Body(at.paragraph), 0..target_len)?;
-        let bold = self.text_cut_bold_runs(version, DocumentSourceLocation::Body(source), selection)?;
+    /// Review weight-only insertion between two independently opened documents.
+    pub fn preview_body_page_weight_copy_from(
+        &self, origin: &Self, source: DocumentVersion, page: u32, selection: Range<usize>,
+        destination: DocumentVersion, at: TextPosition,
+    ) -> Result<BodyPageWeightCopyPreview, DocumentError> {
+        if Arc::ptr_eq(&self.identity, &origin.identity) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let plan = origin.host.preview_body_page_removal(source, page)?;
+        let paragraph = plan.paragraph();
+        let source_paragraph = Paragraph { section: paragraph.section, index: paragraph.paragraph };
+        if !self.paragraph(destination, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.check_body_format_source(destination, at)?;
+        self.host.require_cross_document_body_weight_copy_format(
+            &origin.host, source, source_paragraph, destination, at.paragraph,
+        )?;
+        let page = BodyPageTextCopyPreview {
+            owner: origin.host_identity(), source, source_paragraph, page, text: plan.text().to_owned(), destination, at,
+        };
+        self.review_body_page_weight_runs(origin, page, selection)
+    }
+
+    fn review_body_page_weight_runs(
+        &self, origin: &Self, page: BodyPageTextCopyPreview, selection: Range<usize>,
+    ) -> Result<BodyPageWeightCopyPreview, DocumentError> {
+        let text = page.text().get(selection.clone()).filter(|text| !text.is_empty())
+            .ok_or(DocumentError::InvalidRange)?.to_owned();
+        let target_len = self.paragraph(page.destination, page.at.paragraph)?.len();
+        self.text_cut_bold_runs(page.destination, DocumentSourceLocation::Body(page.at.paragraph), 0..target_len)?;
+        let bold = origin.text_cut_bold_runs(page.source, DocumentSourceLocation::Body(page.source_paragraph), selection)?;
         let run_count = 2 * bold.len() + 1
             - usize::from(bold.first().is_some_and(|range| range.start == 0))
             - usize::from(bold.last().is_some_and(|range| range.end == text.len()));
         if run_count > 128 {
             return Err(DocumentError::Unsupported);
         }
-        Ok(BodyPageWeightCopyPreview { page: approved, text, bold })
+        Ok(BodyPageWeightCopyPreview { page, target_owner: self.host_identity(), text, bold })
     }
+
+    pub fn paste_body_page_weight_from(
+        &mut self, origin: &Self, approved: BodyPageWeightCopyPreview,
+    ) -> Result<EditReceipt, DocumentError> {
+        origin.validate_body_page_text_approval(&approved.page)?;
+        if !Arc::ptr_eq(&approved.target_owner, &self.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.require_cross_document_body_weight_copy_format(
+            &origin.host, approved.page.source, approved.page.source_paragraph,
+            approved.page.destination, approved.page.at.paragraph,
+        )?;
+        self.apply_body_page_weight_runs(approved)
+    }
+
 
     /// Apply the reviewed weight runs as one ordinary body history entry.
     pub fn paste_body_page_weight(&mut self, approved: BodyPageWeightCopyPreview) -> Result<EditReceipt, DocumentError> {
-        let BodyPageWeightCopyPreview { page, text, bold } = approved;
-        self.validate_body_page_text_approval(&page)?;
+        self.validate_body_page_text_approval(&approved.page)?;
+        if !Arc::ptr_eq(&approved.target_owner, &self.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.apply_body_page_weight_runs(approved)
+    }
+
+    fn apply_body_page_weight_runs(&mut self, approved: BodyPageWeightCopyPreview) -> Result<EditReceipt, DocumentError> {
+        let BodyPageWeightCopyPreview { page, text, bold, .. } = approved;
         let (destination, at) = page.destination();
         let mut runs = Vec::new();
         let mut offset = 0;

@@ -102,6 +102,33 @@ pub(super) fn resource_state(document: &EngineModel, doc_info: &DocInfo, propert
     }
 }
 
+pub(super) fn body_weight_resource_state(document: &EngineModel, doc_info: &DocInfo) -> ResourceState {
+    let mut state = resource_state(document, doc_info, &DocProperties::default());
+    for ((path, contents), (_, digest)) in document.hwpx_aux_entries.iter().zip(&mut state.hwpx_entries) {
+        if path == "settings.xml" {
+            if let Some(normalized) = settings_without_caret_coordinates(contents) {
+                *digest = bytes_digest(normalized.as_bytes());
+            }
+        }
+    }
+    state
+}
+
+fn settings_without_caret_coordinates(contents: &[u8]) -> Option<String> {
+    let xml = std::str::from_utf8(contents).ok()?;
+    let (prefix, caret) = xml.split_once("<ha:CaretPosition ")?;
+    let (attributes, suffix) = caret.split_once("/>")?;
+    let (list, rest) = attributes.strip_prefix("listIDRef=\"")?.split_once("\" paraIDRef=\"")?;
+    let (paragraph, position) = rest.split_once("\" pos=\"")?;
+    let position = position.strip_suffix('"')?;
+    if [list, paragraph, position].into_iter().any(|value| {
+        value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit())
+    }) {
+        return None;
+    }
+    Some(format!("{prefix}<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"0\"/>{suffix}"))
+}
+
 pub(super) fn resource_state_without_new_asset(document: &EngineModel) -> Option<ResourceState> {
     let mut state = document_resource_state(document);
     let mut doc_info = document.doc_info.clone();

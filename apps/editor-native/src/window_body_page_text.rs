@@ -110,6 +110,48 @@ impl WindowState {
         self.refresh_file_view(hwnd);
     }
 
+    fn paste_parked_body_page_weight(&self, hwnd: HWND, captured: CapturedBodyPageText) {
+        let (Some(source_tab), Some(target_tab)) = (captured.tab, self.active_document_tab()) else {
+            return self.set_notice(hwnd, "원본과 대상 문서를 이 창의 두 탭에 여세요.");
+        };
+        let review = (|| {
+            let tabs = self.tabs.borrow();
+            let session = &tabs.as_ref().ok_or(DocumentError::StaleVersion)?.session;
+            let source = session.parked_preview(source_tab).ok_or(DocumentError::StaleVersion)?;
+            let label = |id| session.entries().iter().find(|entry| entry.id == id)
+                .map(|entry| entry.label.clone()).ok_or(DocumentError::StaleVersion);
+            let (target, approval) = self.preview.borrow()
+                .review_parked_body_page_weight(source, captured.version, captured.page, captured.len)?;
+            Ok::<_, DocumentError>((label(source_tab)?, label(target_tab)?, target, approval))
+        })();
+        let Ok((source_label, target_label, target, approval)) = review else {
+            return self.set_notice(hwnd, "원본과 대상이 같은 형식이고 본문 서식과 글꼴 정의가 일치하는지 확인하세요.");
+        };
+        let prompt = format!(
+            "원본: {source_label} ({}쪽)\n대상: {target_label}\n\n다음 본문을 현재 캐럿에 보통·굵게를 유지해 삽입할까요?\n\n{}",
+            captured.page + 1, approval.text(),
+        );
+        let prompt: Vec<_> = prompt.encode_utf16().chain([0]).collect();
+        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("기억한 쪽 본문 텍스트 삽입"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
+            return;
+        }
+        if self.active_document_tab() != Some(target_tab) || self.body_page_text.get() != Some(captured) {
+            return self.set_notice(hwnd, "확인한 복사 상태나 대상 탭이 바뀌었습니다.");
+        }
+        let result = (|| {
+            let tabs = self.tabs.borrow();
+            let source = tabs.as_ref().and_then(|tabs| tabs.session.parked_preview(source_tab))
+                .ok_or(DocumentError::StaleVersion)?;
+            self.preview.borrow_mut().apply_parked_body_page_weight(source, captured.version, target, approval)
+        })();
+        if result.is_err() {
+            return self.set_notice(hwnd, "확인한 원본·대상·캐럿 또는 서식이 바뀌었습니다.");
+        }
+        self.body_page_text.set(None);
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+    }
+
     pub(super) fn paste_body_page_text(&self, hwnd: HWND, keep_weight: bool) {
         let Some(captured) = self.body_page_text.get() else {
             return self.set_notice(hwnd, "먼저 현재 쪽 본문을 기억하세요.");
@@ -118,6 +160,9 @@ impl WindowState {
             return self.set_notice(hwnd, "이 쪽은 다른 탭의 원본 용지 유지 붙이기에서 사용할 수 있습니다.");
         }
         if self.active_document_tab() != captured.tab {
+            if keep_weight {
+                return self.paste_parked_body_page_weight(hwnd, captured);
+            }
             return self.set_notice(hwnd, "본문을 기억한 문서 탭에서만 삽입할 수 있습니다.");
         }
         if !self.preview.borrow().is_current_version(captured.version) {

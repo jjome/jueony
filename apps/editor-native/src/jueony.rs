@@ -2061,7 +2061,7 @@ impl Jueony {
         &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
         store: &mut crate::workspaces::WorkspaceStore, workspace: crate::workspaces::WorkspaceId,
     ) -> Result<(SaveReceipt, std::io::Result<String>), FileError> {
-        use crate::automatic_history::{Registry, authorize, save_event};
+        use crate::automatic_history::{Registry, authorize};
         let selected = match &new_path {
             Some(path) => path,
             None => self.host.bound_save_path(version)?,
@@ -2073,11 +2073,7 @@ impl Jueony {
             let registry = Registry::open(store, workspace)?;
             let after = after.ok_or_else(|| std::io::Error::other("missing verified file stamp"))?;
             let document = registry.advance(before, after)?;
-            let event = save_event()?;
-            crate::document_history::WorkspaceHistory::open(store, workspace)
-                .and_then(|history| history.record_verified(&document, &event, receipt, bytes))
-                .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
-            Ok(event)
+            registry.record_save(store, &document, receipt, bytes)
         })
     }
 

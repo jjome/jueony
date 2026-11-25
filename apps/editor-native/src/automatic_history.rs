@@ -1,10 +1,17 @@
-use std::{fs, io::{self, Error, ErrorKind, Read, Write}, os::windows::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}};
+use std::{fs, io::{self, Error, ErrorKind, Read, Write}, os::windows::fs::{OpenOptionsExt}, path::{Path, PathBuf}};
 
 use crate::{
-    DocumentFormat, DocumentVersion, Jueony,
-    document_history::{WorkspaceHistory, authorize_save_path},
+    DocumentFormat, DocumentVersion, Jueony, SaveReceipt,
+    document_history::{HistoryError, WorkspaceHistory, authorize_save_path},
     workspaces::{CheckedDirectory, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceMutations, WorkspaceStore, save_owner},
 };
+use sha2::{Digest, Sha256};
+
+#[path = "automatic_history_pending.rs"]
+mod pending;
+use pending::{check_history_file, FILE_FLAG_OPEN_REPARSE_POINT};
+#[cfg(test)]
+use pending::read_pending_event;
 
 pub(crate) fn authorize(
     store: &mut WorkspaceStore, workspace: WorkspaceId, path: &Path,
@@ -31,17 +38,13 @@ impl Registry {
     }
 
     pub(crate) fn lookup(&self, stamp: [u8; 32]) -> io::Result<Option<String>> {
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         let path = self.binding_path(stamp)?;
         let file = match fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
-            return Err(Error::new(ErrorKind::InvalidData, "invalid history binding file"));
-        }
+        check_history_file(&file)?;
         let mut document = String::new();
         file.take(37).read_to_string(&mut document)?;
         if document.len() != 36 || !document.strip_prefix("doc-").is_some_and(|id| {
@@ -79,6 +82,35 @@ impl Registry {
             }
             Err(error) => Err(error.error),
         }
+    }
+
+    fn pending_path(&self, document: &str, format: DocumentFormat, bytes: &[u8]) -> io::Result<PathBuf> {
+        let extension = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
+        Ok(self.profile.canonical_path().map_err(Error::other)?.join(format!(
+            "history-pending-v1-{}-{document}-{extension}-{}", self.workspace.get(), hex(&Sha256::digest(bytes)),
+        )))
+    }
+
+    /// Publish the intent before Git so an identical verified retry can use the same event.
+    pub(crate) fn record_save(
+        &self, store: &mut WorkspaceStore, document: &str, receipt: &SaveReceipt, bytes: &[u8],
+    ) -> io::Result<String> {
+        let target = self.pending_path(document, receipt.format, bytes)?;
+        let lock_path = target.with_file_name(format!("history-pending-v1-{}.lock", self.workspace.get()));
+        pending::record(&target, &lock_path, save_event, |event| {
+            let history_error = |error: HistoryError| Error::other(format!("{error:?}"));
+            let history = WorkspaceHistory::open(store, self.workspace).map_err(history_error)?;
+            match history.record_verified(document, event, receipt, bytes) {
+                Ok(()) => {}
+                Err(HistoryError::Backend(jueony_document_history_gix::Error::VersionExists)) => {
+                    if history.read(document, receipt.format, event).map_err(history_error)?.as_deref() != Some(bytes) {
+                        return Err(Error::new(ErrorKind::InvalidData, "pending history event bytes differ"));
+                    }
+                }
+                Err(error) => return Err(history_error(error)),
+            }
+            Ok(())
+        })
     }
 }
 
@@ -271,8 +303,9 @@ mod tests {
                 store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
             store.set_work_root(workspace, Some(&root)).unwrap();
             let path = root.join(format!("source.{extension}"));
-            let backend = scratch.path().join("DocumentHistory");
-            fs::write(&backend, b"blocked backend").unwrap();
+            drop(WorkspaceHistory::open(&mut store, workspace).unwrap());
+            let backend = scratch.path().join(format!("DocumentHistory/workspace-{}.git/jueony-history.lock", workspace.get()));
+            fs::create_dir(&backend).unwrap();
             let mut editor = open();
             let blank = editor.create_document().unwrap();
             let version = editor.replace_text(ReplaceText {
@@ -285,11 +318,17 @@ mod tests {
             assert_eq!(receipt.version, version);
             assert_eq!(receipt.format, format);
             assert!(failed.is_err());
-            assert_eq!(fs::read(&backend).unwrap(), b"blocked backend");
+            assert!(backend.is_dir());
             let permanent = editor.workspace_history_document_id(version, &mut store, workspace).unwrap().unwrap();
-            fs::remove_file(backend).unwrap();
+            let failed_bytes = fs::read(&path).unwrap();
+            let pending = Registry::open(&mut store, workspace).unwrap()
+                .pending_path(&permanent, format, &failed_bytes).unwrap();
+            let pending_event = read_pending_event(&pending).unwrap().unwrap();
+            fs::remove_dir(backend).unwrap();
             drop(editor);
+            drop(store);
 
+            let mut store = WorkspaceStore::open(scratch.path()).unwrap();
             let mut editor = open();
             let version = editor.open_file(path.clone()).unwrap();
             assert_eq!(editor.workspace_history_document_id(version, &mut store, workspace).unwrap().as_deref(), Some(permanent.as_str()));
@@ -301,18 +340,36 @@ mod tests {
                 assert!(event.starts_with("auto-"));
                 assert_ne!(prior_event.as_ref(), Some(&event));
                 let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
-                assert_eq!(history.read(&permanent, format, &event).unwrap().unwrap(), fs::read(&path).unwrap());
+                let saved = fs::read(&path).unwrap();
+                assert_eq!(history.read(&permanent, format, &event).unwrap().unwrap(), saved);
+                if saved == failed_bytes && prior_event.is_none() {
+                    assert_eq!(event, pending_event);
+                    assert!(!pending.exists());
+                } else if saved != failed_bytes && prior_event.is_none() {
+                    assert_ne!(event, pending_event);
+                    assert_eq!(read_pending_event(&pending).unwrap().as_deref(), Some(pending_event.as_str()));
+                }
                 prior_event = Some(event);
             }
 
             let saved = fs::read(&path).unwrap();
             let replacement = root.join("replacement");
-            fs::write(&replacement, &saved).unwrap();
+            let mut externally_modified = open();
+            let different = externally_modified.create_document().unwrap();
+            let different = externally_modified.replace_text(ReplaceText {
+                version: different, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: "외부 수정",
+            }).unwrap();
+            let external_path = replacement.with_extension(extension);
+            externally_modified.save_new_file(different, external_path.clone()).unwrap();
+            let external_bytes = fs::read(&external_path).unwrap();
+            assert_ne!(external_bytes, saved);
+            fs::rename(external_path, &replacement).unwrap();
             fs::remove_file(&path).unwrap();
             fs::rename(replacement, &path).unwrap();
             assert!(matches!(editor.save_document_with_automatic_history(version, None, &mut store, workspace),
                 Err(FileError::ExternalChange)));
-            assert_eq!(fs::read(&path).unwrap(), saved);
+            assert_eq!(fs::read(&path).unwrap(), external_bytes);
             let version = editor.open_file(path.clone()).unwrap();
             assert_eq!(editor.workspace_history_document_id(version, &mut store, workspace).unwrap(), None);
             let (_, event) = editor.save_document_with_automatic_history(version, None, &mut store, workspace).unwrap();

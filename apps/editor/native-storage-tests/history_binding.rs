@@ -6,6 +6,10 @@ use crate::{
 use jueony_document_history_gix::{Error as HistoryError, Format, WorkspaceHistory};
 use std::{fs, num::NonZeroU64};
 
+#[cfg(windows)]
+#[path = "../../editor-native/src/automatic_history_pending.rs"]
+mod pending;
+
 const FIXTURES: [(&str, DocumentFormat, Format, &[u8], &[u8]); 2] = [
     ("hwp", DocumentFormat::Hwp, Format::Hwp,
         include_bytes!("../../editor-native/tests/fixtures/g071-following-two.hwp"),
@@ -14,6 +18,67 @@ const FIXTURES: [(&str, DocumentFormat, Format, &[u8], &[u8]); 2] = [
         include_bytes!("../../editor-native/tests/fixtures/basic-rectangle.hwpx"),
         include_bytes!("../../editor-native/tests/fixtures/basic-rectangle-overlap.hwpx")),
 ];
+
+#[cfg(windows)]
+#[test]
+fn verified_bound_retry_keeps_the_failed_event_and_rejects_external_changes() {
+    use std::io;
+    const EVENT: &str = "auto-00000000000000000001-00000000000000000000000000000001";
+    for (extension, _, format, original, edited) in FIXTURES {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let pending_path = root.join("pending");
+        let lock = root.join("pending.lock");
+        let document = root.join(format!("source.{extension}"));
+        let version = DocumentVersion { document: DocumentId(1), revision: 1 };
+        let scope = (root, NonZeroU64::MIN);
+        drop(WorkspaceHistory::open(scope).unwrap());
+        let obstruction = root.join("DocumentHistory/workspace-1.git/jueony-history.lock");
+        fs::create_dir(&obstruction).unwrap();
+        let mut binding = FileBinding::new_target(document.clone()).unwrap();
+        let (receipt, failed) = binding.save_with_history(version, original, |_, verified| {
+            pending::record(&pending_path, &lock, || Ok(EVENT.to_owned()), |name| {
+                let history = WorkspaceHistory::open(scope).map_err(|error| io::Error::other(format!("{error:?}")))?;
+                history.record("doc", format, name, verified)
+                    .map_err(|error| io::Error::other(format!("{error:?}")))
+            }).map(|_| ())
+        }).unwrap();
+        assert_eq!(receipt.path, document);
+        assert_eq!(fs::read(&document).unwrap(), original);
+        assert!(failed.is_err());
+        assert_eq!(pending::read_pending_event(&pending_path).unwrap().as_deref(), Some(EVENT));
+        assert!(obstruction.is_dir());
+        fs::remove_dir(obstruction).unwrap();
+        drop(binding);
+
+        let (mut binding, reopened) = FileBinding::open_existing(document.clone()).unwrap();
+        assert_eq!(reopened, original);
+        fs::write(&document, edited).unwrap();
+        assert!(matches!(binding.save_with_history(version, original, |_, _| -> Result<(), ()> {
+            panic!("external changes must prevent the verified callback")
+        }), Err(FileError::ExternalChange)));
+        assert_eq!(fs::read(&document).unwrap(), edited);
+        assert_eq!(pending::read_pending_event(&pending_path).unwrap().as_deref(), Some(EVENT));
+
+        // Restore only this synthetic test's file, then open the recovered disk binding.
+        fs::write(&document, original).unwrap();
+        let (mut binding, reopened) = FileBinding::open_existing(document.clone()).unwrap();
+        let (_, saved) = binding.save_with_history(version, &reopened, |_, verified| {
+            let history = WorkspaceHistory::open(scope).unwrap();
+            let event = pending::record(&pending_path, &lock, || panic!("a retry must reuse the pending event"), |name| {
+                history.record_and_schedule_pack("doc", format, name, verified)
+                    .map_err(|error| io::Error::other(format!("{error:?}")))
+            })?;
+            assert_eq!(event, EVENT);
+            Ok::<_, io::Error>(())
+        }).unwrap();
+        saved.unwrap();
+        assert!(!pending_path.exists());
+        let history = WorkspaceHistory::open_existing(scope).unwrap().unwrap();
+        assert_eq!(history.read("doc", format, EVENT).unwrap().as_deref(), Some(original));
+        assert_eq!(fs::read(document).unwrap(), original);
+    }
+}
 
 #[test]
 fn verified_save_records_exact_native_bytes_and_history_failure_keeps_file_receipt() {

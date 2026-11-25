@@ -54,14 +54,12 @@ impl Preview {
     pub(crate) fn check_agent_master_line(&self, review: &MasterLineAgentReview) -> bool {
         Arc::ptr_eq(&review.owner, &self.editor.review_identity())
             && self.current_master_line().is_ok_and(|(target, before)| target == review.target && before == review.before)
+            && crate::agent_review::verify_bound_source(&self.editor, review.target.0).is_ok()
     }
 
     pub(crate) fn apply_agent_master_line(&mut self, approval: ApprovedMasterLine) -> Result<(), DocumentError> {
         let review = approval.0;
-        if !Arc::ptr_eq(&review.owner, &self.editor.review_identity()) {
-            return Err(DocumentError::StaleVersion);
-        }
-        if self.current_master_line()? != (review.target, review.before) {
+        if !self.check_agent_master_line(&review) {
             return Err(DocumentError::StaleVersion);
         }
         self.apply_master_line(review.target, review.after.as_deref())

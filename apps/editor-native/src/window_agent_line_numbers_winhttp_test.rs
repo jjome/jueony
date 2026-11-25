@@ -729,7 +729,7 @@ fn native_openai_a046_delete_master_line_menu() {
 
 fn exercise_master_line_wire(desktop: usize, delete: bool) {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::DocumentFormat;
+    use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};
     let (task, command, tool, prompt, replacement) = if delete {
         ("A046", MenuCommand::ModelDeleteMasterLine, "delete_section_master_line", OpenAiResponses::DELETE_MASTER_LINE_PROMPT, None)
     } else {
@@ -738,12 +738,13 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
     use windows::Win32::Foundation::HANDLE;
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+    let scratch = tempfile::tempdir().unwrap();
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
     let window = Window::create().unwrap();
     let state = &window.state;
     let owner = window.hwnd;
     state.enable_document_tabs(owner).unwrap();
     unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-    let scratch = tempfile::tempdir().unwrap();
     let (fallback, _) = mpsc::channel();
     FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
     state.model_preferences.borrow_mut().push(ModelPreferences {
@@ -758,7 +759,13 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
     set_institutional_policy_fixture(Some(policy.into_os_string()));
     let mut fixture = jueony_editor_native::open();
     let blank = fixture.create_document().unwrap();
-    let original = fixture.set_section_master_line(blank, 0, Some("LOCAL_OLD_바탕쪽")).unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let at = TextPosition { paragraph, byte: 0 };
+    let body = fixture.paste_body(blank, at, at, "대상 본문이웃 본문").unwrap().version;
+    let split = fixture.insert_section_break(body, TextPosition { paragraph, byte: "대상 본문".len() }).unwrap().version;
+    let original = fixture.set_section_master_line(split, 0, Some("LOCAL_OLD_바탕쪽")).unwrap();
+    let original = fixture.set_section_master_position(original, 0, PageLength(4500)).unwrap();
+    let original = fixture.set_section_master_line(original, 1, Some("LOCAL_NEIGHBOR_바탕쪽")).unwrap();
     for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let bytes = fixture.encode_document(original, format).unwrap();
         let mut complex = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
@@ -793,7 +800,8 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
             assert_eq!(std::fs::read(empty).unwrap(), empty_bytes);
             println!("{task} {ext} empty-master: verified");
         }
-        for scenario in ["multiline", "deny-send", "wrong-args", "wrong-tool", "decline", "stale-edit", "stale-tab", "apply"] {
+        for scenario in ["multiline", "deny-send", "wrong-args", "wrong-tool", "decline", "stale-edit", "stale-tab",
+            "stale-source", "stale-after-approval", "apply"] {
             if delete && scenario == "multiline" { continue; }
             let path = scratch.path().join(format!("{scenario}.{ext}"));
             std::fs::write(&path, &bytes).unwrap();
@@ -845,11 +853,14 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
                 std::fs::write(&twin, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(twin.clone())));
                 assert_eq!(std::fs::read(twin).unwrap(), bytes);
+            } else if scenario == "stale-source" {
+                std::fs::write(&path, &complex_bytes).unwrap();
             }
-            REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+            let approved = matches!(scenario, "apply" | "stale-after-approval");
+            REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
             let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
-            let should_review = matches!(scenario, "decline" | "apply");
+            let should_review = scenario == "decline" || approved;
             assert_eq!(REVIEW_ACTION.take().is_none(), should_review);
             if should_review {
                 let [_, old, new] = OBSERVED.take().unwrap();
@@ -857,24 +868,45 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
             }
             let mut msg = MSG::default();
             let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-            assert_eq!(queued, scenario == "apply");
-            if queued {
+            assert_eq!(queued, approved);
+            if scenario == "stale-after-approval" {
+                std::fs::write(&path, &complex_bytes).unwrap();
+                unsafe { DispatchMessageW(&msg); }
+                assert_eq!(state.preview.borrow().current_master_line(), Ok(before.clone()));
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                    Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+            } else if queued {
                 unsafe { DispatchMessageW(&msg); }
                 let after = state.preview.borrow().current_master_line().unwrap();
                 assert_eq!(after.0.0.revision, before.0.0.revision + 1);
                 assert_eq!(after.1.as_deref(), replacement);
                 let output = scratch.path().join(format!("saved.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let version = fixture.open_file(output).unwrap();
-                assert_eq!(fixture.section_master_line(version, 0).unwrap(), after.1);
+                let mut reopened = jueony_editor_native::open();
+                let version = reopened.open_file(output).unwrap();
+                assert_eq!(reopened.section_master_line(version, 0).unwrap(), after.1);
+                if !delete {
+                    assert_eq!(reopened.section_master_position(version, 0), Ok(PageLength(4500)));
+                }
+                assert_eq!(reopened.section_master_line(version, 1).unwrap().as_deref(), Some("LOCAL_NEIGHBOR_바탕쪽"));
+                assert_eq!(reopened.paragraph(version, Paragraph { section: 1, index: 0 }), Ok("이웃 본문"));
+                let source = reopened.open_file(path.clone()).unwrap();
+                assert_eq!(reopened.page_layout(version, 1..2), reopened.page_layout(source, 1..2));
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(state.preview.borrow().current_master_line().unwrap().1, before.1);
+                let undo = scratch.path().join(format!("undo-master.{ext}"));
+                state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+                let restored = reopened.open_file(undo).unwrap();
+                assert_eq!(reopened.section_master_line(restored, 0).unwrap(), before.1);
+                assert_eq!(reopened.section_master_position(restored, 0), Ok(PageLength(4500)));
+                assert_eq!(reopened.page_layout(restored, 1..2), reopened.page_layout(source, 1..2));
                 assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
                     Err(jueony_editor_native::DocumentError::HistoryUnavailable));
             } else if scenario != "stale-tab" {
                 assert_eq!(state.preview.borrow().current_master_line().unwrap().1, before.1);
             }
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let expected = if matches!(scenario, "stale-source" | "stale-after-approval") { &complex_bytes } else { &bytes };
+            assert_eq!(&std::fs::read(&path).unwrap(), expected);
             println!("{task} {ext} {scenario}: verified");
         }
     }

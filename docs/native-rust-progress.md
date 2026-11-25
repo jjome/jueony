@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 37.4%** · 기능별 실행 작업 완료 92/246 · 부분 146
+**전체 구현 완료율 37.8%** · 기능별 실행 작업 완료 93/246 · 부분 145
 
-검증 78/246 · 부분 159 · Agent 50/121 · 부분 21
+검증 79/246 · 부분 158 · Agent 50/121 · 부분 21
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -22,7 +22,7 @@
 | 기능 | 상위 범위 | 구현 | 검증 | Agent | 첫 미완료 담당 |
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 4/4 | 3/4 · 부분 1 | — | [NR-18](#nr-18) |
-| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 8/21 · 부분 8 | 7/21 · 부분 9 | 10/20 · 부분 5 | [NR-20](#nr-20) |
+| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 9/21 · 부분 7 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 5/11 · 부분 6 | 3/11 · 부분 8 | 0/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 3/7 · 부분 4 | 3/7 · 부분 4 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
@@ -317,7 +317,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G076](<features/02-agent-and-models.md#g076>) Gemini GenerateContent adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [합성 WinHTTP와 공급자별 확인](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) · [네 공급자 Win32 DPAPI 저장과 재시작](evidence/native-rust/nr-20-credential-win32-f9f2639d.md) |
 | [G077](<features/02-agent-and-models.md#g077>) HyperCLOVA v3 adapter와 연결 설정 | [NR-20](#nr-20) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [합성 WinHTTP와 공급자별 확인](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) · [네 공급자 Win32 DPAPI 저장과 재시작](evidence/native-rust/nr-20-credential-win32-f9f2639d.md) |
 | [G078](<features/02-agent-and-models.md#g078>) 모델·제공자 선택을 실제 요청에 반영 | [NR-20](#nr-20) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [실제 편집기 네 공급자와 업무 채팅](evidence/native-rust/nr-20-hyperclova-mixed-citations.md) · [네 공급자 WinHTTP 루프백](evidence/native-rust/nr-20-provider-loopback.md) |
-| [G079](<features/02-agent-and-models.md#g079>) DPAPI 키 보관·교체·삭제·재시작 복원 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [정규 설치 합성 키 취소·확인·슬롯 격리](evidence/native-rust/g079-installed-c7659301.md) · [공급자별 메뉴와 합성 DPAPI](evidence/native-rust/g079-delete-provider-key.md) · [네 공급자 저장·재시작](evidence/native-rust/nr-20-credential-win32-f9f2639d.md) · [DPAPI 저장 디렉터리 우회 거절](evidence/native-rust/n024-windows-auth-dpapi-c52bc7f6.md) |
+| [G079](<features/02-agent-and-models.md#g079>) DPAPI 키 보관·교체·삭제·재시작 복원 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ☑ 완료 | ☑ 완료 | — | [정규 설치 합성 키 취소·확인·슬롯 격리](evidence/native-rust/g079-installed-c7659301.md) · [공급자별 메뉴와 합성 DPAPI](evidence/native-rust/g079-delete-provider-key.md) · [네 공급자 저장·재시작](evidence/native-rust/nr-20-credential-win32-f9f2639d.md) · [DPAPI 저장 디렉터리 우회 거절](evidence/native-rust/n024-windows-auth-dpapi-c52bc7f6.md) |
 | [G131](<features/02-agent-and-models.md#g131>) 모델 도구 지원 확인과 허용 주소 제어 | [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [도구 모델 제외와 기관 정책 경계](evidence/native-rust/nr-20-provider-boundaries-86798a66.md) |
 | [N024](<features/02-agent-and-models.md#n024>) 브라우저 인증 링크 기반 계정 연결 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | [Windows 인증 계정 저장 경계와 실제 연결 조건](evidence/native-rust/n024-windows-auth-dpapi-c52bc7f6.md) |
 | [N025](<features/02-agent-and-models.md#n025>) GPT 실제 계정·모델 호출 검증 | [NR-20](#nr-20) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

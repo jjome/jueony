@@ -10,17 +10,18 @@ pub(crate) struct HeaderFooterAlignmentReview {
 
 pub(crate) struct ApprovedHeaderFooterAlignment(HeaderFooterAlignmentReview);
 
-#[allow(dead_code)] // Internal A024 review port.
 pub(crate) struct HeaderFooterBoldReview {
     tab: DocumentTabId,
     target: HeaderFooterSelection,
 }
 
-#[allow(dead_code)]
 pub(crate) struct ApprovedHeaderFooterBold(HeaderFooterBoldReview);
 
-#[allow(dead_code)]
 impl HeaderFooterBoldReview {
+    pub(crate) fn scope(&self) -> (usize, HeaderFooterKind) {
+        (self.target.address.anchor.section, self.target.address.kind)
+    }
+
     pub(crate) fn comparison(&self) -> (bool, bool) {
         (false, true)
     }
@@ -82,8 +83,7 @@ impl Preview {
         Ok(target)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn review_header_footer_bold(
+        pub(crate) fn review_header_footer_bold(
         &self, tab: DocumentTabId, kind: HeaderFooterKind,
     ) -> Result<HeaderFooterBoldReview, DocumentError> {
         let target = self.basic_header_footer_review_target(kind)?;
@@ -93,19 +93,26 @@ impl Preview {
         Ok(HeaderFooterBoldReview { tab, target })
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn apply_header_footer_bold_review(
-        &mut self, active_tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterBold,
-    ) -> Result<bool, DocumentError> {
-        let ApprovedHeaderFooterBold(HeaderFooterBoldReview { tab, target }) = approved;
-        if active_tab != Some(tab) {
+        pub(crate) fn check_header_footer_bold_review(
+        &self, active_tab: Option<DocumentTabId>, review: &HeaderFooterBoldReview,
+    ) -> Result<(), DocumentError> {
+        let HeaderFooterBoldReview { tab, target } = review;
+        if active_tab != Some(*tab) {
             return Err(DocumentError::StaleVersion);
         }
-        self.verify_header_footer_selection(&target, true)?;
+        self.verify_header_footer_selection(target, true)?;
         if self.editor.header_footer_bold(target.version, target.address)? {
             return Err(DocumentError::StaleVersion);
         }
-        self.bold_header_footer(target)
+        Ok(())
+    }
+
+    pub(crate) fn apply_header_footer_bold_review(
+        &mut self, active_tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterBold,
+    ) -> Result<bool, DocumentError> {
+        let ApprovedHeaderFooterBold(review) = approved;
+        self.check_header_footer_bold_review(active_tab, &review)?;
+        self.bold_header_footer(review.target)
     }
 }
 

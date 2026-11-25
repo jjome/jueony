@@ -220,6 +220,26 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_header_footer_bold(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        target: crate::preview::HeaderFooterBoldReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_header_footer_bold_review(tab, &target)
+                .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
+            let (section, kind) = target.scope();
+            let kind = match kind { jueony_editor_native::HeaderFooterKind::Header => "머리말", jueony_editor_native::HeaderFooterKind::Footer => "꼬리말" };
+            let label = |bold| if bold { "굵게" } else { "보통" };
+            let (before, after) = target.comparison();
+            let scope = format!("구역 {} · 전체 쪽 {kind}", section + 1);
+            Ok((PendingDocumentEdit::HeaderFooterBold(target), AgentReviewText {
+                before: format!("{scope} · {}", label(before)),
+                after: format!("{scope} · {}", label(after)),
+                changed: 1,
+            }))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -281,6 +301,9 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| format!("{error:?}"))
                 }
             }
+            PendingDocumentEdit::HeaderFooterBold(target) => preview
+                .apply_header_footer_bold_review(tab.and_then(crate::document_tabs::DocumentTabId::new), target.respond(true).unwrap())
+                .map_err(|error| format!("{error:?}")),
             PendingDocumentEdit::HeaderFooterAlignment(original_tab, target) => {
                 if tab != original_tab {
                     Err("확인한 머리말·꼬리말 탭이 바뀌었습니다.".into())

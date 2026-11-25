@@ -43,6 +43,7 @@ pub(crate) enum PendingDocumentEdit {
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
+    HeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     StyleRename(crate::agent_review::style_rename::RenameReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
 }
@@ -158,7 +159,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) => Ok(()),
+            | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

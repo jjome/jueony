@@ -5,7 +5,7 @@ impl WindowState {
     pub(super) fn remove_empty_section(&self, hwnd: HWND) {
         let target = self.preview.borrow().empty_section_at_caret();
         let Ok(target) = target else {
-            return self.set_notice(hwnd, "선택 없이 호환되는 빈 중간 구역의 본문에 캐럿을 놓으세요.");
+            return self.set_notice(hwnd, "선택 없이 호환되는 빈 중간 또는 마지막 구역의 본문에 캐럿을 놓으세요.");
         };
         let section = target.1.paragraph.section + 1;
         let prompt = format!("{section}번째 구역과 그 빈 쪽을 삭제할까요?");

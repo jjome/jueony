@@ -1030,6 +1030,13 @@ impl Jueony {
         self.host.delete_table_strip(version, cell, by_row)
     }
 
+    /// Deletes one verified empty row before the bottom row of a flat body table.
+    pub fn delete_empty_table_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.delete_empty_table_row(version, table, row)
+    }
+
     pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
         self.host.can_join_table_with_next(version, front, rear)
     }

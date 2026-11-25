@@ -752,6 +752,13 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn delete_empty_table_row(
+        &self, document: &mut Document, table: TableAddress, row: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        document.delete_empty_table_row(engine_table(table), row)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn can_join_table_with_next(&self, document: &Document, front: TableAddress, rear: TableAddress) -> bool {
         document.can_join_table_with_next(engine_table(front), engine_table(rear))
     }

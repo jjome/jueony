@@ -575,6 +575,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn delete_empty_table_row(
+        &self, _: &mut Self::Document, _: TableAddress, _: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_join_table_with_next(&self, _: &Self::Document, _: TableAddress, _: TableAddress) -> bool {
         false
     }

@@ -110,7 +110,7 @@
 
 선택 PDF·미리보기·GDI 1·2·4쪽 인쇄. Poppler에서 A4 세로·Letter 가로 PDF 6개 치수와 한영 텍스트 순서, 원본·대상 보존을 검증. 물리 프린터와 실제 한글 비교 진행 중. `81d2abc5`로 문서 쪽 기준 홀짝 필터와 역순을 순서 지정 인쇄 및 2·4쪽 모아 인쇄에 통합했다. 격리 Win32 모달의 선택·취소, 메모리 GDI의 배치·빈 슬롯이 통과했다. 물리 출력 대기. 26b3b61d 정규 GUI에서 동일 합성 표 HWP와 HWPX를 일반 PDF로 내보냈다. A4 한 쪽, 표 네 셀과 후속 본문, 두 PDF 바이트 일치 및 원본 지문 보존을 확인했다. [정규 GUI PDF 내보내기](evidence/native-rust/nr-07-26b3b61d-installed-pdf-export.md) 동일 출력 경로의 포터블 앱에서 합성 HWP/HWPX A4 가로·25.4mm 여백·짝수 역순 4→2를 2·4쪽 모아찍기 PDF로 저장했다. 페이지·여백·좌표와 취소·원본 보존을 확인했다. 3316c2aa의 두 합성 형식에서 PDF 추출 텍스트와 A4 치수는 일치했으나, Poppler 360 dpi에서 이모지가 뒤 한글 `기`의 초성을 가리는 것을 재현했다. 시각 조판 복구 진행 중.
 
-[Windows PDF 출력](evidence/native-rust/nr-07-wrapper-pdf-windows.md) · [HWP/HWPX PDF 치수·텍스트 독립 검수](evidence/native-rust/nr-07-cli-pdf-poppler.md) · [Windows 모아 인쇄](../apps/editor-native/.dosa/print_workflow.md) · [A4 가로 모아찍기 짝수 역순 PDF](evidence/native-rust/nr-07-d2b02281-even-a4-n-up.md) · [HWP·HWPX PDF의 혼합 글리프 겹침 재현](evidence/native-rust/nr-25-3316c2aa-windows-kit.md#pdf-글리프-후속-검수)
+[Windows PDF 출력](evidence/native-rust/nr-07-wrapper-pdf-windows.md) · [HWP/HWPX PDF 치수·텍스트 독립 검수](evidence/native-rust/nr-07-cli-pdf-poppler.md) · [Windows 모아 인쇄](../apps/editor-native/.dosa/print_workflow.md) · [A4 가로 모아찍기 짝수 역순 PDF](evidence/native-rust/nr-07-d2b02281-even-a4-n-up.md) · [HWP·HWPX PDF의 혼합 글리프 겹침 재현](evidence/native-rust/nr-25-3316c2aa-windows-kit.md#pdf-글리프-후속-검수) · [PDF 글꼴 전환과 클러스터 폭의 독립 원인 확인](evidence/native-rust/nr-07-5cb9f9253-pdf-emoji-overlap.md)
 
 #### NR-08
 

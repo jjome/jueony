@@ -1830,6 +1830,11 @@ impl Document {
         self.inner.merged_primary_paragraph(target)
     }
 
+    /// Returns the stored style, paragraph shape and single character shape IDs, including for an empty paragraph.
+    pub fn merged_primary_paragraph_shape_ids(&self, target: CellParagraph) -> Result<(u8, u16, u32), EditDocumentError> {
+        self.inner.merged_primary_paragraph_shape_ids(target)
+    }
+
     /// Replaces one verified paragraph of a first-level horizontal merged primary.
     pub fn replace_merged_primary_paragraph(
         &mut self, target: CellParagraph, original: &str, replacement: &str,

@@ -198,6 +198,13 @@ fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn merged_primary_paragraph_shape_ids(
+    document: &Document, target: CellParagraph,
+) -> Result<(u8, u16, u32), DocumentError> {
+    document.merged_primary_paragraph_shape_ids(engine_cell(target)).map_err(edit_error)
+}
+
 fn table_row_dimensions(
     result: Result<rhwp_wrap::AppliedTableRowInsertion, rhwp_wrap::TableStructureError>,
 ) -> Result<TableDimensions, DocumentError> {

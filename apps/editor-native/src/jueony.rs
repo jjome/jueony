@@ -1786,6 +1786,14 @@ impl Jueony {
         self.host.merged_primary_paragraph(version, target)
     }
 
+    /// Reads stored formatting references, even when the paragraph renders no text.
+    #[cfg(windows)]
+    pub fn merged_primary_paragraph_shape_ids(
+        &self, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<(u8, u16, u32), DocumentError> {
+        crate::adapters::merged_primary_paragraph_shape_ids(self.picture_document(version)?, target)
+    }
+
     /// Replaces exactly one paragraph in a verified horizontal merged primary cell.
     pub fn replace_merged_primary_paragraph(
         &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,

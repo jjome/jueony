@@ -66,7 +66,9 @@ fn native_openai_replace_primary_release_menu() {
             let original = source.encode_document(merged, format).unwrap();
             let readback = source.open_document(&original).unwrap();
             let original_layout = source.page_layout(readback, 0..1).unwrap();
-            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply"] {
+            let target = CellParagraph { paragraph: 1, ..primary };
+            let original_shapes = source.merged_primary_paragraph_shape_ids(readback, target).unwrap();
+            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty"] {
                 let filename = format!("{scenario}.{ext}");
                 let path = work.join(&filename);
                 std::fs::write(&path, &original).unwrap();
@@ -91,7 +93,13 @@ fn native_openai_replace_primary_release_menu() {
                     continue;
                 }
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-                let replacement = if scenario == "decline" { "첫\u{202E}ABC🙂" } else { "새말" };
+                let replacement = match scenario {
+                    "decline" => "첫\u{202E}ABC🙂",
+                    "short" => "새",
+                    "expand" => "새로운말",
+                    "empty" => "",
+                    _ => "새말",
+                };
                 let mut arguments = json!({"slot":0,"replacement":replacement});
                 if scenario == "address" { arguments["paragraph"] = json!(0); }
                 let reply = json!({"status":"completed","output":[{
@@ -126,7 +134,11 @@ fn native_openai_replace_primary_release_menu() {
                 let [_, old, new] = OBSERVED.take().unwrap();
                 let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–6";
                 assert_eq!(old, format!("{location}\r\n둘째"));
-                let expected = if scenario == "decline" { "첫\\u{202E}ABC🙂" } else { "새말" };
+                let expected = match scenario {
+                    "decline" => "첫\\u{202E}ABC🙂",
+                    "empty" => "(빈 문자열)",
+                    _ => replacement,
+                };
                 assert_eq!(new, format!("{location}\r\n{expected}"));
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
@@ -147,20 +159,28 @@ fn native_openai_replace_primary_release_menu() {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
                     let mut reopened = jueony_editor_native::open();
-                    for (phase, expected) in [("changed", "새말"), ("undo", "둘째")] {
+                    for (phase, expected) in [("changed", replacement), ("undo", "둘째")] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
-                        let output = scratch.path().join(format!("{phase}.{ext}"));
+                        let output = scratch.path().join(format!("{scenario}-{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
-                        assert_eq!(reopened.merged_primary_paragraph(version, CellParagraph { paragraph: 1, ..primary }), Ok(expected));
+                        assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(expected));
+                        assert_eq!(reopened.merged_primary_paragraph_shape_ids(version, target), Ok(original_shapes));
                         assert_eq!(reopened.merged_primary_paragraph(version, primary), Ok("주 셀"));
                         assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("이웃"));
                         let mut layout = reopened.page_layout(version, 0..1).unwrap();
-                        let original_run = original_layout.pages[0].text.iter().find(|run| run.text == "둘째").unwrap();
-                        let edited = layout.pages[0].text.iter_mut().find(|run| run.text == expected).unwrap();
-                        edited.text.clone_from(&original_run.text);
-                        edited.bounds.width = original_run.bounds.width;
-                        assert_eq!(layout, original_layout);
+                        let mut baseline = original_layout.clone();
+                        let original_runs = &mut baseline.pages[0].text;
+                        let run_index = original_runs.iter().position(|run| run.text == "둘째").unwrap();
+                        if expected.is_empty() {
+                            original_runs.remove(run_index);
+                        } else {
+                            let original_run = &original_runs[run_index];
+                            let edited = layout.pages[0].text.iter_mut().find(|run| run.text == expected).unwrap();
+                            edited.text.clone_from(&original_run.text);
+                            edited.bounds.width = original_run.bounds.width;
+                        }
+                        assert_eq!(layout, baseline, "{ext}/{scenario}/{phase}");
                     }
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
@@ -169,6 +189,7 @@ fn native_openai_replace_primary_release_menu() {
                     assert_eq!(state.preview.borrow().document_version(), before);
                 }
                 assert_eq!(std::fs::read(path).unwrap(), original);
+                println!("{ext}/{scenario}: verified");
             }
         }
         set_institutional_policy_fixture(None);

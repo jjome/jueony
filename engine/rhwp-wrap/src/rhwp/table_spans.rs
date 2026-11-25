@@ -45,11 +45,18 @@ impl EngineDocument {
         self.merged_primary_source(target).map(|(_, _, source, _)| source.text.as_str())
     }
 
+    pub(crate) fn merged_primary_paragraph_shape_ids(
+        &self, target: CellParagraph,
+    ) -> Result<(u8, u16, u32), EditDocumentError> {
+        self.merged_primary_source(target).map(|(_, _, source, _)|
+            (source.style_id, source.para_shape_id, source.char_shapes[0].char_shape_id))
+    }
+
     pub(crate) fn replace_merged_primary_paragraph(
         &mut self, target: CellParagraph, original: &str, replacement: &str,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange};
-        if original == replacement || !valid_merged_paragraph_text(replacement) {
+        if original.is_empty() || original == replacement || !valid_merged_paragraph_text(replacement) {
             return Err(InvalidRange);
         }
         let address = target.table;
@@ -63,13 +70,17 @@ impl EngineDocument {
         if paragraph.delete_text_at(0, count) != count {
             return Err(EditFailed);
         }
-        paragraph.insert_text_at(0, replacement);
+        if !replacement.is_empty() {
+            paragraph.insert_text_at(0, replacement);
+        }
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
             core.delete_text_in_cell_native(section, host, control, index, target.paragraph, 0, count)
                 .map_err(|_| EditFailed)?;
-            core.insert_text_in_cell_native(section, host, control, index, target.paragraph, 0, replacement)
-                .map_err(|_| EditFailed)?;
+            if !replacement.is_empty() {
+                core.insert_text_in_cell_native(section, host, control, index, target.paragraph, 0, replacement)
+                    .map_err(|_| EditFailed)?;
+            }
             let table = body_table(core, address).ok_or(EditFailed)?;
             if grid_page(core, address, table)? != Some(original_page) {
                 return Err(EditFailed);
@@ -199,7 +210,7 @@ impl EngineDocument {
 }
 
 fn valid_merged_paragraph_text(text: &str) -> bool {
-    !text.is_empty() && text.chars().count() <= 4000 && !text.chars().any(char::is_control)
+    text.chars().count() <= 4000 && !text.chars().any(char::is_control)
 }
 
 pub(super) fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (last_row, last_col): (u16, u16)) {

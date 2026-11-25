@@ -266,7 +266,7 @@ impl ReplacePrimaryTarget {
         let selected = &self.original[self.range.clone()];
         let mut updated = self.original.clone();
         updated.replace_range(self.range.clone(), replacement);
-        if updated.is_empty() || updated.chars().count() > 4000 {
+        if updated.chars().count() > 4000 {
             return Err(AgentEditError::InvalidReplacement);
         }
         let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
@@ -328,6 +328,16 @@ impl ApprovedReplacePrimaryReview {
                 != reopened.merged_primary_paragraph(saved, target.paragraph).map_err(document_error)?
             {
                 return Err(AgentEditError::PreflightReadback);
+            }
+            #[cfg(windows)]
+            if updated.is_empty() {
+                let shapes = |document: &Jueony, version| {
+                    document.merged_primary_paragraph_shape_ids(version, target.paragraph)
+                        .map_err(|_| AgentEditError::PreflightReadback)
+                };
+                if shapes(copy, edited)? != shapes(reopened, saved)? {
+                    return Err(AgentEditError::PreflightReadback);
+                }
             }
             Ok(())
         })?;

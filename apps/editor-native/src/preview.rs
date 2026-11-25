@@ -1788,6 +1788,36 @@ impl Preview {
         Ok((version, caret, setup))
     }
 
+    pub(crate) fn preview_final_two_line_macro(
+        &self, target: jueony_editor_native::final_two_line_approval::FinalTwoLineTarget, lines: [&str; 2],
+    ) -> Result<(jueony_editor_native::final_two_line_approval::FinalTwoLineReview, String), DocumentError> {
+        use jueony_editor_native::final_two_line_approval::FinalTwoLineReview;
+        if self.body_insertion()? != (target.version, target.caret) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let review = FinalTwoLineReview::prepare(&self.editor, target, lines)?;
+        let before = self.editor.paragraph(target.version, target.caret.paragraph)?.to_owned();
+        Ok((review, before))
+    }
+
+    pub(crate) fn apply_final_two_line_macro(
+        &mut self, workspace: jueony_editor_native::workspaces::WorkspaceId,
+        approved: jueony_editor_native::final_two_line_approval::ApprovedFinalTwoLinePaste,
+        store: &jueony_editor_native::macro_store::MacroStore, name: &str, end_byte: usize,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, DocumentError> {
+        use jueony_editor_native::final_two_line_approval::FinalTwoLineTarget;
+        let (version, caret) = self.body_insertion()?;
+        let target = FinalTwoLineTarget { workspace, version, caret };
+        let updated = match approved.apply_and_record(&mut self.editor, target, store, name)? {
+            Ok(updated) => updated,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.cancel_pending_input();
+        let paragraph = Paragraph { index: caret.paragraph.index + 1, ..caret.paragraph };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: end_byte } }));
+        Ok(Ok(()))
+    }
+
     pub(crate) fn capture_center_paragraph(&self) -> Result<DocumentMacro, ReplayError> {
         let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
         DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)

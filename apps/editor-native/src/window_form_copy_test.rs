@@ -17,9 +17,11 @@ struct ModalSteps {
 }
 
 thread_local! {
+    static TWO_LINE_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+    static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
@@ -58,12 +60,24 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     let len = GetDlgItemTextW(popup, id, &mut text) as usize;
                     String::from_utf16_lossy(&text[..len])
                 };
+                if let Some(path) = REPLACE_TWO_LINE_SOURCE.take() {
+                    let moved = path.with_extension("original");
+                    std::fs::rename(&path, &moved).unwrap();
+                    std::fs::copy(moved, path).unwrap();
+                }
                 MASTER_REVIEW.set(Some((read(108), read(109))));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok() {
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("#CFE5FA"), |text| PCWSTR(text.as_ptr()));
                     SetDlgItemTextW(popup, 610, value).unwrap();
                 });
+            } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 590).is_ok()
+                && GetDlgItem(Some(popup), 591).is_ok()
+                && GetDlgItem(Some(popup), 592).is_ok() && TWO_LINE_INPUT.get()
+            {
+                SetDlgItemTextW(popup, 590, w!(" 첫🚀")).unwrap();
+                SetDlgItemTextW(popup, 591, w!("둘째")).unwrap();
+                SetDlgItemTextW(popup, 592, w!("두 줄 합성 기록")).unwrap();
             } else if GetDlgItem(Some(popup), 592).is_ok() {
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
@@ -1577,6 +1591,97 @@ fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
                 assert_eq!(std::fs::read(source).unwrap(), original);
                 assert_eq!(macros.load_recording(workspace, "입력").unwrap(), Some(recipe));
             }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_final_two_line_macro_library_records_atomically() {
+    use jueony_editor_native::macro_store::final_two_line::{
+        FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording,
+    };
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+
+    on_test_desktop("FinalTwoLineMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let scratch_version = editor.create_document().unwrap();
+        let seeded = editor.replace_text(ReplaceText {
+            version: scratch_version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "기존🙂",
+        }).unwrap();
+        let version = || window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        let open = |source: &Path| {
+            window.state.open_document_path(window.hwnd, source.to_owned());
+            window.state.preview.borrow_mut().return_from_story(TextPosition { paragraph, byte: "기존🙂".len() });
+        };
+        let run = |approved| {
+            TWO_LINE_INPUT.set(true);
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 647),
+                ("마지막 본문 문단에 두 줄 삽입", IDOK.0 as usize),
+                ("두 줄 삽입 및 업무 기록 승인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize),
+            ]), None, true);
+            TWO_LINE_INPUT.set(false);
+            let (before, after) = MASTER_REVIEW.take().unwrap();
+            assert!(before.contains("업무: ") && before.contains("두 줄 합성 기록") && before.contains("기존🙂"));
+            assert!(after.contains("첫🚀") && after.contains("둘째"));
+        };
+
+        for (ext, format, recorded) in [
+            ("hwp", DocumentFormat::Hwp, FinalTwoLineFormat::Hwp),
+            ("hwpx", DocumentFormat::Hwpx, FinalTwoLineFormat::Hwpx),
+        ] {
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                workspaces.apply(WorkspaceCommand::CreateWorkspace { name: ext }).unwrap()
+                else { panic!("workspace creation") };
+            macros.save_final_two_line_recording(workspace, "fixture", &FinalTwoLineRecording {
+                format: recorded, source: "fixture".into(), lines: ["a".into(), "b".into()],
+                local_style: "본문".into(), english_style: "Body".into(), direction: FinalTwoLineDirection::Default,
+            }).unwrap();
+            let sidecar = directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", workspace.get()));
+            let old = fs::read(&sidecar).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(seeded, format).unwrap();
+            fs::write(&source, &bytes).unwrap();
+            open(&source);
+            let before = version();
+            run(false);
+            assert_eq!(version(), before);
+            let blocker = fs::OpenOptions::new().read(true).share_mode(3).open(&sidecar).unwrap();
+            run(true);
+            assert_eq!(version(), before);
+            assert_eq!(fs::read(&sidecar).unwrap(), old);
+            drop(blocker);
+
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(true);
+            assert_eq!(version(), before);
+            assert_eq!(fs::read(&sidecar).unwrap(), old);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            fs::remove_file(&source).unwrap();
+            fs::rename(source.with_extension("original"), &source).unwrap();
+
+            run(true);
+            assert_eq!(version().revision, before.revision + 1);
+            let recipe = MacroStore::open(&directory).unwrap()
+                .load_final_two_line_recording(workspace, "두 줄 합성 기록").unwrap().unwrap();
+            assert_eq!(recipe.lines, [" 첫🚀", "둘째"]);
+            let output = scratch.path().join(format!("saved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let revision = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph(revision, paragraph), Ok("기존🙂 첫🚀"));
+            assert_eq!(editor.paragraph(revision, Paragraph { index: 1, ..paragraph }), Ok("둘째"));
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "기존🙂");
+            assert_eq!(fs::read(&source).unwrap(), bytes);
         }
     });
 }

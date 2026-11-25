@@ -3302,6 +3302,37 @@ impl WindowState {
             let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions)? else { return Ok(None) };
             match action {
+                MacroLibraryAction::RecordFinalTwoLine => {
+                    use jueony_editor_native::final_two_line_approval::FinalTwoLineTarget;
+                    let (version, caret) = self.preview.borrow().body_insertion()
+                        .map_err(|_| "마지막 일반 본문 문단의 끝에 캐럿을 놓으세요.")?;
+                    let target = FinalTwoLineTarget { workspace, version, caret };
+                    let workspace_name = active.name().to_owned();
+                    let Some(input) = crate::macro_dialog::read_final_two_line_input(hwnd)? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let (review, before, path) = {
+                        let preview = self.preview.borrow();
+                        let path = preview.file_path().ok_or("HWP 또는 HWPX 파일을 먼저 여세요.")?.display().to_string();
+                        let (review, before) = preview.preview_final_two_line_macro(
+                            target, input.lines.each_ref().map(String::as_str),
+                        ).map_err(|_| "같은 형식으로 재열 수 있는 마지막 일반 본문 문단의 끝을 선택하세요.")?;
+                        (review, before, path)
+                    };
+                    let context = format!("업무: {workspace_name}\n기록: {}\n파일: {path}\n구역 {} · 문단 {}",
+                        input.name, caret.paragraph.section + 1, caret.paragraph.index + 1);
+                    let after = format!("{context}\n\n{before}{}\n{}", input.lines[0], input.lines[1]);
+                    if !crate::model_dialog::confirm_final_two_line_macro(hwnd, &format!("{context}\n\n{before}"), &after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = MacroStore::open(&location.ensure()?)?;
+                    self.preview.borrow_mut().apply_final_two_line_macro(
+                        workspace, review.approve(), &store, &input.name, input.lines[1].len(),
+                    ).map_err(|_| "승인한 업무·대상·원본 파일이 바뀌었거나 편집할 수 없습니다.")??;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("두 줄을 삽입하고 업무에 기록했습니다."))
+                }
                 MacroLibraryAction::ImportDefinition => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
                     let Some(source) = file_dialog::open_macro_export(hwnd).map_err(|error| error.to_string())?

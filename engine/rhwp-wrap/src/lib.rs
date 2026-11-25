@@ -2099,6 +2099,20 @@ impl Document {
         self.inner.replace_nested_cell_ranges(ranges, replacement)
     }
 
+    /// Capture the expected result of a two-line paste at the last body caret.
+    pub fn review_final_two_line_paste(
+        &self, caret: TextPosition, lines: [&str; 2],
+    ) -> Result<FinalTwoLinePasteEvidence, EditDocumentError> {
+        self.inner.review_final_two_line_paste(caret, lines)
+    }
+
+    /// Check the result after paste, including after opening a same-format copy.
+    pub fn verify_final_two_line_paste(
+        &self, evidence: &FinalTwoLinePasteEvidence,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.verify_final_two_line_paste(evidence)
+    }
+
     pub fn paste_body(
         &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -2440,4 +2454,25 @@ pub struct StoredSumRefresh {
     pub stored: String,
     pub calculated: String,
     command: String,
+}
+
+/// Opaque, document-local evidence for the narrow final two-line paste.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FinalTwoLinePasteEvidence {
+    target: BodyParagraph,
+    source: String,
+    lines: [String; 2],
+    style_names: (String, String),
+    direction: u8,
+    source_shapes: Vec<u32>,
+    insertion_shape_bytes: Vec<u8>,
+}
+impl FinalTwoLinePasteEvidence {
+    /// Portable review fields. Character shapes and document addresses remain local.
+    pub fn source_style(&self) -> (&str, &str, &str, Option<bool>) {
+        (
+            &self.source, &self.style_names.0, &self.style_names.1,
+            match self.direction { 1 => Some(false), 2 => Some(true), _ => None },
+        )
+    }
 }

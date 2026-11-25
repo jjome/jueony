@@ -118,11 +118,13 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
             assert_ne!(insertion_shape, source_runs[0]);
             assert_ne!(insertion_shape, source_runs[5]);
             let caret = TextPosition { paragraph: target, byte: BODY.len() };
+            let review = document.review_final_two_line_paste(caret, ["첫🚀", "둘째"]).unwrap();
             document.paste_body(caret, caret, &["첫🚀", "둘째"]).unwrap();
 
             let output = document.encode(format).unwrap();
             let reopened = EngineDocument::open(&output).unwrap();
             for result in [&document, &reopened] {
+                result.verify_final_two_line_paste(&review).unwrap();
                 let model = result.core.document();
                 let paragraphs = &model.sections[0].paragraphs;
                 assert_eq!(paragraphs.len(), 2);

@@ -93,16 +93,31 @@ pub(crate) fn read_macro_definition(owner: HWND) -> Result<Option<MacroDefinitio
     }
 }
 
+pub(crate) struct FinalTwoLineInput {
+    pub name: String,
+    pub lines: [String; 2],
+}
+
+pub(crate) fn read_final_two_line_input(owner: HWND) -> Result<Option<FinalTwoLineInput>, MacroDialogError> {
+    match read_dialog(owner, Mode::FinalTwoLine)? {
+        Some(Input::FinalTwoLine(input)) => Ok(Some(input)),
+        None => Ok(None),
+        _ => Err(MacroDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Mode<'a> {
     BasicDraft(jueony_editor_native::business_form::BasicDraft),
     Run(Option<(&'a str, &'a str)>),
     Define,
+    FinalTwoLine,
 }
 
 enum Input {
     Run(MacroDialogInput),
     Definition(MacroDefinitionInput),
+    FinalTwoLine(FinalTwoLineInput),
 }
 
 fn read_dialog(owner: HWND, mode: Mode<'_>) -> Result<Option<Input>, MacroDialogError> {
@@ -165,7 +180,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
-    let last_limit = if matches!(mode, Mode::Define) { 512 } else { VARIABLE_UNITS };
+    let last_limit = if matches!(mode, Mode::Define | Mode::FinalTwoLine) { 512 } else { VARIABLE_UNITS };
     for (id, max) in [(NEEDLE, TEMPLATE_UNITS), (REPLACEMENT, TEMPLATE_UNITS), (VARIABLES, last_limit)] {
         let field = unsafe { GetDlgItem(Some(window), id.into())? };
         // A native paste cut at the edit limit must still be above the accepted size.
@@ -174,7 +189,7 @@ fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
     let templates = match mode {
         Mode::BasicDraft(kind) => Some((jueony_editor_native::business_form::BasicDraft::MARKER, kind.template())),
         Mode::Run(templates) => templates,
-        Mode::Define => None,
+        Mode::Define | Mode::FinalTwoLine => None,
     };
     if let Some((needle, replacement)) = templates {
         for (id, value) in [(NEEDLE, needle), (REPLACEMENT, replacement)] {
@@ -203,6 +218,18 @@ fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
         Mode::Run(_) | Mode::BasicDraft(_) => {
             let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
             build_input(&needle, &replacement, &variables).map(Input::Run)
+        }
+        Mode::FinalTwoLine => {
+            for (field, line) in [(NEEDLE, &needle), (REPLACEMENT, &replacement)] {
+                if line.is_empty() || line.chars().any(char::is_control) {
+                    return Err(InputError::Field(field, "한 줄의 일반 텍스트를 입력하세요.".into()));
+                }
+            }
+            let name = read_text(window, VARIABLES, 512)?;
+            if name.is_empty() || name.len() > 512 || name.trim() != name || name.chars().any(char::is_control) {
+                return Err(InputError::Field(VARIABLES, "양끝 공백 없이 기록 이름을 입력하세요.".into()));
+            }
+            Ok(Input::FinalTwoLine(FinalTwoLineInput { name, lines: [needle, replacement] }))
         }
         Mode::Define => {
             let name = read_text(window, VARIABLES, 512)?;
@@ -296,25 +323,27 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     const FIELD: u32 = TAB | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
     const MULTILINE: u32 = FIELD | WS_VSCROLL.0 | WS_HSCROLL.0
         | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32;
-    let define = matches!(mode, Mode::Define);
+    let define = matches!(mode, Mode::Define | Mode::FinalTwoLine);
     let template_field = if matches!(mode, Mode::BasicDraft(_)) { FIELD | windows::Win32::UI::WindowsAndMessaging::ES_READONLY as u32 } else { FIELD };
+    let two_lines = matches!(mode, Mode::FinalTwoLine);
     let controls = [
-        (LABEL, STATIC, [12, 14, 72, 12], 0, "찾을 템플릿"),
+        (LABEL, STATIC, [12, 14, 72, 12], 0, if two_lines { "첫째 줄" } else { "찾을 템플릿" }),
         (NEEDLE, EDIT, [86, 11, 258, 15], template_field, ""),
-        (LABEL, STATIC, [12, 37, 72, 12], 0, "바꿀 템플릿"),
+        (LABEL, STATIC, [12, 37, 72, 12], 0, if two_lines { "둘째 줄" } else { "바꿀 템플릿" }),
         (REPLACEMENT, EDIT, [86, 34, 258, 15], template_field, ""),
-        (LABEL, STATIC, [12, 57, 332, 18], 0, "${name}은 변수 값을, $$는 $ 문자 하나를 넣습니다."),
-        (LABEL, STATIC, [12, 81, 332, 14], 0, if define { "정의 이름" } else { "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)" }),
+        (LABEL, STATIC, [12, 57, 332, 18], 0, if two_lines { "검토하고 승인하면 편집과 업무 기록을 함께 저장합니다." } else { "${name}은 변수 값을, $$는 $ 문자 하나를 넣습니다." }),
+        (LABEL, STATIC, [12, 81, 332, 14], 0, if two_lines { "기록 이름" } else if define { "정의 이름" } else { "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)" }),
         (VARIABLES, EDIT, [12, 97, 332, if define { 15 } else { 80 }], if define { FIELD } else { MULTILINE }, ""),
         (STATUS, STATIC, [12, if define { 119 } else { 184 }, 332, 30], 0, ""),
         (ACCEPT, BUTTON, [198, if define { 152 } else { 221 }, 68, 18], TAB | BS_DEFPUSHBUTTON as u32,
-            if define { "정의 저장" } else { "미리보기" }),
+            if define && !two_lines { "정의 저장" } else { "미리보기" }),
         (CANCEL, BUTTON, [276, if define { 152 } else { 221 }, 68, 18], TAB, "취소"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 356, if define { 180 } else { 250 }, 0, 0];
     let title = match mode {
         Mode::Define => "새 반복 치환 정의",
+        Mode::FinalTwoLine => "마지막 본문 문단에 두 줄 삽입",
         Mode::BasicDraft(_) => "기본 초안 변수",
         Mode::Run(_) => "본문 반복 치환",
     };

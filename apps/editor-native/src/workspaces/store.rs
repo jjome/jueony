@@ -1,6 +1,7 @@
 use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,13 @@ impl WorkspaceStore {
 
     pub fn state(&self) -> &WorkspaceState {
         &self.state
+    }
+
+    pub(crate) fn history_scope(&mut self, workspace: WorkspaceId) -> Result<Option<(&Path, NonZeroU64)>, WorkspaceStoreError> {
+        self.refresh()?;
+        Ok(self.state.workspace(workspace).and_then(|_| {
+            NonZeroU64::new(workspace.get()).map(|id| (self.directory.as_path(), id))
+        }))
     }
 
     /// Pins a conservative activation generation until the caller finishes publishing.

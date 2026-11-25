@@ -2005,6 +2005,19 @@ impl Jueony {
         self.host.save_document(version)
     }
 
+    /// Records a named snapshot only after the normal bound save is verified.
+    #[cfg(windows)]
+    pub fn save_workspace_document(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        workspace: crate::workspaces::WorkspaceId, document: &str, name: &str,
+    ) -> Result<crate::document_history::WorkspaceSaveOutcome, FileError> {
+        use crate::document_history::{WorkspaceHistory, WorkspaceSaveOutcome};
+        let (receipt, history) = self.host.save_document_with_history(version, |receipt, bytes| {
+            WorkspaceHistory::open(store, workspace)?.record_verified(document, name, receipt, bytes)
+        })?;
+        Ok(WorkspaceSaveOutcome { receipt, history })
+    }
+
     pub fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         self.host.save_new_file(version, path)
     }

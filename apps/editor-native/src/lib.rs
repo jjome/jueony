@@ -56,6 +56,8 @@ pub mod workspaces;
 #[allow(dead_code)]
 #[path = "../../editor/src-tauri/src/storage.rs"]
 mod native_storage;
+#[cfg(windows)]
+pub mod document_history;
 
 pub use contracts::{DocumentError, DocumentFormat};
 pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};

@@ -1,0 +1,11 @@
+[package]
+name = "jueony-document-history-gix"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[dependencies]
+gix = { version = "=0.87.1", default-features = false, features = ["sha1"] }
+
+[workspace]

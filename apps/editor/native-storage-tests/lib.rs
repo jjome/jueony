@@ -4,6 +4,40 @@
 mod storage;
 
 #[cfg(test)]
+use storage as native_storage;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../editor-native/src/adapters/file_storage.rs"]
+mod file_storage;
+#[cfg(test)]
+mod history_binding;
+
+// Stand-in value types keep the actual file binding and storage test independent of the engine.
+#[cfg(test)]
+mod contracts {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DocumentError;
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum DocumentFormat { Hwp, Hwpx }
+}
+
+#[cfg(test)]
+mod model {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DocumentId(pub u64);
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DocumentVersion { pub document: DocumentId, pub revision: u64 }
+}
+
+#[cfg(all(test, windows))]
+mod view_preferences {
+    pub struct DocumentContentFingerprint;
+    impl DocumentContentFingerprint {
+        pub fn of(_: &[u8]) -> Self { Self }
+    }
+}
+
+#[cfg(test)]
 mod fixtures {
     use super::storage::DocumentFile;
     use std::{fs,path::PathBuf};

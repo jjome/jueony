@@ -20,6 +20,7 @@ tempfile = "=3.27.0"
 svg2pdf = { path = "../../build/rhwp-wrap/pinned-rhwp/vendor/svg2pdf" }
 
 [target.'cfg(windows)'.dependencies]
+jueony-document-history-gix = { path = "document-history-gix" }
 miniz_oxide = "=0.8.9"
 pdf-writer = "=0.12.1"
 png = "=0.18.1"

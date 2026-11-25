@@ -35,6 +35,34 @@ pub struct PdfReceipt {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+#[allow(dead_code)]
+pub(crate) enum HistoryCopyError<E> {
+    Load(E),
+    MissingVersion,
+    File(FileError),
+}
+
+/// Restores the selected snapshot as a new file without rebinding an open document.
+#[allow(dead_code)]
+pub(crate) fn restore_history_copy<E>(
+    path: PathBuf,
+    format: DocumentFormat,
+    load: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
+) -> Result<PathBuf, HistoryCopyError<E>> {
+    let mut target = FileBinding::new_target(path).map_err(HistoryCopyError::File)?;
+    if target.format != format {
+        return Err(HistoryCopyError::File(FileError::FormatMismatch));
+    }
+    let bytes = load().map_err(HistoryCopyError::Load)?.ok_or(HistoryCopyError::MissingVersion)?;
+    if bytes_format(&bytes) != Some(format) {
+        return Err(HistoryCopyError::File(FileError::FormatMismatch));
+    }
+    target.file.write(&bytes)
+        .map_err(|error| HistoryCopyError::File(map_file_error(&error, FileError::WriteFailed)))?;
+    Ok(target.file.path)
+}
+
 pub(crate) struct FileBinding {
     file: DocumentFile,
     format: DocumentFormat,
@@ -85,11 +113,55 @@ impl FileBinding {
     }
 
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
+        self.save_then(version, bytes, DocumentFile::write, |_, _| ())
+            .map(|(receipt, ())| receipt)
+    }
+
+    /// Opt-in history receives exactly the bytes the file port verified. An
+    /// history error is separate from the successful file receipt.
+    #[allow(dead_code)]
+    pub(crate) fn save_with_history<E>(
+        &mut self, version: DocumentVersion, bytes: &[u8],
+        record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,
+    ) -> Result<(SaveReceipt, Result<(), E>), FileError> {
+        self.save_then(version, bytes, DocumentFile::write, record)
+    }
+
+    fn save_then<R>(
+        &mut self, version: DocumentVersion, bytes: &[u8],
+        write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
+        after: impl FnOnce(&SaveReceipt, &[u8]) -> R,
+    ) -> Result<(SaveReceipt, R), FileError> {
         if bytes_format(bytes) != Some(self.format) {
             return Err(FileError::FormatMismatch);
         }
-        self.file.write(bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
-        Ok(SaveReceipt { version, format: self.format, path: self.file.path.clone() })
+        write(&mut self.file, bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
+        let receipt = SaveReceipt { version, format: self.format, path: self.file.path.clone() };
+        let recorded = after(&receipt, bytes);
+        Ok((receipt, recorded))
+    }
+}
+
+#[cfg(test)]
+mod history_boundary_tests {
+    use super::*;
+    use crate::model::DocumentId;
+
+    #[test]
+    fn unverified_disk_commit_never_notifies_history() {
+        let scratch = tempfile::tempdir().unwrap();
+        let version = DocumentVersion { document: DocumentId(1), revision: 1 };
+        for (extension, bytes) in [("hwp", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".as_slice()), ("hwpx", b"PK\x03\x04")] {
+            let path = scratch.path().join(format!("unverified.{extension}"));
+            let mut file = FileBinding::new_target(path.clone()).unwrap();
+            let result: Result<(SaveReceipt, ()), FileError> = file.save_then(version, bytes, |_, bytes| {
+                // Publication can survive the failure of the final readback.
+                std::fs::write(&path, bytes)?;
+                Err(Error::other(UnverifiedDocumentCommit))
+            }, |_, _| panic!("unverified publication must not reach history"));
+            assert_eq!(result, Err(FileError::OutcomeUnknown));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
     }
 }
 

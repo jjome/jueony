@@ -1,0 +1,82 @@
+use crate::{Error, Format, History, Version, VersionId};
+use std::{
+    fs::{self, Metadata, OpenOptions},
+    io::ErrorKind,
+    num::NonZeroU64,
+    path::Path,
+};
+
+pub struct WorkspaceHistory(History);
+
+impl WorkspaceHistory {
+    /// Opens this workspace's history below the verified WorkspaceStore directory.
+    /// The caller must supply the scope returned by the currently authorized store.
+    pub fn open((profile, workspace): (&Path, NonZeroU64)) -> Result<Self, Error> {
+        if !profile.is_absolute() || !is_directory(&fs::symlink_metadata(profile).map_err(Error::Io)?) {
+            return Err(Error::InvalidDirectory);
+        }
+        let directory = profile.join("DocumentHistory");
+        match fs::create_dir(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(Error::Io(error)),
+        }
+        if !is_directory(&fs::symlink_metadata(&directory).map_err(Error::Io)?) {
+            return Err(Error::InvalidDirectory);
+        }
+
+        // Serialize first open so another instance does not open a partially initialized repo.
+        let repository = directory.join(format!("workspace-{workspace}.git"));
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        let lock = options.open(repository.with_extension("lock")).map_err(Error::Io)?;
+        let metadata = lock.metadata().map_err(Error::Io)?;
+        if !metadata.is_file() || is_reparse(&metadata) {
+            return Err(Error::InvalidDirectory);
+        }
+        lock.lock().map_err(Error::Io)?;
+
+        let history = match fs::symlink_metadata(&repository) {
+            Ok(metadata) if is_directory(&metadata) => History::open(&repository),
+            Ok(_) => return Err(Error::InvalidDirectory),
+            Err(error) if error.kind() == ErrorKind::NotFound => History::create(&repository),
+            Err(error) => return Err(Error::Io(error)),
+        };
+        history.map(Self)
+    }
+
+    pub fn record(&self, document: &str, format: Format, name: &str, bytes: &[u8]) -> Result<(), Error> {
+        self.0.record(document, format, name, bytes)
+    }
+
+    pub fn read(&self, document: &str, format: Format, name: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.0.read(document, format, name)
+    }
+
+    pub fn versions(&self, document: &str, format: Format) -> Result<Vec<Version>, Error> {
+        self.0.versions(document, format)
+    }
+
+    pub fn read_version(&self, document: &str, format: Format, id: &VersionId) -> Result<Option<Vec<u8>>, Error> {
+        self.0.read_version(document, format, id)
+    }
+}
+
+fn is_directory(metadata: &Metadata) -> bool {
+    metadata.is_dir() && !is_reparse(metadata)
+}
+
+fn is_reparse(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}

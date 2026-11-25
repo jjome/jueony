@@ -1639,12 +1639,26 @@ impl Host {
         Ok((target.save(version, &bytes)?, id))
     }
 
-    pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
+    fn encode_bound_save(&self, version: DocumentVersion) -> Result<Vec<u8>, FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
         let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();
-        let bytes = self.editing.encode(document, format).map_err(FileError::Document)?;
+        self.editing.encode(document, format).map_err(FileError::Document)
+    }
+
+    pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
+        let bytes = self.encode_bound_save(version)?;
         let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
         file.save(version, &bytes)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn save_document_with_history<E>(
+        &mut self, version: DocumentVersion,
+        record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,
+    ) -> Result<(SaveReceipt, Result<(), E>), FileError> {
+        let bytes = self.encode_bound_save(version)?;
+        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
+        file.save_with_history(version, &bytes, record)
     }
 
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {

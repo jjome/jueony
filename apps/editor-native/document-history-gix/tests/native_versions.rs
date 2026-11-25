@@ -1,0 +1,200 @@
+use jueony_document_history_gix::{Error, Format, History, WorkspaceHistory};
+use std::{fs, num::NonZeroU64, path::PathBuf, process::Command, sync::Barrier, time::{SystemTime, UNIX_EPOCH}};
+
+const FORMATS: [(Format, &[u8], &[u8]); 2] = [
+    (Format::Hwp, include_bytes!("../../tests/fixtures/g071-following-two.hwp"),
+        include_bytes!("../../tests/fixtures/g071-following-long.hwp")),
+    (Format::Hwpx, include_bytes!("../../tests/fixtures/basic-rectangle.hwpx"),
+        include_bytes!("../../tests/fixtures/basic-rectangle-overlap.hwpx")),
+];
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("gix-history-{timestamp}-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        Self(directory)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
+#[test]
+fn native_versions_round_trip_without_host_git_and_reject_duplicate_names() {
+    let scratch = Scratch::new();
+    let repository = scratch.0.join("history.git");
+    let history = History::create(&repository).unwrap();
+    for (format, original, edited) in FORMATS {
+        history.record("합성 문서", format, "원본/1", original).unwrap();
+        history.record("합성 문서", format, "개정", edited).unwrap();
+        assert!(matches!(history.record("합성 문서", format, "원본/1", original), Err(Error::VersionExists)));
+        assert!(matches!(history.record("합성 문서", format, "원본/1", edited), Err(Error::VersionExists)));
+        assert_eq!(history.read("합성 문서", format, "원본/1").unwrap().as_deref(), Some(original));
+        assert_eq!(history.read("합성 문서", format, "개정").unwrap().as_deref(), Some(edited));
+        assert_eq!(history.read("다른 문서", format, "원본/1").unwrap(), None);
+    }
+    drop(history);
+    let reopened = History::open(&repository).unwrap();
+    for (format, original, edited) in FORMATS {
+        assert_eq!(reopened.read("합성 문서", format, "원본/1").unwrap().as_deref(), Some(original));
+        assert_eq!(reopened.read("합성 문서", format, "개정").unwrap().as_deref(), Some(edited));
+    }
+}
+
+#[test]
+fn simultaneous_duplicates_have_one_winner_even_for_identical_blobs() {
+    let scratch = Scratch::new();
+    let repository = scratch.0.join("history.git");
+    let history = History::create(&repository).unwrap();
+    for (format, first, second) in FORMATS {
+        for (name, other_bytes) in [("same", first), ("different", second)] {
+            let start = Barrier::new(2);
+            let (a, b) = std::thread::scope(|scope| {
+                let write = |bytes| {
+                    let worker = History::open(&repository);
+                    start.wait();
+                    worker.unwrap().record("doc", format, name, bytes)
+                };
+                let left = scope.spawn(move || write(first));
+                let right = scope.spawn(move || write(other_bytes));
+                (left.join().unwrap(), right.join().unwrap())
+            });
+            let expected = match (a, b) {
+                (Ok(()), Err(Error::VersionExists)) => first,
+                (Err(Error::VersionExists), Ok(())) => other_bytes,
+                result => panic!("expected exactly one successful writer: {result:?}"),
+            };
+            assert_eq!(history.read("doc", format, name).unwrap().as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn workspace_history_reopens_and_separates_identical_names_across_profiles_and_workspaces() {
+    let profile = Scratch::new();
+    let separate = Scratch::new();
+    let one = NonZeroU64::new(1).unwrap();
+    let two = NonZeroU64::new(2).unwrap();
+    let scopes = [(&*profile.0, one), (&*profile.0, two), (&*separate.0, one)];
+    for (index, scope) in scopes.iter().copied().enumerate() {
+        let history = WorkspaceHistory::open(scope).unwrap();
+        for (format, first, edited) in FORMATS {
+            assert_eq!(history.read("같은 문서", format, "초안").unwrap(), None);
+            let bytes = if index == 0 { first } else { edited };
+            history.record("같은 문서", format, "초안", bytes).unwrap();
+        }
+    }
+    for (index, scope) in scopes.iter().copied().enumerate() {
+        let reopened = WorkspaceHistory::open(scope).unwrap();
+        for (format, first, edited) in FORMATS {
+            let expected = if index == 0 { first } else { edited };
+            assert_eq!(reopened.read("같은 문서", format, "초안").unwrap().as_deref(), Some(expected));
+        }
+    }
+    assert!(profile.0.join("DocumentHistory/workspace-1.git").is_dir());
+    assert!(profile.0.join("DocumentHistory/workspace-2.git").is_dir());
+    let restarted = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "workspace_readback_worker", "--ignored"])
+        .env("JUEONY_GIX_TEST_PROFILE", &profile.0)
+        .status().unwrap();
+    assert!(restarted.success());
+
+    let occupied = Scratch::new();
+    let regular = occupied.0.join("DocumentHistory");
+    fs::write(&regular, b"preserve").unwrap();
+    assert!(matches!(WorkspaceHistory::open((&occupied.0, one)), Err(Error::InvalidDirectory)));
+    assert_eq!(fs::read(regular).unwrap(), b"preserve");
+}
+
+#[test]
+#[ignore = "launched by the workspace history regression"]
+fn workspace_readback_worker() {
+    let root = PathBuf::from(std::env::var_os("JUEONY_GIX_TEST_PROFILE").unwrap());
+    for number in [1, 2] {
+        let history = WorkspaceHistory::open((&root, NonZeroU64::new(number).unwrap())).unwrap();
+        for (format, first, edited) in FORMATS {
+            let expected = if number == 1 { first } else { edited };
+            let versions = history.versions("같은 문서", format).unwrap();
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0].name, "초안");
+            assert!(versions[0].saved_at_ms.is_some());
+            assert_eq!(history.read_version("같은 문서", format, &versions[0].id).unwrap().as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn timeline_keeps_legacy_blob_versions_and_scopes_selection_ids() {
+    let profile = Scratch::new();
+    let one = WorkspaceHistory::open((&profile.0, NonZeroU64::new(1).unwrap())).unwrap();
+    let two = WorkspaceHistory::open((&profile.0, NonZeroU64::new(2).unwrap())).unwrap();
+    let legacy = gix::open_opts(profile.0.join("DocumentHistory/workspace-1.git"), gix::open::Options::isolated()).unwrap();
+    for (format, original, edited) in FORMATS {
+        let key = match format { Format::Hwp => "hwp", Format::Hwpx => "hwpx" };
+        let old = legacy.write_blob(original).unwrap();
+        legacy.reference(
+            format!("refs/documents/646f63/{key}/6f6c64").as_str(),
+            old.detach(), gix::refs::transaction::PreviousValue::MustNotExist, "",
+        ).unwrap();
+        let lower = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        one.record("doc", format, "새 버전", edited).unwrap();
+        let upper = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        two.record("doc", format, "새 버전", edited).unwrap();
+        let versions = one.versions("doc", format).unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0].name, "새 버전");
+        let time = u128::from(versions[0].saved_at_ms.unwrap());
+        assert!((lower..=upper).contains(&time));
+        assert_eq!(versions[1].name, "old");
+        assert_eq!(versions[1].saved_at_ms, None);
+        assert_eq!(one.read("doc", format, "old").unwrap().as_deref(), Some(original));
+        assert_eq!(one.read_version("doc", format, &versions[1].id).unwrap().as_deref(), Some(original));
+        assert_eq!(one.read_version("doc", format, &versions[0].id).unwrap().as_deref(), Some(edited));
+        assert_eq!(two.read_version("doc", format, &versions[0].id).unwrap(), None);
+        assert_eq!(one.read_version("other", format, &versions[0].id).unwrap(), None);
+        assert!(matches!(one.record("doc", format, "old", edited), Err(Error::VersionExists)));
+    }
+}
+
+#[test]
+#[ignore = "mixed compatibility only; requires JUEONY_HISTORY_TEST_GIT to create the pack"]
+fn gix_reads_blobs_from_a_git_cli_pack() {
+    let scratch = Scratch::new();
+    let repository = scratch.0.join("history.git");
+    let history = History::create(&repository).unwrap();
+    for (format, original, edited) in FORMATS {
+        history.record("doc", format, "original", original).unwrap();
+        history.record("doc", format, "edited", edited).unwrap();
+    }
+    drop(history);
+    let git = PathBuf::from(std::env::var_os("JUEONY_HISTORY_TEST_GIT").unwrap());
+    assert!(git.is_absolute());
+    let mut pack = Command::new(git);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+            pack.env_remove(key);
+        }
+    }
+    assert!(pack.current_dir(&repository)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .args(["--git-dir=.", "repack", "-adq"]).status().unwrap().success());
+    let objects = repository.join("objects");
+    assert!(fs::read_dir(objects.join("pack")).unwrap()
+        .any(|entry| entry.unwrap().path().extension().is_some_and(|extension| extension == "pack")));
+    for entry in fs::read_dir(objects).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().len() == 2 {
+            assert_eq!(fs::read_dir(entry.path()).unwrap().count(), 0, "object remained loose");
+        }
+    }
+    let packed = History::open(&repository).unwrap();
+    for (format, original, edited) in FORMATS {
+        assert_eq!(packed.read("doc", format, "original").unwrap().as_deref(), Some(original));
+        assert_eq!(packed.read("doc", format, "edited").unwrap().as_deref(), Some(edited));
+    }
+}

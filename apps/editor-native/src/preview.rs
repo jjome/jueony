@@ -4,7 +4,7 @@ mod rectangle_view;
 mod agent_header_footer;
 #[path = "preview_agent_layout_audit.rs"]
 pub(crate) mod agent_layout_audit;
-pub(crate) use agent_header_footer::{HeaderFooterAlignmentReview, HeaderFooterBoldReview, HeaderFooterTextReview};
+pub(crate) use agent_header_footer::{HeaderFooterAlignmentReview, HeaderFooterBoldReview, HeaderFooterCreationReview, HeaderFooterTextReview};
 
 #[path = "preview_agent_master_line.rs"]
 mod agent_master_line;

@@ -5,6 +5,8 @@ mod window_a001_model_test;
 #[path = "window_agent_a003_wire_test.rs"]
 mod window_agent_a003_wire_test;
 use super::*;
+#[path = "window_agent_story_creation_test.rs"]
+mod story_creation;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "n032_model_replan_test.rs"]
 mod n032_model_replan_test;

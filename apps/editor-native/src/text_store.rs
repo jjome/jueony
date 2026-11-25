@@ -98,13 +98,18 @@ impl<T> ParagraphSnapshot<'_, T> {
     }
 }
 
+struct CompositionStart {
+    selection: Selection,
+    staged_units: Option<Vec<u16>>,
+}
+
 pub struct TextStore {
     version: DocumentVersion,
     location: DocumentSourceLocation,
     committed: String,
     units: Vec<u16>,
     selection: Selection,
-    composition_selection: Option<Selection>,
+    composition_start: Option<CompositionStart>,
 }
 
 impl TextStore {
@@ -118,7 +123,7 @@ impl TextStore {
             committed: snapshot.text.to_owned(),
             units,
             selection,
-            composition_selection: None,
+            composition_start: None,
         })
     }
 
@@ -170,12 +175,14 @@ impl TextStore {
         if self.is_composing() {
             return false;
         }
-        self.composition_selection = Some(self.selection);
+        let staged_units = (!self.units.iter().copied().eq(self.committed.encode_utf16()))
+            .then(|| self.units.clone());
+        self.composition_start = Some(CompositionStart { selection: self.selection, staged_units });
         true
     }
 
     pub fn is_composing(&self) -> bool {
-        self.composition_selection.is_some()
+        self.composition_start.is_some()
     }
 
     pub fn appended_preedit(&self) -> Option<Preedit> {
@@ -210,11 +217,15 @@ impl TextStore {
     }
 
     pub fn end_composition(&mut self) -> bool {
-        let Some(selection) = self.composition_selection.take() else { return false };
+        let Some(start) = self.composition_start.take() else { return false };
         // TSF reports composition end for both a commit and a cancellation.
-        // When the text is unchanged, keep the original selection as well.
-        if self.selection != selection && self.units.iter().copied().eq(self.committed.encode_utf16()) {
-            self.selection = selection;
+        // Compare against the projection at composition start, including earlier writes.
+        let unchanged = match start.staged_units {
+            Some(units) => self.units == units,
+            None => self.units.iter().copied().eq(self.committed.encode_utf16()),
+        };
+        if unchanged && self.selection != start.selection {
+            self.selection = start.selection;
             return true;
         }
         false
@@ -275,7 +286,7 @@ impl TextStore {
         }
         self.version = snapshot.version;
         self.location = snapshot.paragraph;
-        self.composition_selection = None;
+        self.composition_start = None;
         self.selection = selection;
         Ok(change)
     }
@@ -453,6 +464,25 @@ mod tests {
         assert!(text.end_composition());
         assert_eq!(text.selection(), before);
         assert!(text.pending_edit(version, FIRST).unwrap().is_none());
+    }
+
+    #[test]
+    fn g019_cancel_restores_selection_without_discarding_earlier_staged_input() {
+        let version = open().create_document().unwrap();
+        let mut text = TextStore::new(snapshot(version, "한📝글")).unwrap();
+        text.replace(4, 4, &[0xb098]).unwrap(); // A separate TSF write before the composition.
+        let before = Selection { start: 1, end: 3, active: ActiveEnd::Start, interim: false };
+        text.set_selection(before).unwrap();
+        assert!(text.begin_composition());
+        text.replace(1, 3, &[0xac00]).unwrap();
+        let original: Vec<_> = "📝".encode_utf16().collect();
+        text.replace(1, 2, &original).unwrap();
+        assert!(text.end_composition());
+        assert_eq!(text.selection(), before);
+        let pending = text.pending_edit(version, FIRST).unwrap().unwrap();
+        assert_eq!(pending.bytes, 10..10);
+        assert_eq!(pending.replacement, "나");
+        assert_eq!(pending.caret, 3);
     }
 
     #[test]

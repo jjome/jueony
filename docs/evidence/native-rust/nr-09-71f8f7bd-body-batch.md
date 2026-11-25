@@ -161,3 +161,17 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 단계별 재실행은 종료 코드 101이며 불일치는 단일 글자 모양 HWPX의 첫 `WM_CHAR` 직후 한 건이었다. 두 ZIP은 각각 8,100바이트이고 첫 차이는 0부터 세어 3,538번째 바이트에 있다. HWP의 모든 단계, 양형식의 Undo·Redo, 혼합 글자 모양과 표시 쪽 전환 후의 기존 경로는 바이트가 일치했다. 양형식의 전 단계에서 재열기 전체 조판, 캐럿 좌표, 합성 원본 바이트 검사가 통과했다. 이번 일반 경로 후보에는 호출 수 계측을 붙이지 않았으므로, 앞 절의 리플로 횟수를 이 후보의 측정으로 사용하지 않는다. 다음 후보를 적용하기 전에 편집하지 않은 후속 문단도 기존 직렬화와 일치한다는 조건을 검증해야 한다.
 
 원시 로그는 무시 경로 `build/rhwp-wrap/nr09-production-win32-final.log`와 `build/rhwp-wrap/nr09-production-win32-phases.log`에 있다.
+
+### 마지막 빈 문단의 저장용 줄 상태 추적
+
+고정 엔진 `14adbbf83c779371`에서 기존 래퍼의 `rhwp.rs::replace_body_scalars`는 `delete_text_native`와 `insert_text_native`를 각각 호출한다. 두 엔진 명령은 `document_core/commands/text_editing.rs`에서 `begin_completed_native_edit` → 대상 문단의 줄 재계산·구역의 세로 좌표 조정·페이지 배치 → `finish_completed_native_edit`를 거친다. 반면 `replace_body_text_local_native`는 대상 문단을 다시 조판하고 `recalculate_section_vpos`로 그 문단부터 구역 끝까지 기존 줄의 좌표를 이동한다. 이 함수는 줄 레코드가 없는 문단을 건너뛰고 새로운 줄 레코드나 완료 소유권을 발행하지 않는다. 지역 교체는 문단 흐름 서명이 바뀔 때 페이지를 다시 배치하며, 그 외에는 대상 문단의 렌더 상태만 갱신한다.
+
+저장용 완료 상태를 발행하는 곳은 `document_core/native_computed_rows.rs::finish_completed_native_edit`다. 작업 전의 소유권 검사에 통과한 문단을 대상으로 **편집 구역 전체**를 다시 배치해 실제 쪽과 단 기준에서 줄 오프셋을 수집한다. 편집 문단 뒤의 문단도 대상이 될 수 있다. `CompletedRows`가 발행되면 현재 조판 입력이 바뀌므로 같은 구역을 한 번 더 배치한다. `authorize_completed_native_export`는 현재 프레임에 여전히 들어맞는 완료 상태를 출력 스냅샷에서 승인한다. HWPX의 `serializer/hwpx/section.rs`는 다른 축 검사를 통과한 합성 줄에 대해 이 승인 또는 별도의 현재 프레임 투영 등이 있을 때만 줄 배열을 출력한다. 따라서 XML 생성기나 대기 XML까지 손을 댈 필요 없이, 편집 완료와 출력 스냅샷 사이에서 소유권이 어디까지 연결되는지 볼 수 있다. ZIP 비교만으로 기존 출력이 어떤 승인 또는 투영 분기를 탔는지는 판별할 수 없다.
+
+[합성 진단](nr-09-hwpx-tail-row-diagnostic.ps1)은 위 첫 Win32 로그의 두 ZIP을 메모리에서 읽는다. `Contents/section0.xml`의 마지막 본문 문단이 두 출력에서 모두 비었고, 기준에만 쪽 상대 위치 0의 줄 하나가 있으며, 그 줄 배열 하나를 제외한 섹션 XML 전체가 같은지 검사한다.
+
+~~~powershell
+./docs/evidence/native-rust/nr-09-hwpx-tail-row-diagnostic.ps1 -Win32Log build/rhwp-wrap/nr09-production-win32-final.log
+~~~
+
+진단은 PASS였다. 입력 로그 SHA-256은 `d7b5e8e28a6fba6cd62ee98af555159fdfb91fc2c85e7b1f68d3324b4adb4473`이다. 새 링크나 타이밍 측정은 수행하지 않았다. 기존 완료 함수를 그대로 연결하는 접근은 소유권 발행 시 구역 전체 배치를 두 번 수행한다. 이 합성 단일 구역에서는 그 범위가 문서 전체이므로 한 번 조판이라는 후보 조건을 충족하지 못한다. 전체 배치를 호출하는 접근은 보류하고, 후속 엔진 검수에서 마지막 문단의 라이브 줄 플래그·완료 소유권과 저장 직전의 프레임 투영 선택을 대조할 수 있다.

@@ -70,14 +70,22 @@ impl Registry {
             Some(document) => document.clone(),
             None => format!("doc-{}", unique_id()?),
         };
+        self.publish_binding(stamp, &document, previous.as_deref())
+    }
+
+    pub(crate) fn bind(&self, stamp: [u8; 32], document: &str) -> io::Result<()> {
+        self.publish_binding(stamp, document, Some(document)).map(|_| ())
+    }
+
+    fn publish_binding(&self, stamp: [u8; 32], document: &str, required: Option<&str>) -> io::Result<String> {
         let target = self.binding_path(stamp)?;
         let mut stage = tempfile::NamedTempFile::new_in(target.parent().expect("binding has a profile directory"))?;
         stage.write_all(document.as_bytes())?;
         stage.as_file().sync_all()?;
         match stage.persist_noclobber(target) {
-            Ok(_) => Ok(document),
+            Ok(_) => Ok(document.to_owned()),
             Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
-                self.lookup(stamp)?.filter(|existing| previous.as_ref().is_none_or(|id| id == existing))
+                self.lookup(stamp)?.filter(|existing| required.is_none_or(|id| id == existing))
                     .ok_or_else(|| Error::new(ErrorKind::AlreadyExists, "history binding conflict"))
             }
             Err(error) => Err(error.error),
@@ -129,8 +137,16 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn save_event() -> io::Result<String> {
+    history_event("auto")
+}
+
+pub(crate) fn restore_event() -> io::Result<String> {
+    history_event("restore")
+}
+
+fn history_event(kind: &str) -> io::Result<String> {
     let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(Error::other)?;
-    Ok(format!("auto-{:020}-{}", time.as_millis(), unique_id()?))
+    Ok(format!("{kind}-{:020}-{}", time.as_millis(), unique_id()?))
 }
 
 /// A pending history capture. It owns a read-only source handle until the
@@ -202,6 +218,24 @@ mod tests {
     use super::*;
     use crate::{DocumentFormat, FileError, Paragraph, ReplaceText, TextRange, open,
         document_history::WorkspaceHistory, workspaces::{WorkspaceChange, WorkspaceCommand}};
+
+    #[test]
+    fn first_registration_accepts_the_published_id_but_restore_requires_its_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
+        let registry = Registry::open(&mut store, workspace).unwrap();
+        let stamp = [1; 32];
+        let winner = registry.register(stamp, None).unwrap();
+        assert_eq!(registry.register(stamp, None).unwrap(), winner);
+        registry.bind(stamp, &winner).unwrap();
+
+        let other = registry.register([2; 32], None).unwrap();
+        assert_eq!(registry.bind(stamp, &other).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(registry.register(stamp, Some(other)).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(registry.lookup(stamp).unwrap().as_deref(), Some(winner.as_str()));
+    }
 
     #[test]
     fn approved_workspace_body_edit_records_a_pair_without_saving() {

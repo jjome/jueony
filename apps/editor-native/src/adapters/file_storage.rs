@@ -99,6 +99,13 @@ impl FileBinding {
         self.format
     }
 
+    pub(crate) fn validate_format(&self, bytes: &[u8]) -> Result<(), FileError> {
+        if bytes_format(bytes) != Some(self.format) {
+            return Err(FileError::FormatMismatch);
+        }
+        Ok(())
+    }
+
     #[cfg(windows)]
     pub(crate) fn path(&self) -> &Path {
         &self.file.path
@@ -142,9 +149,7 @@ impl FileBinding {
         write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
         after: impl FnOnce(&SaveReceipt, &[u8]) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
-        if bytes_format(bytes) != Some(self.format) {
-            return Err(FileError::FormatMismatch);
-        }
+        self.validate_format(bytes)?;
         write(&mut self.file, bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
         let receipt = SaveReceipt { version, format: self.format, path: self.file.path.clone() };
         let recorded = after(&receipt, bytes);

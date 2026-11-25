@@ -59,6 +59,8 @@ mod native_storage;
 #[cfg(windows)]
 pub mod document_history;
 #[cfg(windows)]
+pub use jueony::workspace_history_restore;
+#[cfg(windows)]
 mod automatic_history;
 
 pub use contracts::{DocumentError, DocumentFormat};

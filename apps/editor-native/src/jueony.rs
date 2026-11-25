@@ -28,6 +28,10 @@ pub mod user_style_shortcuts;
 #[path = "final_two_line_approval.rs"]
 pub mod final_two_line_approval;
 
+#[cfg(windows)]
+#[path = "workspace_history_restore.rs"]
+pub mod workspace_history_restore;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,

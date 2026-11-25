@@ -33,7 +33,7 @@ impl WindowState {
                 [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
                     preview.prepare_manual_model(&store, name, context).ok().map(|request| (kind, request))
-                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 빈 행·열 삽입 기록을 선택하세요.")?
+                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 빈 행·열 편집 기록을 선택하세요.")?
             };
             let fixed_prompt = prepared.request_preview().map_err(|_| CHANGED)?;
             let provider = self.last_provider.get();

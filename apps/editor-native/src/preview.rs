@@ -3760,7 +3760,7 @@ impl Preview {
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
             ManualTarget::Table(cell) => {
                 let caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
-                self.finish_table_structure(version, caret, "표에 빈 행 또는 열을 넣었습니다.");
+                self.finish_table_structure(version, caret, "승인한 표 기록을 재생했습니다.");
             }
         }
         Ok(())

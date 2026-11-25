@@ -62,6 +62,8 @@ enum Step {
     Align { slot: u8, alignment: Alignment },
     InsertEmptyRow { slot: u8 },
     InsertEmptyColumn { slot: u8 },
+    DeleteEmptyRow { slot: u8 },
+    DeleteEmptyColumn { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -89,7 +91,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -100,6 +102,8 @@ impl PreparedManualRequest {
             [Command::Replace { .. }] => Step::Replace { slot },
             [Command::InsertSimpleTableRow(_)] => Step::InsertEmptyRow { slot },
             [Command::InsertSimpleTableColumn(_)] => Step::InsertEmptyColumn { slot },
+            [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
+            [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
@@ -112,7 +116,7 @@ impl PreparedManualRequest {
     }
 
     pub fn with_table_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
-        if !matches!(self.context.target, ManualTarget::Table(_))
+        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. })
             || !store.list(self.context.workspace).map_err(ManualModelError::Store)?
                 .iter().any(|definition| definition.name() == name)
         {
@@ -151,7 +155,7 @@ impl PreparedManualRequest {
     }
 
     fn table_review(&self, editor: &Jueony, context: &ManualContext, cell: CellParagraph)
-        -> Result<(u16, crate::TableDimensions, bool), ManualModelError>
+        -> Result<(u16, crate::TableDimensions, bool, bool), ManualModelError>
     {
         if cell.paragraph != 0 {
             return Err(ManualModelError::ChangedContext);
@@ -161,12 +165,22 @@ impl PreparedManualRequest {
                 let (_, row, dims) = self.recipe.preview_simple_table_row(editor, context.version, cell.table, context.format)
                     .map_err(ManualModelError::Replay)?.review();
                 if cell.row.checked_add(1) != Some(row) { return Err(ManualModelError::ChangedContext); }
-                Ok((row, dims, true))
+                Ok((row, dims, true, false))
             }
             Step::InsertEmptyColumn { .. } => {
                 let (_, column, dims) = self.recipe.preview_simple_table_column(editor, context.version, cell, context.format)
                     .map_err(ManualModelError::Replay)?.review();
-                Ok((column, dims, false))
+                Ok((column, dims, false, false))
+            }
+            Step::DeleteEmptyRow { .. } => {
+                let (_, dims) = self.recipe.preview_empty_table_row_delete(editor, context.version, cell, context.format)
+                    .map_err(ManualModelError::Replay)?.review();
+                Ok((cell.row, dims, true, true))
+            }
+            Step::DeleteEmptyColumn { .. } => {
+                let (_, column, dims) = self.recipe.preview_delete_empty_table_column_macro(editor, context.version, cell, context.format)
+                    .map_err(ManualModelError::Replay)?.review();
+                Ok((column, dims, false, true))
             }
             _ => Err(ManualModelError::InvalidPlan),
         }
@@ -195,12 +209,15 @@ impl ApprovedManualTransmission {
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
         if let ManualTarget::Table(cell) = self.0.context.target {
-            let (position, dims, row) = self.0.table_review(editor, &self.0.context, cell)?;
+            let (position, dims, row, delete) = self.0.table_review(editor, &self.0.context, cell)?;
             let address = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
                 cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-            let (rows, columns) = (dims.rows - u16::from(row), dims.columns - u16::from(!row));
-            return Ok((format!("{address}\n{rows}행 × {columns}열"), format!("{address}\n{}{} 위치에 빈 {} 삽입 · {}행 × {}열",
-                u32::from(position) + 1, if row { "행" } else { "열" }, if row { "행" } else { "열" }, dims.rows, dims.columns)));
+            let axis = if row { "행" } else { "열" };
+            let action = if delete { "삭제" } else { "삽입" };
+            let prior = |count: u16, changed: bool| if delete { count + u16::from(changed) } else { count - u16::from(changed) };
+            let (rows, columns) = (prior(dims.rows, row), prior(dims.columns, !row));
+            return Ok((format!("{address}\n{rows}행 × {columns}열"), format!("{address}\n{}{axis} 위치에 빈 {axis} {action} · {}행 × {}열",
+                u32::from(position) + 1, dims.rows, dims.columns)));
         }
         let (before, after) = match self.0.recipe.commands.as_slice() {
             [Command::Replace { start, end, paragraph_before, replacement, .. }] => (&paragraph_before[*start..*end], replacement.as_str()),
@@ -252,6 +269,12 @@ impl ApprovedManualReplay {
                 Step::InsertEmptyColumn { .. } => self.0.recipe.preview_simple_table_column(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply(editor, version, *cell, current.format))
                     .map(|receipt| receipt.version).map_err(ManualModelError::Replay),
+                Step::DeleteEmptyRow { .. } => self.0.recipe.preview_empty_table_row_delete(editor, version, *cell, current.format)
+                    .and_then(|review| review.approve().apply(editor, version, *cell, current.format))
+                    .map_err(ManualModelError::Replay),
+                Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, *cell, current.format)
+                    .and_then(|review| review.approve().apply_delete(editor, version, *cell, current.format))
+                    .map_err(ManualModelError::Replay),
                 _ => Err(ManualModelError::InvalidPlan),
             },
             ManualTarget::Body(range) => {

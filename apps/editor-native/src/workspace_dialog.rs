@@ -30,6 +30,8 @@ use folder_split::{FolderSplit, RELAYOUT};
 
 #[path = "workspace_work_root_dialog.rs"]
 mod work_root_dialog;
+#[path = "workspace_reference_file_dialog.rs"]
+mod reference_file_dialog;
 
 const WORKSPACES: u16 = 300;
 const THREADS: u16 = 301;
@@ -50,6 +52,7 @@ const FOLDER_SPLITTER: u16 = 315;
 const INLINE_FOLDERS: u16 = 316;
 const TOGGLE_INLINE_FOLDER: u16 = 340;
 const MANAGE_WORK_ROOT: u16 = 341;
+const MANAGE_REFERENCE_FILES: u16 = 346;
 const FOLDER_HEADING: u16 = 317;
 const WORKSPACE_NAME_LABEL: u16 = 318;
 const THREAD_NAME_LABEL: u16 = 319;
@@ -195,7 +198,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(command, ADD_WORKSPACE | RENAME_WORKSPACE | SWITCH_WORKSPACE
-            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES | TOGGLE_INLINE_FOLDER | MANAGE_WORK_ROOT)
+            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES | TOGGLE_INLINE_FOLDER | MANAGE_WORK_ROOT | MANAGE_REFERENCE_FILES)
     {
         return 0;
     }
@@ -247,6 +250,16 @@ fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::
     }
     if command == TOGGLE_INLINE_FOLDER {
         return toggle_inline_folder(window, state, &state.store.borrow());
+    }
+    if command == MANAGE_REFERENCE_FILES {
+        let mut store = state.store.borrow_mut();
+        let Some(workspace) = store.state().active_workspace() else {
+            return set_text(window, STATUS, "업무를 먼저 만들어 주세요.");
+        };
+        return match reference_file_dialog::show(window, &mut store, workspace) {
+            Ok(()) => Ok(()),
+            Err(_) => set_text(window, STATUS, "연결 참고 파일 창을 표시할 수 없습니다."),
+        };
     }
     if command == MANAGE_WORK_ROOT {
         let mut store = state.store.borrow_mut();
@@ -371,6 +384,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
     }
     let _ = unsafe { EnableWindow(control(window, MANAGE_FOLDERS)?, selected_workspace.is_some()) };
     let _ = unsafe { EnableWindow(control(window, MANAGE_WORK_ROOT)?, active_is_present) };
+    let _ = unsafe { EnableWindow(control(window, MANAGE_REFERENCE_FILES)?, active_is_present) };
     let mut rows = dialog.rows.borrow_mut();
     rows.workspaces = workspaces.into_iter().map(|(id, _)| id).collect();
     rows.threads = threads.into_iter().map(|(id, _)| id).collect();
@@ -785,7 +799,7 @@ const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
 type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
 
-const CONTROLS: [ControlSpec; 24] = [
+const CONTROLS: [ControlSpec; 25] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
@@ -805,11 +819,12 @@ const CONTROLS: [ControlSpec; 24] = [
     (SWITCH_THREAD, BUTTON, [320, 234, 60, 15], BUTTON_STYLE, "채팅 전환"),
     (STATUS, STATIC, [12, 257, 272, 18], 0, ""),
     (TOGGLE_INLINE_FOLDER, BUTTON, [294, 255, 86, 16], BUTTON_STYLE, "폴더 펼치기/접기"),
-    (REFRESH, BUTTON, [12, 282, 74, 16], BUTTON_STYLE, "새로 고침"),
-    (MANAGE_FOLDERS, BUTTON, [92, 282, 74, 16], BUTTON_STYLE, "연결 폴더"),
-    (IMPORT_WORKSPACES, BUTTON, [172, 282, 90, 16], BUTTON_STYLE, "이전 업무 가져오기"),
-    (MANAGE_WORK_ROOT, BUTTON, [267, 282, 52, 16], BUTTON_STYLE, "작업 폴더"),
-    (CLOSE, BUTTON, [324, 282, 56, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
+    (REFRESH, BUTTON, [12, 282, 50, 16], BUTTON_STYLE, "새로 고침"),
+    (MANAGE_FOLDERS, BUTTON, [67, 282, 50, 16], BUTTON_STYLE, "연결 폴더"),
+    (MANAGE_REFERENCE_FILES, BUTTON, [122, 282, 65, 16], BUTTON_STYLE, "참고 파일"),
+    (IMPORT_WORKSPACES, BUTTON, [192, 282, 80, 16], BUTTON_STYLE, "이전 업무 가져오기"),
+    (MANAGE_WORK_ROOT, BUTTON, [277, 282, 54, 16], BUTTON_STYLE, "작업 폴더"),
+    (CLOSE, BUTTON, [336, 282, 44, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
 const FOLDER_CONTROLS: [ControlSpec; 12] = [

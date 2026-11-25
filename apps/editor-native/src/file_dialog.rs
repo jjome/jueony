@@ -117,6 +117,16 @@ pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, F
     selected_filesystem_path(&dialog, owner)
 }
 
+pub(crate) fn open_linked_reference(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("업무에 연결할 원본 참고 파일", &[COMDLG_FILTERSPEC {
+        pszName: w!("참고 파일 (*.hwp; *.hwpx; *.pdf; *.docx; *.xlsx)"),
+        pszSpec: w!("*.hwp;*.hwpx;*.pdf;*.docx;*.xlsx"),
+    }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    selected_filesystem_path(&dialog, owner)
+}
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use modal_test::TEMPORARY_REFERENCE_REQUEST;
 

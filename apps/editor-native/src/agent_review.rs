@@ -50,6 +50,8 @@ pub(crate) mod agent_simple_column;
 pub(crate) mod agent_cell_padding;
 #[path = "agent_repeat_titles.rs"]
 pub(crate) mod agent_repeat_titles;
+#[path = "agent_table_page_break.rs"]
+pub(crate) mod agent_table_page_break;
 #[path = "agent_repeated_header_row.rs"]
 pub(crate) mod agent_repeated_header_row;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

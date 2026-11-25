@@ -217,7 +217,18 @@ fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
     match mode {
         Mode::Run(_) | Mode::BasicDraft(_) => {
             let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
-            build_input(&needle, &replacement, &variables).map(Input::Run)
+            use jueony_editor_native::business_form::BasicDraft;
+            let input = build_input(&needle, &replacement, &variables)?;
+            if matches!(mode, Mode::BasicDraft(BasicDraft::OfficialLetter))
+                && let Some(title) = input.variables.get(BasicDraft::ENCLOSURE_VARIABLE)
+                && !BasicDraft::valid_enclosure_title(title)
+            {
+                return Err(InputError::Field(VARIABLES, format!(
+                    "붙임 제목은 줄 구분 문자 없이 UTF-16 기준 {}자 이내로 입력하세요.",
+                    BasicDraft::ENCLOSURE_MAX_UNITS,
+                )));
+            }
+            Ok(Input::Run(input))
         }
         Mode::FinalTwoLine => {
             for (field, line) in [(NEEDLE, &needle), (REPLACEMENT, &replacement)] {
@@ -326,13 +337,18 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     let define = matches!(mode, Mode::Define | Mode::FinalTwoLine);
     let template_field = if matches!(mode, Mode::BasicDraft(_)) { FIELD | windows::Win32::UI::WindowsAndMessaging::ES_READONLY as u32 } else { FIELD };
     let two_lines = matches!(mode, Mode::FinalTwoLine);
+    let variable_hint = if matches!(mode, Mode::BasicDraft(jueony_editor_native::business_form::BasicDraft::OfficialLetter)) {
+        "변수는 한 줄에 이름=값. enclosure=붙임 제목 (선택, 텍스트만)"
+    } else {
+        "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)"
+    };
     let controls = [
         (LABEL, STATIC, [12, 14, 72, 12], 0, if two_lines { "첫째 줄" } else { "찾을 템플릿" }),
         (NEEDLE, EDIT, [86, 11, 258, 15], template_field, ""),
         (LABEL, STATIC, [12, 37, 72, 12], 0, if two_lines { "둘째 줄" } else { "바꿀 템플릿" }),
         (REPLACEMENT, EDIT, [86, 34, 258, 15], template_field, ""),
         (LABEL, STATIC, [12, 57, 332, 18], 0, if two_lines { "검토하고 승인하면 편집과 업무 기록을 함께 저장합니다." } else { "${name}은 변수 값을, $$는 $ 문자 하나를 넣습니다." }),
-        (LABEL, STATIC, [12, 81, 332, 14], 0, if two_lines { "기록 이름" } else if define { "정의 이름" } else { "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)" }),
+        (LABEL, STATIC, [12, 81, 332, 14], 0, if two_lines { "기록 이름" } else if define { "정의 이름" } else { variable_hint }),
         (VARIABLES, EDIT, [12, 97, 332, if define { 15 } else { 80 }], if define { FIELD } else { MULTILINE }, ""),
         (STATUS, STATIC, [12, if define { 119 } else { 184 }, 332, 30], 0, ""),
         (ACCEPT, BUTTON, [198, if define { 152 } else { 221 }, 68, 18], TAB | BS_DEFPUSHBUTTON as u32,

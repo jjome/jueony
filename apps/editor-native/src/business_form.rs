@@ -15,6 +15,14 @@ impl BasicDraft {
     pub const MARKER: &'static str = "초안 내용";
     pub const NOTICE: &'static str = "연습용 기본 초안";
 
+    pub const ENCLOSURE_VARIABLE: &'static str = "enclosure";
+    pub const ENCLOSURE_MAX_UNITS: usize = 160;
+
+    pub fn valid_enclosure_title(title: &str) -> bool {
+        title.encode_utf16().count() <= Self::ENCLOSURE_MAX_UNITS
+            && !title.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    }
+
     pub fn template(self) -> &'static str {
         match self {
             Self::OfficialLetter => "공문 · 제목: ${title} / 수신: ${recipient} / 요청: ${request}",
@@ -40,7 +48,17 @@ impl BasicDraft {
             }
             recipe.declare_variable(field, VariableType::Text)?;
         }
-        recipe.add_replacement(Self::MARKER, self.template())?;
+        let mut replacement = self.template().to_owned();
+        if self == Self::OfficialLetter && let Some(title) = values.get(Self::ENCLOSURE_VARIABLE) {
+            if !Self::valid_enclosure_title(title) {
+                return Err(ReplayError::InvalidVariable(Self::ENCLOSURE_VARIABLE.into()));
+            }
+            recipe.declare_variable(Self::ENCLOSURE_VARIABLE, VariableType::Text)?;
+            if !title.trim().is_empty() {
+                replacement.push_str(" / 붙임: ${enclosure}");
+            }
+        }
+        recipe.add_replacement(Self::MARKER, &replacement)?;
 
         let document_error = |error| ReplayError::Recipe(MacroRecipeError::Document(error));
         let mut editor = crate::open();
@@ -127,6 +145,50 @@ mod tests {
     use super::*;
     use crate::macro_replay::VariableType;
     use crate::{Paragraph, ReplaceText, TextRange, open};
+
+    #[test]
+    fn official_letter_enclosure_is_optional_and_saved_as_reviewed_text() {
+        let mut values = BTreeMap::from([
+            ("title".into(), "제목".into()),
+            ("recipient".into(), "수신처".into()),
+            ("request".into(), "검토 요청".into()),
+        ]);
+        let draft = BasicDraft::OfficialLetter;
+        let body = Paragraph { section: 0, index: 1 };
+        let old = "공문 · 제목: 제목 / 수신: 수신처 / 요청: 검토 요청";
+        assert_eq!(draft.preview(&values).unwrap().paragraph(body).unwrap(), old);
+        for empty in ["", " 　"] {
+            values.insert(BasicDraft::ENCLOSURE_VARIABLE.into(), empty.into());
+            assert_eq!(draft.preview(&values).unwrap().paragraph(body).unwrap(), old);
+        }
+        for invalid in ["줄\n바꿈", "제어\u{7f}", "줄\u{2028}구분", &"𐀀".repeat(81)] {
+            values.insert(BasicDraft::ENCLOSURE_VARIABLE.into(), invalid.into());
+            assert_eq!(draft.preview(&values).err(), Some(ReplayError::InvalidVariable("enclosure".into())));
+        }
+        assert!(BasicDraft::valid_enclosure_title(&"𐀀".repeat(80)));
+
+        let title = "설명서 ① 📝 ${title}";
+        values.insert(BasicDraft::ENCLOSURE_VARIABLE.into(), title.into());
+        let expected = format!("{old} / 붙임: {title}");
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("approved.hwpx");
+        let occupied = directory.path().join("existing.hwpx");
+        std::fs::write(&occupied, b"existing").unwrap();
+        let review = draft.preview(&values).unwrap();
+        assert_eq!(review.paragraph(body).unwrap(), expected);
+        drop(review);
+        assert!(!target.exists());
+
+        let mut approved = draft.preview(&values).unwrap().approve();
+        assert_eq!(approved.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+        assert_eq!(std::fs::read(occupied).unwrap(), b"existing");
+        assert_eq!(approved.save_new_file(target.clone()).unwrap().format, DocumentFormat::Hwpx);
+        let mut reopened = open();
+        let version = reopened.open_file(target).unwrap();
+        assert_eq!(reopened.paragraph(version, body).unwrap(), expected);
+        let notice = Paragraph { section: 0, index: 0 };
+        assert_eq!(reopened.paragraph(version, notice).unwrap(), BasicDraft::NOTICE);
+    }
 
     #[test]
     fn nr23_file_template_requires_approval_and_protects_the_bound_source_and_destination() {

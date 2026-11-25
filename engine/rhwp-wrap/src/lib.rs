@@ -1788,6 +1788,14 @@ impl Document {
         self.inner.set_table_pagination(table, options)
     }
 
+    /// Change only the page-break policy of a flat table, keeping its current heading rows and repeat setting.
+    pub fn set_table_page_break(
+        &mut self, table: TableAddress, page_break: TablePageBreak,
+    ) -> Result<(), TableStructureError> {
+        let current = self.table_pagination(table)?;
+        self.set_table_pagination(table, TablePagination { page_break, ..current })
+    }
+
     /// Merge the inclusive rectangle of a flat table that fits on one page.
     pub fn merge_table_cells(
         &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),

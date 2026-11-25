@@ -99,10 +99,45 @@ fn page_modes_and_heading_rows_survive_both_formats() {
 }
 
 #[test]
+fn page_break_only_preserves_the_loaded_headings_and_rejects_a_merged_table() {
+    let (mut document, table) = sample_rows(4);
+    let headings = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    document.set_table_pagination(table, headings).unwrap();
+    let (mut merged, merged_table) = sample_rows(4);
+    merged.merge_table_cells(merged_table, (3, 0), (3, 1)).unwrap();
+
+    for format in FORMATS {
+        let mut loaded = open_document(&document.encode(format).unwrap()).unwrap();
+        let before = loaded.encode(format).unwrap();
+        loaded.set_table_page_break(table, TablePageBreak::Row).unwrap();
+        assert_eq!(loaded.encode(format).unwrap(), before, "{format:?}");
+
+        for page_break in [TablePageBreak::Cell, TablePageBreak::None, TablePageBreak::Row] {
+            loaded.set_table_page_break(table, page_break).unwrap();
+            loaded = open_document(&loaded.encode(format).unwrap()).unwrap();
+            assert_eq!(loaded.table_pagination(table).unwrap(), TablePagination { page_break, ..headings });
+            for (row, text) in [(0, "첫제목"), (1, "둘째제목"), (2, "처음데이터"), (3, "마지막데이터")] {
+                let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+                assert_eq!(loaded.cell_paragraph_text(cell).unwrap(), text);
+            }
+        }
+
+        let mut unsupported = open_document(&merged.encode(format).unwrap()).unwrap();
+        let before = unsupported.encode(format).unwrap();
+        assert_eq!(
+            unsupported.set_table_page_break(merged_table, TablePageBreak::Row),
+            Err(TableStructureError::UnsupportedContent),
+        );
+        assert_eq!(unsupported.encode(format).unwrap(), before, "{format:?}");
+    }
+}
+
+#[test]
 fn row_break_repeats_both_heading_rows_on_continuation_page() {
     let (mut document, table) = sample();
-    let options = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    let options = TablePagination { page_break: TablePageBreak::Cell, header_rows: 2, repeat_header: true };
     document.set_table_pagination(table, options).unwrap();
+    document.set_table_page_break(table, TablePageBreak::Row).unwrap();
     for _ in 0..35 {
         document.apply(DocumentEdit::SplitParagraph {
             at: TextPosition { paragraph: FIRST, byte: 0 },

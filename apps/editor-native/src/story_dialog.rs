@@ -147,6 +147,12 @@ pub(crate) fn edit_style_name(
         SelectionCapture::Off, Some(StyleMove { available, apply }), false).map(|(text, _)| text)
 }
 
+pub(crate) fn edit_paste_choice_text(owner: HWND, initial: &str) -> Result<Option<String>, StoryDialogError> {
+    let text = initial.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
+    show_native_text(owner, "골라 붙이기 — 텍스트만", "외부 서식 없이 넣을 텍스트를 확인하세요 (최대 4096 UTF-16 단위).",
+        &text, false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
+}
+
 pub(crate) fn edit_body_insert_paragraphs(owner: HWND) -> Result<Option<String>, StoryDialogError> {
     show_native_text(owner, "본문 여러 문단 삽입 제안", "2~3문단을 줄마다 하나씩 입력하세요. 문구는 이 문서에만 사용됩니다.",
         "", false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
@@ -162,7 +168,7 @@ fn show_native_text(
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(StoryDialogError::InvalidOwner);
     }
-    if !read_only && !valid_text(original) {
+    if !read_only && !(if multiline { valid_multiline_text(original) } else { valid_text(original) }) {
         return Err(StoryDialogError::InvalidText);
     }
     let template = native_template(title, label, read_only, multiline, capture != SelectionCapture::Off,
@@ -275,7 +281,7 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
         let read = unsafe { GetWindowTextW(edit, &mut units) } as usize;
         if read == length {
             if let Ok(value) = String::from_utf16(&units[..read]) {
-                if state.multiline || valid_text(&value) {
+                if if state.multiline { valid_multiline_text(&value) } else { valid_text(&value) } {
                     remember_selection(window, state);
                     let value = if state.multiline { value.replace("\r\n", "\n") } else { value };
                     state.applied.replace(Some(value));
@@ -383,6 +389,11 @@ fn remember_selection(window: HWND, state: &DialogState) {
     if state.capture != SelectionCapture::Off && unsafe { GetFocus() } == edit {
         remember_directed_selection(edit, state);
     }
+}
+
+fn valid_multiline_text(value: &str) -> bool {
+    value.encode_utf16().take(MAX_UNITS + 1).count() <= MAX_UNITS
+        && !value.chars().any(|character| character.is_control() && !matches!(character, '\r' | '\n' | '\t'))
 }
 
 fn valid_text(value: &str) -> bool {

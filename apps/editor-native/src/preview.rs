@@ -41,6 +41,8 @@ use std::sync::Arc;
 
 #[path = "preview/body_font_menu.rs"]
 pub(crate) mod body_font_menu;
+#[path = "preview/paste_choice.rs"]
+mod paste_choice;
 #[path = "preview/body_size.rs"]
 mod body_size;
 #[path = "preview/agent_body_weight.rs"]

@@ -82,6 +82,8 @@ mod window_table_cell_size;
 mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_paste_choice.rs"]
+mod window_paste_choice;
 #[path = "window_special_input.rs"]
 mod window_special_input;
 #[path = "window_body_size.rs"]
@@ -521,7 +523,8 @@ impl Window {
                 || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
                 || window_body_size::body_size_shortcut(message.message, message.wParam).is_some()
                 || window_body_size::body_script_shortcut(message.message, message.wParam)
-                || window_body_size::direct_body_format_shortcut(message.message, message.wParam).is_some())
+                || window_body_size::direct_body_format_shortcut(message.message, message.wParam).is_some()
+                || window_paste_choice::paste_choice_shortcut(message.message, message.wParam))
         {
             unsafe { DispatchMessageW(message) };
             return;
@@ -745,6 +748,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
+        message if state.handle_paste_choice(hwnd, message, wparam, lparam) => (),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         message if state.handle_body_size(hwnd, message, wparam) => (),
         message if state.handle_body_script(hwnd, message, wparam, lparam) => (),
@@ -3166,7 +3170,7 @@ impl WindowState {
             let clipboard = match key {
                 key if key == VK_C.0 => Some(ClipboardCommand::Copy),
                 key if key == VK_X.0 => Some(ClipboardCommand::Cut),
-                key if key == VK_V.0 => Some(ClipboardCommand::Paste),
+                key if key == VK_V.0 && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) => Some(ClipboardCommand::Paste),
                 _ => None,
             };
             if let Some(command) = clipboard {

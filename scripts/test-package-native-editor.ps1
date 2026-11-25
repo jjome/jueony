@@ -144,6 +144,12 @@ $workspaceRoot = (New-Item -Path (Join-Path $scratch 'workspace install') -ItemT
 $workspaceInstall = & $workspaceKit.Installer -PackageDirectory $workspaceKit.PackageDirectory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 -InstallRoot $workspaceRoot
 Assert-Condition ($workspaceInstall.CommandLineExecutable -and $workspaceInstall.WorkspaceCommandLineExecutable) 'The requested CLI paths were not both returned.'
 Assert-Condition ((File-Hash $workspaceInstall.WorkspaceCommandLineExecutable) -ceq (File-Hash $workspaceInput)) 'Workspace CLI bytes changed during packaging or installation.'
+$noticeName = 'NATIVE-GIX-NOTICES.md'
+$installedNotice = Join-Path $workspaceInstall.Directory $noticeName
+Assert-Condition ((File-Hash $installedNotice) -ceq (File-Hash (Join-Path $repo $noticeName))) 'Gitoxide notices changed during packaging or installation.'
+[IO.File]::Delete($installedNotice)
+Assert-Failure { & $packager -VerifyDirectory $workspaceInstall.Directory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 } 'file inventory differs'
+[IO.File]::Copy((Join-Path $repo $noticeName), $installedNotice)
 'tampered' | Add-Content -LiteralPath $workspaceInstall.WorkspaceCommandLineExecutable
 Assert-Failure { & $packager -VerifyDirectory $workspaceInstall.Directory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 } 'jueony-workspace.exe'
 Assert-Condition ($installed.ManifestSha256 -ceq $one.ManifestSha256) 'Kit installation changed the package digest.'

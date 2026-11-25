@@ -23,3 +23,17 @@ HWPX 재인코딩 지문 및 이전 이벤트 복구 여부는 미확인이다. 
 | `pin.log` | `ec893275a6adffa5d7d196b4c9fc90f5af4e7db894f2a8592c00cd33c5057578` |
 | `metadata.json` | `6205dba87f5b20c0ae8c4fe299cf4d2b46dd5c788d66d4866fe713a3dfa8ecc6` |
 | `host-gate.log` | `0f1b7b38dc023def318717829d205a403015c735cdc2e0c090a58ea1d65a63be` |
+
+## 제품 경로 재실행
+
+기존 LLVM MinGW 환경(`scripts/Build-RhwpWrap.ps1`의 링커, CC, AR 및 GNU 런타임 경로)을 적용하고 위 표적을 실행했다. Windows GNU Rust 1.93.1, 공식 256패치 준비 엔진, 이 작업트리의 오프라인 인덱스와 타깃 디렉터리를 사용했다. `TEMP`와 `TMP`도 작업트리의 폐기용 `scratch`로 지정했다. 실행 직전 가용 메모리는 4,852,056,064바이트, 활성 링커는 0개였다. 다른 Rust 컴파일러의 존재 자체는 시작 조건에 포함하지 않았다. 첫 실행은 MinGW 경로가 빠져 `dlltool.exe` 오류로 종료 코드 101이었다.
+
+정확한 제품 `--lib` 재시작 표적은 종료 코드 0이었다. 컴파일과 링크는 15분 28초, 시험 본문은 1.65초였다. 1건 통과, 0실패, 214건 필터링. 하나의 시험에서 합성 HWP와 HWPX를 모두 처리했다. 최초 실제 저장 뒤 Git writer를 실패시켜 pending 이벤트를 확인하고, 편집기와 workspace store를 재생성한 뒤 같은 영구 ID로 재저장했다. 재저장한 파일의 실제 바이트와 해당 Git 이벤트에서 읽은 바이트가 일치했다. 외부 교체 후에는 기존 세션의 저장이 거절되고 교체 파일 바이트가 유지됐으며, 재열기 뒤 새 ID에만 이력이 기록됐다.
+
+이 시험은 최초 저장과 재시도 바이트가 같으면 기존 이벤트 복구, 다르면 기존 pending 유지와 새 이력을 검증한다. 시험 출력에 형식별로 실행된 분기가 표시되지 않아 HWPX 재인코딩의 바이트 동등 여부는 미계측이다. 앱 프로세스 재시작, Win32, 미저장 편집이 있는 상태는 이 표적의 범위 밖이다. 제품 수정은 없었다.
+
+| 로컬 로그 | SHA-256 |
+| --- | --- |
+| `restart-mingw-test.log` | `8809c9af4eb575f82cea92c2fbf5d8fb012dfb0e7ba0775f02119fae1c3fc477` |
+| `restart-run-gate.log` | `32c33ee21e97c33cb4178a333c15f37e66eb4d40a5b669d97a841b2500051ea9` |
+| `restart-test.log` | `9fedd8cd8d0fa0cf9da6e5072be3658f1f822c4dfd714127b0261774418e2a3a` |

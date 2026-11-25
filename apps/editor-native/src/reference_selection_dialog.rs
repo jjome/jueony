@@ -201,9 +201,9 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
-    let background = (count == 1).then(|| {
+    let background = (1..=2).contains(&count).then(|| {
         let mut background = BackgroundSearch::new(&start, &finish);
-        background.auto = Some(AutoRefresh::new(&probe, &verify_scope));
+        if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
         background
     });
     let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original), background)? {
@@ -1248,6 +1248,15 @@ mod original_preview_tests {
 
     #[test]
     fn linked_worker_dialog_does_not_publish_after_query_change_or_destroy() {
+        exercise_worker_dialog(false);
+    }
+
+    #[test]
+    fn linked_two_file_dialog_does_not_publish_after_query_change_or_destroy() {
+        exercise_worker_dialog(true);
+    }
+
+    fn exercise_worker_dialog(two_files: bool) {
         use std::{sync::mpsc, time::{Duration, Instant}};
         let scratch = tempfile::tempdir().unwrap();
         let mut store = WorkspaceStore::open(scratch.path()).unwrap();
@@ -1264,24 +1273,33 @@ mod original_preview_tests {
         let document = editor.paste_body(blank, at, at, "합성 근거 47000").unwrap().version;
         let file = scratch.path().join("worker.hwpx");
         let bytes = editor.encode_document(document, DocumentFormat::Hwpx).unwrap();
-        let changed = editor.paste_body(document, at, at, "새 ").unwrap().version;
-        let changed = editor.encode_document(changed, DocumentFormat::Hwpx).unwrap();
+        let changed_document = editor.paste_body(document, at, at, "새 ").unwrap().version;
+        let changed = editor.encode_document(changed_document, DocumentFormat::Hwpx).unwrap();
         std::fs::write(&file, &bytes).unwrap();
         let relative = FolderRelativePath::parse(Path::new("worker.hwpx")).unwrap();
+        let mut paths = vec![relative];
+        if two_files {
+            let path = FolderRelativePath::parse(Path::new("other.hwp")).unwrap();
+            std::fs::write(scratch.path().join(path.as_path()), editor.encode_document(changed_document, DocumentFormat::Hwp).unwrap()).unwrap();
+            paths.push(path);
+        }
         let store = RefCell::new(store);
         let (entered, ready) = mpsc::channel();
         let release = RefCell::new(None);
         let start = |generation, query, question, stable| {
             let store = store.borrow();
-            let sources = native::NativeSources::new(&store, workspace, store.state().revision(), folder, vec![relative.clone()])
+            let sources = native::NativeSources::new(&store, workspace, store.state().revision(), folder, paths.clone())
                 .map_err(|error| error.to_string())?;
             let (resume, gate) = mpsc::channel();
             release.replace(Some(resume));
             let entered = entered.clone();
+            let first = paths[0].clone();
             PendingSearch::start(sources, generation, query, question, stable, move |store, workspace, folder, path| {
                 let snapshot = store.read_linked_original_snapshot(workspace, folder, path);
-                entered.send(()).unwrap();
-                gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                if path == &first {
+                    entered.send(()).unwrap();
+                    gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
                 snapshot
             })
         };
@@ -1301,10 +1319,10 @@ mod original_preview_tests {
         };
         let verify = || current.borrow().as_ref().unwrap().check_scope(&mut store.borrow_mut());
         let mut background = BackgroundSearch::new(&start, &finish);
-        background.auto = Some(AutoRefresh::new(&probe, &verify));
+        if !two_files { background.auto = Some(AutoRefresh::new(&probe, &verify)); }
         let state = DialogState::new(Stage::Search(Search {
             background: Some(background),
-            original: None, bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
+            original: None, bound_original: RefCell::new(None), count: paths.len(), questions: true, refresh: true,
             last_mode: Cell::new(None), find: &|_, _| panic!("search ran on the UI thread"),
             preview: &|_| panic!("no preview"), results: RefCell::new(None),
             selected: RefCell::new(None), insufficient: Cell::new(false),
@@ -1338,7 +1356,15 @@ mod original_preview_tests {
         begin();
         finish_pending();
         assert_eq!(published.get(), 1);
-        assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), 1);
+        assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), paths.len());
+        if two_files {
+            begin();
+            unsafe { DestroyWindow(window) }.unwrap();
+            drop(state);
+            release.take().unwrap().send(()).unwrap();
+            assert_eq!(published.get(), 1);
+            return;
+        }
         let wait_probes = || {
             let deadline = Instant::now() + Duration::from_secs(5);
             while search.background.as_ref().unwrap().auto.as_ref().unwrap().probe.borrow().is_some() {

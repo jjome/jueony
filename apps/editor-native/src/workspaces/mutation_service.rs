@@ -108,6 +108,24 @@ impl<'a> WorkspaceMutations<'a> {
         self.locks.with_policy(|locks| Ok(locks.protecting(scopes).is_some()))
     }
 
+    /// Read the atomically published policy for display without creating a policy directory or guard.
+    pub fn file_is_protected(
+        root: &'a WorkspaceRoot, profile: &Path, workspace: WorkspaceId, relative: &FolderRelativePath,
+    ) -> io::Result<bool> {
+        let profile = CheckedDirectory::open_for_store(profile).map_err(io::Error::other)?;
+        let directory = profile.canonical_path().map_err(io::Error::other)?
+            .join(format!("mutation-locks-{}", workspace.get()));
+        match std::fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            result => { result?; }
+        }
+        let guard = CheckedDirectory::open_for_store(&directory).map_err(io::Error::other)?;
+        let service = Self::new(root, guard.canonical_path().map_err(io::Error::other)?)?;
+        let locks = service.locks.load()?;
+        let (_, endpoint) = service.inspect_edit(relative, &locks)?;
+        Ok(endpoint.protected_by.is_some())
+    }
+
     pub fn prepare_edit(&self, relative: FolderRelativePath) -> io::Result<PreparedWorkspaceEdit> {
         let decision = self.locks.with_policy(|locks| {
             let (_, endpoint) = self.inspect_edit(&relative, locks)?;

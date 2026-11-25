@@ -74,7 +74,7 @@ impl MutationLockStore {
             .open(self.directory.join("mutation-locks.guard"))
     }
 
-    fn load(&self) -> io::Result<MutationLocks> {
+    pub(crate) fn load(&self) -> io::Result<MutationLocks> {
         let file = match File::open(self.path()) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound =>

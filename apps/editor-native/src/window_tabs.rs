@@ -11,7 +11,7 @@ use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
 use crate::file_dialog;
 use crate::preview::Preview;
 
-use super::document_tab_session::{DocumentTabSession, TabDocument};
+use super::document_tab_session::{DocumentTabSession, TabDocument, TabProtection};
 use super::{WindowState, dpi, file_error_message, show_file_error};
 
 pub(super) struct WindowTabs {
@@ -33,6 +33,7 @@ impl WindowState {
         strip.replace(session.entries(), Some(session.active()))?;
         self.tab_height.set(strip.height_px());
         self.tabs.replace(Some(WindowTabs { strip, session }));
+        self.update_tab_name();
         self.png_tab_scope.borrow_mut().clear();
         self.stamp_png_tab_scope();
         Ok(())
@@ -50,11 +51,36 @@ impl WindowState {
 
     pub(super) fn update_tab_name(&self) {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
+        let Ok(preview) = self.preview.try_borrow() else { return };
+        let store = self.tab_protection_store();
+        let protected = |document: &Preview| document_protection(&store, document.file_path());
+        self.document_protection.set(protected(&preview));
         let Some(WindowTabs { strip, session }) = session.as_mut() else { return };
-        let changed = session.rename_active(&self.preview, |entries, id| strip.replace(entries, Some(id)));
+        let changed = session.refresh_labels(&preview, protected, |entries, id| strip.replace(entries, Some(id)));
         if matches!(changed, Ok(true)) {
             self.tab_height.set(strip.height_px());
         }
+    }
+
+    fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {
+        use std::io;
+        let profile = match super::workspace_session_fixture() {
+            Some(directory) => Some(directory),
+            None => {
+                use crate::profile_directory::{ProfileArea, ProfileDirectory};
+                let area = ProfileArea::Workspaces;
+                let profile = self.view_profile.borrow();
+                #[cfg(test)]
+                if profile.is_none() { return Ok(None); }
+                let directory = match profile.as_ref() {
+                    Some(profile) => profile.with_area(area),
+                    None => ProfileDirectory::for_current_user(area).map_err(io::Error::other)?,
+                };
+                directory.existing().map_err(io::Error::other)?
+            }
+        };
+        profile.map(|directory| jueony_editor_native::workspaces::WorkspaceStore::open(&directory))
+            .transpose().map_err(io::Error::other)
     }
 
     pub(super) fn add_document_tab(&self, hwnd: HWND, open: bool) {
@@ -316,5 +342,71 @@ impl WindowState {
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         let _ = unsafe { SetFocus(Some(hwnd)) };
         self.refresh_file_view(hwnd);
+    }
+}
+
+fn document_protection(
+    store: &std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>>,
+    path: Option<&std::path::Path>,
+) -> TabProtection {
+    use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
+    let Some(path) = path else { return TabProtection::Unprotected };
+    let store = match store {
+        Ok(Some(store)) => store,
+        Ok(None) => return TabProtection::Unprotected,
+        Err(_) => return TabProtection::Unavailable,
+    };
+    let inspect = || -> std::io::Result<bool> {
+        let roots = store.state().workspaces().iter()
+            .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+        if roots.clone().next().is_none() {
+            return Ok(false);
+        }
+        let path = path.canonicalize()?;
+        let Some((owner, root, relative)) = save_owner(&path, roots)? else { return Ok(false) };
+        WorkspaceMutations::file_is_protected(root, store.directory(), owner, &relative)
+    };
+    match inspect() {
+        Ok(false) => TabProtection::Unprotected,
+        Ok(true) => TabProtection::ReadOnly,
+        Err(_) => TabProtection::Unavailable,
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::*;
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+
+    #[test]
+    fn document_protection_distinguishes_missing_unlocked_locked_and_unreadable_policy() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("root");
+        let profile = scratch.path().join("profile");
+        for directory in [&root, &profile] { std::fs::create_dir(directory).unwrap(); }
+        let file = root.join("bound.hwpx");
+        let unrelated = scratch.path().join("unrelated.hwp");
+        for path in [&file, &unrelated] { std::fs::write(path, b"synthetic").unwrap(); }
+
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "시험 업무" }).unwrap();
+        let owner = store.state().active_workspace().unwrap();
+        store.set_work_root(owner, Some(&root)).unwrap();
+        let policy = profile.join(format!("mutation-locks-{}", owner.get()));
+        let state = || Ok(Some(WorkspaceStore::open(&profile).unwrap()));
+        assert_eq!(document_protection(&state(), Some(&file)), TabProtection::Unprotected);
+        assert!(!policy.exists());
+
+        let root = store.state().workspace(owner).unwrap().work_root().unwrap();
+        let service = WorkspaceMutations::for_workspace(root, &profile, owner).unwrap();
+        let relative = FolderRelativePath::root();
+        service.protect_directory(&relative, true).unwrap();
+        assert_eq!(document_protection(&state(), Some(&file)), TabProtection::ReadOnly);
+        service.protect_directory(&relative, false).unwrap();
+        assert_eq!(document_protection(&state(), Some(&file)), TabProtection::Unprotected);
+        std::fs::write(policy.join("mutation-locks.json"), b"{").unwrap();
+        assert_eq!(document_protection(&state(), Some(&file)), TabProtection::Unavailable);
+        assert_eq!(document_protection(&state(), Some(&unrelated)), TabProtection::Unprotected);
+        assert_eq!(document_protection(&state(), None), TabProtection::Unprotected);
     }
 }

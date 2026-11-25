@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::time::Instant;
 
 use crate::auto_recovery::{AutoRecovery, RecoveryUpdate};
@@ -7,6 +6,24 @@ use crate::page::View;
 use crate::preview::Preview;
 
 use super::{DocumentViewBinding, RECOVERY_FAILED};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum TabProtection {
+    #[default]
+    Unprotected,
+    ReadOnly,
+    Unavailable,
+}
+
+impl TabProtection {
+    pub(super) fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Unprotected => None,
+            Self::ReadOnly => Some("읽기 전용"),
+            Self::Unavailable => Some("보호 상태 확인 불가"),
+        }
+    }
+}
 
 pub(super) struct TabDocument {
     pub(super) preview: Preview,
@@ -44,18 +61,22 @@ impl DocumentTabSession {
         (target != index).then_some(self.entries[target].id)
     }
 
-    pub(super) fn rename_active(
+    pub(super) fn refresh_labels(
         &mut self,
-        preview: &RefCell<Preview>,
+        preview: &Preview,
+        protected: impl Fn(&Preview) -> TabProtection,
         present: impl FnOnce(&[DocumentTab], DocumentTabId) -> Result<(), DocumentTabsError>,
     ) -> Result<bool, DocumentTabsError> {
-        let label = tab_label(&preview.borrow(), self.active);
-        let index = self.active_index()?;
-        if self.entries[index].label == label {
+        let mut entries = self.entries.clone();
+        for entry in &mut entries {
+            let document = if entry.id == self.active { preview } else {
+                self.parked_preview(entry.id).ok_or(DocumentTabsError::UnknownSelection)?
+            };
+            entry.label = tab_label_with_protection(document, entry.id, protected(document));
+        }
+        if entries == self.entries {
             return Ok(false);
         }
-        let mut entries = self.entries.clone();
-        entries[index].label = label;
         present(&entries, self.active)?;
         self.entries = entries;
         Ok(true)
@@ -152,12 +173,17 @@ impl DocumentTabSession {
 }
 
 fn tab_label(preview: &Preview, id: DocumentTabId) -> String {
+    tab_label_with_protection(preview, id, TabProtection::Unprotected)
+}
+
+fn tab_label_with_protection(preview: &Preview, id: DocumentTabId, protection: TabProtection) -> String {
     let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
         return format!("제목 없음 {}", id.get());
     };
     let name = name.to_string_lossy();
+    let prefix = protection.label().map_or_else(String::new, |label| format!("[{label}] "));
     let mut remaining = MAX_LABEL_UNITS;
-    name.chars().take_while(|character| {
+    prefix.chars().chain(name.chars()).take_while(|character| {
         let needed = character.len_utf16();
         if remaining < needed { return false }
         remaining -= needed;

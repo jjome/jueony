@@ -4516,3 +4516,62 @@ fn n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus() {
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
+
+#[test]
+fn native_protected_tabs_follow_path_owner_after_workspace_switch() {
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
+
+    on_worker_desktop("native_protected_tabs_follow_path_owner_after_workspace_switch", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let owner_root = scratch.path().join("owner");
+        let other_root = scratch.path().join("other");
+        for root in [&owner_root, &other_root] { std::fs::create_dir(root).unwrap(); }
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "원본 업무" }).unwrap();
+        let owner = store.state().active_workspace().unwrap();
+        store.set_work_root(owner, Some(&owner_root)).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        let other = store.state().active_workspace().unwrap();
+        store.set_work_root(other, Some(&other_root)).unwrap();
+
+        let mut editor = jueony_editor_native::open();
+        let document = editor.create_document().unwrap();
+        let source = owner_root.join("owned.hwpx");
+        let unrelated = other_root.join("other.hwp");
+        for path in [&source, &unrelated] { editor.save_new_file(document, path.clone()).unwrap(); }
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        state.enable_document_tabs(window.hwnd).unwrap();
+        state.open_document_path(window.hwnd, source);
+        let owned_tab = state.active_document_tab().unwrap();
+        assert!(state.create_document_tab(window.hwnd, Some(unrelated)));
+
+        let protect = |store: &WorkspaceStore, locked| {
+            let root = store.state().workspace(owner).unwrap().work_root().unwrap();
+            WorkspaceMutations::for_workspace(root, &directory, owner).unwrap()
+                .protect_directory(&FolderRelativePath::root(), locked).unwrap();
+        };
+        let owned_label = || {
+            state.tabs.borrow().as_ref().unwrap().session.entries().iter()
+                .find(|entry| entry.id == owned_tab).unwrap().label.clone()
+        };
+        protect(&store, true);
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+        state.update_tab_name();
+        assert!(owned_label().starts_with("[읽기 전용] "));
+        assert_eq!(state.document_protection.get(), super::document_tab_session::TabProtection::Unprotected);
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        state.update_tab_name();
+        assert!(owned_label().starts_with("[읽기 전용] "));
+        state.cycle_document_tab(window.hwnd, false);
+        assert_eq!(state.active_document_tab(), Some(owned_tab));
+        assert_eq!(state.document_protection.get(), super::document_tab_session::TabProtection::ReadOnly);
+        protect(&store, false);
+        state.update_tab_name();
+        assert_eq!(owned_label(), "owned.hwpx");
+        assert_eq!(state.document_protection.get(), super::document_tab_session::TabProtection::Unprotected);
+    });
+}

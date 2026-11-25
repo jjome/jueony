@@ -422,6 +422,7 @@ struct WindowState {
     tab_height: Cell<u32>,
     chat_pane: window_chat_pane::ChatPane,
     view_profile: RefCell<Option<ProfileDirectory>>,
+    document_protection: Cell<document_tab_session::TabProtection>,
     document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
@@ -546,6 +547,7 @@ impl Window {
             tab_height: Cell::new(0),
             chat_pane: window_chat_pane::ChatPane::default(),
             view_profile: RefCell::new(None),
+            document_protection: Cell::default(),
             document_view: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
@@ -661,7 +663,11 @@ unsafe extern "system" fn window_proc(
         WM_SIZE => {
             state.layout_chat_pane(hwnd);
         }
-        WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
+        WM_MOVE => invalidate(hwnd),
+        WM_SETFOCUS => {
+            state.update_tab_name();
+            invalidate(hwnd);
+        }
         WM_KILLFOCUS => {
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
@@ -1024,6 +1030,7 @@ impl WindowState {
         }
         self.file_prompt.set(false);
         self.refresh_workspace_pane_label();
+        self.update_tab_name();
         self.refresh_requested_chat_pane(hwnd);
         self.tsf_update(hwnd);
     }
@@ -2467,11 +2474,15 @@ impl WindowState {
                     })
                 };
                 let body_span = preview.body_span_fragments();
+                let protected_notice = self.document_protection.get().label().map(|label| match preview.notice() {
+                    Some(notice) => format!("{label} · {notice}"),
+                    None => label.to_owned(),
+                });
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
                     document_page: preview.page(),
-                    notice: preview.notice(),
+                    notice: protected_notice.as_deref().or_else(|| preview.notice()),
                     focused,
                     caret,
                     anchor,

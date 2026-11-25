@@ -234,3 +234,108 @@ fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
         }
     });
 }
+
+#[test]
+fn workspace_pane_opens_history_after_normal_save_in_both_formats() {
+    use jueony_editor_native::{CellTextPosition, ReplaceText, TextRange, workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, IsWindowVisible};
+
+    window_tabs_test::on_worker_desktop("workspace_pane_opens_history_after_normal_save_in_both_formats", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspace_dir).unwrap();
+        let mut add_workspace = |name| {
+            let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
+                else { panic!("workspace") };
+            workspace
+        };
+        let workspace = add_workspace("이력 업무");
+        let neighbor = add_workspace("별도 업무");
+        let root = scratch.path().join("work");
+        let other = scratch.path().join("other");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        store.set_work_root(neighbor, Some(&other)).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        state.toggle_workspace_pane(hwnd);
+        let button = unsafe { GetDlgItem(Some(hwnd), 1706) }.unwrap();
+        assert!(unsafe { IsWindowVisible(button) }.as_bool());
+        let click = || unsafe { SendMessageW(button, BM_CLICK, None, None) };
+        let notice = || state.preview.borrow().notice().unwrap_or_default().to_owned();
+        click();
+        assert!(notice().contains("문서를 저장한 뒤"));
+
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let path = root.join("current").with_extension(extension);
+            let blank = editor.create_document().unwrap();
+            let body = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "original",
+            }).unwrap();
+            let source = editor.insert_table(body, TextPosition { paragraph, byte: 8 }, 2, 2).unwrap();
+            let table = [paragraph, Paragraph { index: 1, ..paragraph }].into_iter()
+                .find_map(|anchor| editor.tables(source, anchor).ok()?.first().copied())
+                .expect("one table after the body text");
+            let cell = CellParagraph { table, row: 1, column: 0, paragraph: 0 };
+            std::fs::write(&path, editor.encode_document(source, format).unwrap()).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab();
+            click();
+            assert!(notice().contains("저장된 버전 이력이 없습니다"));
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+            assert!(state.preview.borrow().has_unsaved_changes(), "body edit before save: {}", notice());
+            state.run_file_command(hwnd, FileCommand::Save);
+            assert!(!state.preview.borrow().has_unsaved_changes(), "ordinary save: {}", notice());
+            let saved = std::fs::read(&path).unwrap();
+            let id = state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap()
+                .unwrap_or_else(|| panic!("{extension}: no ID after normal save. Status: {}", notice()));
+            let history = jueony_editor_native::document_history::WorkspaceHistory::open_existing(&mut store, workspace).unwrap().unwrap();
+            let versions = history.versions(&id, format).unwrap();
+            assert_eq!(versions.len(), 1);
+            assert_eq!(history.read_version(&id, format, &versions[0].id).unwrap().unwrap(), saved);
+
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: neighbor }).unwrap();
+            click();
+            assert!(notice().contains("활성 업무의 작업 폴더에 속하지 않습니다"));
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+            let reopened = editor.open_document(&saved).unwrap();
+            let caret = editor.cell_caret_rect(reopened, CellTextPosition { paragraph: cell, byte: 0 }).unwrap();
+            let body_caret = editor.caret_rect(reopened, TextPosition { paragraph, byte: 0 }).unwrap();
+            {
+                let mut preview = state.preview.borrow_mut();
+                let _ = preview.begin_text_drag(caret.x, caret.y + caret.height / 2.0);
+                assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Cell(cell));
+                assert!(preview.committed_unit(u16::from(b'Y')));
+                let _ = preview.begin_text_drag(body_caret.x, body_caret.y + body_caret.height / 2.0);
+                assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+            }
+            let revision = state.preview.borrow().document_version();
+            HISTORY_DRIVE.set(Some((false, 0, Instant::now() + Duration::from_secs(12))));
+            HISTORY_REVIEW.set(None);
+            let timer = unsafe { SetTimer(Some(hwnd), 0x432, 20, Some(drive_history_comparison)) };
+            assert_ne!(timer, 0);
+            click();
+            unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+            assert_eq!(HISTORY_REVIEW.take(), Some(1), "{extension}: {}", notice());
+            let preview = state.preview.borrow();
+            let current = preview.text_snapshot().unwrap();
+            assert_eq!((current.version, current.paragraph, current.caret), (revision, DocumentSourceLocation::Cell(cell), 0));
+            assert!(preview.has_unsaved_changes());
+            assert_eq!(state.active_document_tab(), tab);
+            assert!(!state.file_prompt.get());
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+    });
+}

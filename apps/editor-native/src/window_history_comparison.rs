@@ -1,9 +1,54 @@
-use super::WindowState;
+use super::{WindowState, workspace_session_fixture};
 use crate::{document_tabs::DocumentTabId, workspace_dialog::document_history::choose_workspace_version};
-use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceStore}};
+use crate::workspace_session::WorkspaceSession;
+use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore}};
 use windows::Win32::Foundation::HWND;
 
 impl WindowState {
+    pub(super) fn open_current_document_history(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        let Some(tab) = self.active_document_tab() else {
+            return self.set_notice(hwnd, "이력을 확인할 문서 탭이 없습니다.");
+        };
+        let mut session = match WorkspaceSession::existing(workspace_session_fixture()) {
+            Ok(Some(session)) => session,
+            Ok(None) => return self.set_notice(hwnd, "먼저 업무를 선택하세요."),
+            Err(_) => return self.set_notice(hwnd, "업무 상태를 읽을 수 없습니다."),
+        };
+        let Some(workspace) = session.active_workspace_id() else {
+            return self.set_notice(hwnd, "먼저 업무를 선택하세요.");
+        };
+        let store = session.store_mut();
+        let preview = self.preview.borrow();
+        let Some(parent) = preview.file_path().and_then(std::path::Path::parent) else {
+            drop(preview);
+            return self.set_notice(hwnd, "문서를 저장한 뒤 버전 이력을 확인하세요.");
+        };
+        // Check ownership before lookup so a file in another workspace has a distinct notice.
+        match store.resolve_work_root_save_parent(workspace, parent) {
+            Ok(_) => {}
+            Err(error) => {
+                drop(preview);
+                return self.set_notice(hwnd, match error {
+                    WorkspaceRootError::NotAssigned => "현재 업무의 작업 폴더를 먼저 연결하세요.",
+                    WorkspaceRootError::OutsideRoot => "현재 문서는 활성 업무의 작업 폴더에 속하지 않습니다.",
+                    _ => "현재 문서의 업무 소유권을 확인할 수 없습니다.",
+                });
+            }
+        }
+        let format = preview.preferred_format();
+        let document = preview.workspace_history_document_id(store, workspace);
+        drop(preview);
+        let document = match document {
+            Ok(Some(document)) => document,
+            Ok(None) => return self.set_notice(hwnd, "현재 문서에 저장된 버전 이력이 없습니다."),
+            Err(_) => return self.set_notice(hwnd, "현재 문서의 버전 이력을 확인할 수 없습니다."),
+        };
+        self.compare_workspace_version(hwnd, store, tab, workspace, &document, format);
+    }
+
     /// The caller resolves the persisted document ID and format for this active tab.
     pub(super) fn compare_workspace_version(
         &self, hwnd: HWND, store: &mut WorkspaceStore, tab: DocumentTabId,

@@ -4371,6 +4371,13 @@ impl Preview {
         self.file.as_deref()
     }
 
+    pub(crate) fn workspace_history_document_id(
+        &self, store: &mut jueony_editor_native::workspaces::WorkspaceStore,
+        workspace: jueony_editor_native::workspaces::WorkspaceId,
+    ) -> std::io::Result<Option<String>> {
+        self.editor.workspace_history_document_id(self.version, store, workspace)
+    }
+
     pub(crate) fn body_formatting_target(&self) -> BodyFormattingTarget {
         BodyFormattingTarget {
             owner: self.formatting_owner.clone(),

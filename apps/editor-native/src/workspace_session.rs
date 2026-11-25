@@ -47,6 +47,10 @@ impl WorkspaceSession {
         &self.store
     }
 
+    pub(crate) fn store_mut(&mut self) -> &mut WorkspaceStore {
+        &mut self.store
+    }
+
     pub(crate) fn active_workspace_id(&self) -> Option<jueony_editor_native::workspaces::WorkspaceId> {
         self.store.state().active_workspace()
     }

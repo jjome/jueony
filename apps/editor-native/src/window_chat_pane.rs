@@ -35,6 +35,7 @@ mod work_tree;
 mod workspace_layout;
 
 const WORKSPACE_BUTTON_ID: usize = 1704;
+const HISTORY_BUTTON_ID: usize = 1706;
 const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
 const VIEW_FILE: &str = "chat-pane-view-v1.txt";
 const DEFAULT_WIDTH: i32 = 360;
@@ -81,6 +82,7 @@ impl PaneView {
 pub(super) struct ChatPane {
     controls: Cell<Option<Controls>>,
     workspace_button: Cell<Option<HWND>>,
+    history_button: Cell<Option<HWND>>,
     work_tree: RefCell<Option<WorkDocumentTree>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
@@ -90,7 +92,8 @@ pub(super) struct ChatPane {
 impl Default for ChatPane {
     fn default() -> Self {
         Self {
-            controls: Cell::new(None), workspace_button: Cell::new(None), width: Cell::new(DEFAULT_WIDTH),
+            controls: Cell::new(None), workspace_button: Cell::new(None), history_button: Cell::new(None),
+            width: Cell::new(DEFAULT_WIDTH),
             work_tree: RefCell::new(None), drag: Cell::new(None), view: Cell::default(),
         }
     }
@@ -114,10 +117,12 @@ impl WindowState {
         }
         if let Some(button) = self.chat_pane.workspace_button.take() {
             self.remove_work_document_tree(owner);
-            if unsafe { GetFocus() } == button {
-                let _ = unsafe { SetFocus(Some(owner)) };
+            for control in [Some(button), self.chat_pane.history_button.take()].into_iter().flatten() {
+                if unsafe { GetFocus() } == control {
+                    let _ = unsafe { SetFocus(Some(owner)) };
+                }
+                let _ = unsafe { DestroyWindow(control) };
             }
-            let _ = unsafe { DestroyWindow(button) };
         } else {
             let button = unsafe {
                 CreateWindowExW(Default::default(), w!("BUTTON"), w!("업무 관리"), WS_CHILD | WS_TABSTOP,
@@ -126,6 +131,15 @@ impl WindowState {
             match button {
                 Ok(button) => {
                     self.chat_pane.workspace_button.set(Some(button));
+                    let history = unsafe {
+                        CreateWindowExW(Default::default(), w!("BUTTON"), w!("현재 문서 버전 이력"),
+                            WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, Some(owner),
+                            Some(HMENU(HISTORY_BUTTON_ID as *mut _)), None, None)
+                    };
+                    match history {
+                        Ok(history) => self.chat_pane.history_button.set(Some(history)),
+                        Err(error) => self.set_notice(owner, error.to_string()),
+                    }
                     self.create_work_document_tree(owner);
                     self.refresh_workspace_pane_label();
                 }
@@ -138,6 +152,12 @@ impl WindowState {
     }
 
     pub(super) fn workspace_pane_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {
+        if word.0 == HISTORY_BUTTON_ID
+            && self.chat_pane.history_button.get().is_some_and(|button| button.0 as isize == parameter.0)
+        {
+            self.open_current_document_history(owner);
+            return true;
+        }
         if word.0 != WORKSPACE_BUTTON_ID
             || !self.chat_pane.workspace_button.get().is_some_and(|button| button.0 as isize == parameter.0)
         {
@@ -170,19 +190,24 @@ impl WindowState {
             accessibility.set_document_left(layout.document.start);
         }
         let Some(button) = self.chat_pane.workspace_button.get() else { return };
-        self.layout_work_document_tree(owner, layout.left.len() as i32, scale(44, dpi), size.height as i32);
-        if layout.left.is_empty() {
-            if unsafe { GetFocus() } == button {
-                let _ = unsafe { SetFocus(Some(owner)) };
+        let mut top = 0;
+        let history = self.chat_pane.history_button.get();
+        for (control, height) in [(Some(button), 44), (history, 30)] {
+            let Some(control) = control else { continue };
+            let height = scale(height, dpi);
+            if layout.left.is_empty() || top + height > size.height as i32 {
+                if unsafe { GetFocus() } == control {
+                    let _ = unsafe { SetFocus(Some(owner)) };
+                }
+                let _ = unsafe { ShowWindow(control, SW_HIDE) };
+            } else {
+                let _ = unsafe { SetWindowPos(control, None, 0, top, layout.left.len() as i32, height,
+                    SWP_NOACTIVATE | SWP_NOZORDER) };
+                let _ = unsafe { ShowWindow(control, SW_SHOWNOACTIVATE) };
             }
-            let _ = unsafe { ShowWindow(button, SW_HIDE) };
-        } else {
-            unsafe {
-                let _ = SetWindowPos(button, None, 0, 0, layout.left.len() as i32, scale(44, dpi),
-                    SWP_NOACTIVATE | SWP_NOZORDER);
-                let _ = ShowWindow(button, SW_SHOWNOACTIVATE);
-            }
+            top += height;
         }
+        self.layout_work_document_tree(owner, layout.left.len() as i32, top, size.height as i32);
     }
 
     pub(super) fn layout_chat_pane(&self, owner: HWND) {

@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 const TOOL: &str = "replace_primary_cell_range";
 const PROMPT: &str = "병합 주 셀에서 선택한 문구를 바꿀 문자열 하나를 제안하세요.";
 
-unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, _: usize, _: u32) {
+unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usize, _: u32) {
     use windows::{Win32::UI::WindowsAndMessaging::SetDlgItemTextW, core::w};
     let Some(dialog) = owned_popup(owner) else { return };
     let field = if unsafe { GetDlgItem(Some(dialog), 610) }.is_ok() {
         Some((610, w!("2:둘")))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
-        Some((102, w!("교체 문자열로 첫을 제안하세요.")))
+        (timer != 139).then_some((102, w!("교체 문자열로 첫을 제안하세요.")))
     } else if unsafe { GetDlgItem(Some(dialog), 105) }.is_ok() {
         None
     } else {
@@ -103,6 +103,125 @@ fn native_openai_replace_primary_release_menu() {
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, scenario == "apply");
+                if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    let mut reopened = jueony_editor_native::open();
+                    for (phase, expected) in [("changed", "첫째"), ("undo", "둘째")] {
+                        if phase == "undo" { menu(owner, MenuCommand::Undo); }
+                        let output = scratch.path().join(format!("{phase}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let version = reopened.open_file(output).unwrap();
+                        assert_eq!(reopened.merged_primary_paragraph(version, CellParagraph { paragraph: 1, ..primary }), Ok(expected));
+                    }
+                    let undone = state.preview.borrow().page_with_version().unwrap().0;
+                    menu(owner, MenuCommand::Undo);
+                    assert!(state.preview.borrow().is_current_version(undone));
+                }
+                assert_eq!(std::fs::read(path).unwrap(), original);
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a050_single_character_menu() {
+    on_test_desktop("OpenAiA050Char", |_| {
+        use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        let policy = scratch.path().join("policy.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        let (source, merged, primary) = split_primary_fixture();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = source.encode_document(merged, format).unwrap();
+            for scenario in ["policy", "extra", "long", "decline", "stale", "apply"] {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                click_table_cell(&window, 0, 0, true);
+                let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_release_request)) };
+                assert_ne!(timer, 0);
+                if scenario == "policy" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
+                    menu(owner, MenuCommand::ModelReplacePrimaryChar);
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(listener.accept().is_err());
+                    assert!(!state.model_session.has_request());
+                    continue;
+                }
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                let arguments = match scenario {
+                    "extra" => json!({"slot":0,"replacement":"첫","paragraph":1}),
+                    "long" => json!({"slot":0,"replacement":"첫째"}),
+                    _ => json!({"slot":0,"replacement":"첫"}),
+                };
+                let reply = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"call_replace_release","name":TOOL,
+                    "arguments":arguments.to_string()
+                }]}).to_string();
+                let (port, wire, server) = openai_server(reply.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                menu(owner, MenuCommand::ModelReplacePrimaryChar);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(state.model_session.has_request());
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                assert_eq!(payload["input"], "다음 글자를 자연스러운 다른 한 글자로 바꾸어 제안하세요.\n선택 글자: 둘");
+                assert_eq!(payload["tools"][0]["parameters"]["properties"]["replacement"], json!({"type":"string","minLength":1,"maxLength":1}));
+                assert_eq!(payload["tool_choice"], json!({"type":"function","name":TOOL}));
+                server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                if matches!(scenario, "long" | "extra") {
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+                    assert!(!state.model_session.has_review());
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    continue;
+                }
+                REVIEW_ACTION.set(Some((scenario != "decline", Instant::now() + Duration::from_secs(5))));
+                let review = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(review, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
+                assert!(REVIEW_ACTION.take().is_none());
+                let [_, old, new] = OBSERVED.take().unwrap();
+                let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–3";
+                assert_eq!(old, format!("{location}\r\n둘"));
+                let expected = "첫";
+                assert_eq!(new, format!("{location}\r\n{expected}"));
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, matches!(scenario, "stale" | "apply"));
+                if scenario == "stale" {
+                    click_table_cell(&window, 1, 0, false);
+                    let version = state.preview.borrow().page_with_version().unwrap().0;
+                    unsafe { DispatchMessageW(&msg); }
+                    assert!(state.preview.borrow().is_current_version(version));
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    continue;
+                }
                 if queued {
                     unsafe { DispatchMessageW(&msg); }
                     let mut reopened = jueony_editor_native::open();

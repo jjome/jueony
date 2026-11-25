@@ -56,10 +56,11 @@ pub(crate) enum OpenAiEditRequest {
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
+    ReplacePrimaryChar(crate::agent_review::ReplacePrimaryTarget, String),
 }
 
 impl OpenAiEditRequest {
-    pub(crate) fn prompt(&self) -> &'static str {
+    pub(crate) fn prompt(&self) -> &str {
         match self {
             Self::Add(_) => "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.",
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
@@ -77,6 +78,7 @@ impl OpenAiEditRequest {
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
+            Self::ReplacePrimaryChar(_, prompt) => prompt,
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
     }
@@ -222,6 +224,11 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
+                OpenAiEditRequest::ReplacePrimaryChar(target, expected) => {
+                    if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
+                    provider.generate_replace_primary_char(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|replacement| ModelOutput::OpenAiReplacePrimary(target, replacement))
+                }
                 OpenAiEditRequest::ReplacePrimary(target) => provider.generate_replace_primary(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|replacement| ModelOutput::OpenAiReplacePrimary(target, replacement)),
             }

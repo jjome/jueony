@@ -94,6 +94,11 @@ impl SplitPrimaryTarget {
 }
 
 impl ReplacePrimaryTarget {
+    pub(crate) fn verify(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: Option<CellParagraph>, format: DocumentFormat,
+    ) -> Result<(), AgentEditError> {
+        self.context.verify(editor, version, page, cell, format)
+    }
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph,
         format: DocumentFormat, paragraph: usize, range: Range<usize>,

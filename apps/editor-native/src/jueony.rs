@@ -445,6 +445,12 @@ impl Jueony {
         self.host.source_locations(version)
     }
 
+    pub(crate) fn editable_body_addresses_in_section(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<impl Iterator<Item = Paragraph> + '_, DocumentError> {
+        self.host.editable_body_addresses_in_section(version, section)
+    }
+
     /// Reads the specified location without changing the document or its history.
     pub fn source_text(
         &self,

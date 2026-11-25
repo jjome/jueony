@@ -1838,6 +1838,15 @@ impl DocumentEngine for RhwpWrap {
         ))
     }
 
+    fn editable_body_addresses_in_section<'a>(
+        &self, document: &'a Document, section: usize,
+    ) -> impl Iterator<Item = Paragraph> + 'a {
+        document.editable_body_paragraphs_in_section(section).map(|entry| Paragraph {
+            section: entry.paragraph.section,
+            index: entry.paragraph.paragraph,
+        })
+    }
+
     fn replace_body_ranges(
         &self,
         document: &mut Document,

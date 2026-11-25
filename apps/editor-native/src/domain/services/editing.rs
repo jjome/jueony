@@ -418,6 +418,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.source_text(&document.document, location)
     }
 
+    pub(crate) fn editable_body_addresses_in_section<'a>(
+        &'a self, document: &'a EngineDocument<E>, section: usize,
+    ) -> impl Iterator<Item = Paragraph> + 'a {
+        self.engine.editable_body_addresses_in_section(&document.document, section)
+    }
+
     pub(crate) fn find_body_text(
         &self,
         document: &EngineDocument<E>,

@@ -11,7 +11,7 @@ param(
     [string]$PdfInfo,
     [string]$SparsePdfFixture,
     [switch]$ReverseSparsePdf,
-    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1702)][int]$ConsentMenu = 1702,
+    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
@@ -214,11 +214,17 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
             }
+            if ($ConsentMenu -eq 1660) {
+                [JueonyPortableQa.Menu]::Invoke($window,'다음 쪽')
+            }
             $label = switch ($ConsentMenu) {
                 1654 { 'OpenAI 선택 본문 읽기 제안…' }
                 1655 { 'OpenAI 문단 스타일 생성 제안…' }
                 1656 { 'OpenAI 사각 셀 병합 제안…' }
                 1657 { 'OpenAI 문단 개요 수준 제안…' }
+                1658 { 'OpenAI 머리말·꼬리말 한 줄 치환 제안…' }
+                1659 { 'OpenAI 현재 구역 기본 탭 간격 제안…' }
+                1660 { 'OpenAI 현재 쪽 표 넘침 읽기 제안…' }
             }
             if ($label -and [JueonyPortableQa.Menu]::CommandId($window,$label) -ne $ConsentMenu) {
                 throw "The installed menu did not map '$label' to $ConsentMenu."
@@ -230,6 +236,26 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 1643 { @{ title='AI 한 줄 바탕쪽'; value='합성 미리보기 문구' } }
                 1655 { @{ title='AI 새 문단 스타일'; value='합성 검수 새 스타일' } }
                 1657 { @{ title='AI 문단 개요 수준'; value='1' } }
+                1658 { @{ title='AI 머리말·꼬리말 한 줄 치환'; value='합성 검수 한 줄 치환' } }
+                1659 { @{ title='구역 기본 탭 간격 제안 설정'; value='6500'; before='4000' } }
+            }
+            if ($ConsentMenu -eq 1658) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $chooser = [JueonyPortableQa.Menu]::FindWindow($editor.Id,'AI 한 줄 치환 대상')
+                    $line = [JueonyPortableQa.Menu]::FindWindow($editor.Id,$settings.title)
+                    if ($chooser -ne [IntPtr]::Zero) {
+                        if ([JueonyPortableQa.Menu]::Owner($chooser) -ne $window -or
+                            ![InstalledLocalMenu]::ClickButton($chooser,6)) { throw 'Header target selection was unavailable.' }
+                        break
+                    }
+                    if ($line -ne [IntPtr]::Zero) { break }
+                    if ($editor.HasExited -or [DateTime]::UtcNow -ge $deadline) {
+                        Save-ProbeWindow $window 'local-proposal-status.png'
+                        throw 'Neither the story chooser nor the line input became available.'
+                    }
+                    Start-Sleep -Milliseconds 100
+                } while ($true)
             }
             if ($ConsentMenu -eq 1654) {
                 $read = Wait-EditorWindow $editor '문서 읽기 승인'
@@ -238,6 +264,9 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             }
             if ($settings) {
                 $local = Wait-EditorWindow $editor $settings.title
+                if ($settings.ContainsKey('before') -and [JueonyPortableQa.Menu]::DialogText($local,610) -cne $settings.before) {
+                    throw 'The initial value in the local proposal dialog differed.'
+                }
                 if ([JueonyPortableQa.Menu]::Owner($local) -ne $window -or
                     ![JueonyPortableQa.Menu]::SetDialogText($local,610,$settings.value)) { throw 'Local proposal input was unavailable.' }
                 End-Dialog $local 1
@@ -270,6 +299,10 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 $disclosure -match '(?i)(?:\b[a-z]:[\\/]|\\\\|file://)' -or
                 ($ConsentMenu -eq 1702 -and !$disclosure.TrimEnd().EndsWith($selection,[StringComparison]::Ordinal))) {
                 throw 'External review did not show the expected proposal disclosure and destination.'
+            }
+            if ($ConsentMenu -eq 1660 -and
+                ($disclosure -notmatch '"page_index"\s*:\s*1' -or $disclosure -notmatch 'table_cell_text_overflow')) {
+                throw 'The disclosure did not describe the expected second-page cell overflow.'
             }
             if ($malformed) {
                 # The exact release always prompts about a new key before spawning a request.

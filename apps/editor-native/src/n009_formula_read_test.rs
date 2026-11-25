@@ -162,3 +162,135 @@ fn n009_formula_read_compares_cells_and_rejects_unsupported_targets() {
         println!("{format:?}: resolved SUM, stored values, unchanged bytes and protected/nested/reverse rejection");
     }
 }
+
+fn assert_saved_sums(editor: &Jueony, version: DocumentVersion) {
+    let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    archive.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
+    for (column, expression) in [(1, "=SUM(A1:A2)"), (2, "=SUM(B1:B1)")] {
+        let cell_xml = xml.split("<hp:tc ").nth(column + 1).unwrap()
+            .split("</hp:tc>").next().unwrap();
+        let (_, command) = cell_xml.split_once(expression).unwrap();
+        assert!(command.starts_with("??"));
+        assert!(command.contains(";;3"), "{expression}: {command}");
+    }
+}
+
+fn sum_chain(editor: &mut Jueony, rows: u16) -> (DocumentVersion, TableAddress) {
+    let blank = editor.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let start = TextPosition { paragraph, byte: 0 };
+    let body = editor.paste_body(blank, start, start, "본문").unwrap();
+    let mut version = editor.insert_table(body.version, body.caret, rows, 3).unwrap();
+    let table = editor.tables(version, Paragraph { index: 1, ..paragraph }).unwrap()[0];
+    if rows > 2 {
+        version = editor.set_table_pagination(version, table, crate::TablePagination {
+            page_break: crate::TablePageBreak::Row, header_rows: 2, repeat_header: true,
+        }).unwrap();
+    }
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    for (row, replacement) in [(0, "1"), (1, "2")] {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: cell(row, 0), bytes: 0..0 }, replacement,
+        }).unwrap().version;
+    }
+    for (column, template) in [(1, "=SUM(A1:A2)"), (2, "=SUM(B1:B1)")] {
+        version = editor.fill_table_formulas(version, TableFormulaFill {
+            first: cell(0, column), through: (0, column), template,
+            precision: TablePrecision::Integer, group_thousands: false,
+        }).unwrap();
+    }
+    (version, table)
+}
+
+#[test]
+fn n009_formula_read_refuses_a_dependent_saved_sum_without_committing() {
+    let mut editor = open();
+    let (seed, table) = sum_chain(&mut editor, 2);
+    let original = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+    let version = editor.open_document(&original).unwrap();
+    assert_saved_sums(&editor, version);
+    let target = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    let approval = editor.preview_stored_sum_refresh(version, target).unwrap();
+    assert_eq!(approval.calculated(), "3");
+    let input = CellParagraph { row: 1, column: 0, ..target };
+    let edited = editor.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: input, bytes: 0..1 }, replacement: "20",
+    }).unwrap().version;
+    // The same edit remains approvable if the neighboring field has no dependency
+    // on the selected field. Keep its field ID and cached value in the control.
+    let control_bytes = rewrite_section(&original, |xml| {
+        assert!(xml.contains("=SUM(B1:B1)??"));
+        xml.replace("=SUM(B1:B1)", "=SUM(A1:A1)")
+    });
+    let control = editor.open_document(&control_bytes).unwrap();
+    let control = editor.replace_cell_text(ReplaceCellText {
+        version: control, range: CellTextRange { paragraph: input, bytes: 0..1 }, replacement: "20",
+    }).unwrap().version;
+    let allowed = editor.preview_stored_sum_refresh(control, target).unwrap();
+    assert_eq!((allowed.stored(), allowed.calculated()), ("3", "21"));
+
+    let layout = editor.page_layout(edited, 0..1).unwrap();
+    assert_eq!(layout.total_pages, 1);
+    assert_eq!(editor.preview_table_calculation(
+        edited, CellParagraph { row: 1, ..target }, "=SUM(A1:A2)", TablePrecision::Integer, false,
+    ).unwrap(), "21");
+    let bytes = editor.encode_document(edited, DocumentFormat::Hwpx).unwrap();
+    assert!(matches!(editor.preview_stored_sum_refresh(edited, target), Err(DocumentError::Unsupported)));
+    assert_eq!(editor.apply_stored_sum_refresh(edited, approval), Err(DocumentError::StaleVersion));
+    assert!(editor.encode_document(edited, DocumentFormat::Hwpx).unwrap() == bytes);
+    assert_eq!(editor.page_layout(edited, 0..1).unwrap(), layout);
+    assert_saved_sums(&editor, edited);
+
+    let files = tempfile::tempdir().unwrap();
+    let copy = files.path().join("dependent-copy.hwpx");
+    editor.save_new_file(edited, copy.clone()).unwrap();
+    let saved = editor.open_file(copy).unwrap();
+    assert_saved_sums(&editor, saved);
+    assert_eq!(editor.cell_paragraph(saved, input).unwrap(), "20");
+    assert_eq!(editor.page_layout(saved, 0..1).unwrap(), layout);
+    assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
+    let undone = editor.undo(edited).unwrap();
+    assert_eq!(editor.cell_paragraph(undone, input).unwrap(), "2");
+    assert_saved_sums(&editor, undone);
+    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+}
+
+#[test]
+fn n009_formula_read_refuses_refresh_on_a_split_table() {
+    let mut editor = open();
+    let (version, table) = sum_chain(&mut editor, 12);
+    let version = editor.open_document(&editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
+    let unsplit_target = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    assert_eq!(editor.page_layout(version, 0..1).unwrap().total_pages, 1);
+    assert!(editor.preview_stored_sum_refresh(version, unsplit_target).is_ok());
+    let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let padding = "본문\n".repeat(35);
+    let padded = editor.paste_body(version, start, start, &padding).unwrap().version;
+    let bytes = editor.encode_document(padded, DocumentFormat::Hwpx).unwrap();
+    let version = editor.open_document(&bytes).unwrap();
+    let anchor = Paragraph { index: table.anchor.index + 35, ..table.anchor };
+    let table = editor.tables(version, anchor).unwrap()[0];
+    let layout = editor.page_layout(version, 0..2).unwrap();
+    assert_eq!(layout.total_pages, 2);
+    assert!(layout.pages.iter().all(|page| page.table_cells.iter().any(|cell| cell.table == table)));
+    assert!(layout.pages[0].table_cells.iter().any(|cell| cell.table == table && cell.row == 2));
+    assert!(layout.pages[1].table_cells.iter().any(|cell| cell.table == table && cell.row == 11));
+    assert_saved_sums(&editor, version);
+
+    let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let target = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    assert!(matches!(editor.preview_stored_sum_refresh(version, target), Err(DocumentError::Unsupported)));
+    assert!(editor.encode_document(version, DocumentFormat::Hwpx).unwrap() == original);
+    assert_eq!(editor.page_layout(version, 0..2).unwrap(), layout);
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+    let files = tempfile::tempdir().unwrap();
+    let copy = files.path().join("split-copy.hwpx");
+    editor.save_new_file(version, copy.clone()).unwrap();
+    let saved = editor.open_file(copy).unwrap();
+    assert_eq!(editor.page_layout(saved, 0..2).unwrap(), layout);
+    assert_saved_sums(&editor, saved);
+    assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
+}

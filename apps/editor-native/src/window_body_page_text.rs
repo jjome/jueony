@@ -307,33 +307,40 @@ mod tests {
 
             state.cycle_document_tab(hwnd, false);
             assert_eq!(state.active_document_tab(), source_tab);
-            place_caret(state, "복사본문");
-            dispatch(hwnd, MenuCommand::CaptureBodyPageText);
-            state.cycle_document_tab(hwnd, false);
-            assert_eq!(state.active_document_tab(), target_tab);
-            let before = place_caret(state, "대상끝");
-            answer_paper(state, hwnd, format, Reply::Approve, before, 2);
-            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
-            let output = scratch.path().join(format!("paper-end.{ext}"));
-            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-            let reopened = editor.open_file(output).unwrap();
-            assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
-            assert_eq!(editor.section_page_setup(reopened, 0), editor.section_page_setup(pristine, 0));
-            assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original_source, 0));
-            assert!(editor.section_page_setup(reopened, 2).is_err());
-            assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 2 }).unwrap(), "대상끝");
-            assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
-            dispatch(hwnd, MenuCommand::Undo);
-            let restored = {
-                let preview = state.preview.borrow();
-                let version = preview.page_with_version().unwrap().0;
-                preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
-            };
-            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
-            assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
-            assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
-            state.cycle_document_tab(hwnd, false);
-            assert_eq!(state.active_document_tab(), source_tab);
+            for (page, target_text) in [(0, "대상첫"), (2, "대상끝")] {
+                place_caret(state, "복사본문");
+                dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+                state.cycle_document_tab(hwnd, false);
+                assert_eq!(state.active_document_tab(), target_tab);
+                let before = place_caret(state, target_text);
+                answer_paper(state, hwnd, format, Reply::Approve, before, page);
+                assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+                let output = scratch.path().join(format!("paper-edge-{page}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output).unwrap();
+                assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+                assert_eq!(editor.section_page_setup(reopened, 0), editor.section_page_setup(pristine, 0));
+                assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original_source, 0));
+                if page == 0 {
+                    assert_eq!(editor.section_page_setup(reopened, 2), editor.section_page_setup(pristine, 0));
+                    assert_eq!(editor.paragraph(reopened, Paragraph { section: 2, index: 0 }).unwrap(), "대상가운데");
+                } else {
+                    assert!(editor.section_page_setup(reopened, 2).is_err());
+                    assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 2 }).unwrap(), "대상끝");
+                }
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
+                dispatch(hwnd, MenuCommand::Undo);
+                let restored = {
+                    let preview = state.preview.borrow();
+                    let version = preview.page_with_version().unwrap().0;
+                    preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
+                };
+                assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
+                assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+                assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+                state.cycle_document_tab(hwnd, false);
+                assert_eq!(state.active_document_tab(), source_tab);
+            }
         }
 
         // Keep one owner HWND across formats so WM_DESTROY cannot end the next modal.
@@ -371,7 +378,7 @@ mod tests {
             assert_eq!(insertion.0, target);
             assert_eq!(insertion.1.paragraph, Paragraph { section: 0, index: target_page as usize });
             assert_eq!(approval.target(), (target, target_page));
-            assert_eq!(approval.restores_target_paper(), target_page == 1);
+            assert_eq!(approval.restores_target_paper(), target_page < 2);
         }
         answer_for(hwnd, reply, MenuCommand::PasteBodyPagePaper);
     }

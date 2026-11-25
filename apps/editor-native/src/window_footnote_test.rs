@@ -11,6 +11,63 @@ thread_local! {
 }
 
 #[test]
+fn nr14_footnote_edit_rejects_hidden_body_caret_after_page_browse() {
+    use jueony_editor_native::open;
+
+    super::window_tabs_test::on_worker_desktop(
+        "nr14_footnote_edit_rejects_hidden_body_caret_after_page_browse",
+        || {
+            let window = Window::create().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let kind = BodyNoteKind::Footnote;
+            for (ext, bytes) in [
+                ("hwp", include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp").as_slice()),
+                ("hwpx", include_bytes!("../tests/fixtures/win32-endnote-navigation.hwpx").as_slice()),
+            ] {
+                let mut reader = open();
+                let source = reader.open_document(bytes).unwrap();
+                let note = |section| reader.body_notes(source, Paragraph { section, index: 0 }).unwrap()
+                    .into_iter().find(|owner| owner.kind == kind).unwrap();
+                let (first, second) = (note(0), note(1));
+                let first_return = reader.body_note_return_position(source, first).unwrap();
+                let second_return = reader.body_note_return_position(source, second).unwrap();
+                let second_page = reader.caret_rect(source, second_return).unwrap().page_index;
+                let second_text = reader.body_note_text(source, second).unwrap().to_owned();
+                let path = scratch.path().join(format!("source.{ext}"));
+                std::fs::write(&path, bytes).unwrap();
+                let mut preview = window.state.preview.borrow_mut();
+                preview.open_file(path.clone()).unwrap();
+                preview.return_from_story(first_return);
+                let (version, captured, original) = preview.body_note_for_edit(kind).unwrap().unwrap();
+                assert_eq!(captured, first);
+                assert!(preview.browse_page(PageDirection::Next).unwrap());
+                assert!(preview.body_note_for_edit(kind).unwrap().is_none());
+                assert_eq!(preview.apply_body_note_text(version, first, &original, "숨은 각주 변경"), Err(DocumentError::InvalidRange));
+                assert!(preview.is_current_version(version));
+                assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+
+                while preview.page().unwrap().index < second_page {
+                    assert!(preview.browse_page(PageDirection::Next).unwrap());
+                }
+                preview.return_from_story(second_return);
+                assert_eq!(preview.body_note_for_edit(kind).unwrap().unwrap().1, second);
+                assert_eq!(preview.apply_body_note_text(version, first, &original, "이전 대상 변경"), Err(DocumentError::InvalidRange));
+                assert_eq!(preview.body_insertion().unwrap().1, second_return);
+                assert!(preview.is_current_version(version));
+                assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                let copy = scratch.path().join(format!("copy.{ext}"));
+                preview.save_new_file(copy.clone()).unwrap();
+                let saved = reader.open_file(copy).unwrap();
+                assert_eq!(reader.body_note_text(saved, first), Ok(original.as_str()));
+                assert_eq!(reader.body_note_text(saved, second), Ok(second_text.as_str()));
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+                println!("{ext}: hidden caret refused, both owners preserved after reopen, no Undo");
+            }
+        },
+    );
+}
+
+#[test]
 fn native_add_footnote_preserves_source_and_history_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, ReplaceText, TextRange};
 

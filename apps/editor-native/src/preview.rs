@@ -1303,10 +1303,15 @@ impl Preview {
         if self.cell_focus.is_some() || self.cell_view_active() || self.selection.anchor().is_some() {
             return Ok(None);
         }
-        self.body_note_at(self.caret, kind)?.map(|address| {
-            let text = self.editor.body_note_text(self.version, address)?.to_owned();
-            Ok((self.version, address, text))
-        }).transpose()
+        let Some(address) = self.body_note_at(self.caret, kind)? else { return Ok(None) };
+        // Page browsing leaves the body caret in place. A note editor may only
+        // target a marker on the displayed body page.
+        let marker_page = self.editor.caret_rect(self.version, self.caret)?.page_index;
+        if self.page().map(|page| page.index) != Some(marker_page) {
+            return Ok(None);
+        }
+        let text = self.editor.body_note_text(self.version, address)?.to_owned();
+        Ok(Some((self.version, address, text)))
     }
 
     fn body_note_at(

@@ -14,6 +14,151 @@ fn native_openai_a043_line_numbers_winhttp() {
     on_test_desktop("OpenAiLineNumbers", |_| exercise_single_slot(false));
 }
 
+unsafe extern "system" fn choose_alignment_story(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDNO, IDYES};
+    let Some(dialog) = owned_popup(owner) else { return };
+    let command = if timer == 151 { IDYES } else { IDNO };
+    let Ok(button) = (unsafe { GetDlgItem(Some(dialog), command.0) }) else { return };
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), Some(LPARAM(button.0 as isize)));
+    }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a023_header_footer_alignment_menu() {
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{DocumentFormat, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
+    const TOOL: &str = "center_header_footer_paragraph";
+    on_test_desktop("OpenAiStoryAlignment", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let mut fixture = jueony_editor_native::open();
+        let blank = fixture.create_document().unwrap();
+        let header = fixture.create_header_footer(blank, 0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+        let footer = fixture.create_header_footer(header.version, 0, HeaderFooterKind::Footer, HeaderFooterPages::All).unwrap();
+        let version = fixture.replace_header_footer_text(jueony_editor_native::ReplaceHeaderFooterText {
+            version: footer.version, address: header.address, bytes: 0..0, replacement: "LOCAL_HEADER",
+        }).unwrap();
+        let original = fixture.replace_header_footer_text(jueony_editor_native::ReplaceHeaderFooterText {
+            version, address: footer.address, bytes: 0..0, replacement: "LOCAL_FOOTER",
+        }).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = fixture.encode_document(original, format).unwrap();
+            for scenario in ["deny-send", "wrong-value", "wrong-slot", "decline", "stale-revision", "stale-tab", "apply-header", "apply-footer"] {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                let kind = if scenario == "apply-footer" { HeaderFooterKind::Footer } else { HeaderFooterKind::Header };
+                let before = state.preview.borrow().review_header_footer_alignment(kind).unwrap().comparison();
+                let revision = state.preview.borrow().body_insertion().unwrap().0.revision;
+                let timer_id = if kind == HeaderFooterKind::Header { 151 } else { 152 };
+                assert_ne!(unsafe { SetTimer(Some(owner), timer_id, 20, Some(choose_alignment_story)) }, 0);
+                let invoke = || menu(owner, MenuCommand::ModelHeaderFooterAlignment);
+                if scenario == "deny-send" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, revision);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    continue;
+                }
+                let args = match scenario {
+                    "wrong-value" => json!({"slot":0,"alignment":"right","section":1}),
+                    "wrong-slot" => json!({"slot":1}),
+                    _ => json!({"slot":0}),
+                };
+                let response = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"align","name":TOOL,"arguments":args.to_string(),
+                }]}).to_string();
+                let (port, wire, server) = openai_server(response.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                assert_eq!(payload["input"], OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT);
+                assert_eq!(payload["tools"][0]["name"], TOOL);
+                assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+                assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+                assert!(!payload.to_string().contains("LOCAL_"));
+                server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                if scenario == "stale-revision" {
+                    let (version, address, original) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+                    assert_eq!(state.preview.borrow_mut().apply_header_footer_text(version, address, &original, "Changed header"), Ok(true));
+                } else if scenario == "stale-tab" {
+                    let twin = scratch.path().join(format!("twin.{ext}"));
+                    std::fs::write(&twin, &bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(twin)));
+                }
+                let apply = scenario.starts_with("apply-");
+                REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+                let should_review = apply || scenario == "decline";
+                assert_eq!(REVIEW_ACTION.take().is_none(), should_review);
+                if should_review {
+                    let [_, old, new] = OBSERVED.take().unwrap();
+                    let story = if kind == HeaderFooterKind::Header { "머리말" } else { "꼬리말" };
+                    assert!(old.contains(story) && !old.contains("가운데 정렬"));
+                    assert!(new.contains(story) && new.contains("가운데 정렬"));
+                }
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, apply);
+                if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, revision + 1);
+                    let output = scratch.path().join(format!("{scenario}-saved.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let version = fixture.open_file(output).unwrap();
+                    for (story, text) in [(HeaderFooterKind::Header, "LOCAL_HEADER"), (HeaderFooterKind::Footer, "LOCAL_FOOTER")] {
+                        let address = fixture.direct_page_header_footer(version, 0, story).unwrap().unwrap();
+                        let expected = if story == kind { ParagraphAlignment::Center } else { before.0 };
+                        assert_eq!(fixture.header_footer_alignment(version, address), Ok(expected));
+                        assert_eq!(fixture.header_footer_text(version, address), Ok(text));
+                    }
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().review_header_footer_alignment(kind).unwrap().comparison(), before);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                } else {
+                    assert_eq!(state.preview.borrow().review_header_footer_alignment(kind).unwrap().comparison(), before);
+                }
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("A023 {ext} {scenario}: verified");
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}
+
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a009_style_rename_winhttp() {

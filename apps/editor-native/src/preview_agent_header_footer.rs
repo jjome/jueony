@@ -10,6 +10,10 @@ pub(crate) struct HeaderFooterAlignmentReview {
 pub(crate) struct ApprovedHeaderFooterAlignment(HeaderFooterAlignmentReview);
 
 impl HeaderFooterAlignmentReview {
+    pub(crate) fn scope(&self) -> (usize, HeaderFooterKind) {
+        (self.target.address.anchor.section, self.target.address.kind)
+    }
+
     pub(crate) fn comparison(&self) -> (ParagraphAlignment, ParagraphAlignment) {
         (self.before, ParagraphAlignment::Center)
     }
@@ -34,14 +38,21 @@ impl Preview {
         Ok(HeaderFooterAlignmentReview { target, before })
     }
 
-    pub(crate) fn apply_header_footer_alignment_review(
-        &mut self, approved: ApprovedHeaderFooterAlignment,
-    ) -> Result<bool, DocumentError> {
-        let review = approved.0;
+    pub(crate) fn check_header_footer_alignment_review(
+        &self, review: &HeaderFooterAlignmentReview,
+    ) -> Result<(), DocumentError> {
         self.verify_header_footer_selection(&review.target, true)?;
         if self.editor.header_footer_alignment(review.target.version, review.target.address)? != review.before {
             return Err(DocumentError::StaleVersion);
         }
+        Ok(())
+    }
+
+    pub(crate) fn apply_header_footer_alignment_review(
+        &mut self, approved: ApprovedHeaderFooterAlignment,
+    ) -> Result<bool, DocumentError> {
+        let review = approved.0;
+        self.check_header_footer_alignment_review(&review)?;
         self.center_header_footer(review.target)
     }
 }

@@ -24,6 +24,7 @@ pub(crate) enum ModelOutput {
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
+    OpenAiHeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
@@ -50,6 +51,7 @@ pub(crate) enum OpenAiEditRequest {
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
+    HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
 }
@@ -68,6 +70,7 @@ impl OpenAiEditRequest {
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
+            Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
@@ -162,6 +165,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::SolidBackground(tab, target) => provider.generate_solid_background(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSolidBackground(tab, target)),
+                OpenAiEditRequest::HeaderFooterAlignment(tab, target) => provider.generate_header_footer_alignment(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiHeaderFooterAlignment(tab, target)),
                 OpenAiEditRequest::MasterLine(tab, target) => {
                     let result = if target.is_deletion() {
                         provider.generate_delete_master_line(request, &key, cancellation, REQUEST_TIMEOUT)

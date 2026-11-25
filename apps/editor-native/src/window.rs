@@ -702,7 +702,17 @@ unsafe extern "system" fn window_proc(
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
-        WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
+        WM_NOTIFY => {
+            if let Some(result) = unsafe { state.workspace_tree_notification(hwnd, lparam) } {
+                state.check_candidate_dispatch_target(None);
+                return result;
+            }
+            if !unsafe { state.document_tab_notification(hwnd, wparam, lparam) }
+                && !state.find_notification(hwnd, message, lparam)
+            {
+                return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+            }
+        }
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         AGENT_APPLY_MESSAGE => state.apply_queued_agent_review(hwnd, wparam.0),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),

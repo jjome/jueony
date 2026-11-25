@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use jueony_editor_native::{FileError, PageRect, write_new_pdf};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref};
 
-use super::{NUpMode, NUpPage, Sheet, preview_sheet_layout, render_page_sequence, valid_raster};
+use super::{NUpMode, NUpPage, OutputSheet, preview_sheet_layout, render_page_sequence, valid_raster};
 
 #[cfg(test)]
 use crate::print_raster::render_pages;
@@ -14,8 +14,8 @@ const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 const POINTS_PER_DIP: f32 = 0.75;
 const IMAGE_NAMES: [Name<'static>; 4] = [Name(b"P0"), Name(b"P1"), Name(b"P2"), Name(b"P3")];
 
-pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, path: PathBuf) -> Result<(), String> {
-    let bytes = impose(source, pages, mode)?;
+pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, path: PathBuf) -> Result<(), String> {
+    let bytes = impose(source, pages, mode, stock)?;
     write_new_pdf(path, &bytes).map_err(|error| match error {
         FileError::TargetExists => "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.",
         FileError::InvalidTarget => "확장자가 .pdf인 새 파일 이름을 선택하세요.",
@@ -24,16 +24,16 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, path: PathB
     Ok(())
 }
 
-fn impose(source: &[u8], pages: &[u32], mode: NUpMode) -> Result<Vec<u8>, String> {
+fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet) -> Result<Vec<u8>, String> {
     let invalid = || "모아찍기 PDF의 쪽을 배치할 수 없습니다.".to_owned();
     let per_sheet = mode.pages_per_sheet();
     if pages.is_empty() || pages.len() > crate::print_dialog::MAX_PREVIEW_PAGES || mode == NUpMode::One {
         return Err(invalid());
     }
     let count = pages.len() as u32;
-    let a4 = Sheet::A4;
-    let bounds = PageRect { x: 0.0, y: 0.0, width: a4.width.into(), height: a4.height.into() };
-    let layout = preview_sheet_layout(bounds, mode).map_err(|_| invalid())?;
+    let paper = stock.size();
+    let bounds = PageRect { x: 0.0, y: 0.0, width: paper.width.into(), height: paper.height.into() };
+    let layout = preview_sheet_layout(bounds, mode, stock).map_err(|_| invalid())?;
     let mut pdf = Pdf::new();
     let tree = Ref::new(2);
     pdf.catalog(Ref::new(1)).pages(tree);
@@ -78,7 +78,7 @@ fn impose(source: &[u8], pages: &[u32], mode: NUpMode) -> Result<Vec<u8>, String
         content.transform([
             target.width as f32 * POINTS_PER_DIP, 0.0, 0.0, target.height as f32 * POINTS_PER_DIP,
             target.x as f32 * POINTS_PER_DIP,
-            (a4.height - (target.y + target.height) as f32) * POINTS_PER_DIP,
+            (paper.height - (target.y + target.height) as f32) * POINTS_PER_DIP,
         ]);
         content.x_object(IMAGE_NAMES[slot]);
         content.restore_state();
@@ -88,7 +88,7 @@ fn impose(source: &[u8], pages: &[u32], mode: NUpMode) -> Result<Vec<u8>, String
             let stream_id = Ref::new(page_id.get() + 1);
             let mut page = pdf.page(page_id);
             page.parent(tree).contents(stream_id)
-                .media_box(Rect::new(0.0, 0.0, a4.width * POINTS_PER_DIP, a4.height * POINTS_PER_DIP));
+                .media_box(Rect::new(0.0, 0.0, paper.width * POINTS_PER_DIP, paper.height * POINTS_PER_DIP));
             page.resources().x_objects().pairs(images.drain(..));
             page.finish();
             pdf.stream(stream_id, &std::mem::replace(&mut content, Content::new()).finish());
@@ -160,14 +160,14 @@ fn compact_rgb_save_rejects_invalid_input_before_writing() {
     fs::write(&original, &source).unwrap();
     for mode in [NUpMode::Two, NUpMode::Four] {
         let target = scratch.path().join(format!("copy-{}.pdf", mode.pages_per_sheet()));
-        assert!(save_copy(&source, &[], mode, target.clone()).is_err());
-        assert!(save_copy(b"broken", &[0], mode, target.clone()).is_err());
-        assert!(save_copy(&source, &[0, 1], mode, target.clone()).is_err());
+        assert!(save_copy(&source, &[], mode, OutputSheet::default(), target.clone()).is_err());
+        assert!(save_copy(b"broken", &[0], mode, OutputSheet::default(), target.clone()).is_err());
+        assert!(save_copy(&source, &[0, 1], mode, OutputSheet::default(), target.clone()).is_err());
         assert!(!target.exists());
-        save_copy(&source, &[0], mode, target.clone()).unwrap();
+        save_copy(&source, &[0], mode, OutputSheet::default(), target.clone()).unwrap();
         let saved = fs::read(&target).unwrap();
-        assert!(save_copy(&source, &[0, 1], mode, target.clone()).is_err());
-        assert!(save_copy(&source, &[0], mode, target.clone()).is_err());
+        assert!(save_copy(&source, &[0, 1], mode, OutputSheet::default(), target.clone()).is_err());
+        assert!(save_copy(&source, &[0], mode, OutputSheet::default(), target.clone()).is_err());
         assert_eq!(fs::read(target).unwrap(), saved);
         assert_eq!(fs::read(&original).unwrap(), source);
     }
@@ -194,12 +194,12 @@ fn g127_overlapping_ranges_keep_approved_reverse_even_order_in_pdf() {
     let order = PageOrder { parity: PageParity::Even, reverse: true };
     let pages = ordered_pages(pages, order).unwrap();
     assert_eq!(pages, [1, 3]);
-    let a4 = Sheet::A4;
-    let bounds = PageRect { x: 0.0, y: 0.0, width: a4.width.into(), height: a4.height.into() };
+    let paper = OutputSheet::default().size();
+    let bounds = PageRect { x: 0.0, y: 0.0, width: paper.width.into(), height: paper.height.into() };
     let source = source.finish();
     for mode in [NUpMode::Two, NUpMode::Four] {
-        let copy = impose(&source, &pages, mode).unwrap();
-        let layout = preview_sheet_layout(bounds, mode).unwrap();
+        let copy = impose(&source, &pages, mode, OutputSheet::default()).unwrap();
+        let layout = preview_sheet_layout(bounds, mode, OutputSheet::default()).unwrap();
         render_pages(&copy, 0..1, DPI, |sheet| {
             for slot in 0..mode.pages_per_sheet() as usize {
                 let placement = layout.place_page(slot, NUpPage {
@@ -221,30 +221,43 @@ fn g127_overlapping_ranges_keep_approved_reverse_even_order_in_pdf() {
 #[test]
 #[ignore = "requires the synthetic five-page G127 source matrix"]
 fn imposed_pdf_preserves_order_stock_and_blank_slots() {
+    verify_imposed_pdf_matrix(&["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"], OutputSheet::default(), false);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the synthetic G127 letter-landscape inputs"]
+fn g127_letter_landscape_uses_selected_sheet_in_both_formats() {
+    verify_imposed_pdf_matrix(&["letter-landscape"], OutputSheet::LetterLandscape, true);
+}
+
+#[cfg(test)]
+fn verify_imposed_pdf_matrix(input_stocks: &[&str], output_stock: OutputSheet, reverse: bool) {
     use std::fs;
     let root = PathBuf::from(std::env::var_os("JUEONY_G127_OUTPUT").unwrap());
-    for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
+    for stock in input_stocks {
         for format in ["hwp", "hwpx"] {
             let original = root.join(format!("{stock}.{format}"));
             let original_bytes = fs::read(&original).unwrap();
             let source = fs::read(root.join(format!("{stock}-{format}.pdf"))).unwrap();
             for mode in [NUpMode::Two, NUpMode::Four] {
                 let per_sheet = mode.pages_per_sheet();
-                let pages = if mode == NUpMode::Two { [0, 2, 4] } else { [4, 2, 0] };
+                let pages = if mode == NUpMode::Two && !reverse { [0, 2, 4] } else { [4, 2, 0] };
                 let count = (pages.len() as u32).div_ceil(per_sheet);
-                let path = root.join(format!("{stock}-{format}-{per_sheet}up.pdf"));
-                save_copy(&source, &pages, mode, path.clone()).unwrap();
+                let output_tag = if reverse { "-letter-output" } else { "" };
+                let path = root.join(format!("{stock}-{format}-{per_sheet}up{output_tag}.pdf"));
+                save_copy(&source, &pages, mode, output_stock, path.clone()).unwrap();
                 let bytes = fs::read(&path).unwrap();
-                assert!(save_copy(&source, &pages, mode, path.clone()).is_err());
+                assert!(save_copy(&source, &pages, mode, output_stock, path.clone()).is_err());
                 assert_eq!(fs::read(&path).unwrap(), bytes);
-                let a4 = Sheet::A4;
+                let paper = output_stock.size();
                 let layout = preview_sheet_layout(PageRect { x: 0.0, y: 0.0,
-                    width: a4.width.into(), height: a4.height.into() }, mode).unwrap();
+                    width: paper.width.into(), height: paper.height.into() }, mode, output_stock).unwrap();
                 let mut prior = 0;
                 let mut cursor = 0;
                 render_pages(&bytes, 0..count, DPI, |sheet| {
-                    assert!((sheet.source_width_dips - a4.width).abs() < 0.05);
-                    assert!((sheet.source_height_dips - a4.height).abs() < 0.05);
+                    assert!((sheet.source_width_dips - paper.width).abs() < 0.05);
+                    assert!((sheet.source_height_dips - paper.height).abs() < 0.05);
                     for slot in 0..per_sheet {
                         let rect = layout.place_page(slot as usize, NUpPage {
                             page_index: 0, size: super::NUpSize { width: 1.0, height: 1.0 },
@@ -339,7 +352,7 @@ fn imposed_pdf_long_document_probe() {
     let before = fs::read(&original).unwrap();
     let source = fs::read(&source_pdf).unwrap();
     let start = Instant::now();
-    save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, output.clone()).unwrap();
+    save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, OutputSheet::default(), output.clone()).unwrap();
     let elapsed = start.elapsed();
     let saved = fs::read(&output).unwrap();
     assert!(matches!(write_new_pdf(output.clone(), &saved), Err(FileError::TargetExists)));

@@ -128,3 +128,69 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         }
     }
 }
+
+
+#[test]
+fn approved_section_break_applies_reviewed_settings_as_one_edit_in_both_formats() {
+    use jueony_editor_native::{PageBorderInclusion, PageLength, PageOrientation, SectionBreakSettings};
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞🙂뒤이웃",
+    }).unwrap();
+    fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: "앞🙂뒤".len() }).unwrap();
+    let mut editor = open();
+    for (wire, format) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
+    ] {
+        let source = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let original = editor.section_page_setup(source, 0).unwrap();
+        let border = editor.section_page_border_policy(source, 0).unwrap();
+        let old_layout = editor.page_layout(source, 0..2).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "앞🙂".len() };
+        let mut paper = original;
+        paper.orientation = PageOrientation::Landscape;
+        paper.margins.top = PageLength(original.margins.top.0 + 700);
+        let inclusion = PageBorderInclusion { header: !border.both.header, footer: !border.both.footer };
+        let settings = SectionBreakSettings { paper: Some(paper), border_inclusion: Some(inclusion) };
+        let mut invalid = paper;
+        invalid.paper_width = PageLength(1);
+        assert!(matches!(editor.preview_section_break_with_settings(source, at, format,
+            SectionBreakSettings { paper: Some(invalid), ..settings }), Err(DocumentError::InvalidPageGeometry)));
+        let cancelled = editor.preview_section_break_with_settings(source, at, format, settings).unwrap();
+        assert_eq!(cancelled.settings(), settings);
+        drop(cancelled);
+        assert_eq!(editor.encode_document(source, format).unwrap(), before);
+        assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
+        let stale = editor.preview_section_break_with_settings(source, at, format, settings).unwrap();
+        assert_eq!(editor.apply_section_break(stale, source, TextPosition { byte: "앞".len(), ..at }), Err(DocumentError::StaleVersion));
+
+        let approval = editor.preview_section_break_with_settings(source, at, format, settings).unwrap();
+        let edited = editor.apply_section_break(approval, source, at).unwrap();
+        assert_eq!(edited.version.revision, source.revision + 1);
+        assert_eq!(edited.caret, TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 });
+        let saved = editor.encode_document(edited.version, format).unwrap();
+        let reopened = editor.open_document(&saved).unwrap();
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(original));
+        assert_eq!(editor.section_page_setup(reopened, 1), Ok(paper));
+        assert_eq!(editor.section_page_setup(reopened, 2), Ok(original));
+        assert_eq!(editor.section_page_border_policy(reopened, 0), Ok(border));
+        assert_eq!(editor.section_page_border_policy(reopened, 2), Ok(border));
+        assert_eq!(editor.section_page_border_policy(reopened, 1), Ok(jueony_editor_native::SectionPageBorderPolicy {
+            both: inclusion, odd: inclusion, even: inclusion, ..border
+        }));
+        assert_eq!(editor.paragraph(reopened, at.paragraph), Ok("앞🙂"));
+        assert_eq!(editor.paragraph(reopened, edited.caret.paragraph), Ok("뒤"));
+        let mut neighbor = old_layout.pages[1].clone();
+        neighbor.index = 2;
+        assert_eq!(editor.page_layout(reopened, 0..3).unwrap().pages[2], neighbor);
+        let undone = editor.undo(edited.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
+        println!("{format:?}: configured split and one-step Undo/Redo passed");
+    }
+}

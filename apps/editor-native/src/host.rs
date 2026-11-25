@@ -517,6 +517,13 @@ impl Host {
         self.editing.insert_section_break(document, version, at)
     }
 
+    pub(crate) fn insert_section_break_with_settings(
+        &mut self, version: DocumentVersion, at: TextPosition, settings: crate::SectionBreakSettings,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break_with_settings(document, version, at, settings)
+    }
+
     pub(crate) fn page_hide_target(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
         self.editing.page_hide_target(self.current_document(version)?, page)
     }

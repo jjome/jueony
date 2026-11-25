@@ -655,6 +655,33 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_section_break_with_settings(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        settings: crate::SectionBreakSettings,
+    ) -> Result<EditReceipt, DocumentError> {
+        let new_section = at.paragraph.section.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let mut caret = None;
+        let version = self.publish_recorded_edit(document, version, |engine, document| {
+            let moved = engine.insert_section_break(document, at)?;
+            if moved.paragraph.section != new_section || moved.paragraph.index != 0 || moved.byte != 0 {
+                return Err(DocumentError::EngineFailure);
+            }
+            if let Some(paper) = settings.paper {
+                engine.set_section_page_setup(document, new_section, paper)?;
+            }
+            if let Some(inclusion) = settings.border_inclusion {
+                let inherited = engine.section_page_border_policy(document, new_section)?;
+                let policy = crate::SectionPageBorderPolicy {
+                    both: inclusion, odd: inclusion, even: inclusion, ..inherited
+                };
+                engine.set_section_page_border_policy(document, new_section, policy)?;
+            }
+            caret = Some(moved);
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});
+        Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
+    }
+
     pub(crate) fn page_hide_target(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
         self.engine.page_hide_target(&doc.document, page)
     }

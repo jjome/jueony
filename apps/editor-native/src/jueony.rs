@@ -151,9 +151,21 @@ pub struct SectionMergePreview {
 #[derive(Debug)]
 pub struct SectionBreakPreview {
     owner: Arc<()>,
+    settings: SectionBreakSettings,
     version: DocumentVersion,
     at: TextPosition,
     before: [u8; 32],
+}
+
+/// Optional settings applied to the new section by the same approved edit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionBreakSettings {
+    pub paper: Option<crate::SectionPageSetup>,
+    pub border_inclusion: Option<crate::PageBorderInclusion>,
+}
+
+impl SectionBreakPreview {
+    pub fn settings(&self) -> SectionBreakSettings { self.settings }
 }
 
 /// A read-only source and a distinct destination bound to their exact revisions.
@@ -584,7 +596,37 @@ impl Jueony {
         &self, version: DocumentVersion, at: TextPosition,
     ) -> Result<SectionBreakPreview, DocumentError> {
         let before = self.host.section_break_fingerprint(version, at)?;
-        Ok(SectionBreakPreview { owner: self.host_identity(), version, at, before })
+        Ok(SectionBreakPreview { owner: self.host_identity(), settings: SectionBreakSettings::default(), version, at, before })
+    }
+
+    /// Validate the proposed settings on a same-format copy before issuing approval.
+    pub fn preview_section_break_with_settings(
+        &self, version: DocumentVersion, at: TextPosition, format: crate::DocumentFormat,
+        settings: SectionBreakSettings,
+    ) -> Result<SectionBreakPreview, DocumentError> {
+        let mut approval = self.preview_section_break(version, at)?;
+        if settings == SectionBreakSettings::default() {
+            return Ok(approval);
+        }
+        let mut copy = open();
+        let source = copy.open_document(&self.encode_document(version, format)?)?;
+        let edit = copy.host.insert_section_break_with_settings(source, at, settings)?;
+        let section = edit.caret.paragraph.section;
+        let expected_paper = copy.section_page_setup(edit.version, section)?;
+        let expected_border = if settings.border_inclusion.is_some() {
+            Some(copy.section_page_border_policy(edit.version, section)?)
+        } else {
+            None
+        };
+        let bytes = copy.encode_document(edit.version, format)?;
+        let reopened = copy.open_document(&bytes)?;
+        if copy.section_page_setup(reopened, section)? != expected_paper
+            || expected_border.is_some_and(|expected| copy.section_page_border_policy(reopened, section) != Ok(expected))
+        {
+            return Err(DocumentError::EngineFailure);
+        }
+        approval.settings = settings;
+        Ok(approval)
     }
 
     /// Applies a reviewed split only at the still-current body caret.
@@ -597,7 +639,11 @@ impl Jueony {
         if self.host.section_break_fingerprint(version, at)? != approval.before {
             return Err(DocumentError::StaleVersion);
         }
-        self.insert_section_break(version, at)
+        if approval.settings == SectionBreakSettings::default() {
+            self.insert_section_break(version, at)
+        } else {
+            self.host.insert_section_break_with_settings(version, at, approval.settings)
+        }
     }
 
     /// Captures the supported physical page and its current hide flags.

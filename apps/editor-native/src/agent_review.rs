@@ -90,6 +90,7 @@ pub(crate) mod body_paragraph_insert;
 pub(crate) mod paragraph_outline;
 #[path = "agent_review/numbering_clear.rs"]
 pub(crate) mod numbering_clear;
+#[path = "agent_review/paragraph_tabs.rs"]
 pub(crate) mod paragraph_tabs;
 #[path = "agent_review/basic_list_create.rs"]
 pub(crate) mod basic_list_create;

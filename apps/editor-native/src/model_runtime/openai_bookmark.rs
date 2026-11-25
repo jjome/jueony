@@ -168,6 +168,18 @@ impl OpenAiResponses {
             "Propose the locally verified rectangular table merge at slot 0.")
     }
 
+    pub const REPEAT_TITLES_PROMPT: &'static str = "로컬에서 확인한 제목행 반복 변경을 제안하세요.";
+
+    pub fn generate_repeat_titles(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::REPEAT_TITLES_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "toggle_table_header_repeat",
+            "Propose the locally verified table header repeat change at slot 0.")
+    }
+
     pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
 
     pub fn generate_join_tables(

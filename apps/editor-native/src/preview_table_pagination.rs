@@ -29,10 +29,13 @@ impl Preview {
     fn repeat_titles_context(&self, tab: u64) -> Result<crate::agent_review::agent_repeat_titles::RepeatTitlesContext, AgentEditError> {
         use crate::agent_review::agent_repeat_titles::RepeatTitlesContext;
         let (target, _) = self.table_pagination_target().ok_or(AgentEditError::ChangedContext)?;
-        let CellViewLocation::Caret { cell, paragraph, .. } = target.selection else {
+        let CellViewLocation::Caret { cell, paragraph, byte } = target.selection else {
             return Err(AgentEditError::ChangedContext);
         };
-        Ok(RepeatTitlesContext { tab, version: target.version, page: target.page, format: self.preferred_format(),
+        if self.cell_focus.is_some_and(|focus| focus.anchor.is_some_and(|anchor| anchor != focus.caret.byte)) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(RepeatTitlesContext { tab, byte, version: target.version, page: target.page, format: self.preferred_format(),
             cell: CellParagraph { table: target.table, row: cell.row, column: cell.column, paragraph: paragraph as usize },
         })
     }
@@ -41,6 +44,12 @@ impl Preview {
         -> Result<crate::agent_review::agent_repeat_titles::RepeatTitlesTarget, AgentEditError>
     {
         crate::agent_review::agent_repeat_titles::RepeatTitlesTarget::capture(&self.editor, self.repeat_titles_context(tab)?)
+    }
+
+    pub(crate) fn check_agent_repeat_titles(
+        &self, tab: u64, target: &crate::agent_review::agent_repeat_titles::RepeatTitlesTarget,
+    ) -> Result<(), AgentEditError> {
+        target.verify(&self.editor, self.repeat_titles_context(tab)?)
     }
 
     pub(crate) fn propose_agent_repeat_titles(

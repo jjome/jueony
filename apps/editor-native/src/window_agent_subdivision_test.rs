@@ -106,3 +106,6 @@ mod column_delete_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_rectangle_merge_wire_test.rs"]
 mod rectangle_merge_wire;
+
+#[path = "window_agent_repeat_titles_wire_test.rs"]
+mod repeat_titles_wire;

@@ -23,6 +23,7 @@ pub(crate) enum ModelOutput {
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiRectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
+    OpenAiRepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
@@ -61,6 +62,7 @@ pub(crate) enum OpenAiEditRequest {
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     RectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
+    RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
@@ -92,6 +94,7 @@ impl OpenAiEditRequest {
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::RectangleMerge(..) => OpenAiResponses::RECTANGLE_MERGE_PROMPT,
+            Self::RepeatTitles(..) => OpenAiResponses::REPEAT_TITLES_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
@@ -237,6 +240,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiCellWidth(target)),
                 OpenAiEditRequest::RectangleMerge(tab, target) => provider.generate_rectangle_merge(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiRectangleMerge(tab, target)),
+                OpenAiEditRequest::RepeatTitles(tab, target) => provider.generate_repeat_titles(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiRepeatTitles(tab, target)),
                 OpenAiEditRequest::JoinTables(target) => provider.generate_join_tables(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::SolidBackground(tab, target) => provider.generate_solid_background(request, &key, cancellation, REQUEST_TIMEOUT)

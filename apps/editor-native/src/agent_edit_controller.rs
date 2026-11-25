@@ -102,6 +102,14 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_repeat_titles(
+        &self, preview: &Preview, tab: u64, target: crate::agent_review::agent_repeat_titles::RepeatTitlesTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_repeat_titles(tab, target)
+            .map(|(review, text)| (PendingDocumentEdit::RepeatTitles(tab, review), text))
+            .map_err(|error| error.to_string()))
+    }
+
     pub(crate) fn prepare_join_tables(
         &self, preview: &Preview, target: crate::agent_review::JoinTablesTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -356,6 +364,14 @@ impl ModelSession {
                     Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
                 } else {
                     preview.apply_agent_rectangle_merge(captured, review.approve())
+                        .map(|()| true).map_err(|error| error.to_string())
+                }
+            }
+            PendingDocumentEdit::RepeatTitles(captured, review) => {
+                if tab != Some(captured) {
+                    Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_repeat_titles(captured, review.approve())
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }

@@ -8,6 +8,7 @@ pub(crate) struct RepeatTitlesContext {
     pub(crate) version: DocumentVersion,
     pub(crate) page: u32,
     pub(crate) cell: CellParagraph,
+    pub(crate) byte: u32,
     pub(crate) format: DocumentFormat,
 }
 
@@ -25,7 +26,7 @@ impl RepeatTitlesTarget {
         let RepeatTitlesContext { version, page, cell, format, .. } = context;
         let before = editor.table_pagination(version, cell.table).map_err(document_error)?;
         if before.page_break != TablePageBreak::Row || !matches!(before.header_rows, 1 | 2)
-            || editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: 0 })
+            || editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: context.byte as usize })
                 .ok().is_none_or(|caret| caret.page_index != page)
         {
             return Err(AgentEditError::ProtectedRange);
@@ -44,7 +45,7 @@ impl RepeatTitlesTarget {
         Ok(Self { seal, context, before })
     }
 
-    fn verify(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
+    pub(crate) fn verify(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
         if self.context != live {
             return Err(AgentEditError::ChangedContext);
         }
@@ -81,8 +82,8 @@ impl RepeatTitlesTarget {
         )?;
         let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
         let text = AgentReviewText {
-            before: format!("{}쪽 · 연속 제목 {}행 · {}", u64::from(live.page) + 1,
-                self.before.header_rows, state(self.before.repeat_header)),
+            before: format!("{}쪽 · {}행 {}열 · 연속 제목 {}행 · {}", u64::from(live.page) + 1,
+                u32::from(live.cell.row) + 1, u32::from(live.cell.column) + 1, self.before.header_rows, state(self.before.repeat_header)),
             after: format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header)),
             changed: 1,
         };
@@ -154,7 +155,7 @@ mod tests {
         let merged = editor.open_document(include_bytes!("../tests/fixtures/split-merged-heading.hwpx")).unwrap();
         let merged_table = editor.tables(merged, Paragraph { section: 0, index: 36 }).unwrap()[0];
         assert!(RepeatTitlesTarget::capture(&editor, RepeatTitlesContext {
-            tab: 1, version: merged, page: 0, format: DocumentFormat::Hwpx,
+            tab: 1, version: merged, page: 0, byte: 0, format: DocumentFormat::Hwpx,
             cell: CellParagraph { table: merged_table, row: 0, column: 0, paragraph: 0 },
         }).is_err());
         let scratch = tempfile::tempdir().unwrap();
@@ -166,7 +167,7 @@ mod tests {
             let input = scratch.path().join(format!("source-{titles}.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             let version = editor.open_file(input.clone()).unwrap();
-            let context = RepeatTitlesContext { tab: 1, version, page: 0, cell, format };
+            let context = RepeatTitlesContext { tab: 1, version, page: 0, byte: 0, cell, format };
             if !initially_enabled {
                 for settings in [
                     TablePagination { page_break: TablePageBreak::Cell, ..before },

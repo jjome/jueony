@@ -37,6 +37,7 @@ pub(crate) enum PendingDocumentEdit {
     SplitPrimary(SplitPrimaryReview),
     ReplacePrimary(ReplacePrimaryReview),
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
+    RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
@@ -164,6 +165,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::RectangleMerge(..)
+            | PendingDocumentEdit::RepeatTitles(..)
             | PendingDocumentEdit::JoinTables(_)
             | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) => Ok(()),
         };

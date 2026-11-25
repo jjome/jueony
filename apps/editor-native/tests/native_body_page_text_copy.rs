@@ -438,7 +438,13 @@ fn two_paragraph_png_page_composition_probe() {
         let copy = editor.insert_page_break(copy, pos(3, "뒤쪽")).unwrap().version;
         let at = pos(4, "");
         let copy = editor.paste_body(copy, at, at, "첫문단\n둘째문단").unwrap().version;
+        let before_png = editor.encode_document(copy, format).unwrap();
         let copy = editor.insert_inline_png(copy, pos(4, "첫문단"), PageLength(1800), PageLength(2400), &png_bytes).unwrap();
+        let live = editor.page_layout(copy, 0..4).unwrap();
+        let lines = |page: &jueony_editor_native::DocumentPage| page.text.iter()
+            .map(|run| (run.bounds.y, run.bounds.height)).collect::<Vec<_>>();
+        println!("{format:?}: before save {:?}, source next {:?}, live next {:?}",
+            lines(&live.pages[3]), lines(&old.pages[2]), lines(&live.pages[2]));
         let reopened = editor.open_document(&editor.encode_document(copy, format).unwrap()).unwrap();
         let composed = editor.page_layout(reopened, 0..4).unwrap();
         assert_eq!(composed.total_pages, 4);
@@ -452,6 +458,9 @@ fn two_paragraph_png_page_composition_probe() {
         if format == DocumentFormat::Hwpx {
             assert!(appended.text[1].bounds.y > expected.text[1].bounds.y);
         }
+        assert_eq!(composed.pages[2], old.pages[2]);
+        let restored = editor.undo(copy).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), before_png);
         println!("{format:?}: same_projection={}, source_lines={:?}, appended_lines={:?}", expected == *appended,
             expected.text.iter().map(|run| (run.bounds.y, run.bounds.height, run.baseline_y)).collect::<Vec<_>>(),
             appended.text.iter().map(|run| (run.bounds.y, run.bounds.height, run.baseline_y)).collect::<Vec<_>>());

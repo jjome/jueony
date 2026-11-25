@@ -89,9 +89,11 @@ fn r10_context_permission_and_review_lifetime() {
     let mut index = ReferenceIndex::new(workspace).unwrap();
     let id = index.attach(workspace, FILE.into(), &editor, reference).unwrap();
     let citation = index.find(workspace, &[id], EXCERPT).unwrap().citations.remove(0);
+    let relative_path = FolderRelativePath::parse(Path::new(FILE)).unwrap();
+    let (_, source_identity) = store.read_linked_original_snapshot(workspace, folder, &relative_path).unwrap();
     let selected = SelectedWorkspaceCitation {
         profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(), folder,
-        relative_path: FolderRelativePath::parse(Path::new(FILE)).unwrap(),
+        relative_path, source_identity,
         source_sha256: Sha256::digest(&reference_bytes).into(), index, citation,
     };
     let model = ModelSelection::openai("r10-synthetic".into()).unwrap();

@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$ScratchDirectory, [switch]$MenuBold)
+param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$ScratchDirectory, [switch]$MenuBold,
+    [switch]$CapturePointerLayout, [int[]]$Pointer = @())
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -39,6 +40,42 @@ $chord = @'
 '@
 $typeSource = $keyboardType.Groups[1].Value.TrimEnd()
 Add-Type -TypeDefinition ($typeSource.Insert($typeSource.LastIndexOf('}'), $chord + "`n"))
+if ($CapturePointerLayout -or $Pointer.Count) {
+    Add-Type -AssemblyName System.Drawing.Common
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class G110Pointer {
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target,int x,int y,int w,int h,IntPtr source,int sx,int sy,uint operation);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr Send(IntPtr hwnd, uint message, UIntPtr flags, IntPtr point, uint mode, uint ms, out UIntPtr result);
+    public static int[] Size(IntPtr hwnd) {
+        if (!GetClientRect(hwnd,out Rect r)) throw new InvalidOperationException("Cannot read client bounds.");
+        return new[] {r.right,r.bottom};
+    }
+    public static bool Capture(IntPtr hwnd,IntPtr target,int width,int height) {
+        if (GetForegroundWindow() != hwnd) return false;
+        IntPtr source = GetDC(hwnd);
+        if (source == IntPtr.Zero) return false;
+        try { return BitBlt(target,0,0,width,height,source,0,0,0x00cc0020); }
+        finally { ReleaseDC(hwnd,source); }
+    }
+    static void Mouse(IntPtr hwnd,uint message,uint flags,int x,int y) {
+        if (Send(hwnd,message,(UIntPtr)flags,(IntPtr)((y << 16) | (x & 65535)),2,1200,out _) == IntPtr.Zero)
+            throw new InvalidOperationException("Owned pointer message timed out.");
+    }
+    public static void Drag(IntPtr hwnd,int x1,int y1,int x2,int y2) {
+        Mouse(hwnd,0x201,1,x1,y1);
+        try { Mouse(hwnd,0x200,1,x2,y2); } finally { Mouse(hwnd,0x202,0,x2,y2); }
+    }
+}
+'@
+}
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 $install = & (Join-Path $kitDirectory 'Install-NativeEditorPortable.ps1') -PackageDirectory $package `
     -ExpectedManifestSha256 $trusted -InstallRoot $scratch
@@ -47,6 +84,22 @@ function Close-Editor($Editor) {
     if (!$Editor.CloseMainWindow() -or !$Editor.WaitForExit(10000) -or $Editor.ExitCode -ne 0) {
         throw 'Editor did not exit normally.'
     }
+}
+function Save-ClientImage([IntPtr]$Window,[string]$Name) {
+    $size = [G110Pointer]::Size($Window)
+    $bitmap = [Drawing.Bitmap]::new($size[0],$size[1])
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $dc = $graphics.GetHdc()
+            try {
+                if (![G110Pointer]::Capture($Window,$dc,$size[0],$size[1]) -and
+                    ![OwnedEditorKeys]::PrintWindow($Window,$dc,3)) { throw 'Client capture unavailable.' }
+            }
+            finally { $graphics.ReleaseHdc($dc) }
+        } finally { $graphics.Dispose() }
+        $bitmap.Save((Join-Path $scratch $Name),[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
 }
 function Convert-Copy([string]$Source,[string]$Target) {
     $cli = Start-TestProcess $install.CommandLineExecutable @('convert',$Source,$Target) $scratch -Capture
@@ -119,14 +172,39 @@ $results = foreach ($extension in 'hwpx','hwp') {
         }
         $boundary = $before.lines[1]
         if ($boundary -lt 2 -or $boundary -ge $seedText.Length - 1) { throw 'Invalid interior line break.' }
+        $selectedStart = $boundary - 1
+        $selectedEnd = $boundary + 1
+        if ($Pointer.Count) {
+            # At the captured 58% fit view, the first visual line ends at 하 and the next begins at 가.
+            $selectedStart = 43
+            $selectedEnd = 46
+        }
         $editor = Start-TestProcess $install.EditorExecutable @($inputPath) $scratch
         try {
             $window = Wait-EditorWindow $editor "original.$extension — Jueony"
-            [OwnedEditorKeys]::Right($window,$boundary - 1)
-            [OwnedEditorKeys]::Move($window,0x27,2,$true)
-            Write-Host ("{0} HWND 0x{1:X}; line start {2}; Shift+Right x2; Ctrl+B menu fallback={3}; original SHA-256 {4}" -f $extension,$window.ToInt64(),$boundary,$MenuBold.IsPresent,$sourceHash)
-            if ($MenuBold) { [JueonyPortableQa.Menu]::Invoke($window,'굵게') }
-            else { [OwnedEditorKeys]::Bold($window) }
+            if ($CapturePointerLayout) {
+                Start-Sleep -Milliseconds 250
+                Save-ClientImage $window "$extension-before.png"
+                Close-Editor $editor
+                continue
+            }
+            if ($Pointer.Count) {
+                if ($Pointer.Count -ne 4) { throw 'Provide four client coordinates.' }
+                [OwnedEditorKeys]::Move($window,0,0,$false)
+                Start-Sleep -Milliseconds 250
+                Save-ClientImage $window "$extension-before.png"
+                [G110Pointer]::Drag($window,$Pointer[0],$Pointer[1],$Pointer[2],$Pointer[3])
+                Start-Sleep -Milliseconds 250
+                Save-ClientImage $window "$extension-selected.png"
+                Write-Host ("{0} HWND 0x{1:X}; pointer {2}; original SHA-256 {3}" -f $extension,$window.ToInt64(),($Pointer -join ','),$sourceHash)
+                [JueonyPortableQa.Menu]::Invoke($window,'굵게')
+            } else {
+                [OwnedEditorKeys]::Right($window,$boundary - 1)
+                [OwnedEditorKeys]::Move($window,0x27,2,$true)
+                Write-Host ("{0} HWND 0x{1:X}; line start {2}; Shift+Right x2; Ctrl+B menu fallback={3}; original SHA-256 {4}" -f $extension,$window.ToInt64(),$boundary,$MenuBold.IsPresent,$sourceHash)
+                if ($MenuBold) { [JueonyPortableQa.Menu]::Invoke($window,'굵게') }
+                else { [OwnedEditorKeys]::Bold($window) }
+            }
             Start-Sleep -Milliseconds 150
             Save-TestDocument $window $editor $edited
             [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
@@ -150,16 +228,16 @@ $results = foreach ($extension in 'hwpx','hwp') {
         if ((Digest $inputPath) -ne $sourceHash) { throw 'Original changed.' }
         if ($before.text -cne $after.text -or $before.text -cne $undo.text) { throw 'Formatting changed the body text.' }
         for ($index = 0; $index -lt $seedText.Length; $index++) {
-            $selected = $index -eq $boundary - 1 -or $index -eq $boundary
+            $selected = $index -ge $selectedStart -and $index -lt $selectedEnd
             if ($after.shapes[$index].bold -ne ($selected -or $before.shapes[$index].bold) -or
                 $after.shapes[$index].others -cne $before.shapes[$index].others -or
                 $undo.shapes[$index].bold -ne $before.shapes[$index].bold -or
                 $undo.shapes[$index].others -cne $before.shapes[$index].others) {
-                throw "${extension}: character shape mismatch at $index, expected cross-line selection at $($boundary-1)..$boundary"
+                throw "${extension}: character shape mismatch at $index, expected selection [$selectedStart,$selectedEnd)"
             }
         }
         [ordered]@{ format = $extension; hwnd = ('0x{0:X}' -f $window.ToInt64()); lineStart = $boundary;
-            selectedStart = $boundary - 1; selectedEnd = $boundary + 1; selectedText = $seedText.Substring($boundary - 1, 2);
+            selectedStart = $selectedStart; selectedEnd = $selectedEnd; selectedText = $seedText.Substring($selectedStart, $selectedEnd - $selectedStart);
             sourceSha256 = $sourceHash; savedSha256 = Digest $edited; undoSha256 = Digest $undone; normalExit = 0 }
     } catch {
         $failure = "${extension}: $($_.Exception.Message)"

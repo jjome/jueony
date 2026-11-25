@@ -1475,3 +1475,7 @@ mod section_tests {
         }
     }
 }
+
+#[cfg(windows)]
+#[path = "manual_macro_model.rs"]
+pub mod manual_model;

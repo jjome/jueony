@@ -241,6 +241,10 @@ pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bo
     confirm_text_change(owner, "빈 표 레시피 실행 확인", "빈 본문 문단", detail, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_manual_macro_model(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 응답 기록 재생 승인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "문단 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
 }

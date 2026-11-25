@@ -1171,3 +1171,7 @@ unsafe extern "system" fn drive_chat_switch(owner: HWND, _: u32, timer: usize, _
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_provider_credential_test.rs"]
 mod provider_credential_test;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_manual_macro_model_test.rs"]
+mod manual_macro_model_test;

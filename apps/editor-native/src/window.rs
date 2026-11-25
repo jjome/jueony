@@ -46,6 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
+#[path = "window_manual_macro_model.rs"]
+mod window_manual_macro_model;
 #[path = "window_tabs.rs"]
 mod window_tabs;
 #[path = "window_selection_read.rs"]
@@ -459,6 +461,8 @@ struct WindowState {
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
+    manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
+    manual_model_tab_epoch: Cell<u64>,
 }
 
 struct Window {
@@ -588,6 +592,8 @@ impl Window {
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
+            manual_model: RefCell::new(None),
+            manual_model_tab_epoch: Cell::new(0),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -2031,6 +2037,7 @@ impl WindowState {
         let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
+        let manual = self.manual_model.borrow_mut().take();
         match result {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
@@ -2237,6 +2244,9 @@ impl WindowState {
                 Some(edit) => self.review_hyperclova_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
+            Ok(Ok(ModelOutput::Text(result))) if manual.is_some() => {
+                self.finish_manual_macro_model(hwnd, manual.unwrap(), &result.text);
+            }
             Ok(Ok(ModelOutput::Text(result))) => match edit {
                 Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
                     // Text-only rewrite providers return a literal paragraph for the selected slot.
@@ -4333,6 +4343,12 @@ impl WindowState {
             };
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions, &recordings)? else { return Ok(None) };
             match action {
+                MacroLibraryAction::RequestManualModel(index) => {
+                    let definition = definitions.get(index).ok_or("정의 목록에서 기록을 다시 선택하세요.")?;
+                    let store = store.ok_or("업무 기록 저장소를 찾을 수 없습니다.")?;
+                    self.start_manual_macro_model(hwnd, directory, workspace, revision, store, definition.name());
+                    Ok(None)
+                }
                 MacroLibraryAction::ExportManual(index) => {
                     let definition = definitions.get(index).ok_or("정의 목록에서 기록을 다시 선택하세요.")?;
                     let store = store.as_ref().ok_or("업무 기록 저장소를 찾을 수 없습니다.")?;

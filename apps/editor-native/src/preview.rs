@@ -1,3 +1,8 @@
+use jueony_editor_native::macro_replay::manual_model::{
+    ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
+    ManualReplayReview, ManualTarget, PreparedManualRequest,
+};
+use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
 #[path = "preview_agent_header_footer.rs"]
@@ -3706,6 +3711,42 @@ impl Preview {
         &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
     ) -> Result<MacroProposal, MacroRecipeError> {
         recipe.preview(&self.editor, self.version, variables)
+    }
+
+    pub(crate) fn manual_model_context(&self, workspace: jueony_editor_native::workspaces::WorkspaceId, tab: u64, alignment: bool) -> Option<ManualContext> {
+        let target = if alignment {
+            ManualTarget::Alignment(self.body_insertion().ok()?.1.paragraph)
+        } else if self.cell_focus.is_none() && !self.cell_view_active() {
+            ManualTarget::Body(self.body_recording_range().ok()?)
+        } else {
+            return None;
+        };
+        Some(ManualContext { workspace, tab, version: self.version, format: self.preferred_format(), target })
+    }
+
+    pub(crate) fn prepare_manual_model(&self, store: &ManualMacroStore, name: &str, context: ManualContext) -> Result<PreparedManualRequest, ManualModelError> {
+        PreparedManualRequest::prepare(store, name, &self.editor, context)
+    }
+
+    pub(crate) fn manual_model_wire_plan(&self, request: &ApprovedManualTransmission, store: &ManualMacroStore, current: &ManualContext) -> Result<String, ManualModelError> {
+        request.wire_plan(store, &self.editor, current)
+    }
+
+    pub(crate) fn accept_manual_model_response(&self, request: ApprovedManualTransmission, text: &str, store: &ManualMacroStore, current: &ManualContext) -> Result<ManualReplayReview, ManualModelError> {
+        request.accept_response(text, store, &self.editor, current)
+    }
+
+    pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext) -> Result<(), ManualModelError> {
+        let version = approved.apply(store, &mut self.editor, current)?;
+        self.cancel_pending_input();
+        match &current.target {
+            ManualTarget::Body(_) => {
+                let caret = self.adjusted_caret(version);
+                self.apply_edit(Ok(EditReceipt { version, caret }));
+            }
+            ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
+        }
+        Ok(())
     }
 
     fn body_recording_range(&self) -> Result<TextRange, ReplayError> {

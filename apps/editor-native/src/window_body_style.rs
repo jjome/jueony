@@ -119,6 +119,11 @@ fn user_style_error(error: ShortcutError) -> &'static str {
     }
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(in crate::window) fn set_test_style_menu_position(point: POINT) {
+    STYLE_TEST_ANCHOR.set(Some(point));
+}
+
 pub(super) fn style_menu_position() -> Result<POINT, &'static str> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(position) = STYLE_TEST_ANCHOR.get() {

@@ -290,6 +290,7 @@ fn native_openai_a008_next_style_release_menu() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{DocumentFormat, Paragraph};
     on_test_desktop("OpenAiNextStyleRelease", |_| {
+        crate::window::window_body_style::set_test_style_menu_position(windows::Win32::Foundation::POINT { x: 64, y: 64 });
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;

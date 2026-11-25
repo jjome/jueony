@@ -2,6 +2,26 @@ use super::*;
 use jueony_editor_native::PageHideFlags;
 
 impl WindowState {
+    pub(super) fn capture_agent_page_hide_request(&self, hwnd: HWND)
+        -> std::result::Result<Option<crate::agent_review::PageHideTarget>, &'static str>
+    {
+        let (version, plan) = self.preview.borrow().capture_page_hide()
+            .map_err(|_| "지원되는 HWPX의 중간 쪽 본문에 선택 없이 캐럿을 놓으세요.")?;
+        let owner = self.preview.borrow().story_view_owner();
+        let tab = self.active_document_tab().map(|id| id.get());
+        let before = plan.flags();
+        let value = [before.header, before.footer, before.master_page, before.border, before.fill, before.page_number]
+            .map(|hidden| u8::from(hidden).to_string()).join(", ");
+        let label = format!("{}쪽 · 머리말, 꼬리말, 바탕쪽, 테두리, 채우기, 쪽 번호 (0 표시, 1 감추기)", plan.page() + 1);
+        let Some(input) = crate::story_dialog::edit_single_line(hwnd, "쪽 감추기 제안 설정 (HWPX)", &label, &value)
+            .map_err(|_| "쪽 감추기 제안 설정 창을 열 수 없습니다.")? else { return Ok(None) };
+        let flags = parse_flags(&input).ok_or("0 또는 1로 된 설정 여섯 개를 쉼표로 구분해 입력하세요.")?;
+        if flags == before { return Err("변경할 쪽 감추기 설정을 입력하세요."); }
+        let target = crate::agent_review::PageHideTarget { owner, tab, version, plan, flags };
+        self.preview.borrow().check_agent_page_hide(self.active_document_tab().map(|id| id.get()), &target)
+            .map_err(|_| "확인한 쪽이나 문서가 바뀌었습니다.")?;
+        Ok(Some(target))
+    }
     pub(super) fn change_page_hide(&self, hwnd: HWND) {
         let Ok((version, plan)) = self.preview.borrow().capture_page_hide() else {
             return self.set_notice(hwnd, "지원되는 HWPX의 중간 쪽 본문에 선택 없이 캐럿을 놓으세요.");

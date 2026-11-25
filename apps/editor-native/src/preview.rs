@@ -1520,6 +1520,28 @@ impl Preview {
         }
     }
 
+    pub(crate) fn check_agent_page_hide(&self, tab: Option<u64>, target: &crate::agent_review::PageHideTarget)
+        -> Result<(), crate::agent_review::AgentEditError>
+    {
+        use crate::agent_review::AgentEditError;
+        if tab != target.tab || !Arc::ptr_eq(&self.story_view_owner(), &target.owner) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let (version, current) = self.capture_page_hide().map_err(|_| AgentEditError::ChangedContext)?;
+        if version != target.version || current.page() != target.plan.page() || current.flags() != target.plan.flags() {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_agent_page_hide(&mut self, tab: Option<u64>, target: crate::agent_review::PageHideTarget)
+        -> Result<bool, crate::agent_review::AgentEditError>
+    {
+        use crate::agent_review::AgentEditError;
+        self.check_agent_page_hide(tab, &target)?;
+        target.preflight(&self.editor)?;
+        self.apply_page_hide(target.version, target.plan, target.flags).map_err(|_| AgentEditError::ChangedContext)
+    }
     pub(crate) fn capture_page_hide(&self) -> Result<(DocumentVersion, jueony_editor_native::PageHidePreview), DocumentError> {
         let (version, at) = self.unselected_body_page_insertion()?;
         let page = self.page().ok_or(DocumentError::InvalidRange)?.index;

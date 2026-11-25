@@ -23,6 +23,7 @@ pub(crate) enum ModelOutput {
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
+    OpenAiPageHide(crate::agent_review::PageHideTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
@@ -53,6 +54,7 @@ pub(crate) enum OpenAiEditRequest {
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
+    PageHide(crate::agent_review::PageHideTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
@@ -80,6 +82,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
+            Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
@@ -226,6 +229,8 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
                 }
+                OpenAiEditRequest::PageHide(target) => provider.generate_page_hide(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiPageHide(target)),
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiLineNumbers(target)),
                 OpenAiEditRequest::StyleRename(target, comparison) => provider.generate_style_rename(request, &key, cancellation, REQUEST_TIMEOUT)

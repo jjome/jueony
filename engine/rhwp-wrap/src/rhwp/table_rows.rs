@@ -901,6 +901,9 @@ mod tests {
             let source = body_table(&document.core, address).unwrap().clone();
             let undo = document.checkpoint().unwrap();
             assert!(document.core.split_table_native(0, 0, address.control, 0).is_err());
+            for row in [0, 2] {
+                assert_eq!(document.split_table_at_row(address, row), Err(EditDocumentError::InvalidRange));
+            }
             assert_eq!(document.encode(format).unwrap(), original);
             if format == DocumentFormat::Hwpx {
                 assert_eq!(document.split_table_at_row(address, 1).unwrap().anchor.paragraph, 2);
@@ -913,19 +916,38 @@ mod tests {
             let reopened = EngineDocument::open(&edited).unwrap();
             let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();
             assert!(gap.text.is_empty() && gap.controls.is_empty());
+            let mut ids = Vec::new();
             for (row, paragraph) in [0, 2].into_iter().enumerate() {
                 let address = reopened.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).unwrap()[0];
                 let table = body_table(&reopened.core, address).unwrap();
                 assert_eq!((table.row_count, table.col_count), (1, 2));
                 assert_eq!(table.common.width, source.common.width);
                 assert_eq!(table.common.height, source.get_raw_row_heights()[row]);
+                ids.push(table.common.instance_id);
                 for (column, cell) in table.cells.iter().enumerate() {
-                    assert_eq!(cell.paragraphs[0].text, source.cells[row * 2 + column].paragraphs[0].text);
+                    let mut original_cell = source.cells[row * 2 + column].clone();
+                    original_cell.row = 0;
+                    assert_eq!((cell.width, cell.height), (original_cell.width, original_cell.height));
+                    assert_eq!((cell.row, cell.col, cell.row_span, cell.col_span), (0, column as u16, 1, 1));
+                    assert_eq!(cell.paragraphs[0].text, original_cell.paragraphs[0].text);
+                    if format == DocumentFormat::Hwpx && row == 1 {
+                        let old = &mut original_cell.paragraphs[0].raw_header_extra;
+                        let saved = &cell.paragraphs[0].raw_header_extra;
+                        assert_eq!(old.get(..6), saved.get(..6));
+                        assert_eq!((old.len(), saved.len()), (10, 10));
+                        println!("HWPX rear cell {column}: paragraph id bytes {:?} -> {:?}", &old[6..], &saved[6..]);
+                        old[6..].copy_from_slice(&saved[6..]);
+                    }
+                    assert_eq!(record_digest(cell), record_digest(&original_cell));
                 }
             }
+            assert_eq!(ids[0], source.common.instance_id);
+            assert_ne!(ids[1], ids[0]);
             let paragraphs = &reopened.core.document().sections[0].paragraphs;
             assert_eq!(paragraphs.last().unwrap().text, "인접 본문");
-            let page = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            let layout = reopened.layout(PageRange(0..1)).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            let page = &layout.pages[0];
             assert_eq!(page.tables.len(), 2);
             assert!(page.tables[0].y + page.tables[0].height <= page.tables[1].y);
             let mut pair = EngineDocument::open(&edited).unwrap();
@@ -961,6 +983,59 @@ mod tests {
             assert_eq!(document.encode(format).unwrap(), original);
             document.restore_checkpoint(&redo).unwrap();
             assert_eq!(document.encode(format).unwrap(), edited);
+        }
+    }
+
+    #[test]
+    fn a048_split_refuses_caption_spans_and_page_boundary() {
+        use ::rhwp::model::{paragraph::{ColumnBreakType, Paragraph}, shape::{Caption, CaptionDirection}};
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for case in ["caption", "vertical span", "page break"] {
+                let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+                let address = create_table(&mut sample);
+                let trailing = sample.core.document().sections[0].paragraphs.len() - 1;
+                sample.core.insert_text_native(0, trailing, 0, "뒤 본문").unwrap();
+                if case == "vertical span" {
+                    sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 1, 0).unwrap();
+                }
+                let section = &mut sample.core.document_mut().sections[0];
+                if case == "page break" {
+                    section.paragraphs[trailing].column_type = ColumnBreakType::Page;
+                }
+                let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                table.common.height = table.get_raw_row_heights().iter().sum();
+                if let Some(height) = table.raw_ctrl_data.get_mut(16..20) {
+                    height.copy_from_slice(&table.common.height.to_le_bytes());
+                }
+                if case == "caption" {
+                    let mut paragraph = Paragraph::new_empty();
+                    paragraph.text = "캡션".into();
+                    paragraph.char_count = 3;
+                    table.caption = Some(Caption {
+                        direction: CaptionDirection::Bottom, width: table.common.width,
+                        max_width: table.common.width, paragraphs: vec![paragraph],
+                        ..Caption::default()
+                    });
+                }
+                let bytes = sample.encode(format).unwrap();
+                let mut opened = EngineDocument::open(&bytes).unwrap();
+                let before = opened.encode(format).unwrap();
+                let pages = if case == "page break" { 2 } else { 1 };
+                let layout = opened.layout(PageRange(0..pages)).unwrap();
+                assert_eq!(layout.total_pages, pages);
+                if pages == 2 {
+                    assert_eq!(layout.pages[0].tables.len(), 1);
+                    assert!(layout.pages[1].text.iter().any(|run| run.text == "뒤 본문"));
+                }
+                let table = body_table(&opened.core, address).unwrap();
+                assert_eq!(table.caption.as_ref().map(|caption| caption.paragraphs[0].text.as_str()),
+                    (case == "caption").then_some("캡션"));
+                assert_eq!(table.cells.iter().any(|cell| cell.row_span == 2), case == "vertical span");
+                assert_eq!(opened.split_table_at_row(address, 1), Err(EditDocumentError::UnsupportedContent),
+                    "{format:?} {case}");
+                assert_eq!(opened.encode(format).unwrap(), before);
+                assert_eq!(opened.layout(PageRange(0..pages)).unwrap(), layout);
+            }
         }
     }
 

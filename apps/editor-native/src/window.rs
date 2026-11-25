@@ -1222,7 +1222,15 @@ impl WindowState {
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
-                    Ok(edit) => Some(edit),
+                    Ok(mut edit) => {
+                        if command == ModelCommand::Rewrite {
+                            match self.next_style_scope() {
+                                Ok(scope) => edit.bind_rewrite_scope(scope),
+                                Err(error) => return self.set_notice(hwnd, error),
+                            }
+                        }
+                        Some(edit)
+                    }
                     Err(error) => return self.set_notice(hwnd, error.to_string()),
                 }
             }
@@ -1681,6 +1689,15 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        if let Some(review) = edit.as_ref().filter(|review| review.rewrite_scope().is_some()) {
+            let preview = self.preview.borrow();
+            if self.next_style_scope().ok() != review.rewrite_scope()
+                || !preview.is_current_version(review.version()) || !preview.matches_agent_review_selection(review)
+            {
+                drop(preview);
+                return self.set_notice(hwnd, "확인한 업무, 문서 또는 선택 범위가 바뀌어 전송하지 않았습니다.");
+            }
+        }
         if let Some((_, fixed_prompt)) = &layout {
             if provider != ProviderId::OpenAiResponses || &prompt != fixed_prompt {
                 return self.set_notice(hwnd, "표 넘침 제안은 OpenAI와 확인한 현재 쪽의 고정 전송 자료만 사용합니다.");

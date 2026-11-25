@@ -586,8 +586,13 @@ impl ModelSession {
         let result = match review {
             PendingDocumentEdit::ReplaceBody(review) if !review.matches_citation_tab(tab) =>
                 Err("인용으로 바꿀 문서 탭이 변경되었습니다.".into()),
-            PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review)
-                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::ReplaceBody(review) => {
+                if review.rewrite_scope().is_some() && next_style_scope().ok() != review.rewrite_scope() {
+                    Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_tool_review(review).map_err(|error| error.to_string())
+                }
+            }
             PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

@@ -17,6 +17,13 @@ impl TsfSession {
 }
 
 impl ScriptedComposition {
+    pub(crate) fn with_write_lock(&self, exercise: impl FnOnce()) {
+        assert_eq!(self.state.locks.borrow_mut().request(Access::ReadWrite, true, self.state.await_commit.get()),
+            LockAction::Grant);
+        exercise();
+        self.state.locks.borrow_mut().release();
+    }
+
     pub(crate) fn start(&self) -> Result<bool> {
         unsafe { self.composition.OnStartComposition(None::<&ITfCompositionView>) }.map(|started| started.as_bool())
     }

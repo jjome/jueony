@@ -644,7 +644,11 @@ impl WindowState {
         &self, hwnd: HWND, review: WindowAgentReview,
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
-        let staged = self.model_session.prepare_document_review(&self.preview.borrow(), review, receive);
+        let staged = if review.rewrite_scope().is_some() && self.next_style_scope().ok() != review.rewrite_scope() {
+            Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
+        } else {
+            self.model_session.prepare_document_review(&self.preview.borrow(), review, receive)
+        };
         self.confirm_staged_agent_review(hwnd, staged);
     }
 

@@ -6,13 +6,27 @@ use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, MF_BYCOMMAN
 
 #[test]
 fn native_openai_a003_variable_length_menu() {
-    on_test_desktop("OpenAiA003Wire", |_| {
+    on_test_desktop("OpenAiA003Wire", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 이웃 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(current_workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 현재 업무" }).unwrap()
+        else { panic!("workspace") };
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
+        state.load_view_profile(profile);
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         const MODEL: &str = "synthetic-openai";
@@ -47,18 +61,31 @@ fn native_openai_a003_variable_length_menu() {
                 ("boundary", "A", "BC한🧩", "나", None),
                 ("shrink", "ABC", "한🧩", "나", Some(true)),
                 ("grow", "ABC", "한🧩", "나🧪라", Some(true)),
+                ("stale-tab", "ABC", "한🧩", "나", Some(true)),
+                ("stale-workspace", "ABC", "한🧩", "나", Some(true)),
+                ("stale-source", "ABC", "한🧩", "나", Some(true)),
+                ("composition", "ABC", "한🧩", "나", Some(true)),
+                ("tsf-lock", "ABC", "한🧩", "나", Some(true)),
             ] {
                 let input = scratch.path().join(format!("{scenario}.{extension}"));
                 std::fs::write(&input, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(input.clone())));
+                let reverse = scenario == "grow";
+                let selection = if reverse { (Some(prefix.len() + selected.len()), prefix.len()) }
+                    else { (Some(prefix.len()), prefix.len() + selected.len()) };
                 let original_version = {
                     let mut preview = state.preview.borrow_mut();
                     for _ in ORIGINAL.chars() { preview.move_horizontal(Direction::Left, false); }
                     for _ in prefix.chars() { preview.move_horizontal(Direction::Right, false); }
-                    for _ in selected.chars() { preview.move_horizontal(Direction::Right, true); }
+                    if reverse {
+                        for _ in selected.chars() { preview.move_horizontal(Direction::Right, false); }
+                        for _ in selected.chars() { preview.move_horizontal(Direction::Left, true); }
+                    } else {
+                        for _ in selected.chars() { preview.move_horizontal(Direction::Right, true); }
+                    }
                     let snapshot = preview.text_snapshot().unwrap();
                     assert_eq!(snapshot.text, ORIGINAL);
-                    assert_eq!((snapshot.anchor, snapshot.caret), (Some(prefix.len()), prefix.len() + selected.len()));
+                    assert_eq!((snapshot.anchor, snapshot.caret), selection);
                     snapshot.version
                 };
                 let command = MenuCommand::ModelRewrite;
@@ -93,6 +120,8 @@ fn native_openai_a003_variable_length_menu() {
                     assert_eq!(request["model"], "synthetic-openai");
                     let sent_prompt = request["input"].as_str().unwrap();
                     assert!(sent_prompt.ends_with(selected), "{scenario}: transmitted prompt {sent_prompt:?}");
+                    assert!(!sent_prompt.contains(ORIGINAL));
+                    assert!(!sent_prompt.contains("DE"));
                     assert_eq!(request["tools"].as_array().unwrap().len(), 1);
                     assert_eq!(request["tool_choice"], json!({"type":"function","name":REPLACE_BODY_TOOL}));
                     wait_for_worker(state);
@@ -124,13 +153,45 @@ fn native_openai_a003_variable_length_menu() {
                     let preview = state.preview.borrow();
                     let snapshot = preview.text_snapshot().unwrap();
                     assert_eq!(snapshot.version, original_version);
-                    assert_eq!((snapshot.anchor, snapshot.caret), (Some(prefix.len()), prefix.len() + selected.len()));
+                    assert_eq!((snapshot.anchor, snapshot.caret), selection);
                 }
                 let queued = unsafe {
                     PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                 }.as_bool();
                 assert_eq!(queued, review == Some(true), "{scenario}");
-                if queued {
+                if scenario == "stale-tab" {
+                    assert!(state.create_document_tab(owner, None));
+                    let other = state.preview.borrow().document_version();
+                    unsafe { DispatchMessageW(&message); }
+                    assert_eq!(state.preview.borrow().document_version(), other);
+                    state.cycle_document_tab(owner, true);
+                    assert_eq!(current(), ORIGINAL);
+                } else if scenario == "stale-workspace" {
+                    let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                    unsafe { DispatchMessageW(&message); }
+                    assert!(state.preview.borrow().is_current_version(original_version));
+                    assert_eq!(current(), ORIGINAL);
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: current_workspace }).unwrap();
+                } else if scenario == "stale-source" {
+                    std::fs::write(&input, b"synthetic replacement").unwrap();
+                    unsafe { DispatchMessageW(&message); }
+                    assert!(state.preview.borrow().is_current_version(original_version));
+                    assert_eq!(current(), ORIGINAL);
+                } else if matches!(scenario, "composition" | "tsf-lock") {
+                    state.attach_tsf(owner);
+                    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                    if scenario == "composition" {
+                        assert!(service.start().unwrap());
+                        unsafe { DispatchMessageW(&message); }
+                        assert!(state.tsf_is_composing());
+                        service.end().unwrap();
+                    } else {
+                        service.with_write_lock(|| unsafe { DispatchMessageW(&message); });
+                    }
+                    assert!(state.preview.borrow().is_current_version(original_version));
+                    assert_eq!(current(), ORIGINAL);
+                } else if queued {
                     unsafe { DispatchMessageW(&message); }
                     let expected = format!("{prefix}{replacement}DE");
                     assert_eq!(current(), expected);
@@ -150,7 +211,8 @@ fn native_openai_a003_variable_length_menu() {
                 let last_version = state.preview.borrow().text_snapshot().unwrap().version;
                 menu(owner, MenuCommand::Undo);
                 assert!(state.preview.borrow().is_current_version(last_version), "{scenario}: unexpected Undo entry");
-                assert_eq!(std::fs::read(input).unwrap(), original);
+                let expected_bytes = if scenario == "stale-source" { b"synthetic replacement".as_slice() } else { &original };
+                assert_eq!(std::fs::read(input).unwrap(), expected_bytes);
                 println!("{format:?} {scenario}: verified");
             }
         }

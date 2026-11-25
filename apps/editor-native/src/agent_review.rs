@@ -570,6 +570,7 @@ impl fmt::Display for AgentToolPortError {
 
 pub(crate) struct WindowAgentReview {
     citation: Option<crate::reference_citation_edit::CitationEditProof>,
+    rewrite_scope: Option<next_paragraph_style::NextStyleScope>,
     port: AgentToolPort,
     round: AgentToolRound,
     editor: Arc<()>,
@@ -606,7 +607,15 @@ impl WindowAgentReview {
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
         let caret_byte = selection.bytes.start;
-        Ok(Self { citation: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+        Ok(Self { citation: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+    }
+
+    pub(crate) fn bind_rewrite_scope(&mut self, scope: next_paragraph_style::NextStyleScope) {
+        self.rewrite_scope = Some(scope);
+    }
+
+    pub(crate) fn rewrite_scope(&self) -> Option<next_paragraph_style::NextStyleScope> {
+        self.rewrite_scope
     }
 
     pub(crate) fn bind_citation(&mut self, proof: crate::reference_citation_edit::CitationEditProof) {

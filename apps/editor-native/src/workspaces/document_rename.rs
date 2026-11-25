@@ -19,6 +19,8 @@ pub struct PreparedDocumentRename {
     decision: Prepared<Side, Binding>,
 }
 
+pub struct PreparedDocumentMove(PreparedDocumentRename);
+
 #[derive(Clone, Copy)]
 enum Side { Source, Destination }
 
@@ -28,13 +30,52 @@ impl WorkspaceStore {
         &mut self, workspace: WorkspaceId, source: FolderRelativePath, new_name: &str,
     ) -> io::Result<PreparedDocumentRename> {
         let destination = destination(&source, new_name)?;
+        self.prepare_document_relocation(workspace, source, destination, false)
+    }
+
+    /// Capture movement between two existing non-root directories in the active work folder.
+    pub fn prepare_document_move(
+        &mut self, workspace: WorkspaceId, source: FolderRelativePath, target_parent: &FolderRelativePath,
+    ) -> io::Result<PreparedDocumentMove> {
+        let invalid = || Error::new(ErrorKind::InvalidInput, "이동하려면 서로 다른 작업 하위 폴더와 HWP/HWPX 문서가 필요합니다.");
+        let path = source.as_path();
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).ok_or_else(invalid)?;
+        let name = path.file_name().ok_or_else(invalid)?;
+        let target = target_parent.as_path();
+        if target.as_os_str().is_empty()
+            || same_windows_name(parent.as_os_str(), target.as_os_str())
+            || crate::file_storage::path_format(path).is_none()
+        {
+            return Err(invalid());
+        }
+        let destination = FolderRelativePath::parse(&target.join(name)).map_err(Error::other)?;
+        self.prepare_document_relocation(workspace, source, destination, true).map(PreparedDocumentMove)
+    }
+
+    /// Commit the checked move with the same atomic no-replace operation as a rename.
+    pub fn commit_document_move(&mut self, prepared: PreparedDocumentMove) -> io::Result<()> {
+        self.commit_document_rename_checked(prepared.0, |_, source, target| {
+            require_same_file_name(source, target)
+        }).map(|_| ())
+    }
+
+    fn prepare_document_relocation(
+        &mut self, workspace: WorkspaceId, source: FolderRelativePath, destination: FolderRelativePath,
+        require_distinct_directories: bool,
+    ) -> io::Result<PreparedDocumentRename> {
         self.refresh().map_err(Error::other)?;
         let revision = self.state().revision();
         let _active = self.guard_workspace_activation(workspace.get(), revision).map_err(Error::other)?;
         let service = active_mutations(self, workspace)?;
         let decision = service.locks.with_policy(|locks| {
-            let (_file, from) = service.inspect_edit(&source, locks)?;
-            let (_directory, _, to) = service.inspect_copy(&destination, locks)?;
+            let (file, from) = service.inspect_edit(&source, locks)?;
+            let (directory, _, to) = service.inspect_copy(&destination, locks)?;
+            if require_distinct_directories && file.directory().identity()? == directory.identity()? {
+                return Err(Error::new(ErrorKind::InvalidInput, "현재 문서와 다른 작업 폴더를 선택하세요."));
+            }
+            if require_distinct_directories {
+                require_same_file_name(file.path(), destination.as_path())?;
+            }
             Prepared::prepare(Operation::Move { source: Side::Source, destination: Side::Destination },
                 |side| resolve(*side, &from, &to)).map_err(denied)
         })?;
@@ -58,11 +99,14 @@ impl WorkspaceStore {
         let _active = self.guard_workspace_activation(prepared.workspace.get(), prepared.revision).map_err(Error::other)?;
         let service = active_mutations(self, prepared.workspace)?;
         service.locks.with_policy(|locks| {
-            let (directory, target, to) = service.inspect_copy(&prepared.destination, locks)?;
-            let name = prepared.source.as_path().file_name().expect("validated source name");
-            let source = directory.path().join(name);
+            let (_target_directory, target, to) = service.inspect_copy(&prepared.destination, locks)?;
+            let relative = prepared.source.as_path();
+            let parent = FolderRelativePath::parse(relative.parent().expect("validated source parent")).map_err(Error::other)?;
+            let source_directory = service.root.resolve(&parent).map_err(Error::other)?;
+            let name = relative.file_name().expect("validated source name");
+            let source = source_directory.path().join(name);
             let file = open_rename_source(&source)?;
-            let mut scopes = directory.mutation_scopes().map_err(Error::other)?;
+            let mut scopes = source_directory.mutation_scopes().map_err(Error::other)?;
             scopes.insert(0, LinkedFileIdentity::read(&file)?);
             let from = endpoint(&source, true, scopes, locks);
             prepared.decision.recheck(|side| resolve(*side, &from, &to)).map_err(denied)?;
@@ -71,6 +115,14 @@ impl WorkspaceStore {
             Ok(target)
         })
     }
+}
+
+fn require_same_file_name(source: &Path, destination: &Path) -> io::Result<()> {
+    // A case-insensitive alias must not turn a move into an implicit rename.
+    if source.canonicalize()?.file_name() != destination.file_name() {
+        return Err(Error::new(ErrorKind::InvalidInput, "현재 원본의 정확한 파일 이름이 필요합니다."));
+    }
+    Ok(())
 }
 
 fn active_mutations(store: &WorkspaceStore, workspace: WorkspaceId) -> io::Result<WorkspaceMutations<'_>> {
@@ -163,6 +215,89 @@ mod tests {
 
     fn relative(path: &str) -> FolderRelativePath {
         FolderRelativePath::parse(Path::new(path)).unwrap()
+    }
+
+    #[test]
+    fn nr24_document_move_checks_both_folders_and_preserves_history() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let profile = scratch.path().join("profile");
+        let root = scratch.path().join("work");
+        fs::create_dir(&profile)?;
+        fs::create_dir_all(root.join("출발/문서"))?;
+        fs::create_dir_all(root.join("도착/문서"))?;
+        let mut store = WorkspaceStore::open(&profile).map_err(Error::other)?;
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        let other = store.state().active_workspace().unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.set_work_root(workspace, Some(&root)).map_err(Error::other)?;
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let name = format!("원본.{ext}");
+            let source = relative(&format!("출발/문서/{name}"));
+            let from = root.join(source.as_path());
+            let target_parent = relative("도착/문서");
+            let to = root.join(target_parent.as_path()).join(&name);
+            let mut editor = open();
+            let version = editor.create_document().unwrap();
+            let (_, event) = editor.save_document_with_automatic_history(version, Some(from.clone()), &mut store, workspace)
+                .map_err(|error| Error::other(format!("{error:?}")))?;
+            let event = event.map_err(|error| Error::other(format!("{error:?}")))?;
+            let id = editor.workspace_history_document_id(version, &mut store, workspace)?.unwrap();
+            let bytes = fs::read(&from)?;
+            let identity = LinkedFileIdentity::read(&File::open(&from)?)?;
+            let prepare = |store: &mut WorkspaceStore| store.prepare_document_move(workspace, source.clone(), &target_parent);
+            assert!(store.prepare_document_move(workspace, source.clone(), &relative("출발/문서")).is_err());
+            assert!(store.prepare_document_move(workspace, source.clone(), &FolderRelativePath::root()).is_err());
+            assert!(store.prepare_document_move(workspace, relative(&format!("출발/문서/원본.{}", ext.to_uppercase())), &target_parent).is_err());
+            let lock_file = |store: &WorkspaceStore, flag| active_mutations(store, workspace)?.protect_file(&source, flag);
+            let lock_directory = |store: &WorkspaceStore, path, flag| {
+                active_mutations(store, workspace)?.protect_directory(&relative(path), flag)
+            };
+            let pending = prepare(&mut store)?;
+            lock_file(&store, true)?;
+            assert!(store.commit_document_move(pending).is_err());
+            lock_file(&store, false)?;
+            for ancestor in ["출발", "도착"] {
+                let pending = prepare(&mut store)?;
+                lock_directory(&store, ancestor, true)?;
+                assert!(store.commit_document_move(pending).is_err());
+                lock_directory(&store, ancestor, false)?;
+            }
+            let pending = prepare(&mut store)?;
+            fs::write(&to, b"occupied")?;
+            assert!(store.commit_document_move(pending).is_err());
+            assert_eq!(fs::read(&to)?, b"occupied");
+            fs::remove_file(&to)?;
+            let pending = prepare(&mut store)?;
+            fs::rename(root.join("도착/문서"), root.join("도착/임시"))?;
+            fs::create_dir(root.join("도착/문서"))?;
+            assert!(store.commit_document_move(pending).is_err());
+            fs::remove_dir(root.join("도착/문서"))?;
+            fs::rename(root.join("도착/임시"), root.join("도착/문서"))?;
+            let pending = prepare(&mut store)?;
+            let spare = from.with_extension("held");
+            fs::rename(&from, &spare)?;
+            fs::write(&from, &bytes)?;
+            assert!(store.commit_document_move(pending).is_err());
+            fs::remove_file(&from)?;
+            fs::rename(spare, &from)?;
+            let pending = prepare(&mut store)?;
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            assert!(store.commit_document_move(pending).is_err());
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            assert_eq!(fs::read(&from)?, bytes);
+            assert!(!to.exists());
+            let pending = prepare(&mut store)?;
+            store.commit_document_move(pending)?;
+            assert!(!from.exists());
+            assert_eq!(fs::read(&to)?, bytes);
+            assert_eq!(LinkedFileIdentity::read(&File::open(&to)?)?, identity);
+            let reopened = editor.open_file(to).map_err(|error| Error::other(format!("{error:?}")))?;
+            assert_eq!(editor.workspace_history_document_id(reopened, &mut store, workspace)?, Some(id.clone()));
+            let history = WorkspaceHistory::open(&mut store, workspace).map_err(|error| Error::other(format!("{error:?}")))?;
+            assert_eq!(history.read(&id, format, &event).unwrap(), Some(bytes));
+        }
+        Ok(())
     }
 
     #[test]

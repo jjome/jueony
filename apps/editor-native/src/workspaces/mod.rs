@@ -27,7 +27,7 @@ mod mutation_service;
 mod create_folder;
 mod import_copy;
 pub use mutation_service::{SelectedWorkTreeItem, WorkTreeItemKind, WorkTreeProtection};
-pub use mutation_service::{PreparedDocumentRename, PreparedWorkspaceCopy, PreparedWorkspaceEdit, WorkspaceMutations, save_owner};
+pub use mutation_service::{PreparedDocumentMove, PreparedDocumentRename, PreparedWorkspaceCopy, PreparedWorkspaceEdit, WorkspaceMutations, save_owner};
 pub(crate) use mutation_service::WorkspaceEditHold;
 
 pub(crate) fn hold_document_edit(profile: &std::path::Path, file: &std::path::Path)

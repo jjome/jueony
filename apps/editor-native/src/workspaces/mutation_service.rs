@@ -375,4 +375,4 @@ pub use item_protection::{SelectedWorkTreeItem, WorkTreeItemKind, WorkTreeProtec
 
 #[path = "document_rename.rs"]
 mod document_rename;
-pub use document_rename::PreparedDocumentRename;
+pub use document_rename::{PreparedDocumentMove, PreparedDocumentRename};

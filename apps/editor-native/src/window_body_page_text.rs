@@ -2,7 +2,7 @@ use super::*;
 use crate::document_tabs::DocumentTabId;
 use windows::Win32::UI::WindowsAndMessaging::IDYES;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CapturedBodyPageText {
     tab: Option<DocumentTabId>,
     version: DocumentVersion,
@@ -158,10 +158,11 @@ mod tests {
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenu, GetMenuItemID, GetSubMenu, GetWindow, IDNO, SendMessageW,
+        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenu, GetMenuItemID, GetSubMenu, GetWindow, GetWindowTextW, IDNO,
+        PM_REMOVE, PeekMessageW, SendMessageW, WM_QUIT,
     };
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, ChangeTab }
 
     #[test]
@@ -229,19 +230,26 @@ mod tests {
         paper.paper_height = rhwp_wrap::PageLength(paper.paper_height.0 + 8_000);
         target.set_section_page_setup(0, paper).unwrap();
 
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        let command = MenuCommand::PasteBodyPagePaper;
+        assert_eq!(command as u32, 1668);
+        assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(edit)) })
+            .any(|index| unsafe { GetMenuItemID(edit, index) } == command as u32));
+
+        let source_tab = state.active_document_tab();
+        assert!(state.create_document_tab(hwnd, None));
+        let target_tab = state.active_document_tab();
+        assert_ne!(target_tab, source_tab);
+        state.cycle_document_tab(hwnd, false);
+
         for (wire, format, ext) in [
             (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
             (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
         ] {
-            let window = Window::create().unwrap();
-            let state = &window.state;
-            let hwnd = window.hwnd;
-            state.enable_document_tabs(hwnd).unwrap();
-            let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
-            let command = MenuCommand::PasteBodyPagePaper;
-            assert_eq!(command as u32, 1668);
-            assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(edit)) })
-                .any(|index| unsafe { GetMenuItemID(edit, index) } == command as u32));
             let source_path = scratch.path().join(format!("source.{ext}"));
             let target_path = scratch.path().join(format!("target.{ext}"));
             let source_bytes = source.encode(wire).unwrap();
@@ -250,22 +258,22 @@ mod tests {
             std::fs::write(&target_path, &target_bytes).unwrap();
             state.preview.borrow_mut().open_file(source_path.clone()).unwrap();
             let source_version = place_caret(state, "복사본문");
-            let source_tab = state.active_document_tab();
+
+            assert_eq!(state.active_document_tab(), source_tab);
             dispatch(hwnd, MenuCommand::CaptureBodyPageText);
             assert_eq!(state.body_page_text.get().map(|capture| capture.version), Some(source_version));
 
-            assert!(state.create_document_tab(hwnd, None));
-            let target_tab = state.active_document_tab();
-            assert_ne!(target_tab, source_tab);
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), target_tab);
             state.preview.borrow_mut().open_file(target_path.clone()).unwrap();
             let before = place_caret(state, "대상가운데");
-            answer_for(hwnd, Reply::Cancel, command);
+            answer_paper(state, hwnd, format, Reply::Cancel, before, 1);
             assert!(state.preview.borrow().is_current_version(before));
             state.preview.borrow_mut().move_horizontal(Direction::Right, false);
-            answer_for(hwnd, Reply::MoveCaret, command);
+            answer_paper(state, hwnd, format, Reply::MoveCaret, before, 1);
             assert!(state.preview.borrow().is_current_version(before));
             place_caret(state, "대상가운데");
-            answer_for(hwnd, Reply::ChangeTab, command);
+            answer_paper(state, hwnd, format, Reply::ChangeTab, before, 1);
             assert_eq!(state.active_document_tab(), source_tab);
             assert!(state.preview.borrow().is_current_version(source_version));
             state.cycle_document_tab(hwnd, false);
@@ -273,7 +281,7 @@ mod tests {
             assert!(state.preview.borrow().is_current_version(before));
 
             place_caret(state, "대상가운데");
-            answer_for(hwnd, Reply::Approve, command);
+            answer_paper(state, hwnd, format, Reply::Approve, before, 1);
             let applied = state.preview.borrow().body_insertion().unwrap().0;
             assert_eq!(applied.revision, before.revision + 1);
             let output = scratch.path().join(format!("paper.{ext}"));
@@ -296,7 +304,76 @@ mod tests {
             assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
             assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
             assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), source_tab);
+            place_caret(state, "복사본문");
+            dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), target_tab);
+            let before = place_caret(state, "대상끝");
+            answer_paper(state, hwnd, format, Reply::Approve, before, 2);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+            let output = scratch.path().join(format!("paper-end.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+            assert_eq!(editor.section_page_setup(reopened, 0), editor.section_page_setup(pristine, 0));
+            assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original_source, 0));
+            assert!(editor.section_page_setup(reopened, 2).is_err());
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 2 }).unwrap(), "대상끝");
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                let version = preview.page_with_version().unwrap().0;
+                preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
+            };
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
+            assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), source_tab);
         }
+
+        // Keep one owner HWND across formats so WM_DESTROY cannot end the next modal.
+        drop(window);
+        let mut quit = MSG::default();
+        assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+    }
+
+    fn answer_paper(
+        state: &WindowState, hwnd: HWND, format: DocumentFormat, reply: Reply,
+        target: DocumentVersion, target_page: u32,
+    ) {
+        let source = state.body_page_text.get().expect("captured source clipboard");
+        {
+            let tabs = state.tabs.borrow();
+            let source_tab = source.tab.expect("captured source tab");
+            let target_tab = tabs.as_ref().unwrap().session.active();
+            let origin = tabs.as_ref().unwrap().session.parked_preview(source_tab)
+                .expect("captured source tab is parked");
+            let preview = state.preview.borrow();
+            eprintln!(
+                "G061 {format:?} {reply:?}: source={source:?}, target_tab={target_tab:?}, display={:?}, body_caret={:?}",
+                preview.page().map(|page| page.index), preview.body_insertion(),
+            );
+            assert_ne!(source_tab, target_tab);
+            assert_eq!(
+                origin.capture_body_page_text_source(),
+                Ok((source.version, source.page, source.len)),
+                "{format:?} {reply:?}: source version, display, and complete body ownership",
+            );
+            assert_eq!(preview.page().map(|page| page.index), Some(target_page));
+            let (insertion, approval) = preview
+                .review_parked_body_page_paper_paste(origin, source.version, source.page)
+                .unwrap_or_else(|error| panic!("{format:?} {reply:?}: target display/caret or paper preflight: {error:?}"));
+            assert_eq!(insertion.0, target);
+            assert_eq!(insertion.1.paragraph, Paragraph { section: 0, index: target_page as usize });
+            assert_eq!(approval.target(), (target, target_page));
+            assert_eq!(approval.restores_target_paper(), target_page == 1);
+        }
+        answer_for(hwnd, reply, MenuCommand::PasteBodyPagePaper);
     }
 
     fn exercise_rowless_hwpx() {
@@ -587,7 +664,7 @@ mod tests {
             };
             let command = MenuCommand::PasteBodyPageWeight;
             let before = reload_weight(&weight_path);
-            answer_for(hwnd, Reply::Cancel, command);
+            answer_paper(state, hwnd, format, Reply::Cancel, before, 1);
             assert!(state.preview.borrow().is_current_version(before));
             answer_for(hwnd, Reply::EditTarget, command);
             let edited = state.preview.borrow().body_insertion().unwrap().0;
@@ -817,7 +894,7 @@ mod tests {
             dispatch(hwnd, command);
             assert!(state.preview.borrow().is_current_version(before));
             state.png_tab_scope.borrow_mut().insert(target_tab, scope);
-            answer_for(hwnd, Reply::Cancel, command);
+            answer_paper(state, hwnd, format, Reply::Cancel, before, 1);
             assert!(state.preview.borrow().is_current_version(before));
             answer_for(hwnd, Reply::EditTarget, command);
             assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
@@ -877,20 +954,37 @@ mod tests {
     }
 
     fn answer_for(owner: HWND, reply: Reply, command: MenuCommand) {
-        thread_local! { static REPLY: Cell<Option<Reply>> = const { Cell::new(None) }; }
+        thread_local! {
+            static REPLY: Cell<Option<(Reply, MenuCommand)>> = const { Cell::new(None) };
+            static UNEXPECTED_PAPER_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
+        }
         unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
             let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
             if dialog == owner { return; }
-            let Some(reply) = REPLY.get() else { return };
-            let id = if matches!(reply, Reply::Cancel | Reply::TryTab) { IDNO } else { IDYES };
+            let Some((reply, command)) = REPLY.get() else { return };
+            let wrong_title = if command == MenuCommand::PasteBodyPagePaper {
+                let mut title = [0u16; 128];
+                let len = unsafe { GetWindowTextW(dialog, &mut title) };
+                let title = String::from_utf16_lossy(&title[..len as usize]);
+                if title == "원본 용지 유지 붙이기" {
+                    false
+                } else {
+                    UNEXPECTED_PAPER_TITLE.with_borrow_mut(|value| *value = Some(title));
+                    true
+                }
+            } else {
+                false
+            };
+            let id = if wrong_title || matches!(reply, Reply::Cancel | Reply::TryTab) { IDNO } else { IDYES };
             let Ok(button) = (unsafe { GetDlgItem(Some(dialog), id.0) }) else { return };
             let Some(state) = (unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }) else { return };
-            match reply {
-                Reply::EditTarget => { state.preview.borrow_mut().committed_unit('x' as u16); }
-                Reply::TryTab => state.cycle_document_tab(owner, false),
-                Reply::ChangeTab => state.change_tab_during_test_prompt(owner),
-                Reply::MoveCaret => { state.preview.borrow_mut().move_horizontal(Direction::Left, false); }
-                Reply::Cancel | Reply::Approve => {}
+            match (wrong_title, reply) {
+                (true, _) => {}
+                (false, Reply::EditTarget) => { state.preview.borrow_mut().committed_unit('x' as u16); }
+                (false, Reply::TryTab) => state.cycle_document_tab(owner, false),
+                (false, Reply::ChangeTab) => state.change_tab_during_test_prompt(owner),
+                (false, Reply::MoveCaret) => { state.preview.borrow_mut().move_horizontal(Direction::Left, false); }
+                (false, Reply::Cancel | Reply::Approve) => {}
             }
             REPLY.set(None);
             unsafe {
@@ -898,10 +992,15 @@ mod tests {
                 SendMessageW(button, BM_CLICK, None, None);
             }
         }
-        REPLY.set(Some(reply));
+        REPLY.set(Some((reply, command)));
         assert_ne!(unsafe { SetTimer(Some(owner), 0x375, 30, Some(respond)) }, 0);
         dispatch(owner, command);
         let _ = unsafe { KillTimer(Some(owner), 0x375) };
-        assert!(REPLY.take().is_none(), "the page text confirmation did not open");
+        let pending = REPLY.take().is_some();
+        let title = UNEXPECTED_PAPER_TITLE.with_borrow_mut(Option::take);
+        assert!(title.is_none(), "command {} {reply:?}: unexpected modal title {title:?}", command as u32);
+        let notice = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }
+            .and_then(|state| state.preview.borrow().notice().map(str::to_owned));
+        assert!(!pending, "command {} {reply:?}: modal response did not run; notice={notice:?}", command as u32);
     }
 }

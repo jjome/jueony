@@ -12,6 +12,38 @@ mod stored_sum_probe {
     use ::rhwp::model::raw_provenance::record_digest;
 
     #[test]
+    #[ignore = "requires a local HWP path list in JUEONY_N009_HWP_INPUTS"]
+    fn n009_refresh_stored_sum_witness_corpus() {
+        use ::rhwp::model::control::FieldType;
+        let list = std::env::var_os("JUEONY_N009_HWP_INPUTS").expect("path list required");
+        let mut opened = 0;
+        let mut failed = 0;
+        let mut formulas = 0;
+        for path in std::fs::read_to_string(list).unwrap().lines().filter(|line| !line.is_empty()) {
+            let bytes = std::fs::read(path).unwrap();
+            let core = match ::rhwp::DocumentCore::from_bytes(&bytes) {
+                Ok(core) => core,
+                Err(error) => {
+                    println!("unreadable {path}: {error}");
+                    failed += 1;
+                    continue;
+                }
+            };
+            opened += 1;
+            for entry in core.collect_all_fields() {
+                if entry.field.field_type == FieldType::Formula {
+                    formulas += 1;
+                    println!("FORMULA {path}: pages={} location={:?} field_id={} properties={:#x} extra={:#x}",
+                        core.page_count(), entry.location, entry.field.field_id,
+                        entry.field.properties, entry.field.extra_properties);
+                }
+            }
+        }
+        assert!(opened > 0);
+        println!("HWP corpus: opened={opened}, unreadable={failed}, formula_fields={formulas}");
+    }
+
+    #[test]
     fn n009_refresh_stored_sum_witness() {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
@@ -65,6 +97,19 @@ mod stored_sum_probe {
             assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
             let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
             let saved = read(&reopened);
+            if format == DocumentFormat::Hwp {
+                let metadata = |source: &EngineDocument| {
+                    let model = body_table(&source.core, table).unwrap();
+                    let paragraph = &model.cells[before.0].paragraphs[0];
+                    let [Control::Field(field)] = paragraph.controls.as_slice() else {
+                        panic!("formula field missing");
+                    };
+                    (field.field_id, field.ctrl_id, field.properties, field.extra_properties,
+                        field.instance_id, field.memo_index)
+                };
+                assert_eq!(metadata(&reopened), metadata(&document));
+                println!("synthetic HWP field metadata retained: {:?}", metadata(&reopened));
+            }
             assert_eq!((&saved.2, &saved.3, &saved.4), (&after.2, &after.3, &after.4));
             assert_eq!(reopened.stored_table_formula(cell(0, 1)), Some(sum));
             assert_eq!(reopened.core.page_count(), 1);

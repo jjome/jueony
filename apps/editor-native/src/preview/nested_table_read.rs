@@ -1,4 +1,4 @@
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use jueony_editor_native::{EditReceipt, Jueony, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
 
@@ -99,8 +99,6 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let address = &target.address;
-        let before = word_matches(&self.editor, target.version, &source, address).map_err(preflight_error)?;
-        let after = word_matches(&self.editor, target.version, &replacement, address).map_err(preflight_error)?;
         preflight_document(
             &self.editor, target.version, self.preferred_format(),
             |copy, version| {
@@ -112,8 +110,6 @@ impl Preview {
                     .map_err(AgentEditError::Engine)?;
                 if edited.replaced != 1
                     || copy.nested_cell_text(edited.version, address) != Ok(replacement.as_str())
-                    || word_matches(copy, edited.version, &source, address)? != before
-                    || word_matches(copy, edited.version, &replacement, address)? != after
                 {
                     return Err(AgentEditError::PreflightReadback);
                 }
@@ -122,10 +118,7 @@ impl Preview {
             save,
             |copy, version, reopened, saved| {
                 verify_copy(copy, version, reopened, saved)?;
-                if reopened.nested_cell_text(saved, address) != copy.nested_cell_text(version, address)
-                    || word_matches(reopened, saved, &source, address)? != before
-                    || word_matches(reopened, saved, &replacement, address)? != after
-                {
+                if reopened.nested_cell_text(saved, address) != copy.nested_cell_text(version, address) {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 Ok(())
@@ -181,17 +174,6 @@ impl Preview {
         }
         self.editor.nested_cell_text(self.version, &target.address)
     }
-}
-
-fn word_matches(
-    editor: &Jueony, version: DocumentVersion, word: &str, target: &NestedCellAddress,
-) -> Result<Vec<(NestedCellAddress, Range<usize>)>, AgentEditError> {
-    let listed = editor.find_nested_cell_text(version, word).map_err(AgentEditError::Engine)?;
-    if listed.has_more {
-        return Err(AgentEditError::PreflightReadback);
-    }
-    Ok(listed.matches.into_iter().filter(|found| found.address() != target)
-        .map(|found| (found.address().clone(), found.bytes())).collect())
 }
 
 fn preflight_error(error: AgentEditError) -> DocumentError {

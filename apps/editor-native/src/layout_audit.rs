@@ -659,6 +659,107 @@ pub mod projected_cells {
         }
 
         #[test]
+        fn g125_audit_matches_overflow_to_the_physical_page_and_table() {
+            use crate::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+            use std::io::{Cursor, Read, Write};
+
+            fn narrow_one_table(bytes: &[u8], ordinal: usize) -> Vec<u8> {
+                let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+                let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+                for index in 0..source.len() {
+                    let mut part = source.by_index(index).unwrap();
+                    let mut content = Vec::new();
+                    part.read_to_end(&mut content).unwrap();
+                    if part.name() == "Contents/section0.xml" {
+                        let mut xml = String::from_utf8(content).unwrap();
+                        assert_eq!(xml.matches("<hp:tbl ").count(), 2);
+                        let start = xml.match_indices("<hp:tbl ").nth(ordinal).unwrap().0;
+                        let end = start + xml[start..].find("</hp:tbl>").unwrap();
+                        let mut table = xml[start..end].to_owned();
+                        for tag in ["<hp:sz width=\"", "<hp:cellSz width=\""] {
+                            let width = table.find(tag).unwrap() + tag.len();
+                            let end = width + table[width..].find('"').unwrap();
+                            table.replace_range(width..end, "1200");
+                        }
+                        xml.replace_range(start..end, &table);
+                        content = xml.into_bytes();
+                    }
+                    target.start_file(part.name(), zip::write::SimpleFileOptions::default()
+                        .compression_method(part.compression())).unwrap();
+                    target.write_all(&content).unwrap();
+                }
+                target.finish().unwrap().into_inner()
+            }
+
+            let mut editor = crate::open();
+            let blank = editor.create_document().unwrap();
+            let at = |index| TextPosition { paragraph: Paragraph { section: 0, index }, byte: 0 };
+            let first = editor.insert_table(blank, at(0), 1, 2).unwrap();
+            let after = editor.insert_page_break(first, at(1)).unwrap();
+            let mut version = editor.insert_table(after.version, after.caret, 1, 2).unwrap();
+            let tables: Vec<_> = (0..6).filter_map(|index| {
+                editor.tables(version, at(index).paragraph).ok()?.first().copied()
+            }).collect();
+            assert_eq!(tables.len(), 2);
+            for &table in &tables {
+                let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: "한",
+                }).unwrap().version;
+                version = editor.edit_table_span(version, table,
+                    TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+            }
+            let seed = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            for ordinal in 0..2 {
+                let hwpx = narrow_one_table(&seed, ordinal);
+                let opened = editor.open_document(&hwpx).unwrap();
+                let hwp = editor.encode_document(opened, DocumentFormat::Hwp).unwrap();
+                for (format, input) in [(DocumentFormat::Hwpx, hwpx.as_slice()), (DocumentFormat::Hwp, hwp.as_slice())] {
+                    let current = editor.open_document(input).unwrap();
+                    let before = editor.encode_document(current, format).unwrap();
+                    let checked = super::super::audit_layout(&editor, current, 0..2).unwrap();
+                    let projected = editor.project_table_cells(current, 0..2).unwrap();
+                    assert_eq!(projected.len(), 2);
+                    for (index, (page, expected)) in projected.iter().zip(&tables).enumerate() {
+                        assert_eq!(page.index, index as u32);
+                        assert_eq!(page.cells.len(), 1);
+                        let cell = &page.cells[0];
+                        assert_eq!(cell.owner.anchor.section, expected.anchor.section);
+                        assert_eq!(cell.owner.anchor.paragraph, expected.anchor.index);
+                        assert_eq!(cell.owner.control, expected.control);
+                        assert_eq!(cell.text.len(), 1);
+                        assert!(!cell.page_fragment);
+                        assert_eq!(
+                            contains(edges(cell.bounds).unwrap(), edges(cell.text[0].bounds).unwrap()),
+                            index != ordinal, "{format:?} sample {ordinal}, page {index}: {cell:?}",
+                        );
+                    }
+                    let report = audit(&editor, &checked).unwrap();
+                    assert!(!report.limited);
+                    assert_eq!(report.issues.len(), 1, "{format:?}, {ordinal}: {report:?}");
+                    let issue = &report.issues[0];
+                    assert_eq!(issue.page_index, ordinal as u32);
+                    assert_eq!(issue.cell, Cell::from(&projected[ordinal].cells[0]));
+                    assert_eq!((issue.cell.model_cell, &issue.cell.rows, &issue.cell.columns), (0, &(0..1), &(0..2)));
+                    assert!(matches!(&issue.kind, Kind::TextOutside { paragraph: 0, characters, .. }
+                        if characters == &(0..1)));
+                    let clean_page = (1 - ordinal) as u32;
+                    let clean = super::super::audit_layout(&editor, current, clean_page..clean_page + 1).unwrap();
+                    assert!(audit(&editor, &clean).unwrap().issues.is_empty());
+                    #[cfg(windows)]
+                    {
+                        let (_, _, caret) = caret_target(&editor, &checked, issue).unwrap().unwrap();
+                        assert_eq!(caret.page_index, ordinal as u32);
+                    }
+                    assert_eq!(editor.encode_document(current, format).unwrap(), before);
+                    assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
+                    println!("{format:?}: overflow on page {}, owner {:?}, clean page {}",
+                        ordinal + 1, issue.cell.owner, clean_page + 1);
+                }
+            }
+        }
+
+        #[test]
         fn compares_full_table_ownership_and_reports_verified_text_overflow() {
             let left = [TableOwnerStep { control: 0, cell: 0, paragraph: 1 }];
             let right = [TableOwnerStep { control: 0, cell: 1, paragraph: 1 }];

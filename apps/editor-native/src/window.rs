@@ -84,6 +84,8 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_special_input.rs"]
 mod window_special_input;
+#[path = "window_body_size.rs"]
+mod window_body_size;
 #[path = "window_paragraph_measure.rs"]
 mod window_paragraph_measure;
 #[path = "window_format_copy.rs"]
@@ -516,7 +518,8 @@ impl Window {
         if message.hwnd == self.hwnd
             && (window_special_input::special_character(message.message, message.wParam).is_some()
                 || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
-                || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
+                || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
+                || window_body_size::body_size_shortcut(message.message, message.wParam).is_some())
         {
             unsafe { DispatchMessageW(message) };
             return;
@@ -741,6 +744,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
+        message if state.handle_body_size(hwnd, message, wparam) => (),
         WM_KEYDOWN if state.handle_default_body_style(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),

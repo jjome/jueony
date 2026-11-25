@@ -307,7 +307,8 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         }
         let properties = serde_json::json!({ "fontSize": size }).to_string();
-        self.apply_body_format(range, Some(&properties), None, |shape| Ok(shape.base_size == size))
+        let mods = ::rhwp::model::style::CharShapeMods { base_size: Some(size), ..Default::default() };
+        self.apply_body_format(range, Some(&properties), Some(mods), |shape| Ok(shape.base_size == size))
     }
 
     pub(super) fn body_font_size_at(&self, at: TextPosition) -> Result<i32, CharacterFormatQueryError> {

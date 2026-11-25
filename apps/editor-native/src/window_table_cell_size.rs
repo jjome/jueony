@@ -1229,10 +1229,13 @@ mod tests {
             let initial = [cell(0, 0), cell(1, 1)].map(|cell| editor.table_cell_size(seed, cell).unwrap());
             let height = initial.iter().map(|size| size.1.0).sum();
             let normalized = match_table_height_to_rows(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), height);
-            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (format, ext, rows_first) in [
+                (DocumentFormat::Hwp, "hwp", true), (DocumentFormat::Hwp, "hwp", false),
+                (DocumentFormat::Hwpx, "hwpx", true), (DocumentFormat::Hwpx, "hwpx", false),
+            ] {
                 let version = editor.open_document(&normalized).unwrap();
                 let bytes = editor.encode_document(version, format).unwrap();
-                let input = scratch.path().join(format!("input.{ext}"));
+                let input = scratch.path().join(format!("input-{rows_first}.{ext}"));
                 std::fs::write(&input, &bytes).unwrap();
                 state.open_document_path(hwnd, input.clone());
                 let bounds = || state.preview.borrow().page().unwrap().table_cells.clone();
@@ -1253,36 +1256,56 @@ mod tests {
                     }
                     assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 4);
                 };
-                let mut after_rows = None;
-                let axes: &[MenuCommand] = if format == DocumentFormat::Hwp {
-                    &[MenuCommand::EqualTableRows]
+                let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+                let page = || state.preview.borrow().page().unwrap().clone();
+                let old = page();
+                let axes = if rows_first {
+                    [MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns]
                 } else {
-                    &[MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns]
+                    [MenuCommand::EqualTableColumns, MenuCommand::EqualTableRows]
                 };
-                for &menu in axes {
+                let mut stages = vec![old];
+                for menu in axes {
                     select();
-                    assert!(edit_menu_enabled(hwnd, menu), "{format:?}");
+                    let revision = stamp().revision;
+                    assert!(edit_menu_enabled(hwnd, menu), "{format:?}/{rows_first}/{menu:?}");
                     command(hwnd, menu);
-                    assert!(!edit_menu_enabled(hwnd, menu), "{format:?}: {:?}", state.preview.borrow().notice());
-                    if menu == MenuCommand::EqualTableRows {
-                        after_rows = Some(bounds());
+                    assert_eq!(stamp().revision, revision + 1, "{format:?}/{rows_first}: {:?}", state.preview.borrow().notice());
+                    let previous = stages.last().unwrap();
+                    let next = page();
+                    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9;
+                    for (before, after) in previous.table_cells.iter().zip(&next.table_cells) {
+                        assert_eq!((before.table, before.row, before.column), (after.table, after.row, after.column));
+                        if menu == MenuCommand::EqualTableRows {
+                            assert!(same(before.bounds.x, after.bounds.x) && same(before.bounds.width, after.bounds.width));
+                        } else {
+                            assert!(same(before.bounds.y, after.bounds.y) && same(before.bounds.height, after.bounds.height));
+                        }
                     }
+                    let before = previous.tables[0];
+                    let after = next.tables[0];
+                    assert!(same(before.x, after.x) && same(before.y, after.y) && same(before.width, after.width));
+                    if stages.len() == 1 {
+                        let intermediate = scratch.path().join(format!("intermediate-{rows_first}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(intermediate.clone()).unwrap();
+                        let saved = editor.open_file(intermediate).unwrap();
+                        assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], next,
+                            "{format:?}/{rows_first}: first step reopen");
+                    }
+                    stages.push(next);
                 }
-                let after = bounds();
-                assert_ne!(before, after);
-                if format == DocumentFormat::Hwpx {
+                for stage in [1, 0] {
                     command(hwnd, MenuCommand::Undo);
-                    assert_eq!(Some(bounds()), after_rows);
+                    assert_eq!(page(), stages[stage], "{format:?}/{rows_first} undo {stage}");
                 }
+                let undone = stamp();
                 command(hwnd, MenuCommand::Undo);
-                assert_eq!(bounds(), before);
-                command(hwnd, MenuCommand::Redo);
-                assert_eq!(Some(bounds()), after_rows);
-                if format == DocumentFormat::Hwpx {
+                assert_eq!(stamp(), undone);
+                for stage in [1, 2] {
                     command(hwnd, MenuCommand::Redo);
+                    assert_eq!(page(), stages[stage], "{format:?}/{rows_first} redo {stage}");
                 }
-                assert_eq!(bounds(), after);
-                let output = scratch.path().join(format!("equal.{ext}"));
+                let output = scratch.path().join(format!("equal-{rows_first}.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let reopened = editor.open_file(output.clone()).unwrap();
                 let width = initial.iter().map(|size| size.0.0).sum::<u32>();
@@ -1290,16 +1313,16 @@ mod tests {
                     for column in 0..2 {
                         let expected = |total, index| PageLength(total / 2 + u32::from(index == 0) * (total % 2));
                         assert_eq!(editor.table_cell_size(reopened, cell(row, column)),
-                            Ok((if format == DocumentFormat::Hwp { initial[usize::from(column)].0 } else { expected(width, column) }, expected(height, row))));
+                            Ok((expected(width, column), expected(height, row))));
                     }
                 }
                 assert_eq!(editor.cell_paragraph(reopened, cell(1, 1)), Ok("보존🙂"));
                 let pdf = editor.pdf_bytes(reopened, 0..1).unwrap();
                 assert!(pdf.starts_with(b"%PDF-"));
                 state.open_document_path(hwnd, output);
-                assert_eq!(bounds(), after);
+                assert_eq!(page(), stages[2]);
                 assert!(std::fs::read(input).unwrap() == bytes);
-                println!("{format:?}: supported axes, Undo/Redo and same-format reopen passed");
+                println!("{format:?}: rows_first={rows_first}, independent axes, both Undo/Redo and same-format reopen passed");
             }
         });
     }

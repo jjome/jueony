@@ -121,8 +121,16 @@ impl EngineDocument {
             let changed = super::cell_bold::cell_grid_bounds(core, address)?;
             // Column changes may move the interior vertical border but must
             // preserve the outside box and both rendered row tracks.
-            if changed.first() != original.first()
-                || !changed.iter().map(|rect| (rect.y, rect.height)).eq(original.iter().map(|rect| (rect.y, rect.height)))
+            // Summing different column tracks can change the last bits of
+            // an otherwise identical extent in DIPs. Keep this allowance far
+            // below one HWPUNIT, and keep the round-trip proof exact.
+            let same = |a: f64, b: f64| (a - b).abs() <= 1e-9;
+            let (Some(old), Some(new)) = (original.first(), changed.first()) else {
+                return Err(UnsupportedContent);
+            };
+            if !same(old.x, new.x) || !same(old.width, new.width)
+                || original.len() != changed.len()
+                || !original.iter().zip(&changed).all(|(a, b)| same(a.y, b.y) && same(a.height, b.height))
             {
                 return Err(UnsupportedContent);
             }

@@ -332,6 +332,24 @@ impl WorkspaceStore {
         })
     }
 
+    /// Rebinds the selected registration to a checked original while retaining its ID and label.
+    pub fn relink_reference_file(
+        &mut self, workspace: WorkspaceId, revision: u64, id: LinkedFileId, path: &Path,
+    ) -> Result<(), WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.revision() != revision || self.state.active_workspace() != Some(workspace) {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        if !self.state.workspace(workspace).is_some_and(|scope| scope.linked_reference_files().iter().any(|file| file.id() == id)) {
+            return Err(WorkspaceStoreError::Command(WorkspaceError::ReferenceFileNotInWorkspace));
+        }
+        let (path, identity, _hold) = LinkedReferenceFile::capture(path).map_err(WorkspaceStoreError::Folder)?;
+        self.update(|next| {
+            next.relink_reference_file(workspace, id, path, identity).map_err(WorkspaceStoreError::Command)?;
+            Ok(((), true))
+        })
+    }
+
     pub fn read_reference_file(
         &mut self, workspace: WorkspaceId, id: LinkedFileId,
     ) -> Result<(Vec<u8>, LinkedFileIdentity), WorkspaceStoreError> {

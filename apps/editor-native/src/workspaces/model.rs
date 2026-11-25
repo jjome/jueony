@@ -332,6 +332,19 @@ impl WorkspaceState {
         Ok(())
     }
 
+    pub(super) fn relink_reference_file(
+        &mut self, workspace: WorkspaceId, id: LinkedFileId, path: PathBuf, identity: LinkedFileIdentity,
+    ) -> Result<(), WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let files = &mut self.workspace_mut(workspace)?.linked_reference_files;
+        if files.iter().any(|file| file.id() != id && file.path() == path) {
+            return Err(WorkspaceError::DuplicateReferenceFile);
+        }
+        let file = files.iter_mut().find(|file| file.id() == id).ok_or(WorkspaceError::ReferenceFileNotInWorkspace)?;
+        *file = LinkedReferenceFile::from_path(id, file.display_name().to_owned(), path, identity);
+        Ok(())
+    }
+
     fn create_workspace(&mut self, name: &str) -> Result<WorkspaceChange, WorkspaceError> {
         let name = name.trim();
         let name = checked_name(if name.is_empty() { "새 업무" } else { name })?;

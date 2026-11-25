@@ -14,3 +14,15 @@
 검사 하니스와 근거만 추가했다. 제품 코드와 설치 키트는 변경하지 않았다. 실제 HWND 및 실행 결과는 `build/g110-installed/final.log`, 메뉴 대조는 `build/g110-installed/menu.log`에 있다.
 
 최종 HWND는 HWPX 0x538052E, HWP 0x2430600이었다. 입력 원본 SHA-256은 각각 170054fbcd218b10fda3a70d8af9a9fb8cc0b65a779e80e522c38dae79bc9f27, ff10c9e8887a2b97ce42e9ed71c0095170f3fd11ab814c6548f134055f779353이며, 두 지문을 서식 단언 전에 다시 확인했다.
+
+## 포인터로 선택한 뒤 굵게 메뉴 검증
+
+동일 설치 키트에서 본문을 58% 쪽 맞춤으로 연 화면으로 좌표를 확인했다. HWPX `0x69404FC`와 HWP `0x4A6062C`의 클라이언트 좌표 `(675,132)`에서 첫 화면 줄 끝의 `하` 앞을 눌러, `(359,145)`의 둘째 화면 줄 첫 `가` 뒤까지 드래그했다. 해당 HWND에만 포인터 메시지를 보냈다. 저장 파일의 줄 캐시 `61`은 이 화면상의 경계와 다르므로 포인터 단언에는 사용하지 않는다. 캡처에서는 두 줄과 입력 위치를 확인했으나 선택 강조 띠 자체를 명확하게 판독할 수 없었다.
+
+일반 `굵게` 메뉴를 사용한 결과 두 형식 모두 UTF-16 `[43, 46)`의 `하 가`만 굵게 저장됐다. 다른 문자와 글자 모양·원본 SHA-256을 대조했다. 편집 사본을 새 프로세스에서 재열고 Undo 한 번의 별도 사본과 원본의 글자 모양이 일치함을 확인했다. 저장·재열기 프로세스는 정규 종료했다. 실제 `Shift+방향키` 및 `Ctrl+B`는 기존 미확인 범위다.
+
+```powershell
+& ./scripts/native-verification/Test-InstalledG110BodyKeys.ps1 -Kit $verifiedKit -ScratchDirectory $newScratch -Pointer 675,132,359,145
+```
+
+화면 크기나 배율이 다른 환경에서는 `-CapturePointerLayout`으로 좌표를 다시 확인한다. 결과 JSON과 전후 화면은 `build/g110-pointer/screen`에 있다.

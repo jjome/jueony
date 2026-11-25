@@ -99,22 +99,19 @@ impl Reviewed {
     }
 }
 
-// Preserve a small, unmerged table by itself or after one plain paragraph,
-// optionally followed by a second plain paragraph.
+// Preserve a small, unmerged table with at most one plain paragraph on each side.
 fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Option<PlainTable> {
     let mut blocks = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr")));
     let first = blocks.next()?;
-    let (table, first_cell, body_paragraphs) = if first.has_tag_name((ns, "tbl")) {
-        (first, 0, 0)
+    let (table, first_cell) = if is_plain_paragraph(first, ns) {
+        (blocks.next()?, 1)
     } else {
-        let table = blocks.next()?;
-        if !is_plain_paragraph(first, ns) { return None; }
-        let body_paragraphs = match blocks.next() {
-            Some(after) if is_plain_paragraph(after, ns) => 2,
-            Some(_) => return None,
-            None => 1,
-        };
-        (table, 1, body_paragraphs)
+        (first, 0)
+    };
+    let body_paragraphs = first_cell + match blocks.next() {
+        Some(after) if is_plain_paragraph(after, ns) => 1,
+        Some(_) => return None,
+        None => 0,
     };
     if blocks.next().is_some() || !table.has_tag_name((ns, "tbl"))
         || !has_only(table, ns, &["tblPr", "tblGrid", "tr"])

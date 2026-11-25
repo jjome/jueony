@@ -231,6 +231,42 @@ fn stale() -> TemporaryReferenceError {
     TemporaryReferenceError::Index(ReferenceError::StaleCitation)
 }
 
+pub(super) fn select_registered_excel(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, id: LinkedFileId,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Temporary, WrongFormat};
+    store.refresh().map_err(|_| Temporary(TemporaryReferenceError::SourceChanged))?;
+    if store.state().active_workspace() != Some(workspace) || store.state().revision() != revision {
+        return Err(Temporary(TemporaryReferenceError::SourceChanged));
+    }
+    let label = store.state().workspace(workspace).and_then(|scope| scope.linked_reference_files().iter()
+        .find(|file| file.id() == id)).ok_or(WrongFormat)?.display_name().to_owned();
+    let reference = ExcelReference::attach_registered(store, id).map_err(Temporary)?;
+    if store.state().revision() != revision {
+        return Err(Temporary(TemporaryReferenceError::SourceChanged));
+    }
+    let store = RefCell::new(store);
+    let find = |query: &str, _| {
+        let (hits, more) = reference.find(&mut store.borrow_mut(), query).map_err(|error| error.to_string())?;
+        let rows = hits.into_iter().map(|citation| {
+            let row = format!("{} · {}!{}", visible_text(&label), visible_text(citation.sheet()), citation.cell());
+            (row, SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) }))
+        }).collect();
+        Ok((rows, more, 0))
+    };
+    let preview = |hit: &SearchCitation| match hit {
+        SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) }) => reference
+            .read_citation(&mut store.borrow_mut(), citation).map(str::to_owned).map_err(|error| error.to_string()),
+        _ => Err(WrongFormat.to_string()),
+    };
+    match search_citation(owner, 1, false, false, Some(&find), &preview, None, None)? {
+        Some(SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) })) =>
+            Ok(Some(SelectedReference::Excel { reference, citation })),
+        Some(_) => Err(WrongFormat),
+        None => Ok(None),
+    }
+}
+
 pub(super) fn select(
     owner: HWND, store: &mut WorkspaceStore, folder: FolderId, paths: Vec<FolderRelativePath>,
     extractor: Option<&PopplerPdfExtractor>, revision: u64,

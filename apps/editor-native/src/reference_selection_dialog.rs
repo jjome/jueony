@@ -128,7 +128,7 @@ pub(crate) fn select_workspace_citation(
         pdf: pdf.is_some(),
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
         files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
-            .filter(|file| path_format(file.path()).is_some()).map(|file| file.id()).collect(),
+            .filter(|file| path_format(file.path()).is_some() || is_excel(file.path())).map(|file| file.id()).collect(),
         selected_file: Cell::new(None),
         cursor: RefCell::new(None),
         selected: RefCell::new(None),
@@ -149,6 +149,11 @@ pub(crate) fn select_workspace_citation(
         return select_temporary(owner, store, &path, revision);
     }
     if let Some(id) = browser.selected_file.get() {
+        if store.state().workspace(workspace).is_some_and(|scope| scope.linked_reference_files().iter()
+            .any(|file| file.id() == id && is_excel(file.path())))
+        {
+            return office::select_registered_excel(owner, store, workspace, revision, id);
+        }
         return linked_file::select(owner, store, workspace, revision, id);
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;

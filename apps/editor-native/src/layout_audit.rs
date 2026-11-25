@@ -660,58 +660,16 @@ pub mod projected_cells {
 
         #[test]
         fn g125_audit_matches_overflow_to_the_physical_page_and_table() {
-            use crate::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
-            use std::io::{Cursor, Read, Write};
-
-            fn narrow_one_table(bytes: &[u8], ordinal: usize) -> Vec<u8> {
-                let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-                let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
-                for index in 0..source.len() {
-                    let mut part = source.by_index(index).unwrap();
-                    let mut content = Vec::new();
-                    part.read_to_end(&mut content).unwrap();
-                    if part.name() == "Contents/section0.xml" {
-                        let mut xml = String::from_utf8(content).unwrap();
-                        assert_eq!(xml.matches("<hp:tbl ").count(), 2);
-                        let start = xml.match_indices("<hp:tbl ").nth(ordinal).unwrap().0;
-                        let end = start + xml[start..].find("</hp:tbl>").unwrap();
-                        let mut table = xml[start..end].to_owned();
-                        for tag in ["<hp:sz width=\"", "<hp:cellSz width=\""] {
-                            let width = table.find(tag).unwrap() + tag.len();
-                            let end = width + table[width..].find('"').unwrap();
-                            table.replace_range(width..end, "1200");
-                        }
-                        xml.replace_range(start..end, &table);
-                        content = xml.into_bytes();
-                    }
-                    target.start_file(part.name(), zip::write::SimpleFileOptions::default()
-                        .compression_method(part.compression())).unwrap();
-                    target.write_all(&content).unwrap();
-                }
-                target.finish().unwrap().into_inner()
+            use crate::DocumentFormat;
+            mod fixture {
+                use crate as api;
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/layout_audit_fixture.rs"));
             }
 
             let mut editor = crate::open();
-            let blank = editor.create_document().unwrap();
-            let at = |index| TextPosition { paragraph: Paragraph { section: 0, index }, byte: 0 };
-            let first = editor.insert_table(blank, at(0), 1, 2).unwrap();
-            let after = editor.insert_page_break(first, at(1)).unwrap();
-            let mut version = editor.insert_table(after.version, after.caret, 1, 2).unwrap();
-            let tables: Vec<_> = (0..6).filter_map(|index| {
-                editor.tables(version, at(index).paragraph).ok()?.first().copied()
-            }).collect();
-            assert_eq!(tables.len(), 2);
-            for &table in &tables {
-                let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-                version = editor.replace_cell_text(ReplaceCellText {
-                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: "한",
-                }).unwrap().version;
-                version = editor.edit_table_span(version, table,
-                    TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
-            }
-            let seed = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            let (seed, tables) = fixture::two_page_seed();
             for ordinal in 0..2 {
-                let hwpx = narrow_one_table(&seed, ordinal);
+                let hwpx = fixture::narrow_one_table(&seed, ordinal);
                 let opened = editor.open_document(&hwpx).unwrap();
                 let hwp = editor.encode_document(opened, DocumentFormat::Hwp).unwrap();
                 for (format, input) in [(DocumentFormat::Hwpx, hwpx.as_slice()), (DocumentFormat::Hwp, hwp.as_slice())] {

@@ -1,5 +1,7 @@
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
+#[path = "preview_agent_layout_audit.rs"]
+pub(crate) mod agent_layout_audit;
 pub(crate) use agent_header_footer::{HeaderFooterAlignmentReview, HeaderFooterBoldReview};
 
 #[path = "preview_agent_master_line.rs"]

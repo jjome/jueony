@@ -34,6 +34,7 @@ mod preview {
         pub(crate) enum PreparedCellWidth {}
         pub(crate) enum PreparedSimpleRow {}
         pub(crate) enum PreparedEmptyRowDelete {}
+        pub(crate) enum PreparedEmptyColumnDelete {}
         pub(crate) enum PreparedSimpleColumn {}
     }
 

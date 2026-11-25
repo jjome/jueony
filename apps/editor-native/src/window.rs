@@ -316,6 +316,7 @@ enum ModelCommand {
     CellWidth,
     InsertSimpleRow,
     DeleteEmptyRow,
+    DeleteEmptyColumn,
     InsertSimpleColumn,
     LineNumbers,
     SolidBackground,
@@ -913,6 +914,7 @@ impl WindowState {
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
             MenuCommand::ModelInsertSimpleRow => self.run_model_command(hwnd, ModelCommand::InsertSimpleRow, None),
             MenuCommand::ModelDeleteEmptyRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyRow, None),
+            MenuCommand::ModelDeleteEmptyColumn => self.run_model_command(hwnd, ModelCommand::DeleteEmptyColumn, None),
             MenuCommand::ModelInsertSimpleColumn => self.run_model_command(hwnd, ModelCommand::InsertSimpleColumn, None),
             MenuCommand::ModelCellWidth => self.run_model_command(hwnd, ModelCommand::CellWidth, None),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
@@ -1018,7 +1020,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1053,6 +1055,7 @@ impl WindowState {
         let solid_background = command == ModelCommand::SolidBackground;
         let simple_row = command == ModelCommand::InsertSimpleRow;
         let empty_row_delete = command == ModelCommand::DeleteEmptyRow;
+        let empty_column_delete = command == ModelCommand::DeleteEmptyColumn;
         let simple_column = command == ModelCommand::InsertSimpleColumn;
         let cell_width = command == ModelCommand::CellWidth;
         let style_rename = command == ModelCommand::StyleRename;
@@ -1062,7 +1065,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1075,6 +1078,7 @@ impl WindowState {
                     else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_row { "빈 행 추가 제안에는 OpenAI 모델을 선택하세요." }
                     else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
+                    else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
                     else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
                     else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
@@ -1138,6 +1142,7 @@ impl WindowState {
                     ModelCommand::SplitPrimary => preview.capture_agent_split_primary().map(OpenAiEditRequest::SplitPrimary),
                     ModelCommand::InsertSimpleRow => preview.prepare_agent_simple_row(self.active_document_tab()).map(OpenAiEditRequest::SimpleRow),
                     ModelCommand::DeleteEmptyRow => preview.prepare_agent_empty_row_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyRowDelete),
+                    ModelCommand::DeleteEmptyColumn => preview.prepare_agent_empty_column_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyColumnDelete),
                     ModelCommand::InsertSimpleColumn => preview.prepare_agent_simple_column(self.active_document_tab()).map(OpenAiEditRequest::SimpleColumn),
                     ModelCommand::JoinTables => preview.capture_agent_join_tables().map(OpenAiEditRequest::JoinTables),
                     ModelCommand::Subdivision { rows, columns } => preview.capture_supported_agent_subdivision(rows, columns).map(OpenAiEditRequest::Subdivision),
@@ -1166,6 +1171,7 @@ impl WindowState {
             else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_row { "빈 행 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1292,12 +1298,17 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
+        if let Some(OpenAiEditRequest::EmptyColumnDelete(prepared)) = &openai_edit {
+            if !self.empty_column_delete_target_is_current(prepared) {
+                return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
         if let Some(OpenAiEditRequest::SimpleColumn(prepared)) = &openai_edit {
             if !self.simple_column_target_is_current(prepared) {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (simple_row || empty_row_delete || simple_column || next_style || style_rename || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if (simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || style_rename || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
@@ -1472,6 +1483,10 @@ impl WindowState {
             Ok(Ok(ModelOutput::OpenAiEmptyRowDelete(prepared))) => {
                 self.file_prompt.set(false);
                 self.confirm_prepared_empty_row_delete(hwnd, prepared);
+            }
+            Ok(Ok(ModelOutput::OpenAiEmptyColumnDelete(prepared))) => {
+                self.file_prompt.set(false);
+                self.confirm_prepared_empty_column_delete(hwnd, prepared);
             }
             Ok(Ok(ModelOutput::OpenAiSimpleColumn(prepared))) => {
                 self.file_prompt.set(false);

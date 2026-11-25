@@ -300,12 +300,13 @@ impl EngineDocument {
         let before = copy_section_model(section);
         let heights = table.get_raw_row_heights();
         let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
+        let merged = supports_horizontal_split_grid(table) && table.cells.len() == 3;
         if (!hwp && self.opened_format != Some(crate::DocumentFormat::Hwpx))
             || (hwp && (!can_preserve_table_header(table) || table.cells.iter().any(|cell| cell.editable_in_form())))
             || (table.row_count, table.col_count) != (2, 2)
             || model.sections.len() != 1 || !model.bin_data_content.is_empty()
             || !model.doc_info.bin_data_list.is_empty()
-            || !simple_table_anchor(&self.core, address) || !supports_simple_table(table)
+            || !simple_table_anchor(&self.core, address) || !(supports_simple_table(table) || merged)
             || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
             || section.paragraphs.iter().enumerate().any(|(index, paragraph)| {
                 index != anchor.paragraph && !paragraph.controls.is_empty()
@@ -313,7 +314,7 @@ impl EngineDocument {
             || heights.iter().map(|&height| u64::from(height)).sum::<u64>() != u64::from(table.common.height)
             || !raw_section_can_rebuild(section, &before)
             || self.core.page_count() != 1
-            || !complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
+            || !complete_grid_on_one_page(&self.core, address, 2, 2, &split_coordinates(&table.cells, 0))?
         {
             return Err(UnsupportedContent);
         }
@@ -323,7 +324,7 @@ impl EngineDocument {
             anchor: crate::BodyParagraph { paragraph: anchor.paragraph + 2, ..anchor },
             control: 0,
         };
-        let split = usize::from(row) * usize::from(source.col_count);
+        let split = source.cells.partition_point(|cell| cell.row < row);
         let expected = [
             (address, row, &source.cells[..split], 0),
             (rear, source.row_count - row, &source.cells[split..], row),
@@ -376,7 +377,8 @@ impl EngineDocument {
                 }
                 if (table.common.instance_id == source.common.instance_id) != (owner == address)
                     || table_metadata(&metadata) != table_metadata(&source)
-                    || !supports_simple_table(table) || (table.row_count, table.col_count) != (rows, source.col_count)
+                    || !(supports_simple_table(table) || (merged && supports_horizontal_split_grid(table)))
+                    || (table.row_count, table.col_count) != (rows, source.col_count)
                     || (table.common.width, table.common.height) != (source.common.width, height)
                     || table.cells.len() != cells.len()
                     || table.cells.iter().zip(cells).any(|(actual, original)| {
@@ -384,20 +386,28 @@ impl EngineDocument {
                         wanted.row -= skipped;
                         record_digest(actual) != record_digest(&wanted)
                     })
-                    || !complete_table_on_one_page(core, owner, rows, source.col_count)?
+                    || !complete_grid_on_one_page(core, owner, rows, source.col_count, &split_coordinates(cells, skipped))?
                 {
                     return Err(EditFailed);
                 }
             }
             let page = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
-            let front = complete_table_fragment(&page.root, address, row, source.col_count).map_err(|_| EditFailed)?.ok_or(EditFailed)?;
-            let back = complete_table_fragment(&page.root, rear, source.row_count - row, source.col_count).map_err(|_| EditFailed)?.ok_or(EditFailed)?;
+            let fragment = |owner, cells: &[Cell], skipped| {
+                let mut found = None;
+                inspect_table_layout(&page.root, owner, page_rect(page.root.bbox), 1, 2,
+                    &split_coordinates(cells, skipped), &mut found).map_err(|_| EditFailed)?;
+                found.ok_or(EditFailed)
+            };
+            let front = fragment(address, &source.cells[..split], 0)?;
+            let back = fragment(rear, &source.cells[split..], row)?;
             let (front, back) = (page_rect(front.bbox), page_rect(back.bbox));
             if front.y + front.height > back.y + 0.02 {
                 return Err(EditFailed);
             }
             if hwp {
                 verify_split_hwp(core, address, rear)?;
+            } else if merged {
+                verify_horizontal_split_hwpx(core, address, rear)?;
             }
             Ok(rear)
         })
@@ -616,6 +626,53 @@ fn can_preserve_table_header(table: &Table) -> bool {
     raw.get(extension_start..).is_some_and(|tail| tail == table.common.raw_extra)
 }
 
+fn split_coordinates(cells: &[Cell], skipped: u16) -> Vec<(u16, u16)> {
+    cells.iter().map(|cell| (cell.row - skipped, cell.col)).collect()
+}
+
+/// The only non-flat split grid is one whole horizontal row and one flat row.
+/// The split half containing just the merged row is verified by the same rules.
+fn supports_horizontal_split_grid(table: &Table) -> bool {
+    if table.col_count != 2 || !(1..=2).contains(&table.row_count)
+        || table.cells.len() != usize::from(table.row_count) * 2 - 1
+        || table.page_break != TablePageBreak::None || table.repeat_header
+        || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
+        || table.common.treat_as_char || table.common.locked || table.common.size_protect
+        || !can_preserve_table_header(table)
+    {
+        return false;
+    }
+    let heights = table.get_raw_row_heights();
+    let counts: Vec<_> = (0..table.row_count).map(|row| table.cells.iter().filter(|cell| cell.row == row).count() as i16).collect();
+    let mut next = (0, 0);
+    let mut width = 0u64;
+    table.row_sizes == counts
+        && heights.iter().copied().map(u64::from).sum::<u64>() == u64::from(table.common.height)
+        && table.cells.iter().enumerate().all(|(index, cell)| {
+            if (cell.row, cell.col) != next || cell.row_span != 1 || !(1..=2).contains(&cell.col_span)
+                || cell.col + cell.col_span > 2 || cell.width == 0
+                || heights.get(usize::from(cell.row)) != Some(&cell.height) || cell.height == 0
+                || (cell.col..cell.col + cell.col_span).any(|col| table.cell_index_at(cell.row, col) != Some(index))
+                || cell.cell_protect() || cell.editable_in_form() || cell.field_name.is_some() || cell.is_header
+                || cell.text_direction != 0 || cell.line_wrap != 0 || cell.paragraphs.is_empty()
+                || cell.paragraphs.iter().any(|p| !p.controls.is_empty() || has_unmapped_annotations(p)
+                    || p.text.chars().any(char::is_control))
+            {
+                return false;
+            }
+            width += u64::from(cell.width);
+            next.1 += cell.col_span;
+            if next.1 == 2 {
+                if width != u64::from(table.common.width) {
+                    return false;
+                }
+                next = (next.0 + 1, 0);
+                width = 0;
+            }
+            true
+        }) && next == (table.row_count, 0)
+}
+
 pub(super) fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>> {
     let target = section.paragraphs.get_mut(address.anchor.paragraph)?.controls.get_mut(address.control)?;
     if let Control::Table(table) = target {
@@ -762,6 +819,49 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
         return Err(failed);
     }
 
+    verify_split_page(core, &saved)
+}
+
+fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: TableAddress)
+    -> Result<(), EditDocumentError>
+{
+    let failed = EditDocumentError::EditFailed;
+    let output = core.export_hwpx_native_with_report().map_err(|_| failed)?;
+    if !output.content_loss().is_empty() {
+        return Err(failed);
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed)?;
+    if saved.core.page_count() != 1 || document_resource_state(saved.core.document()) != document_resource_state(core.document()) {
+        return Err(failed);
+    }
+    for address in [front, rear] {
+        let live = body_table(core, address).ok_or(failed)?;
+        let reopened = body_table(&saved.core, address).ok_or(failed)?;
+        if (live.row_count, live.col_count, live.common.width, live.common.height)
+            != (reopened.row_count, reopened.col_count, reopened.common.width, reopened.common.height)
+            || table_metadata(live) != table_metadata(reopened)
+            || live.cells.len() != reopened.cells.len()
+        {
+            return Err(failed);
+        }
+        for (expected, actual) in live.cells.iter().zip(&reopened.cells) {
+            let mut expected = expected.clone();
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                if before.raw_header_extra.len() == 10 && after.raw_header_extra.len() == 10 {
+                    // HWPX gives moved paragraphs new document-local XML IDs.
+                    before.raw_header_extra[6..].copy_from_slice(&after.raw_header_extra[6..]);
+                }
+            }
+            if record_digest(&expected) != record_digest(actual) {
+                return Err(failed);
+            }
+        }
+    }
+    verify_split_page(core, &saved)
+}
+
+fn verify_split_page(core: &DocumentCore, saved: &EngineDocument) -> Result<(), EditDocumentError> {
+    let failed = EditDocumentError::EditFailed;
     let reopened = saved.project_page(0, true).map_err(|_| failed)?;
     let tree = core.build_page_render_tree(0).map_err(|_| failed)?;
     let mut projected = reopened.clone();
@@ -914,6 +1014,40 @@ mod tests {
     fn create_table(document: &mut EngineDocument) -> TableAddress {
         document.core.create_table_native(0, 0, 0, 2, 2).unwrap();
         document.tables_in_paragraph(FIRST).unwrap()[0]
+    }
+
+    #[test]
+    fn n008_horizontal_merge_round_trip() {
+        let bytes = include_bytes!("../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for row in 0..=1 {
+                let mut fixture = EngineDocument::open(bytes).unwrap();
+                let address = fixture.tables_in_paragraph(FIRST).unwrap()[0];
+                fixture.core.merge_table_cells_native(0, 0, address.control, row, 0, row, 1).unwrap();
+                let mut document = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+                let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+                let before = document.encode(format).unwrap();
+                let resources = document_resource_state(document.core.document());
+                let source = body_table(&document.core, address).unwrap().clone();
+                let checkpoint = document.checkpoint().unwrap();
+                let rear = document.split_table_at_row(address, 1)
+                    .unwrap_or_else(|error| panic!("{format:?} merged row {row}: {error:?}"));
+                let layout = document.layout(PageRange(0..1)).unwrap();
+                let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout);
+                assert!(document_resource_state(reopened.core.document()) == resources);
+                let table = body_table(&reopened.core, if row == 0 { address } else { rear }).unwrap();
+                let cell = &table.cells[0];
+                let expected = source.cells.iter().find(|cell| cell.col_span == 2).unwrap();
+                assert_eq!((cell.row, cell.col, cell.row_span, cell.col_span), (0, 0, 1, 2));
+                assert_eq!((cell.width, cell.height), (expected.width, expected.height));
+                assert_eq!(cell.paragraphs.iter().map(|p| &p.text).collect::<Vec<_>>(),
+                    expected.paragraphs.iter().map(|p| &p.text).collect::<Vec<_>>());
+                assert!(reopened.check_table_join(address, rear).is_err());
+                document.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(document.encode(format).unwrap(), before);
+            }
+        }
     }
 
     fn probe_hwp_join_boundary(bytes: &[u8], front: TableAddress, rear: TableAddress) {

@@ -1086,6 +1086,10 @@ fn final_two_line_exchange_is_reviewed_scoped_and_never_replaces_targets() {
         assert_eq!((reviewed.name(), reviewed.recipe()), (name, &recipe));
         let moved = output.with_extension("original");
         fs::rename(&output, &moved).unwrap();
+        assert!(matches!(MacroStore::preview_final_two_line_import(&output, workspace),
+            Err(MacroStoreError::InvalidEntry)));
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::InvalidEntry)));
         fs::copy(&moved, &output).unwrap();
         let records = receiver.workspace_path(workspace, "final-two-line-recordings.json").unwrap();
         let before = snapshot_bytes(&records).unwrap();

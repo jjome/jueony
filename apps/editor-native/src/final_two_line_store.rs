@@ -242,7 +242,11 @@ impl MacroStore {
 fn open_exchange_source(path: &Path, share_mode: u32) -> Result<File, MacroStoreError> {
     exchange_path(path)?;
     let file = OpenOptions::new().read(true).share_mode(share_mode)
-        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)?;
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => MacroStoreError::InvalidEntry,
+            _ => error.into(),
+        })?;
     verify_regular(&file)?;
     Ok(file)
 }

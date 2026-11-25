@@ -134,6 +134,91 @@ fn drive_review<T>(
 
 struct DummyProvider;
 
+#[test]
+fn local_model_port_requires_explicit_ascii_nonzero_u16() {
+    for bad in ["", "0", "00000", "65536", "000001", "+80", "80 ", "１２３", "127.0.0.1:80", "http://localhost"] {
+        assert!(parse_local_port(bad).is_none(), "{bad:?}");
+    }
+    assert_eq!(parse_local_port("1").unwrap().get(), 1);
+    assert_eq!(parse_local_port("65535").unwrap().get(), 65535);
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+#[ignore = "requires Win32 isolated desktop access"]
+fn local_model_hwnd_rejects_bad_port_and_cancel_preserves_selection() {
+    crate::window::on_test_desktop("LocalModelSettings", |_| {
+        thread_local! {
+            static STEP: Cell<u8> = const { Cell::new(0) };
+            static EXPIRED: Cell<bool> = const { Cell::new(false) };
+            static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+        }
+        unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+            // Test callbacks do not panic across the Win32 boundary.
+            let expired = DEADLINE.get().is_some_and(|deadline| Instant::now() >= deadline);
+            let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok()
+                .filter(|&popup| popup != owner && unsafe { GetWindow(popup, GW_OWNER) }.ok() == Some(owner));
+            if expired {
+                EXPIRED.set(true);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+            }
+            let Some(popup) = popup else {
+                if expired { unsafe { PostQuitMessage(1); } }
+                return;
+            };
+            let send = |command| unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0))) };
+            if expired {
+                send(usize::from(CANCEL));
+                return;
+            }
+            if unsafe { GetDlgItem(Some(popup), i32::from(KEY)) }.is_ok() {
+                EXPIRED.set(true);
+                send(usize::from(CANCEL));
+                return;
+            }
+            match STEP.get() {
+                0 => {
+                    unsafe {
+                        let _ = SetDlgItemTextW(popup, i32::from(MODEL), w!("synthetic-local"));
+                        let _ = SetDlgItemTextW(popup, i32::from(LOCAL_PORT), w!("655360"));
+                    }
+                    send(usize::from(ACTION));
+                    STEP.set(1);
+                }
+                1 if read_text(popup, INPUT_ERROR, 96).is_ok_and(|hint| hint.contains("65535")) => {
+                    unsafe { let _ = SetDlgItemTextW(popup, i32::from(LOCAL_PORT), w!("42351")); }
+                    send(usize::from(ACTION));
+                    STEP.set(2);
+                }
+                2 if read_text(popup, LOCAL_PORT, 5).is_ok_and(|port| port == "42351") => {
+                    unsafe { let _ = SetDlgItemTextW(popup, i32::from(LOCAL_PORT), w!("42352")); }
+                    send(usize::from(CANCEL));
+                    STEP.set(3);
+                }
+                _ => {}
+            }
+        }
+        let owner = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Synthetic local-model owner"),
+                WS_POPUP, 0, 0, 200, 100, None, None, None, None)
+        }.unwrap();
+        DEADLINE.set(Some(Instant::now() + Duration::from_secs(10)));
+        let timer = unsafe { SetTimer(Some(owner), 133, 20, Some(drive)) };
+        assert_ne!(timer, 0);
+        let selected = choose_local_model(owner, None).unwrap().unwrap();
+        assert_eq!(selected.name(), "synthetic-local");
+        assert_eq!(selected.destination(), "http://127.0.0.1:42351/v1/chat/completions");
+        assert!(choose_local_model(owner, Some(&selected)).unwrap().is_none());
+        assert_eq!(selected.destination(), "http://127.0.0.1:42351/v1/chat/completions");
+        assert_eq!(STEP.get(), 3);
+        assert!(!EXPIRED.get());
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            DestroyWindow(owner).unwrap();
+        }
+    });
+}
+
 impl ProviderPort for DummyProvider {
     fn generate(
         &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,

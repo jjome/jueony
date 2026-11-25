@@ -43,6 +43,7 @@ const REVIEW_DESTINATION: u16 = 107;
 const EDIT_BEFORE: u16 = 108;
 const EDIT_AFTER: u16 = 109;
 const COMPARISON_TARGET: u16 = 110;
+const LOCAL_PORT: u16 = 111;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 
@@ -80,6 +81,20 @@ pub(crate) struct ApprovedModelRequest {
     pub(crate) replacement_key: Option<ApiKey>,
     pub(crate) prompt: String,
     pub(crate) consent: NetworkConsent,
+}
+
+/// Collects a session-only destination. The caller separately reviews the actual request.
+pub(crate) fn choose_local_model(
+    owner: HWND, previous: Option<&ModelSelection>,
+) -> Result<Option<ModelSelection>, ModelDialogError> {
+    let previous = previous.filter(|selection| {
+        matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_))
+    });
+    let state = DialogState::new(Stage::LocalSelection { previous });
+    if !run_dialog(owner, &state, "OpenAI 호환 로컬 모델", 126, &LOCAL_SELECTION_CONTROLS)? {
+        return Ok(None);
+    }
+    state.local_selection.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
 }
 
 /// Opens the request and consent stages on the owning editor window's UI thread.
@@ -407,6 +422,7 @@ struct Draft {
 
 #[derive(Clone, Copy)]
 enum Stage<'a> {
+    LocalSelection { previous: Option<&'a ModelSelection> },
     Input {
         provider: ProviderId,
         preferred_model: Option<&'a str>,
@@ -422,6 +438,7 @@ enum Stage<'a> {
 struct DialogState<'a> {
     stage: Stage<'a>,
     request: RefCell<Option<Draft>>,
+    local_selection: RefCell<Option<ModelSelection>>,
     comparison_target: Cell<Option<usize>>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
@@ -436,7 +453,7 @@ struct PromptKeys {
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), comparison_target: Cell::new(None),
+        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
             failure: Cell::new(None), prompt_keys: Cell::default() }
     }
 }
@@ -497,16 +514,17 @@ unsafe extern "system" fn dialog_proc(
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     match state.stage {
-        Stage::Input { provider, stored_key_available, .. } => match read_draft(window, provider, stored_key_available) {
-            Ok(draft) => *state.request.borrow_mut() = Some(draft),
-            Err(InputFailure::Field(field, hint)) => {
-                if let Err(error) = set_text(window, INPUT_ERROR, hint).and_then(|()| focus(window, field)) {
-                    fail_dialog(window, state, error);
-                }
+        Stage::LocalSelection { .. } => match read_local_model(window) {
+            Ok(selection) => *state.local_selection.borrow_mut() = Some(selection),
+            Err(error) => {
+                show_input_failure(window, state, error);
                 return 1;
             }
-            Err(InputFailure::Native(error)) => {
-                fail_dialog(window, state, error);
+        },
+        Stage::Input { provider, stored_key_available, .. } => match read_draft(window, provider, stored_key_available) {
+            Ok(draft) => *state.request.borrow_mut() = Some(draft),
+            Err(error) => {
+                show_input_failure(window, state, error);
                 return 1;
             }
         },
@@ -596,6 +614,18 @@ unsafe extern "system" fn prompt_keys_proc(
 
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
     match stage {
+        Stage::LocalSelection { previous } => {
+            limit(window, MODEL, MAX_MODEL_UNITS);
+            // Leave room for invalid pasted input so a long port cannot silently become a valid prefix.
+            limit(window, LOCAL_PORT, 32);
+            if let Some(selection) = previous {
+                let ProviderId::OpenAiCompatibleLoopback(port) = selection.provider() else {
+                    return Err(ModelDialogError::TextUnavailable);
+                };
+                set_text(window, MODEL, selection.name())?;
+                set_text(window, LOCAL_PORT, &port.to_string())?;
+            }
+        }
         Stage::Input { preferred_model, stored_key_available, initial_prompt, .. } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
             limit(window, KEY, MAX_KEY_UNITS);
@@ -686,6 +716,35 @@ fn verify_display(
 enum InputFailure {
     Field(u16, &'static str),
     Native(ModelDialogError),
+}
+
+fn show_input_failure(window: HWND, state: &DialogState<'_>, error: InputFailure) {
+    let result = match error {
+        InputFailure::Field(field, hint) => {
+            set_text(window, INPUT_ERROR, hint).and_then(|()| focus(window, field))
+        }
+        InputFailure::Native(error) => Err(error),
+    };
+    if let Err(error) = result {
+        fail_dialog(window, state, error);
+    }
+}
+
+fn read_local_model(window: HWND) -> Result<ModelSelection, InputFailure> {
+    const PORT_HINT: &str = "포트 번호를 1~65535 사이의 숫자로 입력하세요.";
+    const MODEL_HINT: &str = "로컬 서버의 정확한 모델 ID를 입력하세요.";
+    let port = read_text(window, LOCAL_PORT, 5).map_err(|error| error.for_field(LOCAL_PORT, PORT_HINT))?;
+    let port = parse_local_port(&port).ok_or(InputFailure::Field(LOCAL_PORT, PORT_HINT))?;
+    let model = read_text(window, MODEL, MAX_MODEL_UNITS).map_err(|error| error.for_field(MODEL, MODEL_HINT))?;
+    ModelSelection::openai_compatible_loopback(model, port)
+        .map_err(|_| InputFailure::Field(MODEL, MODEL_HINT))
+}
+
+fn parse_local_port(value: &str) -> Option<std::num::NonZeroU16> {
+    if value.is_empty() || value.len() > 5 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 fn read_draft(window: HWND, provider: ProviderId, stored_key_available: bool) -> Result<Draft, InputFailure> {
@@ -829,6 +888,17 @@ const INPUT_CONTROLS: [Control; 10] = [
     control(PROMPT, EDIT, [12, 112, 354, 70], MULTILINE, ""),
     control(INPUT_ERROR, STATIC, [12, 187, 354, 13], 0, ""),
     control(ACTION, BUTTON, [222, 203, 70, 15], WS_TABSTOP.0, "계속"),
+];
+
+const LOCAL_SELECTION_CONTROLS: [Control; 8] = [
+    control(CANCEL, BUTTON, [296, 103, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "주소 127.0.0.1 · /v1/chat/completions"),
+    control(LABEL, STATIC, [12, 29, 60, 11], 0, "포트"),
+    control(LOCAL_PORT, EDIT, [12, 42, 60, 14], SINGLE_LINE, ""),
+    control(LABEL, STATIC, [86, 29, 280, 11], 0, "모델 ID"),
+    control(MODEL, EDIT, [86, 42, 280, 14], SINGLE_LINE, ""),
+    control(INPUT_ERROR, STATIC, [12, 67, 354, 24], 0, ""),
+    control(ACTION, BUTTON, [222, 103, 70, 15], WS_TABSTOP.0, "선택"),
 ];
 
 const REVIEW_LOCAL_SCOPE: u16 = 451;

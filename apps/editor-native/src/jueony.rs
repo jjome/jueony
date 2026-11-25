@@ -738,13 +738,20 @@ impl Jueony {
     pub fn apply_section_merge(
         &mut self, approval: SectionMergePreview, version: DocumentVersion, right: usize,
     ) -> Result<EditReceipt, DocumentError> {
+        self.check_section_merge(&approval, version, right)?;
+        self.merge_section_boundary(version, right)
+    }
+
+    pub fn check_section_merge(
+        &self, approval: &SectionMergePreview, version: DocumentVersion, right: usize,
+    ) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&approval.owner, &self.identity) || approval.version != version || approval.right != right {
             return Err(DocumentError::StaleVersion);
         }
         if self.host.section_merge_fingerprint(version, right)? != approval.before {
             return Err(DocumentError::StaleVersion);
         }
-        self.merge_section_boundary(version, right)
+        Ok(())
     }
 
     pub fn insert_table(

@@ -87,31 +87,10 @@ mod tests {
                 preview.current_page_setup().unwrap().0
             };
             dispatch(hwnd, MenuCommand::RemoveEmptySection);
-            {
-                let mut preview = window.state.preview.borrow_mut();
-                assert!(preview.is_current_version(version));
-                assert!(preview.browse_page(PageDirection::Next).unwrap());
-                let position = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
-                let rect = editor.caret_rect(original, position).unwrap();
-                assert_eq!(rect.page_index, preview.page().unwrap().index);
-                drop(preview);
-                let (width, height) = window.state.document_viewport(hwnd).unwrap();
-                let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
-                let scale = dpi(hwnd) as f32 / 96.0;
-                let x = ((page.left + (rect.x + 0.5) as f32 * page.zoom) * scale).ceil() as u16;
-                let y = ((page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * scale).round() as u16
-                    + window.state.tab_height.get() as u16;
-                let point = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);
-                unsafe {
-                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
-                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
-                }
-                let mut preview = window.state.preview.borrow_mut();
-                assert_eq!(preview.body_insertion().unwrap(), (version, position));
-                window.state.sync_active_tsf(&mut preview);
-                assert_eq!(preview.page().unwrap().index, rect.page_index);
-                assert_eq!(preview.empty_section_at_caret().unwrap(), (version, position));
-            }
+            assert!(window.state.preview.borrow().is_current_version(version));
+            click_middle(&window, &editor, original);
+            let position = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+            assert_eq!(window.state.preview.borrow().empty_section_at_caret().unwrap(), (version, position));
             eprintln!("{suffix}: dispatch cancel");
             answer(hwnd, false);
             assert!(window.state.preview.borrow().is_current_version(version));
@@ -140,8 +119,59 @@ mod tests {
                 preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
             };
             assert_eq!(editor.page_layout(restored, 0..layout.total_pages).unwrap(), layout);
+            let undone = window.state.preview.borrow().current_page_setup().unwrap().0;
+            dispatch(hwnd, MenuCommand::Undo);
+            assert!(window.state.preview.borrow().is_current_version(undone));
             assert_eq!(std::fs::read(source).unwrap(), bytes);
+
+            let position = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+            let whitespace = editor.open_document(&bytes).unwrap();
+            let whitespace = editor.paste_body(whitespace, position, position, " ").unwrap().version;
+            let protected = editor.open_document(&bytes).unwrap();
+            let protected = editor.set_section_master_line(protected, 1, Some("보호 바탕쪽")).unwrap();
+            for (name, seed) in [("whitespace", whitespace), ("protected", protected)] {
+                let path = scratch.path().join(format!("{name}.{suffix}"));
+                let input = editor.encode_document(seed, format).unwrap();
+                std::fs::write(&path, &input).unwrap();
+                let loaded = editor.open_document(&input).unwrap();
+                {
+                    let mut preview = window.state.preview.borrow_mut();
+                    preview.open_file(path.clone()).unwrap();
+                    window.state.sync_active_tsf(&mut preview);
+                }
+                click_middle(&window, &editor, loaded);
+                let before = window.state.preview.borrow().body_insertion().unwrap();
+                assert!(window.state.preview.borrow().empty_section_at_caret().is_err());
+                dispatch(hwnd, MenuCommand::RemoveEmptySection);
+                assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), before);
+                assert_eq!(std::fs::read(path).unwrap(), input);
+            }
         }
+    }
+
+    fn click_middle(window: &Window, editor: &jueony_editor_native::Jueony, original: jueony_editor_native::DocumentVersion) {
+        let hwnd = window.hwnd;
+        let mut preview = window.state.preview.borrow_mut();
+        assert!(preview.browse_page(PageDirection::Next).unwrap());
+        let position = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+        let rect = editor.caret_rect(original, position).unwrap();
+        assert_eq!(rect.page_index, preview.page().unwrap().index);
+        drop(preview);
+        let (width, height) = window.state.document_viewport(hwnd).unwrap();
+        let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
+        let scale = dpi(hwnd) as f32 / 96.0;
+        let x = ((page.left + (rect.x + 0.5) as f32 * page.zoom) * scale).ceil() as u16;
+        let y = ((page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * scale).round() as u16
+            + window.state.tab_height.get() as u16;
+        let point = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+        }
+        let mut preview = window.state.preview.borrow_mut();
+        assert_eq!(preview.body_insertion().unwrap().1, position);
+        window.state.sync_active_tsf(&mut preview);
+        assert_eq!(preview.page().unwrap().index, rect.page_index);
     }
 
     fn dispatch(owner: HWND, menu: MenuCommand) {

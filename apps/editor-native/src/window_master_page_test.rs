@@ -39,6 +39,10 @@ fn exercise_master_line() {
     fixture.set_section_page_setup(1, rhwp_wrap::SectionPageSetup {
         orientation: rhwp_wrap::PageOrientation::Landscape, ..paper
     }).unwrap();
+    fixture.set_section_master_text(1, Some(&rhwp_wrap::MasterPageText {
+        text: "이웃 바탕쪽".into(), x: rhwp_wrap::PageLength(3000), y: rhwp_wrap::PageLength(3500),
+        font_size: 1400, color: [19, 53, 101], bold: true,
+    })).unwrap();
 
     let mut editor = open();
     let command = |cmd| unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(cmd as usize)), None) };
@@ -89,7 +93,8 @@ fn exercise_master_line() {
         window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
         let reopened = editor.open_file(output).unwrap();
         assert_eq!(editor.section_master_line(reopened, 0).unwrap().as_deref(), Some("새 문구"));
-        assert_eq!(editor.section_master_line(reopened, 1), Ok(None));
+        assert_eq!(editor.section_master_line(reopened, 1), Ok(Some("이웃 바탕쪽".into())));
+        assert_eq!(editor.section_master_position(reopened, 1), Ok(PageLength(3000)));
         assert_eq!(editor.section_master_position(reopened, 0), Ok(PageLength(2600)));
         let text = editor.page_layout(reopened, 0..1).unwrap().pages[0].text.iter()
             .find(|run| run.text == "새 문구").unwrap().clone();
@@ -108,6 +113,27 @@ fn exercise_master_line() {
         command(MenuCommand::Redo);
         assert_eq!(window.state.preview.borrow().current_master_line().unwrap().1, None);
         assert_eq!(std::fs::read(source).unwrap(), bytes);
+
+        let mut protected = rhwp_wrap::open_document(&bytes).unwrap();
+        protected.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+            text: "첫 줄\n둘째 줄".into(), x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+            font_size: 1000, color: [0; 3], bold: false,
+        })).unwrap();
+        let input = protected.encode(format).unwrap();
+        let path = scratch.path().join(format!("multiline.{suffix}"));
+        std::fs::write(&path, &input).unwrap();
+        let before = {
+            let mut preview = window.state.preview.borrow_mut();
+            preview.open_file(path.clone()).unwrap();
+            window.state.sync_active_tsf(&mut preview);
+            assert!(preview.current_master_line().is_err());
+            assert!(preview.current_master_position().is_err());
+            preview.body_insertion().unwrap()
+        };
+        command(MenuCommand::SectionMasterLine);
+        command(MenuCommand::SectionMasterPosition);
+        assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), before);
+        assert_eq!(std::fs::read(path).unwrap(), input);
     }
 }
 

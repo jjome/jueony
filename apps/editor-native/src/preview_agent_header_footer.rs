@@ -3,18 +3,25 @@ use jueony_editor_native::{DocumentError, HeaderFooterKind, HeaderFooterPages, P
 use crate::document_tabs::DocumentTabId;
 use super::{HeaderFooterSelection, Preview};
 
-#[allow(dead_code)] // Internal A025 review port.
 pub(crate) struct HeaderFooterTextReview {
     tab: DocumentTabId,
     target: HeaderFooterSelection,
     replacement: String,
 }
 
-#[allow(dead_code)]
 pub(crate) struct ApprovedHeaderFooterText(HeaderFooterTextReview);
 
-#[allow(dead_code)]
+impl HeaderFooterSelection {
+    pub(crate) fn original_text(&self) -> &str {
+        &self.original
+    }
+}
+
 impl HeaderFooterTextReview {
+    pub(crate) fn scope(&self) -> (usize, HeaderFooterKind) {
+        (self.target.address.anchor.section, self.target.address.kind)
+    }
+
     pub(crate) fn comparison(&self) -> (&str, &str) {
         (&self.target.original, &self.replacement)
     }
@@ -24,13 +31,25 @@ impl HeaderFooterTextReview {
     }
 }
 
-#[allow(dead_code)]
 impl Preview {
+    #[cfg(test)]
     pub(crate) fn review_header_footer_text(
         &self, tab: DocumentTabId, kind: HeaderFooterKind, replacement: String,
     ) -> Result<HeaderFooterTextReview, DocumentError> {
+        let target = self.capture_header_footer_text_target(kind)?;
+        self.prepare_header_footer_text_review(tab, target, replacement)
+    }
+
+    pub(crate) fn capture_header_footer_text_target(&self, kind: HeaderFooterKind) -> Result<HeaderFooterSelection, DocumentError> {
         let target = self.basic_header_footer_review_target(kind)?;
         self.editor.header_footer_bold(target.version, target.address)?;
+        Ok(target)
+    }
+
+    pub(crate) fn prepare_header_footer_text_review(
+        &self, tab: DocumentTabId, target: HeaderFooterSelection, replacement: String,
+    ) -> Result<HeaderFooterTextReview, DocumentError> {
+        self.verify_header_footer_selection(&target, true)?;
         if replacement == target.original || replacement.trim().is_empty()
             || replacement.chars().count() > 4000
             || replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
@@ -40,14 +59,21 @@ impl Preview {
         Ok(HeaderFooterTextReview { tab, target, replacement })
     }
 
+    pub(crate) fn check_header_footer_text_review(
+        &self, active_tab: Option<DocumentTabId>, review: &HeaderFooterTextReview,
+    ) -> Result<(), DocumentError> {
+        if active_tab != Some(review.tab) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.verify_header_footer_selection(&review.target, true)
+    }
+
     pub(crate) fn apply_header_footer_text_review(
         &mut self, active_tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterText,
     ) -> Result<bool, DocumentError> {
-        let ApprovedHeaderFooterText(HeaderFooterTextReview { tab, target, replacement }) = approved;
-        if active_tab != Some(tab) {
-            return Err(DocumentError::StaleVersion);
-        }
-        self.verify_header_footer_selection(&target, true)?;
+        let ApprovedHeaderFooterText(review) = approved;
+        self.check_header_footer_text_review(active_tab, &review)?;
+        let HeaderFooterTextReview { target, replacement, .. } = review;
         let (bytes, replacement) = super::story_difference(&target.original, &replacement);
         let updated = self.editor.replace_single_line_header_footer_text(jueony_editor_native::ReplaceHeaderFooterText {
             version: target.version, address: target.address, bytes, replacement,

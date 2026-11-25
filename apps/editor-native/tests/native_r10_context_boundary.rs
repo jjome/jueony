@@ -25,6 +25,7 @@ mod preview {
     pub(crate) enum SolidBackgroundAgentReview {}
     pub(crate) enum HeaderFooterAlignmentReview {}
     pub(crate) enum HeaderFooterBoldReview {}
+    pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum MasterLineAgentReview {}
     impl MasterLineAgentReview {
         pub(crate) fn is_deletion(&self) -> bool {

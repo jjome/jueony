@@ -390,6 +390,18 @@ impl OpenAiResponses {
             "Propose creating the locally specified paragraph style at slot 0.")
     }
 
+    pub const HEADER_FOOTER_TEXT_PROMPT: &str = "로컬에서 지정한 머리말 또는 꼬리말의 한 줄 치환 도구를 제안하세요.";
+
+    pub fn generate_header_footer_text(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::HEADER_FOOTER_TEXT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "replace_header_footer_line",
+            "Propose applying the locally entered header or footer line at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

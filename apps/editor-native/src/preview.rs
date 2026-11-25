@@ -116,6 +116,18 @@ pub(crate) struct BodyFormattingTarget {
     text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
 }
 
+impl BodyFormattingTarget {
+    pub(crate) fn accept_section_tab_version(&mut self, before: DocumentVersion, after: DocumentVersion) -> bool {
+        if self.version != before || before.document != after.document
+            || (before != after && before.revision.checked_add(1) != Some(after.revision))
+        {
+            return false;
+        }
+        self.version = after;
+        true
+    }
+}
+
 struct TextCut {
     version: DocumentVersion,
     paragraph: DocumentSourceLocation,
@@ -709,7 +721,7 @@ impl Preview {
 
     pub(crate) fn apply_section_tabs(
         &mut self, captured: (DocumentVersion, usize, PageLength), spacing: PageLength,
-    ) -> Result<(), DocumentError> {
+    ) -> Result<DocumentVersion, DocumentError> {
         if self.current_section_tabs()? != captured {
             return Err(DocumentError::StaleVersion);
         }
@@ -717,7 +729,7 @@ impl Preview {
         if version != self.version {
             self.refresh_formatted_body(version);
         }
-        Ok(())
+        Ok(version)
     }
 
     pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {

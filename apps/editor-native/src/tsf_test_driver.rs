@@ -18,9 +18,17 @@ impl TsfSession {
 
 impl ScriptedComposition {
     pub(crate) fn with_write_lock(&self, exercise: impl FnOnce()) {
+        self.begin_write_lock();
+        exercise();
+        self.end_write_lock();
+    }
+
+    pub(crate) fn begin_write_lock(&self) {
         assert_eq!(self.state.locks.borrow_mut().request(Access::ReadWrite, true, self.state.await_commit.get()),
             LockAction::Grant);
-        exercise();
+    }
+
+    pub(crate) fn end_write_lock(&self) {
         self.state.locks.borrow_mut().release();
     }
 

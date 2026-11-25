@@ -1,4 +1,4 @@
-use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, FileError, ParagraphNumbering, ParagraphTabStop, ParagraphTabs,
+use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, FileError, PageLength, ParagraphNumbering, ParagraphTabStop, ParagraphTabs,
     view_preferences::DocumentContentFingerprint};
 use std::path::PathBuf;
 
@@ -7,6 +7,10 @@ use crate::{document_tabs::DocumentTabId, preview::BodyFormattingTarget};
 use super::{HWND, Preview, ProfileArea, WindowState, WorkspaceId, WorkspaceStore};
 
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_nested_tabs_test.rs"]
+mod nested_tabs_test;
 
 pub(super) fn parse_numbering_clone_choice(input: &str, sources: &[u16]) -> Option<(u16, u8)> {
     let (source, level) = input.split_once(':')?;
@@ -371,15 +375,18 @@ impl WindowState {
             return self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
         }
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let Ok((version, paragraph, original)) = self.preview.borrow().current_paragraph_tabs() else {
+        let scope = std::cell::RefCell::new(scope);
+        let Ok((_, paragraph, original)) = self.preview.borrow().current_paragraph_tabs() else {
             return self.set_notice(hwnd, "일반 본문 문단의 탭 설정을 읽을 수 없습니다.");
         };
         let Some(initial) = format_tabs(&original) else {
             return self.set_notice(hwnd, "현재 문단의 탭 종류를 편집할 수 없습니다.");
         };
         self.file_prompt.set(true);
-        let edited = crate::story_dialog::edit_single_line(
+        let edit_section = |parent| self.change_child_section_tabs(hwnd, parent, &scope);
+        let edited = crate::story_dialog::edit_single_line_with_child(
             hwnd, "문단 탭 위치", "자동 탭(0/1); 위치(HWPUNIT):정렬:채움(0–3)", &initial,
+            "구역 기본 간격…", &edit_section,
         );
         self.file_prompt.set(false);
         let text = match edited {
@@ -390,15 +397,58 @@ impl WindowState {
         let Some(tabs) = parse_tabs(&text) else {
             return self.set_notice(hwnd, "자동 탭과 위치:정렬:채움을 세미콜론으로 나누어 입력하세요.");
         };
+        if self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return self.set_notice(hwnd, "입력 조합을 마친 뒤 문단 탭을 다시 확인하세요.");
+        }
         let mut applied = false;
-        self.run_formatting_edit(hwnd, scope, |preview| {
-            applied = preview.apply_paragraph_tabs(version, paragraph, tabs).is_ok();
+        self.run_formatting_edit(hwnd, scope.into_inner(), |preview| {
+            applied = preview.current_paragraph_tabs().is_ok_and(|(version, current, _)| {
+                current == paragraph && preview.apply_paragraph_tabs(version, paragraph, tabs).is_ok()
+            });
             if !applied {
                 preview.show_notice("현재 문단에 탭 위치를 적용할 수 없습니다.");
             }
         });
         if applied {
             self.refresh_file_view(hwnd);
+        }
+    }
+
+    fn change_child_section_tabs(
+        &self, hwnd: HWND, parent: HWND, scope: &std::cell::RefCell<FormattingTarget>,
+    ) -> Result<String, String> {
+        let stale = "서식을 열었을 때의 대상이 변경되었습니다.";
+        let current = || {
+            if self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+                return Err("입력 조합을 마친 뒤 기본 탭을 다시 확인하세요.");
+            }
+            let preview = self.preview.borrow();
+            if !self.formatting_target_matches(&preview, &scope.borrow()) { return Err(stale); }
+            preview.current_section_tabs().map_err(|_| "구역 기본 탭 간격을 읽을 수 없습니다.")
+        };
+        let captured = current()?;
+        let value = crate::story_dialog::edit_single_line(parent, "구역 기본 탭 간격",
+            "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string())
+            .map_err(|_| "구역 기본 탭 간격 창을 열 수 없습니다.")?;
+        let Some(value) = value else { return Ok(String::new()); };
+        let spacing = value.trim().parse::<u32>().ok().filter(|value| (10..=999900).contains(value))
+            .ok_or("탭 간격을 10–999900 사이의 정수로 입력하세요.")?;
+        if current()? != captured { return Err(stale.into()); }
+        let after = {
+            let mut preview = self.preview.borrow_mut();
+            let after = preview.apply_section_tabs(captured, PageLength(spacing))
+                .map_err(|_| "현재 구역에 기본 탭 간격을 적용할 수 없습니다.")?;
+            self.sync_active_tsf(&mut preview);
+            after
+        };
+        if !scope.borrow_mut().body.accept_section_tab_version(captured.0, after) {
+            return Err(stale.into());
+        }
+        if after == captured.0 {
+            Ok(format!("구역 기본 탭 {spacing} 유지"))
+        } else {
+            self.refresh_file_view(hwnd);
+            Ok(format!("구역 기본 탭 {spacing} 적용됨 · 별도 Undo"))
         }
     }
 }

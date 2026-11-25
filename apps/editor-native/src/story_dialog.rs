@@ -133,10 +133,24 @@ pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) ->
 
 pub(crate) const STYLE_UP: u16 = 612;
 pub(crate) const STYLE_DOWN: u16 = 613;
+pub(crate) const CHILD_ACTION: u16 = 614;
 
 struct StyleMove<'a> {
     available: [bool; 2],
     apply: &'a dyn Fn(usize) -> Result<(), &'static str>,
+}
+
+enum TextDialogAction<'a> {
+    StyleMove(StyleMove<'a>),
+    Child(&'a str, &'a dyn Fn(HWND) -> Result<String, String>),
+}
+
+pub(crate) fn edit_single_line_with_child(
+    owner: HWND, title: &str, label: &str, original: &str, child_title: &str,
+    open_child: &dyn Fn(HWND) -> Result<String, String>,
+) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off,
+        Some(TextDialogAction::Child(child_title, open_child)), false).map(|(text, _)| text)
 }
 
 pub(crate) fn edit_style_name(
@@ -144,7 +158,7 @@ pub(crate) fn edit_style_name(
     apply: &dyn Fn(usize) -> Result<(), &'static str>,
 ) -> Result<Option<String>, StoryDialogError> {
     show_native_text(owner, title, label, original, false, None,
-        SelectionCapture::Off, Some(StyleMove { available, apply }), false).map(|(text, _)| text)
+        SelectionCapture::Off, Some(TextDialogAction::StyleMove(StyleMove { available, apply })), false).map(|(text, _)| text)
 }
 
 pub(crate) fn edit_paste_choice_text(owner: HWND, initial: &str) -> Result<Option<String>, StoryDialogError> {
@@ -160,7 +174,7 @@ pub(crate) fn edit_body_insert_paragraphs(owner: HWND) -> Result<Option<String>,
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>, capture: SelectionCapture, style_move: Option<StyleMove<'_>>, multiline: bool,
+    selection: Option<(usize, usize)>, capture: SelectionCapture, action: Option<TextDialogAction<'_>>, multiline: bool,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -171,10 +185,9 @@ fn show_native_text(
     if !read_only && !(if multiline { valid_multiline_text(original) } else { valid_text(original) }) {
         return Err(StoryDialogError::InvalidText);
     }
-    let template = native_template(title, label, read_only, multiline, capture != SelectionCapture::Off,
-        style_move.as_ref().map(|action| action.available));
+    let template = native_template(title, label, read_only, multiline, capture != SelectionCapture::Off, action.as_ref());
     let state = DialogState {
-        style_move, multiline,
+        action, multiline,
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
         capture,
         directed_selection: Cell::new(None),
@@ -201,7 +214,7 @@ fn show_native_text(
 
 struct DialogState<'a> {
     multiline: bool,
-    style_move: Option<StyleMove<'a>>,
+    action: Option<TextDialogAction<'a>>,
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
     failure: Cell<Option<Error>>,
@@ -251,7 +264,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message == WM_COMMAND && matches!(word.0 as u16, STYLE_UP | STYLE_DOWN) {
         let direction = usize::from(word.0 as u16 == STYLE_DOWN);
-        if let Some(action) = state.and_then(|state| state.style_move.as_ref()) {
+        if let Some(TextDialogAction::StyleMove(action)) = state.and_then(|state| state.action.as_ref()) {
             if action.available[direction] {
                 match (action.apply)(direction) {
                     Ok(()) => { let _ = unsafe { EndDialog(window, CANCEL as isize) }; }
@@ -261,6 +274,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     }
                 }
             }
+        }
+        return 1;
+    }
+    if message == WM_COMMAND && word.0 == usize::from(CHILD_ACTION) {
+        if let Some(TextDialogAction::Child(_, open)) = state.and_then(|state| state.action.as_ref()) {
+            let status = match open(window) { Ok(status) | Err(status) => status };
+            let status: Vec<_> = status.encode_utf16().chain([0]).collect();
+            let _ = unsafe { SetDlgItemTextW(window, MESSAGE.into(), PCWSTR(status.as_ptr())) };
         }
         return 1;
     }
@@ -450,7 +471,7 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
 }
 
 fn native_template(
-    title: &str, label: &str, read_only: bool, multiline: bool, tracked: bool, moves: Option<[bool; 2]>,
+    title: &str, label: &str, read_only: bool, multiline: bool, tracked: bool, action: Option<&TextDialogAction<'_>>,
 ) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
@@ -481,18 +502,21 @@ fn native_template(
     } else {
         (100, vec![
             (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-            (if moves.is_some() { 609 } else { u16::MAX }, STATIC, [10, 12, 282, 12], 0, label),
+            (if matches!(action, Some(TextDialogAction::StyleMove(_))) { 609 } else { u16::MAX }, STATIC, [10, 12, 282, 12], 0, label),
             (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | (ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
             (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
             (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
         ])
     };
-    if let Some(available) = moves {
+    if let Some(TextDialogAction::StyleMove(moves)) = action {
         use windows::Win32::UI::WindowsAndMessaging::WS_DISABLED;
         for (index, (id, x, label)) in [(STYLE_UP, 10, "위로 이동"), (STYLE_DOWN, 80, "아래로 이동")].into_iter().enumerate() {
-            let style = if available[index] { WS_TABSTOP.0 } else { WS_DISABLED.0 };
+            let style = if moves.available[index] { WS_TABSTOP.0 } else { WS_DISABLED.0 };
             fields.push((id, BUTTON, [x, 75, 62, 16], style, label));
         }
+    }
+    if let Some(TextDialogAction::Child(title, _)) = action {
+        fields.push((CHILD_ACTION, BUTTON, [10, 75, 120, 16], WS_TABSTOP.0, title));
     }
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];

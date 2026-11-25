@@ -57,6 +57,8 @@ const EXPORT_FINAL_TWO_LINE: u16 = 649;
 const IMPORT_FINAL_TWO_LINE: u16 = 650;
 const RECORD_RECTANGLE_AXIS: u16 = 651;
 const RUN_RECTANGLE_AXIS: u16 = 652;
+const RECORD_SIMPLE_ROW: u16 = 653;
+const RUN_SIMPLE_ROW: u16 = 654;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -86,6 +88,8 @@ pub(crate) enum MacroLibraryAction {
     RunPngResize(usize),
     RecordParagraphStyle(usize),
     RunParagraphStyle(usize),
+    RecordSimpleRow(usize),
+    RunSimpleRow(usize),
     RecordHeadingRepeat(usize),
     RunHeadingRepeat(usize),
     RecordSection(usize),
@@ -221,7 +225,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
+        (EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -284,7 +288,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, _) => "정의 또는 기록을 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, DELETE] {
+    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -343,6 +347,8 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN_PNG_RESIZE => MacroLibraryAction::RunPngResize(index),
         RECORD_PARAGRAPH_STYLE => MacroLibraryAction::RecordParagraphStyle(index),
         RUN_PARAGRAPH_STYLE => MacroLibraryAction::RunParagraphStyle(index),
+        RECORD_SIMPLE_ROW => MacroLibraryAction::RecordSimpleRow(index),
+        RUN_SIMPLE_ROW => MacroLibraryAction::RunSimpleRow(index),
         RECORD_HEADING_REPEAT => MacroLibraryAction::RecordHeadingRepeat(index),
         RUN_HEADING_REPEAT => MacroLibraryAction::RunHeadingRepeat(index),
         RECORD_SECTION => MacroLibraryAction::RecordSection(index),
@@ -455,6 +461,8 @@ fn native_template() -> Vec<u32> {
         (IMPORT_FINAL_TWO_LINE, BUTTON, [278, 417, 92, 18], TAB, "두 줄 기록 가져오기"),
         (RECORD_RECTANGLE_AXIS, BUTTON, [278, 440, 92, 18], TAB, "사각형 한 축 기록"),
         (RUN_RECTANGLE_AXIS, BUTTON, [278, 463, 92, 18], TAB, "사각형 기록 실행"),
+        (RECORD_SIMPLE_ROW, BUTTON, [278, 486, 92, 18], TAB, "표 빈 행 기록"),
+        (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

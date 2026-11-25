@@ -15,7 +15,7 @@ use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 pub mod final_two_line;
 
 const SCHEMA: u32 = 1;
-const LATEST_RECORDING_SCHEMA: u32 = 13;
+const LATEST_RECORDING_SCHEMA: u32 = 14;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;

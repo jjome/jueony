@@ -1,14 +1,15 @@
-use super::{ReplayError, check_approval, document_error};
+use super::{Command, DocumentMacro, ReplayError, check_approval, document_error};
 use crate::{DocumentFormat, DocumentVersion, Jueony, TableAddress, TableRowReceipt};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// One insertion of an empty row in a simple, one-page table.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct SimpleTableRowRecipe {
     table: TableAddress,
     row: u16,
-    format: DocumentFormat,
+    hwpx: bool,
     source: [u8; 32],
 }
 
@@ -17,7 +18,7 @@ impl SimpleTableRowRecipe {
         editor: &Jueony, version: DocumentVersion, table: TableAddress, row: u16, format: DocumentFormat,
     ) -> Result<SimpleTableRowReview, ReplayError> {
         let bytes = editor.encode_document(version, format).map_err(document_error).map_err(ReplayError::Recipe)?;
-        let recipe = Self { table, row, format, source: Sha256::digest(&bytes).into() };
+        let recipe = Self { table, row, hwpx: format == DocumentFormat::Hwpx, source: Sha256::digest(&bytes).into() };
         recipe.review_copy(editor, version, &bytes)
     }
 
@@ -31,7 +32,7 @@ impl SimpleTableRowRecipe {
     fn checked_source(
         &self, editor: &Jueony, version: DocumentVersion, table: TableAddress, format: DocumentFormat,
     ) -> Result<Vec<u8>, ReplayError> {
-        if table != self.table || format != self.format {
+        if table != self.table || (format == DocumentFormat::Hwpx) != self.hwpx {
             return Err(ReplayError::ChangedTableTarget);
         }
         let bytes = editor.encode_document(version, format).map_err(document_error).map_err(ReplayError::Recipe)?;
@@ -48,7 +49,7 @@ impl SimpleTableRowRecipe {
             let mut copy = crate::open();
             let source = copy.open_document(bytes)?;
             let receipt = copy.insert_simple_table_row(source, self.table, self.row)?;
-            let encoded = copy.encode_document(receipt.version, self.format)?;
+            let encoded = copy.encode_document(receipt.version, if self.hwpx { DocumentFormat::Hwpx } else { DocumentFormat::Hwp })?;
             copy.open_document(&encoded)?;
             Ok(receipt.dimensions)
         })().map_err(document_error).map_err(ReplayError::Recipe)?;
@@ -77,6 +78,8 @@ impl SimpleTableRowReview {
 pub struct ApprovedSimpleTableRow(SimpleTableRowReview);
 
 impl ApprovedSimpleTableRow {
+    pub fn insertion_row(&self) -> u16 { self.0.recipe.row }
+
     /// Apply the reviewed edit and return its in-process recipe only on success.
     pub fn apply(
         self, editor: &mut Jueony, version: DocumentVersion, table: TableAddress, format: DocumentFormat,
@@ -127,5 +130,31 @@ mod tests {
             let approved = recipe.preview(&editor, restored, table, format).unwrap().approve();
             assert_eq!(approved.apply(&mut editor, restored, table, format).unwrap().0.dimensions, receipt.dimensions);
         }
+    }
+}
+
+impl DocumentMacro {
+    pub fn preview_simple_table_row(
+        &self, editor: &Jueony, version: DocumentVersion, table: TableAddress, format: DocumentFormat,
+    ) -> Result<SimpleTableRowReview, ReplayError> {
+        match self.commands.as_slice() {
+            [Command::InsertSimpleTableRow(recipe)] if self.variables.is_empty() => recipe.preview(editor, version, table, format),
+            _ => Err(ReplayError::ChangedTableTarget),
+        }
+    }
+}
+
+impl ApprovedSimpleTableRow {
+    pub fn apply_with_publication<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, table: TableAddress, format: DocumentFormat,
+        publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        let review = self.0;
+        check_approval(&review.owner, review.version, editor, version)?;
+        review.recipe.checked_source(editor, version, table, format)?;
+        let row = review.recipe.row;
+        let recording = DocumentMacro { variables: Default::default(), commands: vec![Command::InsertSimpleTableRow(review.recipe)] };
+        editor.insert_simple_table_row_with_recording(version, table, row, || publish(&recording))
+            .map_err(document_error).map_err(ReplayError::Recipe)
     }
 }

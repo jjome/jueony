@@ -232,70 +232,82 @@ fn hyperclova_wire_returns_typed_safety_length_and_provider_failures() {
 #[test]
 #[ignore = "requires Windows loopback access"]
 fn approved_citation_stays_in_a_separate_user_data_block_at_all_four_providers() {
-    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    const PROMPT: &str = "승인한 \"질문\"\n둘째 줄";
     for (model, format) in test_models().into_iter().zip([
         DocumentFormat::Hwp, DocumentFormat::Hwpx, DocumentFormat::Hwp, DocumentFormat::Hwpx,
     ]) {
-        let provider = model.provider();
-        let response = match provider {
-            ProviderId::OpenAiResponses => completion(json!([{
-                "type":"message", "role":"assistant", "status":"completed",
-                "content":[{"type":"output_text","text":"합성 결과"}],
-            }])),
-            ProviderId::AnthropicMessages => json!({
-                "type":"message","role":"assistant","stop_reason":"end_turn",
-                "content":[{"type":"text","text":"합성 결과"}],
-            }).to_string(),
-            ProviderId::GeminiGenerateContent => json!({
-                "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"합성 결과"}]}}],
-            }).to_string(),
-            ProviderId::HyperClovaChatCompletions => json!({
-                "status":{"code":"20000"},
-                "result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 결과"}},
-            }).to_string(),
-        };
-        let (port, server) = mock(move |observed, mut stream| {
-            for field in ["instructions", "system", "systemInstruction", "developer", "tools", "tool_choice", "priority"] {
-                assert!(observed.body.get(field).is_none(), "unexpected request field {field}");
-            }
-            let (messages, block_field, block_type, expected_path) = match provider {
-                ProviderId::OpenAiResponses => (&observed.body["input"], "content", Some("input_text"), "/v1/responses"),
-                ProviderId::AnthropicMessages => (&observed.body["messages"], "content", Some("text"), "/v1/messages"),
-                ProviderId::GeminiGenerateContent => (&observed.body["contents"], "parts", None, "/v1beta/models/gemini-synthetic:generateContent"),
-                ProviderId::HyperClovaChatCompletions => (&observed.body["messages"], "content", Some("text"), "/v3/chat-completions/HCX-005"),
-            };
-            assert_eq!(observed.line, format!("POST {expected_path} HTTP/1.1"));
-            let messages = messages.as_array().unwrap();
-            assert_eq!(messages.len(), 1);
-            assert_eq!(messages[0]["role"], "user");
-            let parts = messages[0][block_field].as_array().unwrap();
-            assert_eq!(parts.len(), 2);
-            for part in parts {
-                assert_eq!(part.get("type").and_then(Value::as_str), block_type);
-            }
-            assert_eq!(parts[0]["text"], PROMPT);
-            let data: Value = serde_json::from_str(parts[1]["text"].as_str().unwrap()).unwrap();
-            assert_eq!(data, json!({
-                "type":"jueony_reference_data",
-                "citations":[{
-                    "label": LABEL,
-                    "location":{"kind":"body","section":0,"paragraph":1},
-                    "bytes":{"start":PREFIX.len(),"end":PREFIX.len()+EXCERPT.len()},
-                    "excerpt": EXCERPT,
-                }],
-            }));
-            reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
-        });
-        let approval = NetworkConsent::from_user_approval(&model);
-        let request = GenerationRequest { selection: &model, prompt: PROMPT, consent: Some(&approval) };
-        let references = approved_data(&model, format);
-        let runtime = test_provider(provider, port);
-        let result = runtime.generate_with_references(request, references, &key(), &Cancellation::default(), TIMEOUT);
-        server.join().unwrap();
-        assert_eq!(result.unwrap().text, "합성 결과");
-        assert_released();
+        assert_approved_reference_wire(model, format);
     }
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn claude_approved_document_edit_text_stays_in_reference_string() {
+    let model = ModelSelection::anthropic("claude-synthetic".into()).unwrap();
+    assert_approved_reference_wire(model, DocumentFormat::Hwpx);
+}
+
+fn assert_approved_reference_wire(model: ModelSelection, format: DocumentFormat) {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    const PROMPT: &str = "승인한 \"질문\"\n둘째 줄";
+    let provider = model.provider();
+    let response = match provider {
+        ProviderId::OpenAiResponses => completion(json!([{
+            "type":"message", "role":"assistant", "status":"completed",
+            "content":[{"type":"output_text","text":"합성 결과"}],
+        }])),
+        ProviderId::AnthropicMessages => json!({
+            "type":"message","role":"assistant","stop_reason":"end_turn",
+            "content":[{"type":"text","text":"합성 결과"}],
+        }).to_string(),
+        ProviderId::GeminiGenerateContent => json!({
+            "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"합성 결과"}]}}],
+        }).to_string(),
+        ProviderId::HyperClovaChatCompletions => json!({
+            "status":{"code":"20000"},
+            "result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 결과"}},
+        }).to_string(),
+    };
+    let (port, server) = mock(move |observed, mut stream| {
+        for field in ["instructions", "system", "systemInstruction", "developer", "tools", "tool_choice", "priority"] {
+            assert!(observed.body.get(field).is_none(), "unexpected request field {field}");
+        }
+        let (messages, block_field, block_type, expected_path) = match provider {
+            ProviderId::OpenAiResponses => (&observed.body["input"], "content", Some("input_text"), "/v1/responses"),
+            ProviderId::AnthropicMessages => (&observed.body["messages"], "content", Some("text"), "/v1/messages"),
+            ProviderId::GeminiGenerateContent => (&observed.body["contents"], "parts", None, "/v1beta/models/gemini-synthetic:generateContent"),
+            ProviderId::HyperClovaChatCompletions => (&observed.body["messages"], "content", Some("text"), "/v3/chat-completions/HCX-005"),
+        };
+        assert_eq!(observed.line, format!("POST {expected_path} HTTP/1.1"));
+        let messages = messages.as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], "user");
+        let parts = messages[0][block_field].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        for part in parts {
+            assert_eq!(part.get("type").and_then(Value::as_str), block_type);
+            assert_eq!(part.as_object().unwrap().len(), if block_type.is_some() { 2 } else { 1 });
+        }
+        assert_eq!(parts[0]["text"], PROMPT);
+        let data: Value = serde_json::from_str(parts[1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(data, json!({
+            "type":"jueony_reference_data",
+            "citations":[{
+                "label": LABEL,
+                "location":{"kind":"body","section":0,"paragraph":1},
+                "bytes":{"start":PREFIX.len(),"end":PREFIX.len()+EXCERPT.len()},
+                "excerpt": EXCERPT,
+            }],
+        }));
+        reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+    });
+    let approval = NetworkConsent::from_user_approval(&model);
+    let request = GenerationRequest { selection: &model, prompt: PROMPT, consent: Some(&approval) };
+    let references = approved_data(&model, format);
+    let runtime = test_provider(provider, port);
+    let result = runtime.generate_with_references(request, references, &key(), &Cancellation::default(), TIMEOUT);
+    server.join().unwrap();
+    assert_eq!(result.unwrap().text, "합성 결과");
+    assert_released();
 }
 
 #[test]

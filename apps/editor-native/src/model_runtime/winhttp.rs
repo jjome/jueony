@@ -44,30 +44,34 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 #[derive(Clone, Copy)]
 pub(super) enum Endpoint {
     Official(ProviderId),
+    LocalChat(std::num::NonZeroU16),
     #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
     Loopback(ProviderId, u16),
 }
 
 impl Endpoint {
-    fn connection(self) -> (&'static str, u16, WINHTTP_OPEN_REQUEST_FLAGS) {
-        match self {
+    fn connection(self) -> Result<(&'static str, u16, WINHTTP_OPEN_REQUEST_FLAGS), ModelFailure> {
+        Ok(match self {
             Self::Official(provider) => {
                 let host = match provider {
                     ProviderId::OpenAiResponses => "api.openai.com",
                     ProviderId::AnthropicMessages => "api.anthropic.com",
                     ProviderId::GeminiGenerateContent => "generativelanguage.googleapis.com",
                     ProviderId::HyperClovaChatCompletions => "clovastudio.stream.ntruss.com",
+                    ProviderId::OpenAiCompatibleLoopback(_) => return Err(ModelFailure::InvalidModel),
                 };
                 (host, 443, WINHTTP_FLAG_SECURE)
             }
+            Self::LocalChat(port) => ("127.0.0.1", port.get(), WINHTTP_OPEN_REQUEST_FLAGS(0)),
             #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
             Self::Loopback(_, port) => ("127.0.0.1", port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
-        }
+        })
     }
 
     fn provider(self) -> ProviderId {
         match self {
             Self::Official(provider) => provider,
+            Self::LocalChat(port) => ProviderId::OpenAiCompatibleLoopback(port),
             #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
             Self::Loopback(provider, _) => provider,
         }
@@ -76,6 +80,7 @@ impl Endpoint {
     fn path(selection: &ModelSelection) -> Cow<'static, str> {
         match selection.provider() {
             ProviderId::OpenAiResponses => Cow::Borrowed("/v1/responses"),
+            ProviderId::OpenAiCompatibleLoopback(_) => Cow::Borrowed("/v1/chat/completions"),
             ProviderId::AnthropicMessages => Cow::Borrowed("/v1/messages"),
             ProviderId::GeminiGenerateContent => Cow::Owned(format!(
                 "/v1beta/models/{}:generateContent", selection.name(),
@@ -87,7 +92,10 @@ impl Endpoint {
     }
 
     pub(super) fn destination(selection: &ModelSelection) -> String {
-        let (host, _, _) = Self::Official(selection.provider()).connection();
+        if let ProviderId::OpenAiCompatibleLoopback(port) = selection.provider() {
+            return format!("http://127.0.0.1:{port}{}", Self::path(selection));
+        }
+        let (host, _, _) = Self::Official(selection.provider()).connection().expect("official provider");
         format!("https://{host}{}", Self::path(selection))
     }
 }
@@ -99,8 +107,30 @@ pub(super) fn post_json(
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
+    post(endpoint, selection, Some(key), body, budget)
+}
+
+pub(super) fn post_loopback_json(
+    selection: &ModelSelection,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+) -> Result<Vec<u8>, ModelFailure> {
+    let ProviderId::OpenAiCompatibleLoopback(port) = selection.provider() else {
+        return Err(ModelFailure::InvalidModel);
+    };
+    post(Endpoint::LocalChat(port), selection, None, body, budget)
+}
+
+fn post(
+    endpoint: Endpoint,
+    selection: &ModelSelection,
+    key: Option<&ApiKey>,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
-    if endpoint.provider() != selection.provider() {
+    let local = matches!(endpoint, Endpoint::LocalChat(_));
+    if endpoint.provider() != selection.provider() || local != key.is_none() {
         return Err(ModelFailure::InvalidModel);
     }
     let path: Vec<_> = Endpoint::path(selection).encode_utf16().chain(std::iter::once(0)).collect();
@@ -111,7 +141,7 @@ pub(super) fn post_json(
     unsafe { WinHttpSetTimeouts(session.raw(), timeout, timeout, timeout, timeout) }
         .map_err(window_failure)?;
 
-    let (host, port, flags) = endpoint.connection();
+    let (host, port, flags) = endpoint.connection()?;
     let host: Vec<_> = host.encode_utf16().chain(std::iter::once(0)).collect();
     let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), PCWSTR(host.as_ptr()), port, 0) })?;
     let request = Handle::new(unsafe {
@@ -176,19 +206,24 @@ fn require_json_content_type(request: &Handle) -> Result<(), ModelFailure> {
     Ok(())
 }
 
-fn add_headers(request: &Handle, provider: ProviderId, key: &ApiKey) -> Result<(), ModelFailure> {
-    let mut headers = Zeroizing::new(Vec::with_capacity(key.expose().len() + 128));
+fn add_headers(request: &Handle, provider: ProviderId, key: Option<&ApiKey>) -> Result<(), ModelFailure> {
+    let mut headers = Zeroizing::new(Vec::new());
     let authentication = match provider {
         ProviderId::OpenAiResponses | ProviderId::HyperClovaChatCompletions => "Authorization: Bearer ",
         ProviderId::AnthropicMessages => "x-api-key: ",
         ProviderId::GeminiGenerateContent => "x-goog-api-key: ",
+        ProviderId::OpenAiCompatibleLoopback(_) => "",
     };
-    headers.extend(authentication.encode_utf16());
-    headers.extend(key.expose().encode_utf16());
-    if provider == ProviderId::AnthropicMessages {
-        headers.extend("\r\nanthropic-version: 2026-10-21".encode_utf16());
+    if let Some(key) = key {
+        headers.reserve(key.expose().len() + 128);
+        headers.extend(authentication.encode_utf16());
+        headers.extend(key.expose().encode_utf16());
+        headers.extend("\r\n".encode_utf16());
     }
-    headers.extend("\r\nContent-Type: application/json\r\nAccept: application/json\r\n".encode_utf16());
+    if provider == ProviderId::AnthropicMessages {
+        headers.extend("anthropic-version: 2026-10-21\r\n".encode_utf16());
+    }
+    headers.extend("Content-Type: application/json\r\nAccept: application/json\r\n".encode_utf16());
     unsafe { WinHttpAddRequestHeaders(request.raw(), &headers, WINHTTP_ADDREQ_FLAG_ADD) }
         .map_err(window_failure)
 }
@@ -447,7 +482,7 @@ mod destination_tests {
         ];
         for (selection, expected) in selections {
             assert_eq!(selection.destination(), expected);
-            let (_, port, flags) = Endpoint::Official(selection.provider()).connection();
+            let (_, port, flags) = Endpoint::Official(selection.provider()).connection().unwrap();
             assert_eq!(port, 443);
             assert_eq!(flags, WINHTTP_FLAG_SECURE);
         }

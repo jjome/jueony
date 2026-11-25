@@ -12,6 +12,7 @@ use super::{
     AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationRequest,
     HyperClovaChatCompletions, ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses,
     ProviderId, ProviderPort, reference_data::fixtures::{EXCERPT, LABEL, PREFIX, approved_data},
+    OpenAiCompatibleLoopback,
     winhttp::active_test_requests,
 };
 use crate::DocumentFormat;
@@ -253,6 +254,71 @@ fn openai_reference_tool_text_is_not_an_apply_candidate() {
     assert_reference_wire(selected("openai-synthetic"), DocumentFormat::Hwpx, true);
 }
 
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn openai_compatible_loopback_binds_port_and_sends_only_approved_references() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let other = listener();
+    other.set_nonblocking(true).unwrap();
+    let other_port = other.local_addr().unwrap().port();
+    let selection = |port: u16| {
+        ModelSelection::openai_compatible_loopback("synthetic-local".into(), port.try_into().unwrap()).unwrap()
+    };
+    let other_model = selection(other_port);
+    for (format, redirect) in [(DocumentFormat::Hwp, false), (DocumentFormat::Hwpx, true)] {
+        let (port, server) = mock(move |observed, mut stream| {
+            assert_eq!(observed.line, "POST /v1/chat/completions HTTP/1.1");
+            assert!(observed.authorization.is_none());
+            let content = &observed.body["messages"][0]["content"];
+            let reference_json = content[1]["text"].as_str().unwrap();
+            assert_eq!(observed.body, json!({
+                "model":"synthetic-local", "stream":false,
+                "messages":[{"role":"user","content":[
+                    {"type":"text","text":"합성 질문"}, {"type":"text","text":reference_json}
+                ]}],
+            }));
+            assert_eq!(serde_json::from_str::<Value>(reference_json).unwrap(), json!({
+                "type":"jueony_reference_data",
+                "citations":[{"label":LABEL, "location":{"kind":"body","section":0,"paragraph":1},
+                    "bytes":{"start":PREFIX.len(),"end":PREFIX.len()+EXCERPT.len()}, "excerpt":EXCERPT}],
+            }));
+            if redirect {
+                let header = format!("Location: http://127.0.0.1:{other_port}/v1/chat/completions\r\n");
+                reply(&mut stream, "307 Temporary Redirect", &header, b"").unwrap();
+            } else {
+                reply(&mut stream, "200 OK", "",
+                    br#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic answer"}}]}"#).unwrap();
+            }
+        });
+        let model = selection(port);
+        assert_eq!(model.destination(), format!("http://127.0.0.1:{port}/v1/chat/completions"));
+        let approval = NetworkConsent::from_user_approval(&model);
+        let request = |selection, consent| GenerationRequest { selection, consent, prompt: "합성 질문" };
+        let cancellation = Cancellation::default();
+        let wrong_port = OpenAiCompatibleLoopback::generate(
+            request(&other_model, Some(&approval)), None, &cancellation, TIMEOUT,
+        );
+        assert_eq!(wrong_port.unwrap_err(), ModelFailure::ConsentRequired);
+        let other_approval = NetworkConsent::from_user_approval(&other_model);
+        let wrong_reference = OpenAiCompatibleLoopback::generate(
+            request(&other_model, Some(&other_approval)), Some(approved_data(&model, format)),
+            &cancellation, TIMEOUT,
+        );
+        assert_eq!(wrong_reference.unwrap_err(), ModelFailure::ReferenceApprovalMismatch);
+        let result = OpenAiCompatibleLoopback::generate(
+            request(&model, Some(&approval)), Some(approved_data(&model, format)), &cancellation, TIMEOUT,
+        );
+        server.join().unwrap();
+        if redirect {
+            assert_eq!(result.unwrap_err(), ModelFailure::HttpStatus(307));
+        } else {
+            assert_eq!(result.unwrap().text, "synthetic answer");
+        }
+        assert!(matches!(other.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    }
+    assert_released();
+}
+
 fn assert_approved_reference_wire(model: ModelSelection, format: DocumentFormat) {
     assert_reference_wire(model, format, false);
 }
@@ -280,6 +346,7 @@ fn assert_reference_wire(model: ModelSelection, format: DocumentFormat, reject_t
             "status":{"code":"20000"},
             "result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 결과"}},
         }).to_string(),
+        ProviderId::OpenAiCompatibleLoopback(_) => unreachable!("dedicated Chat Completions test"),
     };
     let (port, server) = mock(move |observed, mut stream| {
         for field in ["instructions", "system", "systemInstruction", "developer", "tools", "tool_choice", "priority"] {
@@ -290,6 +357,7 @@ fn assert_reference_wire(model: ModelSelection, format: DocumentFormat, reject_t
             ProviderId::AnthropicMessages => (&observed.body["messages"], "content", Some("text"), "/v1/messages"),
             ProviderId::GeminiGenerateContent => (&observed.body["contents"], "parts", None, "/v1beta/models/gemini-synthetic:generateContent"),
             ProviderId::HyperClovaChatCompletions => (&observed.body["messages"], "content", Some("text"), "/v3/chat-completions/HCX-005"),
+            ProviderId::OpenAiCompatibleLoopback(_) => unreachable!("dedicated Chat Completions test"),
         };
         assert_eq!(observed.line, format!("POST {expected_path} HTTP/1.1"));
         let messages = messages.as_array().unwrap();
@@ -804,6 +872,7 @@ fn test_provider(provider: ProviderId, port: u16) -> Box<dyn ProviderPort> {
         ProviderId::AnthropicMessages => Box::new(AnthropicMessages::loopback(port)),
         ProviderId::GeminiGenerateContent => Box::new(GeminiGenerateContent::loopback(port)),
         ProviderId::HyperClovaChatCompletions => Box::new(HyperClovaChatCompletions::loopback(port)),
+        ProviderId::OpenAiCompatibleLoopback(_) => unreachable!("dedicated Chat Completions test"),
     }
 }
 

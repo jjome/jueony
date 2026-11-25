@@ -9,8 +9,8 @@ const FORMAT_VERSION: u8 = 1;
 const MAX_SETTINGS_BYTES: usize = 4096;
 
 /// The preference for one chat. Credentials and network destinations are not persisted here.
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(try_from = "StoredSettings", into = "StoredSettings")]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "StoredSettings")]
 pub struct ChatModelSettings {
     workspace: WorkspaceId,
     thread: ThreadId,
@@ -115,21 +115,24 @@ impl TryFrom<StoredSettings> for ChatModelSettings {
     }
 }
 
-impl From<ChatModelSettings> for StoredSettings {
-    fn from(settings: ChatModelSettings) -> Self {
-        let provider = match settings.selection.provider() {
+impl Serialize for ChatModelSettings {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let provider = match self.selection.provider() {
             ProviderId::OpenAiResponses => StoredProvider::OpenAi,
             ProviderId::AnthropicMessages => StoredProvider::Claude,
             ProviderId::GeminiGenerateContent => StoredProvider::Gemini,
             ProviderId::HyperClovaChatCompletions => StoredProvider::Hyperclova,
+            ProviderId::OpenAiCompatibleLoopback(_) => {
+                return Err(serde::ser::Error::custom("loopback settings are session-only"));
+            }
         };
-        Self {
+        StoredSettings {
             version: FORMAT_VERSION,
-            workspace: settings.workspace,
-            thread: settings.thread,
+            workspace: self.workspace,
+            thread: self.thread,
             provider,
-            model: settings.selection.name,
-        }
+            model: self.selection.name.clone(),
+        }.serialize(serializer)
     }
 }
 

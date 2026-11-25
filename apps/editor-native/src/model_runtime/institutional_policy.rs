@@ -120,6 +120,9 @@ impl InstitutionalPolicy {
             ProviderId::AnthropicMessages => &AnthropicMessages::new(),
             ProviderId::GeminiGenerateContent => &GeminiGenerateContent::new(),
             ProviderId::HyperClovaChatCompletions => &HyperClovaChatCompletions::new(),
+            ProviderId::OpenAiCompatibleLoopback(_) => {
+                return Err(DispatchError::Policy(PolicyError::DestinationDenied));
+            }
         };
         self.generate_with(provider, request, key, cancellation, timeout)
     }

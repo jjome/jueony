@@ -186,6 +186,7 @@ pub(crate) fn provider_label(provider: ProviderId) -> &'static str {
         ProviderId::AnthropicMessages => "Claude",
         ProviderId::GeminiGenerateContent => "Gemini",
         ProviderId::HyperClovaChatCompletions => "HyperCLOVA X",
+        ProviderId::OpenAiCompatibleLoopback(_) => "OpenAI 호환 (로컬)",
     }
 }
 
@@ -195,6 +196,7 @@ pub(crate) fn select_model(provider: ProviderId, name: String) -> Result<ModelSe
         ProviderId::AnthropicMessages => ModelSelection::anthropic(name),
         ProviderId::GeminiGenerateContent => ModelSelection::gemini(name),
         ProviderId::HyperClovaChatCompletions => ModelSelection::hyperclova(name),
+        ProviderId::OpenAiCompatibleLoopback(port) => ModelSelection::openai_compatible_loopback(name, port),
     }
 }
 
@@ -599,6 +601,9 @@ impl ModelJob {
             ProviderId::GeminiGenerateContent => Self::spawn_with(GeminiGenerateContent::new(), selection, prompt, consent, key, references),
             ProviderId::HyperClovaChatCompletions => {
                 Self::spawn_with(HyperClovaChatCompletions::new(), selection, prompt, consent, key, references)
+            }
+            ProviderId::OpenAiCompatibleLoopback(_) => {
+                Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel))
             }
         }
     }

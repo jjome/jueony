@@ -227,7 +227,8 @@ pub(super) mod fixtures {
                     (gemini::reference_request_payload(&request, data).unwrap(), "contents", "parts"),
                 ProviderId::HyperClovaChatCompletions =>
                     (hyperclova::reference_request_payload(&request, data).unwrap(), "messages", "content"),
-                ProviderId::OpenAiResponses => unreachable!("covered by the existing OpenAI test"),
+                ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_) =>
+                    unreachable!("covered by dedicated OpenAI tests"),
             };
             for key in ["system", "systemInstruction", "instructions", "tools", "tool_choice", "toolConfig"] {
                 assert!(payload.get(key).is_none(), "{:?} added {key}", model.provider());

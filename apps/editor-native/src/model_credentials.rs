@@ -80,7 +80,7 @@ impl CredentialStore {
 
     /// Publishes ciphertext only, after testing decryption from the staged file.
     pub fn set(&self, provider: ProviderId, key: &ApiKey) -> Result<(), CredentialError> {
-        let slot = Slot::for_provider(provider);
+        let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
         let destination = self.directory.join(slot.filename);
         existing_regular_file(&destination)?;
 
@@ -104,7 +104,7 @@ impl CredentialStore {
     }
 
     pub fn get(&self, provider: ProviderId) -> Result<Option<ApiKey>, CredentialError> {
-        let slot = Slot::for_provider(provider);
+        let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
         let path = self.directory.join(slot.filename);
         if !existing_regular_file(&path)? {
             return Ok(None);
@@ -124,7 +124,7 @@ impl CredentialStore {
 
     /// Removes only the chosen provider's app-owned key file.
     pub fn delete(&self, provider: ProviderId) -> Result<bool, CredentialError> {
-        let slot = Slot::for_provider(provider);
+        let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
         let path = self.directory.join(slot.filename);
         if !existing_regular_file(&path)? {
             return Ok(false);
@@ -144,8 +144,8 @@ struct Slot {
 }
 
 impl Slot {
-    fn for_provider(provider: ProviderId) -> Self {
-        match provider {
+    fn for_provider(provider: ProviderId) -> Option<Self> {
+        Some(match provider {
             ProviderId::OpenAiResponses => Self {
                 filename: "openai-responses.dpapi",
                 entropy: b"Jueony.Native.ModelCredential.OpenAiResponses.v1",
@@ -162,7 +162,8 @@ impl Slot {
                 filename: "hyperclova-chat-completions.dpapi",
                 entropy: b"Jueony.Native.ModelCredential.HyperClovaChatCompletions.v1",
             },
-        }
+            ProviderId::OpenAiCompatibleLoopback(_) => return None,
+        })
     }
 }
 
@@ -292,7 +293,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         let store = CredentialStore::open(&target).unwrap();
         store.set(PROVIDER, &key("synthetic-n024")).unwrap();
-        let slot = target.join(Slot::for_provider(PROVIDER).filename);
+        let slot = target.join(Slot::for_provider(PROVIDER).unwrap().filename);
         let ciphertext = fs::read(&slot).unwrap();
         let result = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command",
@@ -316,7 +317,7 @@ mod tests {
     fn credential_replacement_and_exact_delete_preserve_other_files() {
         let scratch = tempfile::tempdir().unwrap();
         let store = CredentialStore::open(scratch.path()).unwrap();
-        let key_path = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        let key_path = scratch.path().join(Slot::for_provider(PROVIDER).unwrap().filename);
         let unrelated = scratch.path().join("another-entry.dpapi");
         fs::write(&unrelated, b"synthetic other entry").unwrap();
         assert!(store.get(PROVIDER).unwrap().is_none());
@@ -348,8 +349,8 @@ mod tests {
         let store = CredentialStore::open(scratch.path()).unwrap();
         let claude = ProviderId::AnthropicMessages;
         let claude_key = "synthetic-claude-key-for-dpapi-test";
-        let openai_slot = Slot::for_provider(PROVIDER);
-        let claude_slot = Slot::for_provider(claude);
+        let openai_slot = Slot::for_provider(PROVIDER).unwrap();
+        let claude_slot = Slot::for_provider(claude).unwrap();
         assert_eq!(openai_slot.filename, "openai-responses.dpapi");
         assert_eq!(openai_slot.entropy, b"Jueony.Native.ModelCredential.OpenAiResponses.v1");
         assert_ne!(claude_slot.filename, openai_slot.filename);
@@ -378,7 +379,7 @@ mod tests {
         let gemini = ProviderId::GeminiGenerateContent;
         let old_slots = [PROVIDER, claude].map(|provider| {
             store.set(provider, &key(ORIGINAL)).unwrap();
-            let slot = Slot::for_provider(provider);
+            let slot = Slot::for_provider(provider).unwrap();
             let path = scratch.path().join(slot.filename);
             let existing = fs::read(&path).unwrap();
             (slot, path, existing)
@@ -409,7 +410,7 @@ mod tests {
         let existing = [PROVIDER, ProviderId::AnthropicMessages, ProviderId::GeminiGenerateContent]
             .map(|provider| {
                 store.set(provider, &key(ORIGINAL)).unwrap();
-                let slot = Slot::for_provider(provider);
+                let slot = Slot::for_provider(provider).unwrap();
                 let path = scratch.path().join(slot.filename);
                 let ciphertext = fs::read(&path).unwrap();
                 (slot, path, ciphertext)
@@ -435,7 +436,7 @@ mod tests {
     fn tampered_and_mis_scoped_dpapi_files_are_rejected_and_preserved() {
         let scratch = tempfile::tempdir().unwrap();
         let store = CredentialStore::open(scratch.path()).unwrap();
-        let slot = Slot::for_provider(PROVIDER);
+        let slot = Slot::for_provider(PROVIDER).unwrap();
         let path = scratch.path().join(slot.filename);
         store.set(PROVIDER, &key(ORIGINAL)).unwrap();
         let wrong = Slot { entropy: b"synthetic wrong provider scope", ..slot };
@@ -460,7 +461,7 @@ mod tests {
     fn blocked_atomic_replace_leaves_existing_key_until_retry() {
         let scratch = tempfile::tempdir().unwrap();
         let store = CredentialStore::open(scratch.path()).unwrap();
-        let path = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        let path = scratch.path().join(Slot::for_provider(PROVIDER).unwrap().filename);
         store.set(PROVIDER, &key(ORIGINAL)).unwrap();
         let encrypted = fs::read(&path).unwrap();
         let no_delete_sharing = OpenOptions::new().read(true).share_mode(1 | 2).open(&path).unwrap();
@@ -478,7 +479,7 @@ mod tests {
         assert!(matches!(CredentialStore::open(Path::new("relative")), Err(CredentialError::InvalidDirectory)));
         let scratch = tempfile::tempdir().unwrap();
         let store = CredentialStore::open(scratch.path()).unwrap();
-        let occupied = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        let occupied = scratch.path().join(Slot::for_provider(PROVIDER).unwrap().filename);
         fs::create_dir(&occupied).unwrap();
         let child = occupied.join("untouched");
         fs::write(&child, b"synthetic collision").unwrap();

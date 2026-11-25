@@ -22,6 +22,8 @@ mod hyperclova;
 #[cfg(windows)]
 mod openai;
 #[cfg(windows)]
+mod openai_compatible;
+#[cfg(windows)]
 mod reference_data;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
@@ -43,6 +45,8 @@ pub use gemini::GeminiGenerateContent;
 pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
 pub use openai::{OPENAI_BOOKMARK_MODEL, OpenAiResponses, valid_body_draft};
+#[cfg(windows)]
+pub use openai_compatible::OpenAiCompatibleLoopback;
 #[cfg(windows)]
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -82,6 +86,7 @@ pub enum ProviderId {
     AnthropicMessages,
     GeminiGenerateContent,
     HyperClovaChatCompletions,
+    OpenAiCompatibleLoopback(std::num::NonZeroU16),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,6 +112,12 @@ impl ModelSelection {
     /// Uses an exact built-in CLOVA Studio Chat Completions v3 model ID.
     pub fn hyperclova(name: String) -> Result<Self, ModelFailure> {
         Self::for_provider(ProviderId::HyperClovaChatCompletions, name)
+    }
+
+    pub fn openai_compatible_loopback(
+        name: String, port: std::num::NonZeroU16,
+    ) -> Result<Self, ModelFailure> {
+        Self::for_provider(ProviderId::OpenAiCompatibleLoopback(port), name)
     }
 
     fn for_provider(provider: ProviderId, name: String) -> Result<Self, ModelFailure> {

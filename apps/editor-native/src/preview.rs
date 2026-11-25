@@ -1,3 +1,5 @@
+#[path = "preview/rectangle_view.rs"]
+mod rectangle_view;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
 #[path = "preview_agent_layout_audit.rs"]

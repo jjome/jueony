@@ -879,3 +879,6 @@ pub mod input_field_view;
 
 #[path = "text_box_view.rs"]
 pub mod text_box_view;
+
+#[path = "rectangle_view.rs"]
+pub mod rectangle_view;

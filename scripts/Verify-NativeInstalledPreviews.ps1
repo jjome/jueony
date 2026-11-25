@@ -9,6 +9,8 @@ param(
     [switch]$Hwp,
     [string]$DocumentCliSha256,
     [string]$PdfInfo,
+    [string]$SparsePdfFixture,
+    [switch]$ReverseSparsePdf,
     [ValidateSet(1641,1642,1643,1644,1645,1646,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
@@ -55,6 +57,8 @@ using System.Runtime.InteropServices;
 public static class PreviewControls {
     [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32")] static extern bool CheckDlgButton(IntPtr dialog, int id, uint state);
+    public static bool ReverseOrder(IntPtr dialog) => CheckDlgButton(dialog,613,1);
     public static bool ReadOnlyTextWithoutApply(IntPtr dialog, int id) {
         var text = GetDlgItem(dialog,id);
         return text != IntPtr.Zero && (GetWindowLong(text,-16) & 0x800) != 0 && GetDlgItem(dialog,1) == IntPtr.Zero;
@@ -82,6 +86,10 @@ $fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.$format" } els
 } else {
     "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$format"
 }
+if ($SparsePdfFixture) {
+    if ($Probe -ne 'Pdf' -or [IO.Path]::GetExtension($SparsePdfFixture) -ine ".$format") { throw 'Sparse PDF fixture format differs.' }
+    $fixture = $SparsePdfFixture
+} elseif ($ReverseSparsePdf) { throw 'Specify a five-page fixture for reverse order.' }
 if ($Probe -eq 'Candidate') {
     if ($ConsentMenu -ne 1702 -and !$ConsentDocument) { throw 'This proposal requires an explicit synthetic document fixture.' }
     if ($ConsentDocument) {
@@ -481,7 +489,29 @@ public sealed class EditorShutdown : IDisposable {
             Observe-EditorShutdown $editor $window
             return
         }
+        if ($SparsePdfFixture) {
+            [JueonyPortableQa.Menu]::Command($window,1041)
+            $range = Wait-EditorWindow $editor '인쇄 미리보기 범위'
+            if ([JueonyPortableQa.Menu]::Owner($range) -ne $window -or [JueonyPortableQa.Menu]::DialogText($range,610) -cne '1-5') {
+                throw 'The fixed input did not open with the five-page range.'
+            }
+            End-Dialog $range 2
+            Start-Sleep -Milliseconds 150
+            if ([JueonyPortableQa.Menu]::Popup($window) -ne [IntPtr]::Zero) { throw 'Range cancellation opened another dialog.' }
+            'PASS canceled page range before preview.'
+        }
         [JueonyPortableQa.Menu]::Command($window,1041)
+        if ($SparsePdfFixture) {
+            $range = Wait-EditorWindow $editor '인쇄 미리보기 범위'
+            if ([JueonyPortableQa.Menu]::Owner($range) -ne $window -or ![JueonyPortableQa.Menu]::SetDialogText($range,610,'1,3,5')) {
+                throw 'Could not enter the sparse range.'
+            }
+            End-Dialog $range 1
+            $order = Wait-EditorWindow $editor '인쇄할 쪽과 순서'
+            if ([JueonyPortableQa.Menu]::Owner($order) -ne $window -or
+                ($ReverseSparsePdf -and ![PreviewControls]::ReverseOrder($order))) { throw 'Could not set the preview order.' }
+            End-Dialog $order 1
+        }
         $preview = Wait-EditorWindow $editor '인쇄 미리보기'
         if ([JueonyPortableQa.Menu]::Owner($preview) -ne $window) { throw 'Wrong print preview owner.' }
         if ([InstalledLocalMenu]::ButtonEnabled($preview,587)) { throw 'Single-page preview unexpectedly enables N-up PDF copy.' }
@@ -505,6 +535,13 @@ public sealed class EditorShutdown : IDisposable {
                 if ([DateTime]::UtcNow -ge $deadline) { throw 'PDF copy did not become available.' }
                 Start-Sleep -Milliseconds 100
             }
+            if ($SparsePdfFixture) {
+                $label = [JueonyPortableQa.Menu]::DialogText($preview,582)
+                $expected = if ($ReverseSparsePdf) { if ($mode -eq 2) {'문서 5, 3쪽'} else {'문서 5, 3, 1쪽'} }
+                    else { if ($mode -eq 2) {'문서 1, 3쪽'} else {'문서 1, 3, 5쪽'} }
+                if (!$label.EndsWith($expected)) { throw "Unexpected sparse preview label: $label." }
+                "PASS sparse preview label $label."
+            }
             if ($mode -eq 2) {
                 if (![InstalledLocalMenu]::ClickButton($preview,587)) { throw 'Could not open PDF cancel path.' }
                 Select-File $editor $preview 'PDF로 내보내기' ''
@@ -521,17 +558,20 @@ public sealed class EditorShutdown : IDisposable {
             }
             $pdf = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($output))
             $boxes = [regex]::Matches($pdf,'/MediaBox\s*\[0(?:\.0)?\s+0(?:\.0)?\s+([\d.]+)\s+([\d.]+)\]')
-            if (!$pdf.StartsWith('%PDF-') -or [regex]::Matches($pdf,'/Type\s+/Page\b').Count -ne 1 -or
-                $boxes.Count -ne 1 -or [math]::Abs([double]$boxes[0].Groups[1].Value - 595.28) -gt 0.1 -or
-                [math]::Abs([double]$boxes[0].Groups[2].Value - 841.89) -gt 0.1 -or
-                [regex]::Matches($pdf,'/P[01]\s+Do\b').Count -ne 2 -or $pdf -match '/P[23]\s+Do\b') {
+            $sheets = if ($SparsePdfFixture -and $mode -eq 2) { 2 } else { 1 }
+            $slots = @([regex]::Matches($pdf,'/P([0-3])\s+Do\b') | ForEach-Object { $_.Groups[1].Value }) -join ','
+            $expectedSlots = if (!$SparsePdfFixture) { '0,1' } elseif ($mode -eq 2) { '0,1,0' } else { '0,1,2' }
+            $wrongSize = @($boxes | Where-Object { [math]::Abs([double]$_.Groups[1].Value - 595.28) -gt 0.1 -or
+                [math]::Abs([double]$_.Groups[2].Value - 841.89) -gt 0.1 })
+            if (!$pdf.StartsWith('%PDF-') -or [regex]::Matches($pdf,'/Type\s+/Page\b').Count -ne $sheets -or
+                $boxes.Count -ne $sheets -or $wrongSize.Count -or $slots -cne $expectedSlots) {
                 throw "Unexpected ${mode}-up PDF A4 sheet or placed slot count."
             }
             if ($PdfInfo) {
                 $info = (& $PdfInfo $output) -join "`n"
-                if ($LASTEXITCODE -or $info -notmatch '(?m)^Pages:\s+1\s*$') { throw 'Poppler disagreed with the PDF page count.' }
+                if ($LASTEXITCODE -or $info -notmatch "(?m)^Pages:\s+$sheets\s*$") { throw 'Poppler disagreed with the PDF page count.' }
             }
-            "PASS G127 ${mode}-up preview PDF saved one A4 sheet with two occupied slots, SHA-256 $((Get-FileHash -LiteralPath $output).Hash)."
+            "PASS G127 ${mode}-up preview PDF saved $sheets A4 sheet(s), slots $slots, SHA-256 $((Get-FileHash -LiteralPath $output).Hash)."
         }
         if ($ShutdownScenario -eq 'Both' -and (Get-FileHash "$scratch/preview-2.pdf").Hash -eq (Get-FileHash "$scratch/preview-4.pdf").Hash) {
             throw 'Different preview arrangements yielded identical PDF bytes.'

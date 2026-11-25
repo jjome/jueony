@@ -1,6 +1,23 @@
 use super::*;
 
 impl WindowState {
+    pub(super) fn capture_agent_section_paper_request(&self, hwnd: HWND)
+        -> std::result::Result<Option<crate::agent_review::section_paper::SectionPaperTarget>, String>
+    {
+        let captured = self.preview.borrow().current_page_setup()
+            .map_err(|_| "현재 구역의 용지 설정을 읽을 수 없습니다.".to_owned())?;
+        let tab = self.active_document_tab();
+        let title = format!("{}구역 용지 설정 제안", captured.1 + 1);
+        let Some(setup) = crate::page_setup_dialog::edit_page_setup_with_title(hwnd, captured.2, &title)
+            .map_err(|error| error.to_string())? else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if self.active_document_tab() != tab || preview.current_page_setup() != Ok(captured) {
+            return Err("확인한 구역이나 문서가 바뀌었습니다.".into());
+        }
+        preview.capture_agent_section_paper(tab.map(|id| id.get()), setup)
+            .map(Some).map_err(|error| error.to_string())
+    }
+
     pub(super) fn capture_agent_section_tabs_request(&self, hwnd: HWND)
         -> std::result::Result<Option<crate::agent_review::section_tabs::SectionTabsTarget>, String>
     {

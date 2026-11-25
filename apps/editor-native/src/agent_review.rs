@@ -36,6 +36,8 @@ mod agent_line_numbers;
 pub(crate) use agent_line_numbers::LineNumberTarget;
 #[path = "agent_section_tabs.rs"]
 pub(crate) mod section_tabs;
+#[path = "agent_section_paper.rs"]
+pub(crate) mod section_paper;
 
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_cell_width.rs"]

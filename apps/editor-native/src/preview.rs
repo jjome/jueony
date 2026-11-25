@@ -626,6 +626,32 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn capture_agent_section_paper(
+        &self, tab: Option<u64>, setup: SectionPageSetup,
+    ) -> Result<crate::agent_review::section_paper::SectionPaperTarget, crate::agent_review::AgentEditError> {
+        use crate::agent_review::section_paper::{SectionPaperReview, SectionPaperTarget};
+        let review = SectionPaperReview::capture(&self.editor, self.version, self.active_section(), setup)?;
+        review.preflight(&self.editor)?;
+        Ok(SectionPaperTarget { tab, review })
+    }
+
+    pub(crate) fn check_agent_section_paper(
+        &self, tab: Option<u64>, target: &crate::agent_review::section_paper::SectionPaperTarget,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        if tab != target.tab { return Err(AgentEditError::ChangedContext); }
+        target.review.check(&self.editor, self.version, self.active_section())
+    }
+
+    pub(crate) fn apply_agent_section_paper(
+        &mut self, tab: Option<u64>, target: crate::agent_review::section_paper::SectionPaperTarget,
+    ) -> Result<bool, crate::agent_review::AgentEditError> {
+        self.check_agent_section_paper(tab, &target)?;
+        target.review.preflight(&self.editor)?;
+        self.apply_page_setup(self.version, self.active_section(), target.review.setup())
+            .map_err(crate::agent_review::document_error)
+    }
+
     pub(crate) fn capture_agent_section_tabs(
         &self, tab: Option<u64>, spacing: PageLength,
     ) -> Result<crate::agent_review::section_tabs::SectionTabsTarget, crate::agent_review::AgentEditError> {

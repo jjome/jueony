@@ -528,6 +528,18 @@ impl OpenAiResponses {
             "Propose applying the local section default tab interval to slot 0.")
     }
 
+    pub const SECTION_PAPER_PROMPT: &str = "로컬 슬롯의 구역 용지 설정 적용을 제안하세요.";
+
+    pub fn generate_section_paper(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_PAPER_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_paper",
+            "Propose applying the locally specified paper setup to slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

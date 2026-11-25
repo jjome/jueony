@@ -30,6 +30,7 @@ pub(crate) enum ModelOutput {
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
+    OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     OpenAiSectionBreak(crate::agent_review::SectionBreakTarget),
     OpenAiSectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
@@ -79,6 +80,7 @@ pub(crate) enum OpenAiEditRequest {
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
+    SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
     SectionColumns(crate::preview::SectionColumnsReview),
@@ -124,6 +126,7 @@ impl OpenAiEditRequest {
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
+            Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
             Self::SectionBreak(_) => OpenAiResponses::SECTION_BREAK_PROMPT,
             Self::SectionMerge(..) => OpenAiResponses::SECTION_MERGE_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
@@ -301,6 +304,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
                 OpenAiEditRequest::SectionColumns(target) => provider.generate_section_columns(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionColumns(target)),
+                OpenAiEditRequest::SectionPaper(target) => provider.generate_section_paper(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSectionPaper(target)),
                 OpenAiEditRequest::SectionBreak(target) => provider.generate_section_break(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionBreak(target)),
                 OpenAiEditRequest::SectionMerge(tab, review) => provider.generate_section_merge(request, &key, cancellation, REQUEST_TIMEOUT)

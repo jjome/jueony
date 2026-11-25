@@ -673,6 +673,16 @@ fn r11_legacy_v1_reopens_through_macro_and_form_ports_in_both_formats() {
         assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
         let reopened = editor.open_file(output).unwrap();
         assert_eq!(editor.paragraph(reopened, paragraph), Ok("AA new AA"));
+        let bound = editor.open_file(source.clone()).unwrap();
+        let pending = replace.preview(&editor, bound, &values("AA", "new")).unwrap().approve();
+        let before_change = editor.encode_document(bound, format).unwrap();
+        let changed = b"concurrent external writer";
+        fs::write(&source, changed).unwrap();
+        assert_eq!(pending.apply(&mut editor, bound), Err(crate::macro_recipe::MacroRecipeError::ChangedSource));
+        assert!(editor.encode_document(bound, format).unwrap() == before_change);
+        assert_eq!(editor.undo(bound), Err(crate::DocumentError::HistoryUnavailable));
+        assert_eq!(fs::read(&source).unwrap(), changed);
+        fs::write(&source, &original).unwrap();
         assert_eq!(fs::read(source).unwrap(), original);
         assert_eq!(fs::read(&recording_path).unwrap(), recording_bytes);
         assert_eq!(fs::read(&export).unwrap(), bytes);

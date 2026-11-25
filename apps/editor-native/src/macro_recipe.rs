@@ -21,6 +21,7 @@ pub enum MacroRecipeError {
     StaleDocument,
     StaleRevision,
     ChangedMatches,
+    ChangedSource,
     Document(DocumentError),
 }
 
@@ -35,6 +36,7 @@ impl fmt::Display for MacroRecipeError {
             Self::TooManyMatches => output.write_str("한 번에 바꿀 수 있는 찾기 결과 수를 넘었습니다."),
             Self::StaleDocument => output.write_str("검토하던 문서 또는 편집기가 변경되었습니다."),
             Self::StaleRevision => output.write_str("검토하는 동안 문서가 편집되었습니다."),
+            Self::ChangedSource => output.write_str("검토한 원본 파일을 확인할 수 없습니다. 문서를 다시 여세요."),
             Self::ChangedMatches => output.write_str("검토한 찾기 결과와 현재 본문이 다릅니다."),
             Self::Document(_) => output.write_str("본문 반복 치환을 처리할 수 없습니다."),
         }
@@ -172,6 +174,13 @@ impl ApprovedMacro {
         let found = complete_matches(editor, current, &proposal.needle)?;
         if found.ranges.len() != proposal.matches || match_context(editor, &found)? != proposal.context {
             return Err(MacroRecipeError::ChangedMatches);
+        }
+        #[cfg(windows)]
+        if proposal.replacements != 0 {
+            match editor.view_source(current) {
+                Ok(_) | Err(crate::FileError::NoFileBinding) => {}
+                Err(_) => return Err(MacroRecipeError::ChangedSource),
+            }
         }
         editor.replace_all_body_text(current, &proposal.needle, &proposal.replacement).map_err(document_error)
     }

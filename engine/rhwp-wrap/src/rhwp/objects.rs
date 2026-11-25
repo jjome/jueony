@@ -15,6 +15,13 @@ use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDo
 const TABLE_CAPTION_CELL: usize = 65_534;
 
 pub(super) fn preview_basic_rectangle(core: &DocumentCore, root: &RenderNode, page: Rect) -> Option<PageBasicRectangle> {
+    let [rectangle] = preview_basic_rectangles(core, root, page)?;
+    Some(rectangle)
+}
+
+pub(super) fn preview_basic_rectangles<const N: usize>(
+    core: &DocumentCore, root: &RenderNode, page: Rect,
+) -> Option<[PageBasicRectangle; N]> {
     let RenderNodeType::Page(info) = &root.node_type else { return None };
     let mut bodies = root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
     let body = bodies.next()?;
@@ -28,11 +35,27 @@ pub(super) fn preview_basic_rectangle(core: &DocumentCore, root: &RenderNode, pa
         node.visible && !node.editor_only && is_independent_rectangle(node)
             && node.layer.is_some_and(|layer| !layer.master_page)
     }));
-    let [node] = candidates.as_slice() else { return None };
+    let candidates: [&RenderNode; N] = candidates.try_into().ok()?;
+    let clip = intersect_rects(page_rect(clip_rect.unwrap_or(body.bbox)), page)?;
+    let mut rectangles = candidates.into_iter()
+        .map(|node| project_basic_rectangle(core, root, info.section_index, node, clip))
+        .collect::<Option<Vec<_>>>()?;
+    rectangles.sort_unstable_by_key(|rectangle| {
+        (rectangle.owner.anchor.section, rectangle.owner.anchor.paragraph, rectangle.owner.control)
+    });
+    if rectangles.windows(2).any(|pair| pair[0].owner == pair[1].owner) {
+        return None;
+    }
+    rectangles.try_into().ok()
+}
+
+fn project_basic_rectangle(
+    core: &DocumentCore, root: &RenderNode, section: usize, node: &RenderNode, clip: Rect,
+) -> Option<PageBasicRectangle> {
     let RenderNodeType::Rectangle(rect) = &node.node_type else { return None };
     let anchor = BodyParagraph { section: rect.section_index?, paragraph: rect.para_index? };
     let control = rect.control_index?;
-    if anchor.section != info.section_index || !node.children.is_empty() || rect.transform.has_transform()
+    if anchor.section != section || !node.children.is_empty() || rect.transform.has_transform()
         || rect.corner_radius != 0.0 || rect.cell_index.is_some() || rect.cell_para_index.is_some()
         || rect.outer_table_control_index.is_some()
     {
@@ -65,7 +88,7 @@ pub(super) fn preview_basic_rectangle(core: &DocumentCore, root: &RenderNode, pa
     let pad = stroke.map_or(0.0, |(_, width)| width / 2.0);
     let bounds = page_rect(node.bbox);
     let ink = Rect { x: bounds.x - pad, y: bounds.y - pad, width: bounds.width + 2.0 * pad, height: bounds.height + 2.0 * pad };
-    let clip = intersect_rects(page_rect(clip_rect.unwrap_or(body.bbox)), page)?;
+
     if ![ink.x, ink.y, ink.width, ink.height].into_iter().all(f64::is_finite)
         || bounds.width <= 0.0 || bounds.height <= 0.0
         || ink.x < clip.x || ink.y < clip.y || ink.x + ink.width > clip.x + clip.width

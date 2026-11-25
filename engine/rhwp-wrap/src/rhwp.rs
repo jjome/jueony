@@ -719,6 +719,17 @@ impl EngineDocument {
         Ok(PageLayout { total_pages, pages })
     }
 
+    pub(super) fn direct_body_rectangle_pair(
+        &self, page: u32,
+    ) -> Result<Option<[crate::PageBasicRectangle; 2]>, LayoutDocumentError> {
+        if page >= self.core.page_count() {
+            return Err(LayoutDocumentError::InvalidPageRange);
+        }
+        let tree = self.core.build_page_render_tree(page)
+            .map_err(|_| LayoutDocumentError::LayoutFailed)?;
+        Ok(objects::preview_basic_rectangles(&self.core, &tree.root, page_rect(tree.root.bbox)))
+    }
+
     fn project_page(&self, index: u32, include_content: bool) -> Result<Page, LayoutDocumentError> {
         self.project_page_inner(index, include_content, false)
     }

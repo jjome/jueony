@@ -2296,6 +2296,14 @@ impl Document {
         self.inner.page_after_caret(position, displayed)
     }
 
+    /// Project exactly two eligible direct body rectangles in document owner order.
+    /// This read-only projection does not represent click order or active selection.
+    pub fn direct_body_rectangle_pair(
+        &self, page: u32,
+    ) -> Result<Option<[PageBasicRectangle; 2]>, LayoutDocumentError> {
+        self.inner.direct_body_rectangle_pair(page)
+    }
+
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
     }

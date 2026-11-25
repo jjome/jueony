@@ -287,6 +287,16 @@ impl EngineDocument {
         text.replace_range(bytes, replacement);
         let mut baseline = source.clone();
         let styles = character_shapes(source).ok_or(EditDocumentError::UnsupportedContent)?;
+        let replaced_style = if count == 0 || replacement.is_empty() {
+            None
+        } else {
+            let selected_styles = &styles[start..start + count];
+            let style = selected_styles[0];
+            if selected_styles.iter().any(|&id| id != style) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            Some(style)
+        };
         let document = self.core.document();
         let original = &document.sections[section];
         let mut expected = copy_section_model(original);
@@ -316,6 +326,9 @@ impl EngineDocument {
             let updated_styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
             if updated.text != text || updated_styles.get(..start) != styles.get(..start)
                 || updated_styles.get(new_end..) != styles.get(start + count..)
+                || replaced_style.is_some_and(|style| {
+                    updated_styles[start..new_end].iter().any(|&id| id != style)
+                })
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -626,6 +639,66 @@ mod tests {
                     assert_eq!(reopened.body_png_picture(address).unwrap().png, png);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn picture_caption_preserves_a_styled_run_and_rejects_cross_style_replacement() {
+        use ::rhwp::model::{paragraph::CharShapeRef, style::CharShapeMods};
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut png = Vec::new();
+        let mut writer = png::Encoder::new(&mut png, 1, 1).write_header().unwrap();
+        writer.write_image_data(&[42]).unwrap();
+        writer.finish().unwrap();
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "본문🙂").unwrap();
+        let picture = seed.insert_inline_png(
+            crate::TextPosition { paragraph: anchor, byte: 0 }, PageLength(2250), PageLength(1500), &png,
+        ).unwrap();
+        let owner = BodyObjectAddress { anchor, control: picture.control };
+        let core = &mut seed.inner.core;
+        core.set_picture_properties_native(0, 0, owner.control, r#"{"hasCaption":true}"#).unwrap();
+        let bold = core.document_mut().find_or_create_char_shape(0, &CharShapeMods {
+            bold: Some(true), ..Default::default()
+        });
+        let Control::Picture(pic) = &mut core.document_mut().sections[0].paragraphs[0].controls[owner.control]
+            else { panic!("picture owner") };
+        pic.caption.as_mut().unwrap().paragraphs.push(Paragraph::new_empty());
+        core.insert_text_in_cell_native(0, 0, owner.control, 0, 1, 0, "앞굵🙂은뒤").unwrap();
+        let Control::Picture(pic) = &mut core.document_mut().sections[0].paragraphs[0].controls[owner.control]
+            else { panic!("picture owner") };
+        pic.caption.as_mut().unwrap().paragraphs[1].char_shapes = vec![
+            CharShapeRef { start_pos: 0, char_shape_id: 0 },
+            CharShapeRef { start_pos: 1, char_shape_id: bold },
+            CharShapeRef { start_pos: 5, char_shape_id: 0 },
+        ];
+        let styles = |doc: &crate::Document| {
+            let host = body_paragraph(&doc.inner.core, anchor).unwrap();
+            let para = story_paragraph(host, owner.control, ObjectStory::Caption, 1).unwrap();
+            character_shapes(para).unwrap()
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let object = doc.body_objects(anchor).unwrap();
+            let numbered = doc.body_caption_text(owner, 0).unwrap().to_owned();
+            let original_styles = styles(&doc);
+            assert_eq!(original_styles, [0, bold, bold, bold, 0], "{format:?}");
+            assert_eq!(doc.replace_body_caption_text(owner, 1, 0.."앞굵🙂".len(), "새"),
+                Err(EditDocumentError::UnsupportedContent), "{format:?}");
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.replace_body_caption_text(owner, 1, "앞굵".len().."앞굵🙂".len(), "한𐐷"),
+                Ok(true), "{format:?}");
+            let saved = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.body_caption_text(owner, 1), Ok("앞굵한𐐷은뒤"));
+            assert_eq!(styles(&saved), [0, bold, bold, bold, bold, 0], "{format:?}");
+            assert_eq!(saved.body_caption_text(owner, 0), Ok(numbered.as_str()));
+            assert_eq!(saved.body_objects(anchor).unwrap(), object);
+            assert_eq!(saved.paragraph_text(anchor).unwrap(), "본문🙂");
+            assert_eq!(saved.body_png_picture(picture).unwrap().png, png);
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
         }
     }
 

@@ -587,6 +587,31 @@ fn openai_response_refusal_incompleteness_and_invalid_protocol_are_typed() {
 
 #[test]
 #[ignore = "requires Windows loopback access"]
+fn openai_completed_invisible_output_is_not_a_success() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = selected("synthetic-blank-output");
+    for (text, empty) in [("\u{200b}\u{2060}\u{feff}\u{200d}", true), (" \n\t", true),
+        ("한국어 👩\u{200d}💻", false)] {
+        let response = completion(json!([{
+            "type":"message","role":"assistant","status":"completed",
+            "content":[{"type":"output_text","text":text}]
+        }]));
+        let (port, server) = mock(move |_, mut stream| {
+            reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+        });
+        let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT);
+        server.join().unwrap();
+        if empty {
+            assert_eq!(result.unwrap_err(), ModelFailure::EmptyResponse);
+        } else {
+            assert_eq!(result.unwrap().text, text);
+        }
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
 fn claude_refusal_does_not_return_partial_text() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let model = ModelSelection::anthropic("claude-synthetic-refusal".to_owned()).unwrap();

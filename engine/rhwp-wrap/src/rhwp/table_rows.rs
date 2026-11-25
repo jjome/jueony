@@ -795,6 +795,86 @@ mod tests {
         document.tables_in_paragraph(FIRST).unwrap()[0]
     }
 
+    fn probe_hwp_join_boundary(bytes: &[u8], front: TableAddress, rear: TableAddress) {
+        use ::rhwp::model::{paragraph::{ColumnBreakType, Paragraph}, shape::{Caption, CaptionDirection}};
+        use ::rhwp::parser::{record::Record, tags};
+
+        let format = DocumentFormat::Hwp;
+        let caption = "뒤 표 캡션";
+        for case in ["plain", "rear caption", "different widths", "page break"] {
+            let mut source = EngineDocument::open(bytes).unwrap();
+            if case != "plain" {
+                let section = &mut source.core.document_mut().sections[0];
+                section.raw_stream = None;
+                let host = &mut section.paragraphs[rear.anchor.paragraph];
+                let Control::Table(table) = &mut host.controls[rear.control] else { panic!() };
+                match case {
+                    "rear caption" => {
+                        let mut paragraph = Paragraph::new_empty();
+                        paragraph.text = caption.into();
+                        paragraph.char_count = caption.encode_utf16().count() as u32 + 1;
+                        table.caption = Some(Caption {
+                            direction: CaptionDirection::Bottom, width: table.common.width,
+                            max_width: table.common.width, paragraphs: vec![paragraph],
+                            ..Caption::default()
+                        });
+                    }
+                    "different widths" => {
+                        table.cells[0].width -= 600;
+                        table.cells[1].width += 600;
+                    }
+                    "page break" => host.column_type = ColumnBreakType::Page,
+                    _ => unreachable!(),
+                }
+            }
+            let input = source.encode(format).unwrap();
+            let mut pair = EngineDocument::open(&input).unwrap();
+            let before = pair.encode(format).unwrap();
+            let pages = if case == "page break" { 2 } else { 1 };
+            let layout = pair.layout(PageRange(0..pages)).unwrap();
+            assert_eq!(layout.total_pages, pages, "{case}");
+            let left = body_table(&pair.core, front).unwrap().clone();
+            let right = body_table(&pair.core, rear).unwrap().clone();
+            if case == "rear caption" {
+                assert_eq!(right.caption.as_ref().unwrap().paragraphs[0].text, caption);
+            }
+            assert_eq!(left.get_column_widths() != right.get_column_widths(), case == "different widths");
+            assert_eq!(pair.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(pair.layout(PageRange(0..pages)).unwrap(), layout);
+            assert_eq!(pair.encode(format).unwrap(), before);
+
+            let native = pair.core.merge_table_with_next_native(0, front.anchor.paragraph, front.control);
+            if case == "rear caption" {
+                assert!(native.is_err());
+                assert_eq!(pair.encode(format).unwrap(), before);
+                println!("{case}: native engine refused before writing");
+                continue;
+            }
+            native.unwrap();
+            let saved = EngineDocument::open(&pair.encode(format).unwrap()).unwrap();
+            let section = &saved.core.document().sections[0];
+            let records = Record::read_all(section.raw_stream.as_deref().unwrap()).unwrap();
+            assert_eq!(records.iter().filter(|record| record.tag_id == tags::HWPTAG_TABLE).count(), 1);
+            let joined = body_table(&saved.core, front).unwrap();
+            assert_eq!((joined.row_count, joined.col_count, joined.common.instance_id),
+                (2, 2, left.common.instance_id));
+            assert_eq!(section.paragraphs.last().unwrap().text, "인접 본문");
+            let mut expected = left.cells;
+            expected.extend(right.cells.into_iter().map(|mut cell| { cell.row = 1; cell }));
+            assert_eq!(joined.cells.len(), expected.len());
+            for (actual, old) in joined.cells.iter().zip(&expected) {
+                assert_eq!((actual.row, actual.col, actual.width, actual.height),
+                    (old.row, old.col, old.width, old.height), "{case}");
+                assert_eq!(actual.paragraphs[0].text, old.paragraphs[0].text, "{case}");
+                assert_eq!(record_digest(actual), record_digest(old), "{case}");
+            }
+            let saved_layout = saved.layout(PageRange(0..1)).unwrap();
+            assert_eq!(saved_layout.total_pages, 1, "{case}");
+            assert_eq!(saved_layout.pages[0].tables.len(), 1, "{case}");
+            println!("{case}: native HWP reopen total pages {pages} -> 1, four cell models retained");
+        }
+    }
+
     #[test]
     fn a048_split_and_a049_compatible_join_round_trip() {
         let mut fixture = EngineDocument::create(NewDocument::default()).unwrap();
@@ -874,6 +954,7 @@ mod tests {
             } else {
                 assert_eq!(pair.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
                 assert_eq!(pair.encode(format).unwrap(), split_bytes);
+                probe_hwp_join_boundary(&split_bytes, front, rear);
             }
             let redo = document.checkpoint().unwrap();
             document.restore_checkpoint(&undo).unwrap();

@@ -1783,7 +1783,7 @@ impl Preview {
     pub(crate) fn review_parked_png_page(
         &self, origin: &Preview, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::PngBodyPageTransferPreview), DocumentError> {
-        if !origin.is_current_version(version) { return Err(DocumentError::StaleVersion); }
+        origin.verify_parked_page_source(version)?;
         let target = self.body_page_text_insertion()?;
         let approval = self.editor.preview_png_body_page_transfer_from(
             &origin.editor, version, page, owner, target.0, target.1,
@@ -1795,7 +1795,8 @@ impl Preview {
         &mut self, origin: &Preview, version: DocumentVersion,
         target: (DocumentVersion, TextPosition), approval: jueony_editor_native::PngBodyPageTransferPreview,
     ) -> Result<(), DocumentError> {
-        if !origin.is_current_version(version) || self.body_page_text_insertion()? != target {
+        origin.verify_parked_page_source(version)?;
+        if self.body_page_text_insertion()? != target {
             return Err(DocumentError::StaleVersion);
         }
         let receipt = self.editor.append_png_body_page_transfer_from(&origin.editor, approval)?;
@@ -1843,9 +1844,7 @@ impl Preview {
     pub(crate) fn review_parked_body_page_weight(
         &self, origin: &Self, source: DocumentVersion, page: u32, len: usize,
     ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageWeightCopyPreview), DocumentError> {
-        if !origin.is_current_version(source) {
-            return Err(DocumentError::StaleVersion);
-        }
+        origin.verify_parked_page_source(source)?;
         let target = self.body_page_text_insertion()?;
         let approval = self.editor.preview_body_page_weight_copy_from(
             &origin.editor, source, page, 0..len, target.0, target.1,
@@ -1857,12 +1856,21 @@ impl Preview {
         &mut self, origin: &Self, source: DocumentVersion, target: (DocumentVersion, TextPosition),
         approval: jueony_editor_native::BodyPageWeightCopyPreview,
     ) -> Result<(), DocumentError> {
-        if !origin.is_current_version(source) || self.body_page_text_insertion()? != target {
+        origin.verify_parked_page_source(source)?;
+        if self.body_page_text_insertion()? != target {
             return Err(DocumentError::StaleVersion);
         }
         let receipt = self.editor.paste_body_page_weight_from(&origin.editor, approval)?;
         self.apply_edit(Ok(receipt));
         Ok(())
+    }
+
+    fn verify_parked_page_source(&self, version: DocumentVersion) -> Result<(), DocumentError> {
+        if !self.is_current_version(version) {
+            return Err(DocumentError::StaleVersion);
+        }
+        crate::agent_review::verify_bound_source(&self.editor, version)
+            .map_err(|_| DocumentError::StaleVersion)
     }
 
     pub(crate) fn review_body_page_text_paste(

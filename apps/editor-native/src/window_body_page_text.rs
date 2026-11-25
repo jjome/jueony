@@ -221,7 +221,12 @@ mod tests {
     };
 
     #[derive(Clone, Copy, Debug)]
-    enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, MovePage, ChangeTab }
+    enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, MovePage, ChangeTab, ChangeWorkspace, ReplaceSource }
+
+    thread_local! {
+        static WORKSPACE_DURING_REVIEW: RefCell<Option<(PathBuf, WorkspaceId)>> = const { RefCell::new(None) };
+        static SOURCE_DURING_REVIEW: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
+    }
 
     #[test]
     fn native_page_text_menu_checks_tab_revision_cancel_and_undo() {
@@ -457,13 +462,139 @@ mod tests {
         answer_for(hwnd, reply, MenuCommand::PasteBodyPagePaper);
     }
 
+    #[test]
+    fn native_cross_tab_body_page_weight_checks_definitions_and_source() {
+        super::super::window_tabs_test::on_worker_desktop(
+            "native_cross_tab_body_page_weight_checks_definitions_and_source", exercise_cross_tab_weight,
+        );
+    }
+
+    fn exercise_cross_tab_weight() {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let mut editor = open();
+        let fixture = |text: &str, split: bool| {
+            let mut document = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            document.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+            if split {
+                for (index, length) in ["처음".len(), "가나다".len()].into_iter().enumerate() {
+                    document.insert_page_break(rhwp_wrap::TextPosition {
+                        paragraph: BodyParagraph { paragraph: index, ..paragraph }, byte: length,
+                    }).unwrap();
+                }
+            }
+            document
+        };
+        let origin = Paragraph { section: 0, index: 1 };
+        let destination = Paragraph { section: 0, index: 0 };
+        for (wire, format, ext) in [
+            (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+            (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+        ] {
+            let source = editor.open_document(&fixture("처음가나다끝", true).encode(wire).unwrap()).unwrap();
+            let source = editor.set_body_character_format(FormatBodyText {
+                version: source,
+                range: jueony_editor_native::TextRange { paragraph: origin, bytes: "가".len().."가나".len() },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+            let source_bytes = editor.encode_document(source, format).unwrap();
+            let target_bytes = if format == DocumentFormat::Hwpx {
+                rewrite_weight_part(&source_bytes, "Contents/section0.xml", ">처음</hp:t>", ">앞뒤</hp:t>")
+            } else { fixture("앞뒤", false).encode(wire).unwrap() };
+            let source_path = scratch.path().join(format!("source.{ext}"));
+            let target_path = scratch.path().join(format!("target.{ext}"));
+            std::fs::write(&source_path, &source_bytes).unwrap();
+            std::fs::write(&target_path, &target_bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source_path.clone())));
+            place_caret(state, "가나다");
+            dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+            assert!(state.body_page_text.get().is_some());
+            let command = MenuCommand::PasteBodyPageWeight;
+            if format == DocumentFormat::Hwpx {
+                let bytes = rewrite_weight_part(&target_bytes, "Contents/header.xml",
+                    r#"<hh:font id="0" face="함초롬돋움""#, r#"<hh:font id="0" face="Arial""#);
+                let path = scratch.path().join("different-face.hwpx");
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                let before = place_caret(state, "뒤");
+                dispatch(hwnd, command);
+                assert!(state.preview.borrow().is_current_version(before));
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+            assert!(state.create_document_tab(hwnd, Some(target_path.clone())));
+            let before = place_caret(state, "뒤");
+            answer_for(hwnd, Reply::Cancel, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            SOURCE_DURING_REVIEW.set(Some((source_path.clone(), target_bytes.clone())));
+            answer_for(hwnd, Reply::ReplaceSource, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            assert_eq!(std::fs::read(&source_path).unwrap(), target_bytes);
+            std::fs::write(&source_path, &source_bytes).unwrap();
+
+            let tab = state.active_document_tab();
+            answer_for(hwnd, Reply::ChangeTab, command);
+            assert_ne!(state.active_document_tab(), tab);
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), tab);
+            assert!(state.preview.borrow().is_current_version(before));
+
+            answer_for(hwnd, Reply::Approve, command);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+            let output = scratch.path().join(format!("approved.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph(saved, destination).unwrap(), "앞가나다뒤");
+            assert_eq!(editor.text_cut_bold_runs(saved, jueony_editor_native::DocumentSourceLocation::Body(destination),
+                0.."앞가나다뒤".len()).unwrap(), vec!["앞가".len().."앞가나".len()]);
+            dispatch(hwnd, MenuCommand::Undo);
+            let view = state.preview.borrow();
+            let undone = view.body_insertion().unwrap().0;
+            let restored = view.recovery_snapshot(undone).unwrap().restore(&mut editor).unwrap();
+            let baseline = editor.open_document(&target_bytes).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(baseline, format).unwrap());
+            drop(view);
+            dispatch(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(undone));
+            assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(target_path).unwrap(), target_bytes);
+        }
+    }
+
+    fn rewrite_weight_part(bytes: &[u8], part: &str, old: &str, new: &str) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            if entry.name() != part {
+                output.raw_copy_file(entry).unwrap();
+                continue;
+            }
+            let mut text = String::new();
+            entry.read_to_string(&mut text).unwrap();
+            assert!(text.contains(old), "{part}");
+            output.start_file(part, zip::write::SimpleFileOptions::default()
+                .compression_method(entry.compression())).unwrap();
+            output.write_all(text.replacen(old, new, 1).as_bytes()).unwrap();
+        }
+        output.finish().unwrap().into_inner()
+    }
+
     fn exercise_rowless_hwpx() {
         use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
         use sha2::{Digest, Sha256};
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
-        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
         let WorkspaceChange::WorkspaceCreated(first) =
             workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "PNG 원본 업무" }).unwrap()
         else { panic!("first workspace") };
@@ -550,14 +681,29 @@ mod tests {
         let before = end_caret(state);
         dispatch(hwnd, MenuCommand::PasteBodyPageText);
         assert!(state.preview.borrow().is_current_version(before));
+        workspaces.refresh().unwrap();
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
         dispatch(hwnd, MenuCommand::AppendPngBodyPage);
         assert!(state.preview.borrow().is_current_version(before));
+        workspaces.refresh().unwrap();
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
 
         let append = MenuCommand::AppendPngBodyPage;
+        WORKSPACE_DURING_REVIEW.set(Some((workspace_path.clone(), other)));
+        answer_for(hwnd, Reply::ChangeWorkspace, append);
+        assert!(WORKSPACE_DURING_REVIEW.take().is_none());
+        workspaces.refresh().unwrap();
+        assert_eq!(workspaces.state().active_workspace(), Some(other));
+        assert!(state.preview.borrow().is_current_version(before));
+        assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
         answer_for(hwnd, Reply::Cancel, append);
         assert!(state.preview.borrow().is_current_version(before));
+        SOURCE_DURING_REVIEW.set(Some((source_path.clone(), target_bytes.clone())));
+        answer_for(hwnd, Reply::ReplaceSource, append);
+        assert!(state.preview.borrow().is_current_version(before));
+        assert_eq!(std::fs::read(&source_path).unwrap(), target_bytes);
+        std::fs::write(&source_path, &source_bytes).unwrap();
         answer_for(hwnd, Reply::MoveCaret, append);
         assert_ne!(state.preview.borrow().body_insertion().unwrap().1.byte, "대상뒤".len());
         assert!(state.preview.borrow().is_current_version(before));
@@ -586,6 +732,10 @@ mod tests {
         expected.index = 3;
         expected.pictures[0].owner = output.pages[3].pictures[0].owner;
         assert_eq!(output.pages[3], expected);
+        let picture = &output.pages[3].pictures[0];
+        assert_eq!(picture.png, image);
+        let picture = picture.owner.unwrap();
+        assert_eq!(editor.inline_png_size(reopened, picture), Ok((PageLength(1800), PageLength(2400))));
         assert_eq!(editor.paragraph(reopened, at(3, "").paragraph).unwrap(), "첫문단");
         assert_eq!(editor.paragraph(reopened, at(4, "").paragraph).unwrap(), "둘째문단");
         dispatch(hwnd, MenuCommand::Undo);
@@ -634,6 +784,8 @@ mod tests {
     }
 
     fn exercise() {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
@@ -646,7 +798,6 @@ mod tests {
                 .any(|index| unsafe { GetMenuItemID(menu, index) } == command as u32));
         }
 
-        let scratch = tempfile::tempdir().unwrap();
         let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
         let first = BodyParagraph { section: 0, paragraph: 0 };
         fixture.apply(DocumentEdit::ReplaceText {
@@ -1068,6 +1219,15 @@ mod tests {
                 (false, Reply::EditTarget) => { state.preview.borrow_mut().committed_unit('x' as u16); }
                 (false, Reply::TryTab) => state.cycle_document_tab(owner, false),
                 (false, Reply::ChangeTab) => state.change_tab_during_test_prompt(owner),
+                (false, Reply::ChangeWorkspace) => {
+                    let (path, workspace) = WORKSPACE_DURING_REVIEW.take().unwrap();
+                    WorkspaceStore::open(&path).unwrap()
+                        .apply(jueony_editor_native::workspaces::WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                }
+                (false, Reply::ReplaceSource) => {
+                    let (path, bytes) = SOURCE_DURING_REVIEW.take().unwrap();
+                    std::fs::write(path, bytes).unwrap();
+                }
                 (false, Reply::MoveCaret) => { state.preview.borrow_mut().move_horizontal(Direction::Left, false); }
                 (false, Reply::MovePage) => { assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap()); }
                 (false, Reply::Cancel | Reply::Approve) => {}

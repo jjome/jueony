@@ -284,6 +284,18 @@ impl OpenAiResponses {
             "Propose centering the locally selected header or footer paragraph at slot 0.")
     }
 
+    pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
+
+    pub fn generate_next_style(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::NEXT_STYLE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_next_paragraph_style",
+            "Propose the locally specified next paragraph style at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

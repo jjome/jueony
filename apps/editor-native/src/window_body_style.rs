@@ -113,7 +113,7 @@ fn user_style_error(error: ShortcutError) -> &'static str {
     }
 }
 
-fn style_menu_position() -> Result<POINT, &'static str> {
+pub(super) fn style_menu_position() -> Result<POINT, &'static str> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(position) = STYLE_TEST_ANCHOR.get() {
         return Ok(position);

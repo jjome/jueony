@@ -43,6 +43,7 @@ pub(crate) enum PendingDocumentEdit {
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     StyleRename(crate::agent_review::style_rename::RenameReview),
+    NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -156,7 +157,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::StyleRename(_) => Ok(()),
+            | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

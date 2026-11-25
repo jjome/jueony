@@ -48,6 +48,8 @@ mod desktop_tests;
 #[cfg(all(test, windows))]
 #[path = "agent_review/next_paragraph_style_tests.rs"]
 mod next_paragraph_style_tests;
+#[path = "agent_review/next_paragraph_style.rs"]
+pub(crate) mod next_paragraph_style;
 #[cfg(all(test, windows))]
 #[path = "agent_review/style_rename_tests.rs"]
 mod style_rename_tests;

@@ -131,6 +131,14 @@ pub(crate) struct CandidateRunSummary {
     pub(crate) limit: usize,
     pub(crate) calls: Vec<Option<jueony_editor_native::model_runtime::OpenAiUsage>>,
     pub(crate) end: Option<CandidateEnd>,
+    pub(crate) review: Option<CandidateReviewEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CandidateReviewEnd {
+    Cancelled,
+    Approved,
+    Rejected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +236,7 @@ impl ModelJob {
         let (dispatch, pending) = mpsc::channel();
         let invalidated = Arc::new(Mutex::new(false));
         let summary = Arc::new(Mutex::new(CandidateRunSummary {
-            limit: rounds.unwrap_or_default(), calls: Vec::new(), end: None,
+            limit: rounds.unwrap_or_default(), calls: Vec::new(), end: None, review: None,
         }));
         let worker_summary = Arc::clone(&summary);
         let worker_invalidated = Arc::clone(&invalidated);

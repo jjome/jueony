@@ -1,0 +1,199 @@
+use jueony_editor_native::{CellParagraph, CellTextPosition, DocumentFormat, DocumentVersion, Jueony, TablePageBreak, TablePagination};
+
+use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RepeatTitlesContext {
+    pub(crate) tab: u64,
+    pub(crate) version: DocumentVersion,
+    pub(crate) page: u32,
+    pub(crate) cell: CellParagraph,
+    pub(crate) format: DocumentFormat,
+}
+
+pub(crate) struct RepeatTitlesTarget {
+    seal: SplitPrimaryTarget,
+    context: RepeatTitlesContext,
+    before: TablePagination,
+}
+
+pub(crate) struct RepeatTitlesReview(RepeatTitlesTarget);
+pub(crate) struct ApprovedRepeatTitles(RepeatTitlesTarget);
+
+impl RepeatTitlesTarget {
+    pub(crate) fn capture(editor: &Jueony, context: RepeatTitlesContext) -> Result<Self, AgentEditError> {
+        let RepeatTitlesContext { version, page, cell, format, .. } = context;
+        let before = editor.table_pagination(version, cell.table).map_err(document_error)?;
+        if before.page_break != TablePageBreak::Row || !matches!(before.header_rows, 1 | 2)
+            || editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: 0 })
+                .ok().is_none_or(|caret| caret.page_index != page)
+        {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        let layout = editor.page_layout(version, 0..page.saturating_add(1)).map_err(document_error)?;
+        let origin = layout.pages.iter().find(|p| {
+            p.table_cells.iter().any(|region| region.table == cell.table)
+        }).ok_or(AgentEditError::ProtectedRange)?;
+        if origin.index != page || !origin.table_cells.iter().any(|region| {
+            region.table == cell.table && (region.row, region.column) == (cell.row, cell.column)
+        }) || origin.merged_cells.iter().any(|region| region.table == cell.table) {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        editor.cell_paragraph(version, cell).map_err(document_error)?;
+        let seal = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
+        Ok(Self { seal, context, before })
+    }
+
+    fn verify(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
+        if self.context != live {
+            return Err(AgentEditError::ChangedContext);
+        }
+        self.seal.verify(editor, live.version, live.page, Some(live.cell), live.format)?;
+        if editor.table_pagination(live.version, live.cell.table).map_err(document_error)? != self.before {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
+
+    fn after(&self) -> TablePagination {
+        TablePagination { repeat_header: !self.before.repeat_header, ..self.before }
+    }
+
+    pub(crate) fn propose(self, editor: &Jueony, live: RepeatTitlesContext)
+        -> Result<(RepeatTitlesReview, AgentReviewText), AgentEditError>
+    {
+        self.verify(editor, live)?;
+        let after = self.after();
+        let table = live.cell.table;
+        // The pagination port checks the full raw table, its section and resources.
+        preflight_document(editor, live.version, live.format,
+            |copy, version| copy.set_table_pagination(version, table, after).map_err(document_error),
+            |copy, edited, path| copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            |before, version, reopened, saved| {
+                verify_copy(before, version, reopened, saved)?;
+                if before.table_pagination(version, table).map_err(document_error)?
+                    != reopened.table_pagination(saved, table).map_err(document_error)?
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(())
+            },
+        )?;
+        let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
+        let text = AgentReviewText {
+            before: format!("{}쪽 · 연속 제목 {}행 · {}", u64::from(live.page) + 1,
+                self.before.header_rows, state(self.before.repeat_header)),
+            after: format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header)),
+            changed: 1,
+        };
+        Ok((RepeatTitlesReview(self), text))
+    }
+}
+
+impl RepeatTitlesReview {
+    pub(crate) fn approve(self) -> ApprovedRepeatTitles { ApprovedRepeatTitles(self.0) }
+}
+
+impl ApprovedRepeatTitles {
+    pub(crate) fn apply(self, editor: &mut Jueony, live: RepeatTitlesContext) -> Result<DocumentVersion, AgentEditError> {
+        self.0.verify(editor, live)?;
+        editor.set_table_pagination(live.version, live.cell.table, self.0.after()).map_err(document_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{DocumentError, Paragraph, open};
+
+    #[test]
+    fn a006_repeat_only_approval_preserves_title_owners_and_body() {
+        use rhwp_wrap as wrap;
+
+        let mut fixture = wrap::new_document(wrap::NewDocument::default()).unwrap();
+        let first = wrap::BodyParagraph { section: 0, paragraph: 0 };
+        let start = wrap::TextPosition { paragraph: first, byte: 0 };
+        for _ in 0..35 {
+            fixture.apply(wrap::DocumentEdit::SplitParagraph { at: start }).unwrap();
+            fixture.apply(wrap::DocumentEdit::ReplaceText {
+                range: wrap::TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문",
+            }).unwrap();
+        }
+        // Insert exactly as in the G043 row-break fixture, after the last body line.
+        let bottom = wrap::BodyParagraph { section: 0, paragraph: 35 };
+        fixture.apply(wrap::DocumentEdit::ReplaceText {
+            range: wrap::TextRange { paragraph: bottom, bytes: 0..0 }, replacement: "본문",
+        }).unwrap();
+        fixture.apply(wrap::DocumentEdit::InsertTable {
+            at: wrap::TextPosition { paragraph: bottom, byte: "본문".len() }, rows: 12, columns: 2,
+        }).unwrap();
+        let address = wrap::BodyParagraph { section: 0, paragraph: 36 };
+        let table = fixture.tables_in_paragraph(address).unwrap()[0];
+        for (row, word) in [(0, "첫제목"), (1, "둘째제목"), (11, "마지막자료")] {
+            fixture.replace_cell_text(wrap::CellTextRange {
+                paragraph: wrap::CellParagraph { table, row, column: 0, paragraph: 0 }, bytes: 0..0,
+            }, word).unwrap();
+        }
+        let fixture = fixture.encode(wrap::DocumentFormat::Hwpx).unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(&fixture).unwrap();
+        let table = editor.tables(seed, Paragraph { section: 0, index: 36 }).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let merged = editor.open_document(include_bytes!("../tests/fixtures/split-merged-heading.hwpx")).unwrap();
+        let merged_table = editor.tables(merged, Paragraph { section: 0, index: 36 }).unwrap()[0];
+        assert!(RepeatTitlesTarget::capture(&editor, RepeatTitlesContext {
+            tab: 1, version: merged, page: 0, format: DocumentFormat::Hwpx,
+            cell: CellParagraph { table: merged_table, row: 0, column: 0, paragraph: 0 },
+        }).is_err());
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext, titles) in [(DocumentFormat::Hwp, "hwp", 1), (DocumentFormat::Hwpx, "hwpx", 2)] {
+            let before = TablePagination { page_break: TablePageBreak::Row, header_rows: titles, repeat_header: true };
+            let seeded = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
+            let seeded = editor.set_table_pagination(seeded, table, before).unwrap();
+            let bytes = editor.encode_document(seeded, format).unwrap();
+            let input = scratch.path().join(format!("source.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            let version = editor.open_file(input.clone()).unwrap();
+            let context = RepeatTitlesContext { tab: 1, version, page: 0, cell, format };
+            let seen = editor.page_layout(version, 0..2).unwrap();
+            assert_eq!(seen.total_pages, 2);
+            assert!(seen.pages[1].text.iter().any(|run| run.text == "첫제목"));
+            assert!(RepeatTitlesTarget::capture(&editor, RepeatTitlesContext { page: 1, ..context }).is_err());
+            let propose = |editor: &Jueony| RepeatTitlesTarget::capture(editor, context).unwrap()
+                .propose(editor, context).unwrap().0;
+            drop(propose(&editor));
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(propose(&editor).approve().apply(&mut editor, RepeatTitlesContext { tab: 2, ..context }),
+                Err(AgentEditError::ChangedContext));
+            let stale = propose(&editor).approve();
+            let changed = propose(&editor).approve().apply(&mut editor, context).unwrap();
+            assert_eq!(changed.revision, version.revision + 1);
+            assert_eq!(stale.apply(&mut editor, RepeatTitlesContext { version: changed, ..context }),
+                Err(AgentEditError::ChangedContext));
+
+            let output = scratch.path().join(format!("copy.{ext}"));
+            editor.save_new_file(changed, output.clone()).unwrap();
+            let mut reader = open();
+            let saved = reader.open_file(output).unwrap();
+            assert_eq!(reader.table_pagination(saved, table), Ok(TablePagination { repeat_header: false, ..before }));
+            let after = reader.page_layout(saved, 0..2).unwrap();
+            assert_eq!(after.total_pages, 2);
+            assert!(after.pages[0].text.iter().any(|run| run.text == "첫제목"));
+            assert!(!after.pages[1].text.iter().any(|run| run.text == "첫제목"));
+            for row in 0..12 {
+                for column in 0..2 {
+                    let addr = CellParagraph { row, column, ..cell };
+                    assert_eq!(reader.cell_paragraph(saved, addr), editor.cell_paragraph(changed, addr));
+                    assert!(reader.cell_paragraph(saved, addr).is_ok());
+                }
+            }
+            assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: 12, ..cell }), Err(DocumentError::InvalidRange));
+            assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: 11, ..cell }), Ok("마지막자료"));
+            let undone = editor.undo(changed).unwrap();
+            assert_eq!(editor.table_pagination(undone, table), Ok(before));
+            assert_eq!(editor.page_layout(undone, 0..2).unwrap(), seen);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    }
+}

@@ -35,6 +35,7 @@ const SOURCE_CHANGED_MARKER: &str = "external-source-committed";
 const CONFLICT_MARKER: &str = "verified-save-conflict";
 const ORIGINAL: &str = "기존 원문";
 const EXTERNAL: &str = "외부에서 저장한 원문";
+const SHARING_ONLY_ENV: &str = "JUEONY_N044_RECOVER_AFTER_SHARING_DENIAL";
 const INSERTED: &str = "자동 복구 한글🙂 ";
 const RECOVERED: &str = "자동 복구 한글🙂 기존 원문";
 const NEW_EDIT: &str = "!";
@@ -673,6 +674,10 @@ fn run_cases(desktop: &str) {
         let location = profile.clone().scope_recovery().unwrap();
         assert!(location.existing().unwrap().is_none());
 
+        // The parent holds this Windows handle across the child's failed save and crash.
+        let sharing_lock = env::var_os(SHARING_ONLY_ENV).map(|_| {
+            fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap()
+        });
         let mut writer = TestChild::start(&root, format, "writer", desktop);
         wait_until(WAIT_LIMIT, || {
             if let Some(status) = writer.0.try_wait().unwrap() {
@@ -698,26 +703,30 @@ fn run_cases(desktop: &str) {
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
         eprintln!("{format:?}: timer published in the owner workspace; original SHA-256 {:x} unchanged", Sha256::digest(&original));
 
-        let mut external = open();
-        let opened = external.open_file(source.clone()).unwrap();
-        let changed = external.replace_text(ReplaceText {
-            version: opened,
-            range: TextRange { paragraph: BODY, bytes: 0..ORIGINAL.len() },
-            replacement: EXTERNAL,
-        }).unwrap();
-        external.save_document(changed).unwrap();
-        let external_bytes = fs::read(&source).unwrap();
-        assert_ne!(external_bytes, original);
-        write_signal(&root, SOURCE_CHANGED_MARKER, b"external save verified");
-        wait_until(WAIT_LIMIT, || {
-            if let Some(status) = writer.0.try_wait().unwrap() {
-                panic!("{format:?} editor exited before rejecting the external change: {status}");
-            }
-            root.join(CONFLICT_MARKER).is_file().then_some(())
-        }).expect("editor did not reject saving over the external change");
+        let external_bytes = if sharing_lock.is_some() { original.clone() } else {
+            let mut external = open();
+            let opened = external.open_file(source.clone()).unwrap();
+            let changed = external.replace_text(ReplaceText {
+                version: opened,
+                range: TextRange { paragraph: BODY, bytes: 0..ORIGINAL.len() },
+                replacement: EXTERNAL,
+            }).unwrap();
+            external.save_document(changed).unwrap();
+            let external_bytes = fs::read(&source).unwrap();
+            assert_ne!(external_bytes, original);
+            write_signal(&root, SOURCE_CHANGED_MARKER, b"external save verified");
+            wait_until(WAIT_LIMIT, || {
+                if let Some(status) = writer.0.try_wait().unwrap() {
+                    panic!("{format:?} editor exited before rejecting the external change: {status}");
+                }
+                root.join(CONFLICT_MARKER).is_file().then_some(())
+            }).expect("editor did not reject saving over the external change");
+            external_bytes
+        };
         writer.0.kill().expect("force exit of the exact editor child");
         let killed = writer.wait_for_exit(Duration::from_secs(5)).expect("terminated editor did not exit");
         assert!(!killed.success(), "writing editor exited normally instead of being terminated");
+        drop(sharing_lock);
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
         let foreign_location = profile.clone().scope_recovery().unwrap();
         let foreign = DraftRecovery::open(&foreign_location.ensure().unwrap()).unwrap();
@@ -983,6 +992,15 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     assert_ne!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
     history_command(&window, super::MenuCommand::Redo);
     assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
+    if env::var_os(SHARING_ONLY_ENV).is_some() {
+        let mut preview = window.state.preview.borrow_mut();
+        let before = preview.dirty_version().unwrap();
+        let result = preview.save_file();
+        assert!(matches!(result, Err(FileError::PermissionDenied | FileError::WriteFailed)));
+        assert_eq!(preview.dirty_version(), Some(before));
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+        eprintln!("{format:?}: external Windows share lock denied normal save before timer dispatch");
+    }
     let mut recovery_ticks = 0;
     let mut published = false;
     let mut checked_conflict = false;
@@ -1010,12 +1028,14 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.
-                    let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
-                    let mut preview = window.state.preview.borrow_mut();
-                    assert!(matches!(preview.save_file(), Err(FileError::PermissionDenied | FileError::WriteFailed)));
-                    assert_eq!(preview.file_path(), Some(source.as_path()));
-                    assert!(preview.has_unsaved_changes());
-                    drop(lock);
+                    if env::var_os(SHARING_ONLY_ENV).is_none() {
+                        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+                        let mut preview = window.state.preview.borrow_mut();
+                        assert!(matches!(preview.save_file(), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+                        assert_eq!(preview.file_path(), Some(source.as_path()));
+                        assert!(preview.has_unsaved_changes());
+                        drop(lock);
+                    }
                     write_signal(root, PUBLISHED_MARKER, b"validated WM_TIMER draft");
                     published = true;
                 }
@@ -1126,7 +1146,8 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     assert_empty_history(&window);
     assert!(state.create_document_tab(window.hwnd, Some(source_path(root, format))));
     assert_ne!(state.active_document_tab(), Some(recovered_tab));
-    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, EXTERNAL);
+    let expected_source = if env::var_os(SHARING_ONLY_ENV).is_some() { ORIGINAL } else { EXTERNAL };
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, expected_source);
     assert_empty_history(&window);
     state.cycle_document_tab(window.hwnd, false);
     assert_eq!(state.active_document_tab(), Some(recovered_tab));

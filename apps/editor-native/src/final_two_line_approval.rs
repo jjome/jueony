@@ -108,6 +108,48 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
+    fn final_two_line_v1_cannot_distinguish_original_character_format() {
+        use crate::{CharacterFormat, FontWeight, FormatBodyText, TextRange};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut work = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = work.apply(
+            WorkspaceCommand::CreateWorkspace { name: "N039 formatting witness" },
+        ).unwrap() else { panic!("expected a workspace") };
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let start = TextPosition { paragraph, byte: 0 };
+        let text = "본문 가";
+        let plain = editor.paste_body(blank, start, start, text).unwrap().version;
+        let caret = TextPosition { paragraph, byte: text.len() };
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let original = scratch.path().join(format!("plain.{ext}"));
+            fs::write(&original, editor.encode_document(plain, format).unwrap()).unwrap();
+            let opened = editor.open_file(original).unwrap();
+            let lines = ["첫 줄", "둘째 줄"];
+            let plain_review = FinalTwoLineReview::prepare(
+                &editor, FinalTwoLineTarget { workspace, version: opened, caret }, lines,
+            ).unwrap();
+            let styled = editor.set_body_character_format(FormatBodyText {
+                version: opened,
+                range: TextRange { paragraph, bytes: text.len() - "가".len()..text.len() },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+            let styled_path = scratch.path().join(format!("bold.{ext}"));
+            fs::write(&styled_path, editor.encode_document(styled, format).unwrap()).unwrap();
+            let reopened = editor.open_file(styled_path).unwrap();
+            let styled_review = FinalTwoLineReview::prepare(
+                &editor, FinalTwoLineTarget { workspace, version: reopened, caret }, lines,
+            ).unwrap();
+
+            // Both reviews produce the exact same persisted record, despite distinct saved shape evidence.
+            assert_eq!(plain_review.recording(), styled_review.recording());
+            assert_ne!(plain_review.evidence, styled_review.evidence);
+        }
+    }
+
+    #[test]
     fn final_two_line_local_approval_is_atomic_in_both_formats() {
         let scratch = tempfile::tempdir().unwrap();
         let mut work = WorkspaceStore::open(scratch.path()).unwrap();

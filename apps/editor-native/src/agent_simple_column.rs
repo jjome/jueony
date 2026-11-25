@@ -13,6 +13,7 @@ impl SimpleColumnReview {
         let Selection { version, page, cell, format } = selection;
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
+        owner.verify_writable_source()?;
         preflight_document(editor, version, format, |copy, version| {
             copy.insert_table_column(version, cell.table, column, TableColumnSide::Right).map(|receipt| receipt.version).map_err(document_error)
         }, |copy, version, path| {
@@ -29,6 +30,7 @@ impl SimpleColumnReview {
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         self.owner.verify(editor, version, page, Some(cell), format)?;
+        self.owner.verify_writable_source()?;
         editor.insert_table_column(version, cell.table, self.column, TableColumnSide::Right).map(|receipt| receipt.version).map_err(document_error)
     }
 }

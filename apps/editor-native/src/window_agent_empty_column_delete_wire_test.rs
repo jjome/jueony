@@ -163,9 +163,17 @@ fn native_openai_a038_empty_column_delete_menu() {
             ("revision", DocumentFormat::Hwp, "hwp"), ("late-tab", DocumentFormat::Hwp, "hwp"),
             ("late-edit", DocumentFormat::Hwp, "hwp"),
             ("apply", DocumentFormat::Hwp, "hwp"),
+            ("readonly", DocumentFormat::Hwp, "hwp"), ("readonly", DocumentFormat::Hwpx, "hwpx"),
+            ("readonly-late", DocumentFormat::Hwp, "hwp"), ("readonly-late", DocumentFormat::Hwpx, "hwpx"),
+            ("identity", DocumentFormat::Hwp, "hwp"), ("identity", DocumentFormat::Hwpx, "hwpx"),
+            ("workspace-late", DocumentFormat::Hwp, "hwp"), ("workspace-late", DocumentFormat::Hwpx, "hwpx"),
+            ("coordinates", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
-            let path = scratch.path().join(format!("{case}.{ext}"));
+            let grid_protection = matches!(case, "readonly-late" | "identity" | "workspace-late");
+            let directory = if grid_protection { scratch.path().join("grid-protection") } else { scratch.path().to_owned() };
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join(format!("{case}.{ext}"));
             std::fs::write(&path, &original).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
             window_tabs_test::click_table_cell(&window, 0, 1, false);
@@ -173,6 +181,17 @@ fn native_openai_a038_empty_column_delete_menu() {
             let invoke = || menu(owner, command);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
+            if case == "readonly" {
+                let permissions = protect_grid_case(case, scratch.path(), &path).unwrap();
+                invoke();
+                assert!(!state.model_session.has_request());
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                std::fs::set_permissions(&path, permissions).unwrap();
+                println!("{ext}/{case}: request rejected, original and Undo preserved");
+                continue;
+            }
             if case == "deny" {
                 decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
                 assert!(!state.model_session.has_request());
@@ -237,6 +256,7 @@ fn native_openai_a038_empty_column_delete_menu() {
                 assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
             }
             let active = stamp();
+            let permissions = protect_grid_case(case, scratch.path(), &path);
             release.send(()).unwrap();
             server.join().unwrap();
             wait_for_worker(state);
@@ -259,13 +279,14 @@ fn native_openai_a038_empty_column_delete_menu() {
                 assert_eq!(std::fs::read(path).unwrap(), original);
                 continue;
             }
-            let apply = case == "apply";
+            let apply = matches!(case, "apply" | "readonly-late" | "identity");
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             unsafe { let _ = KillTimer(Some(owner), 127); }
-            assert_eq!(REVIEW_ACTION.take().is_some(), matches!(case, "stale" | "tab" | "revision"));
-            if matches!(case, "stale" | "tab" | "revision") {
+            let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late");
+            assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review);
+            if skipped_review {
                 assert_eq!(stamp(), active);
             } else {
                 let [title, old, proposed] = OBSERVED.take().unwrap();
@@ -273,7 +294,7 @@ fn native_openai_a038_empty_column_delete_menu() {
                 assert!(old.contains(&format!("{case}.{ext}")));
                 assert!(proposed.contains("선택한 빈 열 삭제 (2열)"));
             }
-            if apply {
+            if case == "apply" {
                 assert_eq!(stamp().revision, before.revision + 1);
                 let initial = editor.open_document(&original).unwrap();
                 let table = editor.tables(initial, fixture::BODY).unwrap()[0];
@@ -307,6 +328,16 @@ fn native_openai_a038_empty_column_delete_menu() {
                 assert_eq!(stamp(), undone);
             } else {
                 assert_eq!(stamp(), active);
+            }
+            if grid_protection {
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                if let Some(permissions) = permissions { std::fs::set_permissions(&path, permissions).unwrap(); }
+                if case == "workspace-late" {
+                    FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = scratch.path().to_owned());
+                }
+                println!("{ext}/{case}: original and Undo preserved");
             }
             assert!(std::fs::read(path).unwrap() == original);
         }

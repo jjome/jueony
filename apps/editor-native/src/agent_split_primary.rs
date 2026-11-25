@@ -181,6 +181,16 @@ impl SimpleCellTextReview {
 }
 
 impl SplitPrimaryTarget {
+    pub(super) fn verify_writable_source(&self) -> Result<(), AgentEditError> {
+        if let Some((path, _)) = &self.source {
+            let metadata = std::fs::metadata(path).map_err(|_| AgentEditError::SourceUnavailable)?;
+            if metadata.permissions().readonly() {
+                return Err(AgentEditError::ProtectedRange);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
     ) -> Result<Self, AgentEditError> {

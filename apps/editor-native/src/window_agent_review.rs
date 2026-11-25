@@ -261,7 +261,9 @@ impl WindowState {
     }
 
     pub(super) fn empty_row_delete_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedEmptyRowDelete) -> bool {
-        self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+        self.active_document_tab() == prepared.tab
+            && self.active_document_allows_cell_edit()
+            && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }
 
     pub(super) fn confirm_prepared_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete) {
@@ -293,7 +295,9 @@ impl WindowState {
     }
 
     pub(super) fn empty_column_delete_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedEmptyColumnDelete) -> bool {
-        self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+        self.active_document_tab() == prepared.tab
+            && self.active_document_allows_cell_edit()
+            && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }
 
     pub(super) fn confirm_prepared_empty_column_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyColumnDelete) {
@@ -325,7 +329,9 @@ impl WindowState {
     }
 
     pub(super) fn simple_column_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleColumn) -> bool {
-        self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+        self.active_document_tab() == prepared.tab
+            && self.active_document_allows_cell_edit()
+            && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }
 
     pub(super) fn confirm_prepared_simple_column(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleColumn) {

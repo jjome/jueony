@@ -114,6 +114,41 @@ mod row_delete_wire;
 mod column_delete_wire;
 
 #[cfg(feature = "model-loopback-tests")]
+fn protect_grid_case(case: &str, scratch: &std::path::Path, path: &std::path::Path) -> Option<std::fs::Permissions> {
+    match case {
+        "readonly" | "readonly-late" => {
+            let permissions = std::fs::metadata(path).unwrap().permissions();
+            let mut readonly = permissions.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(path, readonly).unwrap();
+            Some(permissions)
+        }
+        "identity" => {
+            let displaced = path.with_extension(format!("{}.displaced", path.extension().unwrap().to_string_lossy()));
+            std::fs::rename(path, &displaced).unwrap();
+            std::fs::copy(displaced, path).unwrap();
+            None
+        }
+        "workspace-late" => {
+            use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+            let profile = scratch.join(format!("protected-{}", path.extension().unwrap().to_string_lossy()));
+            std::fs::create_dir(&profile).unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 격자 보호" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            store.set_work_root(workspace, path.parent()).unwrap();
+            let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let relative = FolderRelativePath::parse(std::path::Path::new(path.file_name().unwrap())).unwrap();
+            WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap()
+                .protect_file(&relative, true).unwrap();
+            FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = profile);
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_rectangle_merge_wire_test.rs"]
 mod rectangle_merge_wire;
 

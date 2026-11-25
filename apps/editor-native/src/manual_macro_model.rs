@@ -68,6 +68,7 @@ enum Step {
     DeleteEmptyColumn { slot: u8 },
     ReplaceCell { slot: u8 },
     SetTableRowBreak { slot: u8 },
+    EnableTableHeadingRepeat { slot: u8 },
     ResizeInlinePng { slot: u8 },
     ResizeRectangleAxis { slot: u8 },
 }
@@ -98,7 +99,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetTableRowBreak(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -113,6 +114,7 @@ impl PreparedManualRequest {
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
             [Command::SetTableRowBreak(_)] => Step::SetTableRowBreak { slot },
+            [Command::EnableTableHeadingRepeat(_)] => Step::EnableTableHeadingRepeat { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
             [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
@@ -124,7 +126,7 @@ impl PreparedManualRequest {
                 let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
                 Some(review_flat_cell(&recipe, editor, &context, cell)?)
             }
-            Step::SetTableRowBreak { .. } => Some(document_fingerprint(editor, &context)?),
+            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } => Some(document_fingerprint(editor, &context)?),
             _ => None,
         };
         let prepared = Self {
@@ -174,6 +176,22 @@ impl PreparedManualRequest {
                 self.recipe.preview_recorded_table_row_break(editor, current.version, *cell)
                     .map_err(ManualModelError::Replay)?;
                 if self.table_source != Some(document_fingerprint(editor, current)?) {
+                    return Err(ManualModelError::ChangedContext);
+                }
+                Ok(())
+            }
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) => {
+                let table = editor.comparison_source_table(current.version, 256)
+                    .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?
+                    .filter(|table| table.address == crate::adapters::engine_table(cell.table))
+                    .ok_or(ManualModelError::ChangedContext)?;
+                let [before, _] = self.recipe.preview_recorded_table_heading_repeat(editor, current.version, *cell)
+                    .map_err(ManualModelError::Replay)?.review();
+                let (rows, _) = table.dimensions;
+                if before.header_rows >= rows
+                    || table.cells.iter().any(|entry| entry.span != (1, 1) || entry.paragraphs.len() != 1)
+                    || self.table_source != Some(document_fingerprint(editor, current)?)
+                {
                     return Err(ManualModelError::ChangedContext);
                 }
                 Ok(())
@@ -280,6 +298,17 @@ impl ManualReplayReview {
             return Ok((format!("{label}\n{}", change.before), format!("{label}\n{}", change.after)));
         }
         if let ManualTarget::Table(cell) = self.0.context.target {
+            if matches!(self.0.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) {
+                let [before, after] = self.0.recipe.preview_recorded_table_heading_repeat(editor, self.0.context.version, cell)
+                    .map_err(ManualModelError::Replay)?.review();
+                let describe = |settings: crate::TablePagination| format!(
+                    "구역 {} · 문단 {} · 표 {} · {}행 {}열\n제목 행 {}개 · 반복 {}",
+                    cell.table.anchor.section + 1, cell.table.anchor.index + 1, cell.table.control + 1,
+                    u32::from(cell.row) + 1, u32::from(cell.column) + 1, settings.header_rows,
+                    if settings.repeat_header { "켜짐" } else { "꺼짐" },
+                );
+                return Ok((describe(before), describe(after)));
+            }
             if matches!(self.0.plan.steps[0], Step::SetTableRowBreak { .. }) {
                 let (before, after) = self.0.recipe.preview_recorded_table_row_break(editor, self.0.context.version, cell)
                     .map_err(ManualModelError::Replay)?.review();
@@ -348,6 +377,8 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
+            Step::EnableTableHeadingRepeat { .. } => self.0.recipe.preview_recorded_table_heading_repeat(editor, version, cell)
+                .and_then(|review| review.approve().record(editor, version, publish)),
             Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
             Step::ReplaceCell { .. } => {
@@ -379,6 +410,8 @@ impl ApprovedManualReplay {
                 Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply_delete(editor, version, *cell, current.format))
                     .map_err(ManualModelError::Replay),
+                Step::EnableTableHeadingRepeat { .. } => self.0.recipe.preview_recorded_table_heading_repeat(editor, version, *cell)
+                    .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::ReplaceCell { .. } => {

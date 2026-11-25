@@ -678,19 +678,25 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
-    exercise_model_table_recording::<false>("N038CellSave");
+    exercise_model_table_recording::<false, false>("N038CellSave");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_row_break_replays_with_atomic_recording_and_local_repeat() {
-    exercise_model_table_recording::<true>("N038RowBreak");
+    exercise_model_table_recording::<true, false>("N038RowBreak");
 }
 
-fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static str) {
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_heading_repeat_replays_with_atomic_recording_and_local_repeat() {
+    exercise_model_table_recording::<false, true>("N038HeadingRepeat");
+}
+
+fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{CellParagraph, CellTextRange, CellTextPosition, PageLength, ReplaceCellText, TablePageBreak, TablePagination, TextPosition, macro_replay::{CellParagraphProposal, DocumentMacro, TableRowBreakProposal}};
+    use jueony_editor_native::{CellParagraph, CellTextRange, CellTextPosition, PageLength, ReplaceCellText, TablePageBreak, TablePagination, TextPosition, macro_replay::{CellParagraphProposal, DocumentMacro, TableHeadingRepeatProposal, TableRowBreakProposal}};
     on_test_desktop(desktop_name, |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
@@ -729,7 +735,8 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
         }).unwrap();
         let seed = editor.insert_table_with_width(version, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
         {
-            let plan = if ROW_BREAK { r#"{"steps":[{"command":"set_table_row_break","slot":1}]}"# }
+            let plan = if HEADING { r#"{"steps":[{"command":"enable_table_heading_repeat","slot":1}]}"# }
+                else if ROW_BREAK { r#"{"steps":[{"command":"set_table_row_break","slot":1}]}"# }
                 else { r#"{"steps":[{"command":"replace_cell","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let workspace_name = format!("합성 표 {ext}");
@@ -750,11 +757,13 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                 let seeded = editor.replace_cell_text(ReplaceCellText {
                     version: seeded, range: CellTextRange { paragraph: CellParagraph { column: 1, ..first }, bytes: 0..0 }, replacement: "이웃",
                 }).unwrap().version;
-                let original_mode = if format == DocumentFormat::Hwp { TablePageBreak::None } else { TablePageBreak::Cell };
-                let seeded = if ROW_BREAK {
+                let original_mode = if HEADING { TablePageBreak::Row }
+                    else if format == DocumentFormat::Hwp { TablePageBreak::None } else { TablePageBreak::Cell };
+                let headers = 1;
+                let seeded = if ROW_BREAK || HEADING {
                     let settings = editor.table_pagination(seeded, table).unwrap();
                     let styled = editor.set_cell_alignment(seeded, first, jueony_editor_native::ParagraphAlignment::Center).unwrap();
-                    editor.set_table_pagination(styled, table, TablePagination { page_break: original_mode, ..settings }).unwrap()
+                    editor.set_table_pagination(styled, table, TablePagination { page_break: original_mode, header_rows: if HEADING { headers } else { settings.header_rows }, repeat_header: false }).unwrap()
                 } else { seeded };
                 let original_bytes = editor.encode_document(seeded, format).unwrap();
                 std::fs::write(&input, &original_bytes).unwrap();
@@ -766,7 +775,13 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                 store.save(workspace, name, "전", "후").unwrap();
                 let original_layout = editor.page_layout(original_version, 0..1).unwrap();
                 let settings = editor.table_pagination(original_version, table).unwrap();
-                if ROW_BREAK {
+                if HEADING {
+                    let proposal = TableHeadingRepeatProposal::preview(&editor, original_version, cell).unwrap();
+                    assert_eq!(proposal.review(), [settings, TablePagination { repeat_header: true, ..settings }]);
+                    assert_eq!(settings.header_rows, headers);
+                    proposal.approve().record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                        .unwrap().unwrap();
+                } else if ROW_BREAK {
                     let proposal = TableRowBreakProposal::preview(&editor, original_version, cell).unwrap();
                     assert_eq!(proposal.review(), (original_mode, TablePageBreak::Row));
                     proposal.approve().record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
@@ -781,17 +796,21 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                 let chosen = || state.preview.borrow().current_table_row_break_macro().unwrap().1;
                 assert_eq!(chosen(), cell);
                 let revision = || state.preview.borrow().page_with_version().unwrap().0;
-                let before = revision();
+
                 let saved_name = "별도 업무 기록";
                 store.save(workspace, saved_name, "전", "후").unwrap();
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
-                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply"] {
+                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply-without-save", "apply"] {
+                    if case == "apply-without-save" && !HEADING { continue; }
+                    let before = revision();
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
-                        let steps = VecDeque::from([
-                            ("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize),
-                        ]);
+                        let steps = if case == "apply-without-save" {
+                            VecDeque::from([("저장된 반복 치환", 658)])
+                        } else {
+                            VecDeque::from([("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize)])
+                        };
                         run_macro_steps(&window, steps, None, true);
                     };
                     EDIT_ACCEPT.set(case != "decline-edit");
@@ -888,10 +907,11 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert!(!state.model_session.has_request(), "{ext}/{case}");
                     assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
-                    assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
+                    assert_eq!(revision().revision, before.revision + u64::from(matches!(case, "apply" | "apply-without-save")), "{ext}/{case}");
                     assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
                     if case == "late-selection" { crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false); }
                     assert_eq!(chosen(), cell);
+                    if case == "apply-without-save" { menu(owner, MenuCommand::Undo); }
                     assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
                 }
 
@@ -901,10 +921,10 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                 let reopened = editor.page_layout(saved_version, 0..1).unwrap();
                 let cells = &reopened.pages[0].table_cells;
                 assert_eq!(cells.len(), 4);
-                assert_eq!(editor.cell_paragraph(saved_version, cell), Ok(if ROW_BREAK { "원문" } else { "변경" }));
-                if ROW_BREAK {
+                assert_eq!(editor.cell_paragraph(saved_version, cell), Ok(if ROW_BREAK || HEADING { "원문" } else { "변경" }));
+                if ROW_BREAK || HEADING {
                     assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
-                    assert_eq!(editor.table_pagination(saved_version, table), Ok(TablePagination { page_break: TablePageBreak::Row, ..settings }));
+                    assert_eq!(editor.table_pagination(saved_version, table), Ok(TablePagination { page_break: TablePageBreak::Row, repeat_header: HEADING || settings.repeat_header, ..settings }));
                     assert_eq!(editor.cell_alignment(saved_version, cell), Ok(jueony_editor_native::ParagraphAlignment::Center));
                     let old = &original_layout.pages[0].table_cells;
                     assert_eq!(cells.len(), old.len());
@@ -924,7 +944,7 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                 let undone = revision();
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
-                if ROW_BREAK {
+                if ROW_BREAK || HEADING {
                     assert_eq!(chosen(), cell);
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
@@ -933,7 +953,8 @@ fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static 
                     let index = store.list(workspace).unwrap().iter().position(|entry| entry.name() == saved_name).unwrap();
                     crate::window::window_form_copy_test::set_macro_test_index(index);
                     run_macro_steps(&window, VecDeque::from([
-                        ("저장된 반복 치환", 640), ("표 행 나눔 기록 확인", IDOK.0 as usize),
+                        ("저장된 반복 치환", if HEADING { 646 } else { 640 }),
+                        (if HEADING { "제목 행 반복 기록 확인" } else { "표 행 나눔 기록 확인" }, IDOK.0 as usize),
                     ]), None, true);
                     crate::window::window_form_copy_test::set_macro_test_index(0);
                     assert_eq!(revision().revision, undone.revision + 1);

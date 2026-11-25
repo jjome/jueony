@@ -110,18 +110,35 @@ fn visit_input_field(window: &Window, range: Option<(usize, usize)>) -> (usize, 
 fn input_field_restart_probe() {
     if std::env::var_os(INPUT_RESTART_ROOT).is_none() { return; }
     window_tabs_test::on_worker_desktop(INPUT_RESTART_TEST, || {
-        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use jueony_editor_native::{view_preferences::ViewPreferencesStore, workspaces::WorkspaceCommand};
         let root = PathBuf::from(std::env::var_os(INPUT_RESTART_ROOT).unwrap());
         let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
         let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let workspace = WorkspaceStore::open(&workspaces).unwrap().state().active_workspace().unwrap();
+        let views = profile.ensure().unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;
         state.load_view_profile(profile);
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
         for extension in ["hwp", "hwpx"] {
             for (label, expected) in FIELD_RANGES {
-                state.open_document_path(window.hwnd, root.join(format!("{label}.{extension}")));
+                let path = root.join(format!("{label}.{extension}"));
+                state.open_document_path(window.hwnd, path.clone());
                 assert_eq!(visit_input_field(&window, None), expected);
+                if label == "reverse" {
+                    let bytes = std::fs::read(&path).unwrap();
+                    let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
+                    let saved = store.load_input_field_view().unwrap().value().unwrap();
+                    let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+                    let mut editor = jueony_editor_native::open();
+                    let version = editor.open_document(&bytes).unwrap();
+                    let [owner] = editor.body_fields(version).unwrap().try_into().unwrap();
+                    assert_eq!(saved.restore(fingerprint, &editor, version, &owner), Some((7, 0)));
+                    let mut different = owner;
+                    different.address.control += 1;
+                    assert_eq!(saved.restore(fingerprint, &editor, version, &different), None);
+                    assert_eq!(std::fs::read(path).unwrap(), bytes);
+                }
                 state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 });
                 assert!(state.preview.borrow().input_field_at_caret().unwrap().is_none());
             }

@@ -555,7 +555,7 @@ impl fmt::Display for AgentToolPortError {
 }
 
 pub(crate) struct WindowAgentReview {
-    citation: Option<crate::reference_citation_edit::NativeCitationProof>,
+    citation: Option<crate::reference_citation_edit::CitationEditProof>,
     port: AgentToolPort,
     round: AgentToolRound,
     editor: Arc<()>,
@@ -595,7 +595,7 @@ impl WindowAgentReview {
         Ok(Self { citation: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
     }
 
-    pub(crate) fn bind_citation(&mut self, proof: crate::reference_citation_edit::NativeCitationProof) {
+    pub(crate) fn bind_citation(&mut self, proof: crate::reference_citation_edit::CitationEditProof) {
         self.citation = Some(proof);
     }
 

@@ -17,6 +17,8 @@ mod profile_directory;
 mod reference_approval;
 #[path = "../src/reference_citation_edit.rs"]
 mod reference_citation_edit;
+#[path = "support/excel_fixture.rs"]
+mod workbook_fixture;
 
 // Unrelated imported app modules refer to the UI page validator. The tested
 // WindowAgentReview::apply receives an explicit failure injector instead.
@@ -611,7 +613,7 @@ fn body_rtl_shape(bytes: &[u8]) -> (String, String) {
 #[test]
 fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
     use document_tabs::DocumentTabId;
-    use reference_citation_edit::CitationBodyEdit;
+    use reference_citation_edit::{CitationEditProof, CitationEditSource};
     let tab = DocumentTabId::new(1).unwrap();
     let other_tab = DocumentTabId::new(2).unwrap();
     let model = ModelSelection::openai("synthetic-citation-edit".into()).unwrap();
@@ -652,7 +654,6 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
             let range = TextRange { paragraph: PARAGRAPH, bytes: start..start + "APPROVED_SELECTION".len() };
             if matches!(case, "model-save" | "external-after-model-save") {
                 use agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
-                use reference_citation_edit::NativeCitationProof;
                 let mut chat = chat_record::ChatModelContext::open(&profile).unwrap().unwrap();
                 review_native::<std::io::Error>(&mut store, &source, &model, |review| Ok(Some(review.approve())))
                     .unwrap().unwrap();
@@ -663,10 +664,10 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
                 if case == "external-after-model-save" {
                     store.refresh().unwrap();
                     store.apply(WorkspaceCommand::CreateWorkspace { name: "external" }).unwrap();
-                    assert!(NativeCitationProof::after_model_confirmation(source, tab.get(), before, after).is_err());
+                    assert!(CitationEditProof::after_model_confirmation(CitationEditSource::Native(source), tab.get(), before, after).is_err());
                     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
                 } else {
-                    let proof = NativeCitationProof::after_model_confirmation(source, tab.get(), before, after).unwrap();
+                    let proof = CitationEditProof::after_model_confirmation(CitationEditSource::Native(source), tab.get(), before, after).unwrap();
                     let mut review = WindowAgentReview::capture(&editor, version, range.clone(), None).unwrap();
                     review.bind_citation(proof);
                     assert!(!review.matches_citation_tab(Some(other_tab.get())));
@@ -682,14 +683,17 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
                 println!("{ext}/{case}: verified");
                 continue;
             }
-            let (pending, _) = CitationBodyEdit::approve_transfer::<std::io::Error>(
-                &mut store, source, &model, &editor, tab, version, range.clone(),
-                |review| Ok(Some(review.approve())),
-            ).unwrap().unwrap();
-            let (proposal, comparison) = pending.receive(&mut store, "확인한 변경".into()).unwrap();
-            assert_eq!(comparison.changed, 1);
-            let approved = proposal.respond(case != "approval-cancel").unwrap();
-            if let Some(approved) = approved {
+            use agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+            review_native::<std::io::Error>(&mut store, &source, &model, |review| Ok(Some(review.approve())))
+                .unwrap().unwrap();
+            let revision = store.state().revision();
+            let proof = CitationEditProof::after_model_confirmation(CitationEditSource::Native(source), tab.get(), revision, revision).unwrap();
+            let mut review = WindowAgentReview::capture(&editor, version, range.clone(), None).unwrap();
+            review.bind_citation(proof);
+            assert_eq!(review.receive(vec![AgentToolCall { id: "synthetic".into(),
+                name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "확인한 변경".into() }]).unwrap().changed, 1);
+            if case != "approval-cancel" {
+                review.confirm().unwrap();
                 if case == "replacement" {
                     fs::rename(&path, folder.join("parked")).unwrap();
                     fs::write(&path, &source_bytes).unwrap();
@@ -700,8 +704,7 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
                         version, range: TextRange { paragraph: PARAGRAPH, bytes: 0..0 }, replacement: "X",
                     }).unwrap()
                 } else { version };
-                let result = approved.apply(&mut store, &mut editor, if case == "tab" { other_tab } else { tab },
-                    current, Some(range), format, 0, preview::validate_page);
+                let result = if review.matches_citation_tab(Some(if case == "tab" { other_tab.get() } else { tab.get() })) { review.apply(&mut editor, current, Some(range), format, 0, preview::validate_page) } else { Err(agent_review::AgentToolPortError::StaleCitation) };
                 if case == "success" {
                     let (receipt, _) = result.unwrap();
                     assert_eq!(editor.paragraph(receipt.version, PARAGRAPH).unwrap(), DOCUMENT.replace("APPROVED_SELECTION", "확인한 변경"));
@@ -721,6 +724,117 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
             assert_eq!(fs::read(&target).unwrap(), expected);
             assert_eq!(fs::read(&path).unwrap(), source_bytes);
             println!("{ext}/{case}: verified");
+        }
+    }
+}
+
+#[test]
+fn approved_excel_citation_edit_records_git_only_on_apply() {
+    use agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+    use jueony_editor_native::{
+        document_history::WorkspaceHistory, temporary_references::ExcelReference,
+    };
+    use reference_citation_edit::{CitationEditProof, CitationEditSource};
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for case in ["cancel", "identity", "sha256", "detach", "registered-detach", "apply", "registered-apply"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let profile = tmp.path().join("profile");
+            let root = tmp.path().join("documents");
+            let linked = tmp.path().join("linked");
+            for dir in [&profile, &root, &linked] { fs::create_dir(dir).unwrap(); }
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "Excel".into() }).unwrap()
+                else { panic!("workspace") };
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let folder = store.attach_folder(workspace, &linked).unwrap();
+            let path = linked.join("proof.xlsx");
+            let original = workbook_fixture::fixture("worksheets/current.xml", "이전", "48000.00");
+            fs::write(&path, &original).unwrap();
+            let registered = case.starts_with("registered")
+                .then(|| store.attach_reference_file(workspace, &path, "proof.xlsx").unwrap());
+            let reference = match registered {
+                Some(id) => ExcelReference::attach_registered(&mut store, id).unwrap(),
+                None => ExcelReference::attach_linked(&mut store, folder,
+                    &FolderRelativePath::parse(Path::new("proof.xlsx")).unwrap()).unwrap(),
+            };
+            let citation = reference.cite_cell(&mut store, "현행", "B1").unwrap().unwrap();
+            assert_eq!(reference.read_citation(&mut store, &citation).unwrap(), "48000.00");
+            let model = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
+            let send = reference.capture_review(&mut store, &model, &citation).unwrap();
+            reference.consume_approval(&mut store, &model, send.approve()).unwrap();
+
+            let mut editor = open();
+            let version = fixture(&mut editor, "ABCD");
+            let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+            let file = root.join(format!("target.{extension}"));
+            editor.save_document_with_automatic_history(version, Some(file.clone()), &mut store, workspace).unwrap().1.unwrap();
+            let disk = fs::read(&file).unwrap();
+            let version = editor.open_file(file.clone()).unwrap();
+            let id = editor.workspace_history_document_id(version, &mut store, workspace).unwrap().unwrap();
+            let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
+            let baseline = history.versions(&id, format).unwrap();
+            assert_eq!(baseline.len(), 1);
+            let mut chat = chat_record::ChatModelContext::open(&profile).unwrap().unwrap();
+            let before = chat.revision();
+            chat.confirm(model.clone()).unwrap();
+            let proof = CitationEditProof::after_model_confirmation(
+                CitationEditSource::Excel { reference, citation, profile: profile.clone(), workspace, revision: before },
+                1, before, chat.revision(),
+            ).unwrap();
+            let range = TextRange { paragraph: PARAGRAPH, bytes: 0..4 };
+            let mut review = WindowAgentReview::capture(&editor, version, range.clone(), None).unwrap();
+            review.bind_citation(proof);
+            review.receive(vec![AgentToolCall { id: "synthetic".into(), name: REPLACE_BODY_TOOL.into(),
+                slot: 0, replacement: "REVIEWED".into() }]).unwrap();
+            if case != "cancel" {
+                review.confirm().unwrap();
+                let before_bytes = editor.encode_document(version, format).unwrap();
+                let pending = editor.capture_approved_edit_history(version, &profile, format).unwrap().unwrap();
+                match case {
+                    "identity" => {
+                        fs::rename(&path, linked.join("parked")).unwrap();
+                        fs::write(&path, &original).unwrap();
+                    }
+                    "sha256" => fs::write(&path, workbook_fixture::fixture("worksheets/current.xml", "이전", "99000")).unwrap(),
+                    "detach" => { store.refresh().unwrap(); store.detach_folder(workspace, folder).unwrap(); }
+                    "registered-detach" => {
+                        store.refresh().unwrap();
+                        store.detach_reference_file(workspace, registered.unwrap()).unwrap();
+                    }
+                    _ => {}
+                }
+                let result = review.apply(&mut editor, version, Some(range), format, 0, preview::validate_page);
+                if case.ends_with("apply") {
+                    let (receipt, _) = result.unwrap();
+                    pending.record(&editor, receipt.version).unwrap();
+                    let versions = history.versions(&id, format).unwrap();
+                    assert_eq!(versions.len(), 2);
+                    let edit = versions.iter().find(|entry| entry.name.starts_with("ai-")).unwrap();
+                    assert_eq!(history.read_before_version(&id, format, &edit.id).unwrap(),
+                        Some(before_bytes));
+                    assert_eq!(history.read_version(&id, format, &edit.id).unwrap(),
+                        Some(editor.encode_document(receipt.version, format).unwrap()));
+                    assert_eq!(fs::read(&file).unwrap(), disk);
+                    store.refresh().unwrap();
+                    editor.save_document_with_automatic_history(receipt.version, None, &mut store, workspace).unwrap().1.unwrap();
+                    let versions = history.versions(&id, format).unwrap();
+                    assert_eq!(versions.len(), 3);
+                    let save = versions.iter().find(|entry| entry.name.starts_with("auto-") && entry.id != baseline[0].id).unwrap();
+                    assert_eq!(history.read_before_version(&id, format, &save.id).unwrap(), None);
+                    assert_eq!(history.read_version(&id, format, &save.id).unwrap(), Some(fs::read(&file).unwrap()));
+                    let undone = editor.undo(receipt.version).unwrap();
+                    assert_eq!(editor.paragraph(undone, PARAGRAPH), Ok("ABCD"));
+                    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                } else { assert!(result.is_err(), "{extension}/{case}"); }
+            }
+            if !case.ends_with("apply") {
+                assert_eq!(history.versions(&id, format).unwrap()[0].id, baseline[0].id);
+                assert_eq!(history.versions(&id, format).unwrap().len(), 1);
+                assert_eq!(fs::read(&file).unwrap(), disk);
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            }
+            println!("{extension}/{case}: verified");
         }
     }
 }

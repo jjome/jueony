@@ -1,0 +1,31 @@
+# NR-21/NR-24 XLSX 인용으로 선택 본문 바꾸기
+
+기준은 로컬 main `beaf970296edda94f052271f17cb963eb040cc54`이다. 기존 메뉴 1677에서 연결된 XLSX의 검색 결과를 고르면 시트와 셀을 고정하고 그 한 셀의 값 전체를 기존 전송 검토에 표시한다. 승인된 값과 시트·셀만 인용 데이터로 전달한다. 검색어에 맞은 일부 문자열과 다른 셀은 전송 대상에 포함하지 않는다. 일반 읽기 전용 메뉴의 검색 결과와 전송 규칙은 기존대로 유지된다.
+
+기존 공용 `WindowAgentReview`가 인용 증명을 소유한다. 제안 비교와 실제 적용에서 등록/폴더 연결과 업무·채팅 상태, 정확한 셀 좌표, 원본 파일 식별자 및 SHA-256을 확인한다. 일반 모델 확인에서 앱이 직접 저장한 개정만 인계받는다. 적용 중에는 원본과 업무 개정의 가드를 유지한다. 공용 승인 경로가 대상 탭·선택·문서 개정, 동일 형식 사본, 편집 전후 이력 및 단일 Undo를 처리한다. 시험 전용 별도 편집 도메인을 제거했다.
+
+## 재현
+
+Windows의 기존 오프라인 Rust 캐시를 사용했다. 이 작업트리의 무시 경로 `build/nr21-citation-approval`에서 `excel-bin-metadata.ps1`로 일반 앱 진입점의 rustc 메타데이터 검사를 실행했다. 앱은 일반 cfg로 검사하고 라이브러리는 루프백 시험과 공유하는 로컬 RLIB를 사용했다.
+
+`excel-r10.ps1`로 시험 바이너리를 준비하고 `excel-citation-r10.exe --exact approved_excel_citation_edit_records_git_only_on_apply --nocapture --test-threads=1` 및 `--exact approved_citation_body_edit_rejects_stale_source_before_mutating --nocapture --test-threads=1`를 실행했다. 기준의 앱 전용 문단 탭 테스트가 R10 스텁에 없는 모듈을 요구하므로 준비용 R10 미러의 해당 테스트만 비활성화했다. 제품 소스와 제출한 시험 소스에는 그 보정이 없다.
+
+XLSX 표적은 HWP/HWPX 각각 취소, 동일 바이트 교체, 동일 파일의 SHA-256 변경, 폴더 해제, 직접 등록 해제, 정상 승인, 직접 등록 정상 승인을 통과했다. 실패한 적용은 기준 Git 사건 하나와 원문을 보존하고 Undo를 생성하지 않았다. 정상 경로에서 실제 Git 저장소의 AI 전후 바이트를 편집기의 동일 형식 인코딩과 비교했다. 별도 일반 저장의 새 Git 사건은 디스크 바이트와 같았고 AI 전 상태를 포함하지 않았다. 한 번의 Undo로 원래 본문을 복구했다. 기존 HWP/HWPX 인용 승인 표적은 각 형식 8건을 통과했다. 원시 로그는 각각 `excel-r10-final.log`, `excel-r10-native-final.log`다.
+
+`excel-win32.ps1`은 기존 캐시를 사용해 별도 Win32 데스크톱의 시험 앱을 준비하고 아래 표적을 실행한다. 같은 EXE의 기존 HWP/HWPX 인용 메뉴 회귀에는 마지막 시험 이름을 `native_openai_citation_rewrite_menu`로 바꾼다. 두 실행은 각각 폐기 프로필과 루프백 WinHTTP를 사용했다.
+
+```powershell
+.\excel-citation-app-test.exe --exact window::window_model_agent_test::window_citation_rewrite_test::native_openai_excel_citation_rewrite_menu --include-ignored --nocapture --test-threads=1
+```
+
+XLSX 메뉴 표적은 대상 형식마다 요청 취소, 전송 취소, 별도 편집 승인 취소, 승인 후 동일 바이트 원본 교체, 승인 후 폴더 연결 해제, 정상 적용을 통과했다. 루프백에서 인용 배열 하나, `현행!B1`, 값 `48000.00`을 확인했다. 부정 사례에서 대상 파일·개정과 Git 사건을 그대로 유지했다. 정상에서 AI 전후 기록 재열기, 별도 일반 저장 사건과 디스크 바이트의 일치 및 한 번의 Undo를 확인했다. 기존 HWP/HWPX 출처 메뉴 표적도 두 형식에서 각각 5건 통과했다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| `excel-citation-app-test.exe` | `FB1162B51A3CC31B264C7D814701567881593E67BDAF2AFA3E35DD9669153B27` |
+| `win32-excel-citation.log` | `72BE0ED7B27B38C0A0B5ED0FD38AC035A401A6670EFE3800D0EE14C0C18B4949` |
+| `win32-native-regression.log` | `75EA062B1A8D2AD09FB40279DBC536481CEC5172877CB71933F3A3E7A2BE4CF5` |
+| `excel-r10-final.log` | `3784F3E71F993609FFEE71C464B6543A118ACA8195BC9470F3C15675DA6DBACC` |
+| `excel-r10-native-final.log` | `8D1F294AC203C9D07D79B6FC43CA8E34A1823C0F3AB9CFA9482FA1AAD306FFAE` |
+
+직접 등록한 XLSX의 적용·해제 검증은 R10 포트에서 수행했다. Win32 루프백은 연결 폴더 경로를 사용했다. 운영 계정, 실사용 프로필, 외부 네트워크와 릴리스 패키징은 검증 범위 밖이다.

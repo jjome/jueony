@@ -342,6 +342,32 @@ impl ExcelReference {
         self.verified_linked_bytes(store).map(|(_, hold)| hold)
     }
 
+    /// Recheck a previously approved cell and keep its connected workbook
+    /// open through application. Only the approved model write may advance the generation.
+    pub fn hold_for_approved_edit(
+        &self, store: &mut WorkspaceStore, citation: &ExcelCitation, approved_revision: u64,
+    ) -> Result<LinkedDocumentHold, TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        self.excerpt(scope, citation)?;
+        if let Some(registered) = self.registered {
+            if registered.revision != approved_revision {
+                return Err(TemporaryReferenceError::SourceChanged);
+            }
+            let (bytes, identity, hold) = store.read_reference_file_held(self.scope.workspace, registered.id)
+                .map_err(|_| TemporaryReferenceError::SourceChanged)?;
+            if identity != registered.identity {
+                return Err(TemporaryReferenceError::SourceChanged);
+            }
+            check_fingerprint(&self.source, &bytes)?;
+            return Ok(hold);
+        }
+        self.verified_linked_bytes(store).map(|(_, hold)| hold)
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.linked.is_some() || self.registered.is_some()
+    }
+
     fn verified_linked_bytes(&self, store: &WorkspaceStore) -> Result<(Vec<u8>, LinkedDocumentHold), TemporaryReferenceError> {
         let (folder, path, expected_identity) = self.linked.as_ref().ok_or(TemporaryReferenceError::SourceChanged)?;
         let (bytes, identity, hold) = store.read_linked_original_held_with_budget(self.scope.workspace, *folder, path, None)

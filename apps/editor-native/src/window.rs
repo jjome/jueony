@@ -1189,9 +1189,19 @@ impl WindowState {
         };
         let source = if command == ModelCommand::WithReference || citation_rewrite {
             match open_reference_source(hwnd) {
-                Ok(Some(source)) => {
-                    if citation_rewrite && !matches!(&source.1, SelectedReference::Native(_)) {
-                        return self.set_notice(hwnd, "본문 치환에는 연결된 HWP 또는 HWPX 인용을 선택하세요.");
+                Ok(Some(mut source)) => {
+                    if citation_rewrite {
+                        match &mut source.1 {
+                            SelectedReference::Native(_) => {}
+                            SelectedReference::Excel { reference, citation } if reference.is_connected() => {
+                                match reference.cite_cell(&mut source.0, citation.sheet(), citation.cell()) {
+                                    Ok(Some(cell)) => *citation = cell,
+                                    Ok(None) => return self.set_notice(hwnd, "선택한 XLSX 셀을 다시 확인하세요."),
+                                    Err(error) => return self.set_notice(hwnd, error.to_string()),
+                                }
+                            }
+                            _ => return self.set_notice(hwnd, "본문 치환에는 연결된 HWP, HWPX 또는 XLSX 인용을 선택하세요."),
+                        }
                     }
                     Some(source)
                 }
@@ -1728,8 +1738,16 @@ impl WindowState {
         let references = if let Some((mut store, source)) = source {
             match approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => {
-                    if citation_rewrite && let SelectedReference::Native(source) = source {
-                        citation_source = Some(source);
+                    if citation_rewrite {
+                        use crate::reference_citation_edit::CitationEditSource;
+                        citation_source = match source {
+                            SelectedReference::Native(source) => Some(CitationEditSource::Native(source)),
+                            SelectedReference::Excel { reference, citation } => store.state().active_workspace().map(|workspace| {
+                                CitationEditSource::Excel { reference, citation, workspace,
+                                    profile: store.directory().to_owned(), revision: store.state().revision() }
+                            }),
+                            _ => None,
+                        };
                     }
                     Some(data)
                 }
@@ -1754,7 +1772,7 @@ impl WindowState {
             if self.active_document_tab() != Some(tab) || !self.body_candidate_target_is_current(edit) {
                 return self.set_notice(hwnd, "인용으로 바꿀 선택과 문서가 변경되었습니다.");
             }
-            let proof = crate::reference_citation_edit::NativeCitationProof::after_model_confirmation(
+            let proof = crate::reference_citation_edit::CitationEditProof::after_model_confirmation(
                 source, tab.get(), before, chat.revision(),
             );
             match proof {

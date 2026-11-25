@@ -479,6 +479,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn rectangle_size(
+        &self, _document: &Self::Document, _page: u32, _owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn resize_rectangle_axis(
+        &self, _document: &mut Self::Document, _selection: crate::RectangleSelection,
+        _axis: crate::RectangleAxis, _extent: PageLength,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn inline_png_size(
         &self, _document: &Self::Document, _owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

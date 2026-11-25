@@ -63,7 +63,7 @@ pub use jueony::{PageHidePreview, PngBodyPageAppendPreview, PngBodyPageTransferP
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
 pub use model::{
-    PageBasicRectangle, PageTextBox,
+    PageBasicRectangle, PageTextBox, RectangleAxis, RectangleSelection,
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,

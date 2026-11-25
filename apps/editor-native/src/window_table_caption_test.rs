@@ -398,10 +398,7 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             assert!(!state.route_object_properties_key(hwnd, &key));
             service.end().unwrap();
             assert!(state.drain_tsf(hwnd, false));
-            drive_object_modal(&window, Action::Inspect {
-                script: "본문 직속 사각형".into(),
-                bounds: "너비 96.00  높이 48.00".into(),
-            }, None, || {
+            drive_object_modal(&window, Action::InspectEditableText { initial: "7200, 3600" }, None, || {
                 assert!(!state.route_tsf_key(&key));
                 assert!(state.route_object_properties_key(hwnd, &key));
             });
@@ -449,7 +446,7 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             assert_eq!(body().3, "p");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(body().3, "");
-            println!("{format:?}: rectangle pixels, click/owner, read-only P, cancel/focus, tab/page guards, Undo and reopen passed");
+            println!("{format:?}: rectangle pixels, click/owner, P size dialog cancel/focus, tab/page guards, Undo and reopen passed");
             drop(window);
             clear_quit();
         }

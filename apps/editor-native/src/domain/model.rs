@@ -453,6 +453,23 @@ pub struct DocumentPage {
     pub basic_rectangle: Option<PageBasicRectangle>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RectangleAxis { Width, Height }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RectangleSelection {
+    pub(crate) version: DocumentVersion,
+    pub(crate) page: u32,
+    pub(crate) owner: BodyObjectAddress,
+    pub(crate) size: (PageLength, PageLength),
+}
+
+impl RectangleSelection {
+    pub fn size(self) -> (PageLength, PageLength) {
+        self.size
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageBasicRectangle {
     pub owner: BodyObjectAddress,

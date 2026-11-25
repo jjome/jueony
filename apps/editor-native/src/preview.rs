@@ -2117,6 +2117,33 @@ impl Preview {
             && rectangle.hits(point.0, point.1)).then_some((rectangle, point))
     }
 
+    pub(crate) fn rectangle_selection(
+        &self, rectangle: jueony_editor_native::PageBasicRectangle,
+    ) -> Result<jueony_editor_native::RectangleSelection, DocumentError> {
+        if self.selected_rectangle().map(|(selected, _)| selected) != Some(rectangle) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let page = self.page().ok_or(DocumentError::StaleVersion)?.index;
+        self.editor.rectangle_selection(self.version, page, rectangle.owner)
+    }
+
+    pub(crate) fn resize_rectangle_axis(
+        &mut self, selection: jueony_editor_native::RectangleSelection,
+        axis: jueony_editor_native::RectangleAxis, extent: PageLength,
+    ) -> Result<bool, DocumentError> {
+        let rectangle = self.selected_rectangle().ok_or(DocumentError::StaleVersion)?.0;
+        if self.rectangle_selection(rectangle)? != selection {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.resize_rectangle_axis(selection, axis, extent)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        self.clear_rectangle_focus();
+        Ok(true)
+    }
+
     pub(crate) fn clear_rectangle_focus(&mut self) {
         self.rectangle_focus = None;
     }

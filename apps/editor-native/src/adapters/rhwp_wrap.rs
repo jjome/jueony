@@ -1382,6 +1382,40 @@ impl DocumentEngine for RhwpWrap {
         document.make_body_png_inline(picture_address(owner)).map_err(picture_error)
     }
 
+    fn rectangle_size(
+        &self, document: &Document, page: u32, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        let end = page.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
+        let owner = engine_body_object(owner);
+        let layout = document.layout(PageRange(page..end)).map_err(|_| DocumentError::InvalidPageRange)?;
+        if layout.pages.first().and_then(|page| page.basic_rectangle).map(|shape| shape.owner) != Some(owner) {
+            return Err(DocumentError::Unsupported);
+        }
+        let object = document.body_objects(owner.anchor)
+            .and_then(|items| items.into_iter().find(|item| item.address == owner))
+            .ok_or(DocumentError::Unsupported)?;
+        Ok((PageLength(object.width.0), PageLength(object.height.0)))
+    }
+
+    fn resize_rectangle_axis(
+        &self, document: &mut Document, selection: crate::RectangleSelection,
+        axis: crate::RectangleAxis, extent: PageLength,
+    ) -> Result<bool, DocumentError> {
+        if self.rectangle_size(document, selection.page, selection.owner).ok() != Some(selection.size) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (width, height) = selection.size;
+        let axis = match axis {
+            crate::RectangleAxis::Width => rhwp_wrap::RectangleResizeAxis::Width,
+            crate::RectangleAxis::Height => rhwp_wrap::RectangleResizeAxis::Height,
+        };
+        document.resize_body_rectangle_axis(
+            engine_body_object(selection.owner),
+            (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0)),
+            axis, rhwp_wrap::PageLength(extent.0),
+        ).map_err(edit_error)
+    }
+
     fn inline_png_size(
         &self, document: &Document, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

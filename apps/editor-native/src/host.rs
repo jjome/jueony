@@ -655,6 +655,20 @@ impl Host {
         self.editing.remove_cut_inline_png(document, version, owner, png)
     }
 
+    pub(crate) fn rectangle_selection(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<crate::RectangleSelection, DocumentError> {
+        let size = self.editing.rectangle_size(self.current_document(version)?, page, owner)?;
+        Ok(crate::RectangleSelection { version, page, owner, size })
+    }
+
+    pub(crate) fn resize_rectangle_axis(
+        &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&selection.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_rectangle_axis(document, selection, axis, extent)
+    }
+
     pub(crate) fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

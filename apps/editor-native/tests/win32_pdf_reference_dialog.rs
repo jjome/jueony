@@ -2,12 +2,16 @@
 
 #[path = "../src/clipboard.rs"]
 mod clipboard;
+#[path = "../src/pdf_ocr_copy_dialog.rs"]
+mod pdf_ocr_copy_dialog;
 #[path = "../src/reference_approval.rs"]
 mod reference_approval;
 #[path = "../src/reference_review_dialog.rs"]
 mod reference_review_dialog;
 #[path = "../src/reference_selection_dialog.rs"]
 mod reference_selection_dialog;
+#[path = "../src/story_dialog.rs"]
+mod story_dialog;
 
 use std::{fs, path::Path};
 

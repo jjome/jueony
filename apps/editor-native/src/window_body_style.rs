@@ -2197,6 +2197,81 @@ mod tests {
     }
 
     #[test]
+    fn n011_hwp_next_style_import_win32_roundtrip_and_reject() {
+        on_test_desktop("N011ImportNextStyle", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let source = editor.create_document().unwrap();
+            let (row, (a, _)) = editor.paragraph_style_declarations(source).unwrap().into_iter()
+                .enumerate().find(|(_, (_, name))| name == "본문").unwrap();
+            assert!(row < 9);
+            let (source, b) = editor.create_paragraph_style(source, 0, "합성 다음 B").unwrap();
+            let source = editor.set_next_paragraph_style(source, a, b).unwrap();
+            let bytes = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
+            let input = scratch.path().join("source.hwp");
+            std::fs::write(&input, &bytes).unwrap();
+
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for same in [false, true] {
+                    let target = editor.create_document().unwrap();
+                    let (target, _) = editor.create_paragraph_style(target, 0, "합성 대상 자리").unwrap();
+                    let from = if same { 0 } else {
+                        editor.paragraph_style_declarations(target).unwrap().into_iter()
+                            .find(|(_, name)| name == "본문").unwrap().0
+                    };
+                    let (target, mapped) = editor.create_paragraph_style(target, from, "합성 다음 B").unwrap();
+                    assert_ne!(mapped, b);
+                    let target = editor.set_paragraph_style(target, paragraph, mapped).unwrap();
+                    let initial_catalog = editor.paragraph_style_declarations(target).unwrap();
+                    let target_path = scratch.path().join(format!("target-{same}.{ext}"));
+                    let target_bytes = editor.encode_document(target, format).unwrap();
+                    std::fs::write(&target_path, &target_bytes).unwrap();
+                    state.open_document_path(hwnd, target_path.clone());
+                    let revision = || state.preview.borrow().page_with_version().unwrap().0.revision;
+                    let before = revision();
+                    drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
+                        path: Some(input.to_str().unwrap().to_owned()), name: Some("가져온 A"),
+                        name_title: IMPORT_NAME_TITLE, popup_key: Some(b'1' + row as u8), step: 0,
+                    }, 3);
+                    assert_eq!(revision(), before + u64::from(same), "{ext} {same}: {:?}", state.preview.borrow().notice());
+                    if !same {
+                        assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                    }
+                    let check = |label: &str, imported: bool| {
+                        let path = scratch.path().join(format!("{label}-{same}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                        let mut readback = jueony_editor_native::open();
+                        let reopened = readback.open_file(path).unwrap();
+                        let mut expected = initial_catalog.clone();
+                        if imported {
+                            let added = mapped.checked_add(1).unwrap();
+                            expected.push((added, "가져온 A".into()));
+                            assert_eq!(readback.next_paragraph_style(reopened, added), Ok(Some(mapped)));
+                        }
+                        assert_eq!(readback.paragraph_style_declarations(reopened).unwrap(), expected);
+                        assert_eq!(readback.paragraph_style(reopened, paragraph), Ok(mapped));
+                        assert_eq!(readback.next_paragraph_style(reopened, mapped), Ok(Some(mapped)));
+                    };
+                    check("after", same);
+                    send_command(hwnd, MenuCommand::Undo);
+                    check("undo", false);
+                    let undone = revision();
+                    send_command(hwnd, MenuCommand::Undo);
+                    assert_eq!(revision(), undone);
+                    assert_eq!(std::fs::read(target_path).unwrap(), target_bytes);
+                }
+            }
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        });
+    }
+
+    #[test]
     fn import_body_style_menu_preserves_source_and_target_history() {
         on_test_desktop("ImportBodyStyle", |_| {
             let window = Window::create().unwrap();

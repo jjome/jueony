@@ -62,7 +62,7 @@ use jueony_editor_native::{
 };
 use model_job::{ModelJob, ModelOutput};
 use model_session::{ModelSession, PendingDocumentEdit};
-use reference_approval::{SelectedWorkspaceCitation, review_native};
+use reference_approval::{SelectedWorkspaceCitation, WorkspaceCitationOrigin, review_native};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{cell::Cell, fs, path::Path, sync::{Arc, mpsc}, thread, time::{Duration, Instant}};
@@ -98,8 +98,8 @@ fn r10_context_permission_and_review_lifetime() {
     let relative_path = FolderRelativePath::parse(Path::new(FILE)).unwrap();
     let (_, source_identity) = store.read_linked_original_snapshot(workspace, folder, &relative_path).unwrap();
     let selected = SelectedWorkspaceCitation {
-        profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(), folder,
-        relative_path, source_identity,
+        profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(),
+        origin: WorkspaceCitationOrigin::Folder(folder, relative_path), source_identity,
         source_sha256: Sha256::digest(&reference_bytes).into(), index, citation,
     };
     let model = ModelSelection::openai("r10-synthetic".into()).unwrap();

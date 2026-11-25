@@ -93,6 +93,38 @@ impl WindowState {
         });
     }
 
+    pub(super) fn empty_row_delete_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedEmptyRowDelete) -> bool {
+        self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+    }
+
+    pub(super) fn confirm_prepared_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.empty_row_delete_target_is_current(&prepared) {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(false) => return self.set_notice(hwnd, "빈 행 삭제를 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(true) => {}
+        }
+        if self.tsf_is_composing() || !self.empty_row_delete_target_is_current(&prepared) {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_agent_empty_row_delete(prepared) {
+                Ok(_) => preview.show_notice("선택한 빈 행을 삭제했습니다."),
+                Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+            }
+        });
+    }
+
     pub(super) fn simple_column_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleColumn) -> bool {
         self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }

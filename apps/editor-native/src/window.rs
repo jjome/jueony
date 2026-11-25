@@ -314,6 +314,7 @@ enum ModelCommand {
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
+    LayoutAudit,
     WithReference,
     Bookmark,
     BookmarkRename,
@@ -944,6 +945,7 @@ impl WindowState {
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelLayoutAudit => self.run_model_command(hwnd, ModelCommand::LayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
             MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),
             MenuCommand::ModelSubdivideGrid => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 2 }, None),
@@ -1040,12 +1042,18 @@ impl WindowState {
         let candidates = command == ModelCommand::BodyCandidates;
         let reading = matches!(command, ModelCommand::ReadSuggestion { .. });
         let read_tab = self.active_document_tab();
+        let layout = if command == ModelCommand::LayoutAudit {
+            match self.preview.borrow().prepare_model_layout_audit(read_tab.map(|tab| tab.get())) {
+                Ok(request) => Some(request),
+                Err(_) => return self.set_notice(hwnd, "현재 쪽의 표 셀 넘침 경고가 정확히 한 건일 때 읽기 제안을 요청할 수 있습니다."),
+            }
+        } else { None };
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let candidate_rounds = if candidates { window_model_agent_test::take_candidate_rounds() } else { None };
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let candidate_rounds = candidates.then_some(3);
         let edit = match command {
-            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
+            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -1333,7 +1341,8 @@ impl WindowState {
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
             None => {
-                let prompt = openai_edit.as_ref().map(OpenAiEditRequest::prompt);
+                let prompt = layout.as_ref().map(|(_, prompt)| prompt.as_str())
+                    .or_else(|| openai_edit.as_ref().map(OpenAiEditRequest::prompt));
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), prompt)
             }
         };
@@ -1343,6 +1352,11 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        if let Some((_, fixed_prompt)) = &layout {
+            if provider != ProviderId::OpenAiResponses || &prompt != fixed_prompt {
+                return self.set_notice(hwnd, "표 넘침 제안은 OpenAI와 확인한 현재 쪽의 고정 전송 자료만 사용합니다.");
+            }
+        }
         if reading && (selection.name() != supported || read_prompt.as_deref() != Some(prompt.as_str())) {
             return self.set_notice(hwnd, "본문 읽기 제안에는 확인한 선택 본문과 지정 모델만 사용할 수 있습니다.");
         }
@@ -1518,7 +1532,7 @@ impl WindowState {
             },
             None => (selection, consent),
         };
-        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none()).map(|chat| chat.recording(&prompt));
+        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some();
         if candidates && edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
@@ -1528,6 +1542,9 @@ impl WindowState {
             || edit.as_ref().is_none_or(|edit| !self.body_candidate_target_is_current(edit)))
         {
             return self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
+        }
+        if layout.as_ref().is_some_and(|(target, _)| !self.model_layout_audit_is_current(target)) {
+            return self.set_notice(hwnd, "확인한 탭, 문서 또는 표시 쪽이 바뀌어 전송하지 않았습니다.");
         }
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
@@ -1541,6 +1558,9 @@ impl WindowState {
                 None if reading => ModelJob::spawn_openai_read_suggestion(
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
+                ),
+                None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
+                    layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
@@ -1564,6 +1584,31 @@ impl WindowState {
     fn body_candidate_target_is_current(&self, edit: &WindowAgentReview) -> bool {
         let preview = self.preview.borrow();
         preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
+    }
+
+    fn model_layout_audit_is_current(&self, target: &crate::preview::agent_layout_audit::LayoutAuditTarget) -> bool {
+        let tab = self.active_document_tab().map(|tab| tab.get());
+        self.preview.borrow().model_layout_audit_is_current(tab, target)
+    }
+
+    fn review_model_layout_audit(&self, hwnd: HWND, target: &crate::preview::agent_layout_audit::LayoutAuditTarget,
+        result: &jueony_editor_native::model_runtime::GenerationOutcome,
+    ) {
+        let changed = "검토 대상 탭, 문서 또는 표시 쪽이 바뀌었습니다.";
+        if !self.model_layout_audit_is_current(target) {
+            return self.set_notice(hwnd, changed);
+        }
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("현재 쪽 표 넘침에 대한 읽기 전용 제안을 표시할까요?"),
+                w!("표 넘침 제안 확인"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDYES {
+            return self.set_notice(hwnd, "표 넘침 제안 표시를 취소했습니다.");
+        }
+        if !self.model_layout_audit_is_current(target) {
+            return self.set_notice(hwnd, changed);
+        }
+        self.present_model_response(hwnd, &result.selection, &result.text, None);
     }
 
     fn check_candidate_dispatch_target(&self, id: Option<usize>) {
@@ -1591,6 +1636,7 @@ impl WindowState {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
+            Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
             Ok(Ok(ModelOutput::ReadSuggestion { retry, result })) => {
                 if let Some(edit) = edit.filter(|edit| self.body_candidate_target_is_current(edit)) {
                     match result {

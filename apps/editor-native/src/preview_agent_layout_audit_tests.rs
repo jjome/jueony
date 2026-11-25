@@ -34,6 +34,9 @@ fn g125_agent_current_page_lookup_does_not_edit() {
         assert!(preview.browse_page(PageDirection::Next).unwrap());
         assert_eq!(preview.read_agent_layout_audit(&first), Err(DocumentError::InvalidPageRange));
         let second = preview.capture_agent_layout_audit(1..2).unwrap();
+        let (model_target, _) = preview.prepare_model_layout_audit(Some(7)).unwrap();
+        assert!(preview.model_layout_audit_is_current(Some(7), &model_target));
+        assert!(!preview.model_layout_audit_is_current(Some(8), &model_target));
         let report = preview.read_agent_layout_audit(&second).unwrap();
         let (gui_layout, gui_cells) = preview.current_cell_audit().unwrap();
         assert_eq!(report.version, version);
@@ -76,6 +79,7 @@ fn g125_agent_current_page_lookup_does_not_edit() {
         assert_ne!(preview.version, current);
         assert_eq!(preview.page().unwrap().index, 0);
         assert_eq!(preview.read_agent_layout_audit(&before_edit), Err(DocumentError::StaleVersion));
+        assert!(!preview.model_layout_audit_is_current(Some(7), &model_target));
         eprintln!("{format:?}: exact page and overflow owner, stale/cross-document rejection, unchanged bytes and no Undo/Redo");
     }
 }

@@ -5,6 +5,9 @@ use super::*;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "n032_model_replan_test.rs"]
 mod n032_model_replan_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_g125_model_test.rs"]
+mod window_g125_model_test;
 #[path = "window_agent_candidates_test.rs"]
 mod window_agent_candidates_test;
 #[cfg(feature = "model-loopback-tests")]

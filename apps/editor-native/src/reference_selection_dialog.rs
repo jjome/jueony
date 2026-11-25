@@ -948,11 +948,16 @@ impl Search<'_> {
                 return Ok(false);
             };
             if id == OPEN_ORIGINAL {
-                if let (Some(actions), Some(location), Some((bound, token))) =
-                    (&self.original, citation.original_location(), self.bound_original.borrow().as_ref())
-                    && bound == citation
-                {
-                    match (actions.open)(token) {
+                let opened = {
+                    let bound = self.bound_original.borrow();
+                    match (&self.original, citation.original_location(), bound.as_ref()) {
+                        (Some(actions), Some(location), Some((bound, token))) if bound == citation =>
+                            Some((location, (actions.open)(token))),
+                        _ => None,
+                    }
+                };
+                if let Some((location, result)) = opened {
+                    match result {
                         Ok(text) => {
                             set_text(window, EXCERPT, &visible_text(&text))?;
                             set_text(window, EXCERPT_LABEL, &format!(
@@ -960,7 +965,7 @@ impl Search<'_> {
                             ))?;
                         }
                         Err(error) => {
-                            set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
+                            self.clear_original(window)?;
                             set_text(window, EXCERPT, "")?;
                             set_text(window, STATUS, &error)?;
                             set_buttons(window, [(CHOOSE, false), (OPEN_ORIGINAL, false)])?;

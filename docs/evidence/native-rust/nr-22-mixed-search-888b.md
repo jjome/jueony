@@ -11,3 +11,17 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 ```
 
 Windows GNU Rust 1.93.1에서 첫 번째 명령을 실행해 종료 코드 0을 확인했다. 준비 엔진은 256패치, 소스 ID `2d33cc40da36477e`, 준비 매니페스트 SHA-256 `2383ac127805aca0a183ff12d37e490f75a92194586ce97ea3b3557111371611`이다. 타입 검사 로그는 `build/nr22-mixed-888b/cargo-check.log`, SHA-256 `6457be4e9478f239a4bc3f6783a9b627cfc90e6242791dd594b843b4faccc499`다.
+
+별도 테스트 매니페스트로 제품 라이브러리와 clipboard, reference_approval, reference_selection_dialog 모듈을 링크했다. 전체 편집기는 링크하지 않았다.
+
+```powershell
+cargo test --locked --offline --jobs 1 --manifest-path build/nr22-mixed-888b/Cargo.toml --target x86_64-pc-windows-gnu --test nr22_mixed -- --test-threads=1
+```
+
+첫 Windows 실행에서 혼합 검색은 통과했다. 수정한 개별 등록 시험은 파일 등록과 첫 원본 확인을 지나, 원본 교체 거절 후 파일을 복원하고 다시 선택할 때 버튼이 꺼진 채로 남는 결함을 발견했다. 원본 확인이 실패하면 이전 바인딩을 폐기하도록 수정했다. 다시 선택할 때는 기존 미리보기와 원본 검증을 다시 통과해야 한다.
+
+최종 Windows 타입 검사 종료 코드 0. 하니스 37건 통과, 0건 실패, 1건 제외. 혼합 검색과 개별 등록 XLSX의 교체·연결 해제 회귀를 모두 포함한다. 제외된 시험은 신뢰된 로컬 PDF 추출기가 필요하다. 설치 패키지와 대량 XLSX 응답 시간은 미검증이다. 공급자 요청은 없었다.
+
+- `build/nr22-mixed-888b/cargo-check-final.log` SHA-256 `9e4094ad40922028c338357941dd79cc2574982dc1abb4ff7f9462d8efdf2c44`
+- `build/nr22-mixed-888b/cargo-test.log` SHA-256 `c562f6cea77f482e4ac964788f1a54dca0d9488ce6f7e17199adb4daf0421f9d`
+- `build/nr22-mixed-888b/cargo-test-first.log` SHA-256 `dcbc509926bedebecff386f255e2cdc424adec3636e694dbf4ae8a907c1aead0`

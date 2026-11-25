@@ -222,9 +222,10 @@ impl ReferenceIndex {
             Ok((reference, item))
         }).collect::<Result<Vec<_>, ReferenceError>>()?;
         let mut citations = Vec::new();
-        let numeric = needle.as_bytes().first().is_some_and(u8::is_ascii_digit)
-            && needle.as_bytes().last().is_some_and(u8::is_ascii_digit)
-            && needle.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'.'));
+        let unsigned = needle.strip_prefix(['-', '−']).unwrap_or(needle);
+        let numeric = unsigned.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && unsigned.as_bytes().last().is_some_and(u8::is_ascii_digit)
+            && unsigned.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'.'));
         for (reference, document) in selected {
             for (block, entry) in document.blocks.iter().enumerate() {
                 for (start, found) in entry.text.match_indices(needle) {
@@ -291,6 +292,8 @@ fn whole_table_number(text: &[u8], start: usize, end: usize) -> bool {
     }
     !extends_number(text[..start].iter().rev().copied())
         && !extends_number(text[end..].iter().copied())
+        && !(text[start].is_ascii_digit()
+            && (text[..start].ends_with(b"-") || text[..start].ends_with("−".as_bytes())))
 }
 
 #[cfg(test)]
@@ -304,9 +307,14 @@ fn whole_table_number_distinguishes_adjacent_values_and_unit_suffixes() {
         ("47,500.50원", false),
         ("1,47,500", false),
         ("47,5000원", false),
+        ("-47,500원", false),
+        ("−47,500원", false),
     ] {
         let start = text.find(number).unwrap();
         assert_eq!(whole_table_number(text.as_bytes(), start, start + number.len()), expected, "{text}");
+    }
+    for text in ["-47,500원", "−47,500원"] {
+        assert!(whole_table_number(text.as_bytes(), 0, text.len() - "원".len()));
     }
 }
 

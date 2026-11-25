@@ -281,7 +281,7 @@ mod tests {
         let mut version = editor.replace_text(ReplaceText {
             version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: body_text,
         }).unwrap();
-        version = editor.insert_table(version, TextPosition { paragraph: body, byte: body_text.len() }, 2, 3).unwrap();
+        version = editor.insert_table(version, TextPosition { paragraph: body, byte: body_text.len() }, 3, 3).unwrap();
         let anchor = Paragraph { section: 0, index: 1 };
         let table = editor.tables(version, anchor).unwrap()[0];
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
@@ -293,6 +293,7 @@ mod tests {
             (cell(0, 0), "검사용 자재"), (selected, selected_text),
             (cell(0, 2), neighbor_text), (cell(1, 1), next_row_text),
             (cell(1, 0), "다른 수량 147,500원"), (cell(1, 2), "다른 수량 47,500.50원"),
+            (cell(2, 0), "-47,500원"), (cell(2, 1), "−47,500원"),
         ] {
             version = editor.replace_cell_text(ReplaceCellText {
                 version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
@@ -324,6 +325,12 @@ mod tests {
                 (DocumentSourceLocation::Cell(cell(1, 1)), next_row_text, "1구역 2번째 문단의 표 1 · 행 2 · 열 2 · 셀 문단 1"),
             ];
             assert_eq!(exact.len(), expected.len(), "{name}");
+            for (query, column) in [("-47,500", 0), ("−47,500", 1)] {
+                let negative = sources.search(&mut store, &reader, query, false).unwrap().citations;
+                assert_eq!(negative.len(), 1, "{name}");
+                assert_eq!(negative[0].location(), DocumentSourceLocation::Cell(cell(2, column)));
+                assert_eq!(sources.preview(&mut store, &reader, &negative[0]).unwrap(), query);
+            }
             for (citation, (location, source, displayed)) in exact.iter().zip(expected) {
                 let start = source.find(number).unwrap();
                 let end = start + number.len();

@@ -3345,15 +3345,32 @@ impl WindowState {
             let location = profile.with_area(ProfileArea::MacroDefinitions);
             let store = location.existing()?.map(|path| MacroStore::open(&path)).transpose()?;
             let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
-            let Some(action) = show_macro_library(hwnd, active.name(), &definitions)? else { return Ok(None) };
+            let recordings = match store.as_ref().map(|store| store.list_final_two_line_recordings(workspace)).transpose() {
+                Ok(recordings) => recordings.unwrap_or_default(),
+                Err(error) => {
+                    self.set_notice(hwnd, error.to_string());
+                    Vec::new()
+                }
+            };
+            let Some(action) = show_macro_library(hwnd, active.name(), &definitions, &recordings)? else { return Ok(None) };
             match action {
-                MacroLibraryAction::RecordFinalTwoLine => {
+                MacroLibraryAction::RecordFinalTwoLine | MacroLibraryAction::RunFinalTwoLine(_) => {
                     use jueony_editor_native::final_two_line_approval::FinalTwoLineTarget;
                     let (version, caret) = self.preview.borrow().body_insertion()
                         .map_err(|_| "마지막 일반 본문 문단의 끝에 캐럿을 놓으세요.")?;
                     let target = FinalTwoLineTarget { workspace, version, caret };
                     let workspace_name = active.name().to_owned();
-                    let Some(input) = crate::macro_dialog::read_final_two_line_input(hwnd)? else { return Ok(None) };
+                    let recorded = match action {
+                        MacroLibraryAction::RunFinalTwoLine(index) =>
+                            Some(recordings.get(index).ok_or("실행할 두 줄 기록을 다시 선택하세요.")?),
+                        _ => None,
+                    };
+                    let input = if let Some((name, recipe)) = recorded {
+                        crate::macro_dialog::FinalTwoLineInput { name: name.clone(), lines: recipe.lines.clone() }
+                    } else {
+                        let Some(input) = crate::macro_dialog::read_final_two_line_input(hwnd)? else { return Ok(None) };
+                        input
+                    };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     let (review, before, path) = {
                         let preview = self.preview.borrow();
@@ -3361,6 +3378,10 @@ impl WindowState {
                         let (review, before) = preview.preview_final_two_line_macro(
                             target, input.lines.each_ref().map(String::as_str),
                         ).map_err(|_| "같은 형식으로 재열 수 있는 마지막 일반 본문 문단의 끝을 선택하세요.")?;
+                        if let Some((_, recipe)) = recorded {
+                            review.verify_recording(recipe)
+                                .map_err(|_| "기록과 같은 파일 형식·본문·서식을 확인하세요.")?;
+                        }
                         (review, before, path)
                     };
                     let context = format!("업무: {workspace_name}\n기록: {}\n파일: {path}\n구역 {} · 문단 {}",
@@ -3373,10 +3394,12 @@ impl WindowState {
                     let store = MacroStore::open(&location.ensure()?)?;
                     self.preview.borrow_mut().apply_final_two_line_macro(
                         workspace, review.approve(), &store, &input.name, input.lines[1].len(),
+                        recorded.map(|(_, recipe)| recipe),
                     ).map_err(|_| "승인한 업무·대상·원본 파일이 바뀌었거나 편집할 수 없습니다.")??;
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some("두 줄을 삽입하고 업무에 기록했습니다."))
+                    Ok(Some(if recorded.is_some() { "저장된 두 줄 기록을 실행했습니다." }
+                        else { "두 줄을 삽입하고 업무에 기록했습니다." }))
                 }
                 MacroLibraryAction::ImportDefinition => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};

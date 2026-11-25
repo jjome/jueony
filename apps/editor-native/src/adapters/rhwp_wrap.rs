@@ -1506,6 +1506,15 @@ impl DocumentEngine for RhwpWrap {
         Ok((applied.caret_byte, return_to, applied.changed))
     }
 
+    fn cell_input_field<'a>(&self, document: &'a Document, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
+        let field = document.cell_input_field(rhwp_wrap::CellInputFieldAddress {
+            paragraph: engine_cell(address.paragraph),
+            control: address.control,
+            field_id: address.field_id,
+        }).ok_or(DocumentError::Unsupported)?;
+        Ok(crate::field_editing::CellInputField { address, bytes: field.bytes, value: field.value })
+    }
+
     fn body_fields(&self, document: &Document) -> Result<Vec<BodyField>, DocumentError> {
         Ok(document.body_fields().map_err(body_field_error)?.into_iter().map(|field| {
             let anchor = Paragraph { section: field.address.anchor.section, index: field.address.anchor.paragraph };

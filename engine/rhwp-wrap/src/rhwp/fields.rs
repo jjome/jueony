@@ -13,6 +13,7 @@ use super::{
     EngineDocument,
 };
 use crate::{BodyField, BodyFieldAddress, BodyFieldError, BodyParagraph, EditDocumentError, TextRange};
+use crate::{CellInputField, CellInputFieldAddress};
 
 fn has_unrepresentable_field_data(control: &Control) -> bool {
     let Control::Field(field) = control else { return false };
@@ -107,6 +108,28 @@ impl EngineDocument {
 }
 
 impl EngineDocument {
+    pub(crate) fn cell_input_field(&self, address: CellInputFieldAddress) -> Option<CellInputField<'_>> {
+        let target = address.paragraph;
+        let table = super::body_table(&self.core, target.table)?;
+        let (_, cell) = super::unmerged_cell(table, target.row, target.column).ok()?;
+        let paragraph = cell.paragraphs.get(target.paragraph)?;
+        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
+        let [range] = paragraph.field_ranges.as_slice() else { return None };
+        if address.control != 0 || range.control_idx != address.control
+            || field.field_type != FieldType::ClickHere || address.field_id == 0
+            || field.field_id != address.field_id || field.ctrl_id == 0
+            || range.inner_slot_count != 0
+        {
+            return None;
+        }
+        let bytes = range_bytes(&paragraph.text, range)?;
+        let value = &paragraph.text[bytes.clone()];
+        if value.is_empty() || value.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
+            return None;
+        }
+        Some(CellInputField { address, bytes, value })
+    }
+
     pub(crate) fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         let mut fields = Vec::new();
         for (section, value) in self.core.document().sections.iter().enumerate() {

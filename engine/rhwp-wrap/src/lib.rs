@@ -1008,6 +1008,21 @@ pub struct BodyField {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellInputFieldAddress {
+    pub paragraph: CellParagraph,
+    pub control: usize,
+    pub field_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellInputField<'a> {
+    pub address: CellInputFieldAddress,
+    /// Paragraph-relative UTF-8 byte range.
+    pub bytes: Range<usize>,
+    pub value: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyFieldError {
     NotFound,
     InvalidText,
@@ -1290,6 +1305,11 @@ impl Document {
 
     pub fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         self.inner.body_fields()
+    }
+
+    /// Reads one direct, unmerged root-table field from this document snapshot.
+    pub fn cell_input_field(&self, address: CellInputFieldAddress) -> Option<CellInputField<'_>> {
+        self.inner.cell_input_field(address)
     }
 
     pub fn body_field_view_text(&self, address: BodyFieldAddress) -> Result<&str, BodyFieldError> {

@@ -736,6 +736,10 @@ impl Host {
         self.editing.replace_body_note_text(document, request)
     }
 
+    pub(crate) fn cell_input_field(&self, version: DocumentVersion, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'_>, DocumentError> {
+        self.editing.cell_input_field(self.current_document(version)?, address)
+    }
+
     pub(crate) fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
         self.editing.body_fields(self.current_document(version)?)
     }

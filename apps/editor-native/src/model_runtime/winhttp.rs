@@ -99,27 +99,6 @@ pub(super) fn post_json(
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
-    post(endpoint, selection, key, body, budget, false)
-}
-
-pub(super) fn post_tool_json(
-    endpoint: Endpoint,
-    selection: &ModelSelection,
-    key: &ApiKey,
-    body: Vec<u8>,
-    budget: &RequestBudget<'_>,
-) -> Result<Vec<u8>, ModelFailure> {
-    post(endpoint, selection, key, body, budget, true)
-}
-
-fn post(
-    endpoint: Endpoint,
-    selection: &ModelSelection,
-    key: &ApiKey,
-    body: Vec<u8>,
-    budget: &RequestBudget<'_>,
-    require_json: bool,
-) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
     if endpoint.provider() != selection.provider() {
         return Err(ModelFailure::InvalidModel);
@@ -171,9 +150,7 @@ fn post(
     // Failure bodies can echo request data. Return only the typed HTTP status.
     let body = match status {
         200..=299 => {
-            if require_json {
-                require_json_content_type(&request)?;
-            }
+            require_json_content_type(&request)?;
             read_body(&request, &state, &callbacks, budget)?
         }
         401 | 403 => return Err(ModelFailure::Authentication),

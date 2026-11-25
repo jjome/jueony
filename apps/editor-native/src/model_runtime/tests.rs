@@ -560,6 +560,34 @@ fn configured_institution_policy_blocks_dispatch_and_preserves_unmanaged_loopbac
 
 #[test]
 #[ignore = "requires Windows loopback access"]
+fn openai_text_requires_json_media_type_on_success() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = selected("synthetic-media-type");
+    for (status, header, failure) in [
+        ("200 OK", "Content-Type: text/html\r\n", Some(ModelFailure::InvalidResponse)),
+        ("200 OK", "", Some(ModelFailure::InvalidResponse)),
+        ("200 OK", "Content-Type: Application/JSON; charset=utf-8\r\n", None),
+        ("401 Unauthorized", "Content-Type: text/html\r\n", Some(ModelFailure::Authentication)),
+    ] {
+        let body = completion(json!([{"type":"message","role":"assistant","status":"completed",
+            "content":[{"type":"output_text","text":"합성 결과"}]}]));
+        let (port, server) = mock(move |_, mut stream| {
+            write!(stream, "HTTP/1.1 {status}\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()).unwrap();
+        });
+        let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT);
+        server.join().unwrap();
+        if let Some(failure) = failure {
+            assert_eq!(result.unwrap_err(), failure);
+        } else {
+            assert_eq!(result.unwrap().text, "합성 결과");
+        }
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
 fn openai_response_refusal_incompleteness_and_invalid_protocol_are_typed() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let model = selected("model-d");

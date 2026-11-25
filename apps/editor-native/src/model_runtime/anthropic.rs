@@ -62,7 +62,7 @@ impl AnthropicMessages {
             "type": "tool", "name": REPLACE_BODY_TOOL, "disable_parallel_tool_use": true,
         });
         let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = super::winhttp::post_tool_json(self.endpoint, request.selection, key, body, &budget)?;
+        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
         budget.remaining()?;
         Ok(response)
     }

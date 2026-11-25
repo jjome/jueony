@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{OpenAiResponses, request_payload};
 use crate::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ProviderId, RequestBudget,
-    winhttp::post_tool_json,
+    winhttp::post_json,
 };
 
 const TOOL: &str = "add_body_bookmark";
@@ -521,7 +521,7 @@ impl OpenAiResponses {
         payload["tool_choice"] = json!({"type":"function","name":tool});
         payload["parallel_tool_calls"] = json!(false);
         let bytes = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_tool_json(
+        let response = post_json(
             self.endpoint, request.selection, key, bytes, &budget,
         )?;
         budget.remaining()?;

@@ -206,6 +206,26 @@ impl WindowState {
         preview.prepare_agent_row_height(height).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
     }
 
+    pub(super) fn capture_agent_cell_padding_request(&self, hwnd: HWND) -> Result<Option<crate::preview::table_cell_size::PreparedCellPadding>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        if !self.active_document_allows_cell_edit() {
+            return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        if self.preview.borrow().preferred_format() != jueony_editor_native::DocumentFormat::Hwpx {
+            return Err("HWPX 일반 본문 표의 셀 하나를 선택하세요.".into());
+        }
+        let (target, _) = self.preview.borrow().table_cell_padding_target().ok_or("HWPX 일반 본문 표의 셀 하나를 선택하세요.")?;
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안", "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm).", "");
+        let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
+        let units = super::window_table_cell_padding::parse_padding(&value).flatten().ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
+        if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
+            return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
+        }
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        preview.prepare_agent_cell_padding(units).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
+    }
+
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
         self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }
@@ -391,6 +411,37 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_agent_row_height(target, review.approve()) {
                 Ok(_) => preview.show_notice("선택한 행의 높이를 변경했습니다."),
+                Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+            }
+        });
+    }
+
+    pub(super) fn confirm_prepared_cell_padding(&self, hwnd: HWND, (tab, target, review, comparison): crate::preview::table_cell_size::PreparedCellPadding) {
+        if self.file_prompt.get() || self.tsf_is_composing() || self.active_document_tab() != Some(tab)
+            || !self.active_document_allows_cell_edit()
+            || self.preview.borrow().verify_agent_cell_padding(&target, &review).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(false) => return self.set_notice(hwnd, "셀 안 여백 변경을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(true) => {}
+        }
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_agent_cell_padding(target, review.approve()) {
+                Ok(_) => preview.show_notice("선택한 셀의 안 여백를 변경했습니다."),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
             }
         });

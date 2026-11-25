@@ -342,6 +342,7 @@ enum ModelCommand {
     RepeatTitles,
     TablePageBreak,
     JoinTables,
+    CellPadding,
     RowHeight,
     CellWidth,
     InsertSimpleRow,
@@ -1027,6 +1028,7 @@ impl WindowState {
             MenuCommand::ModelDeleteEmptyRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyRow, None),
             MenuCommand::ModelDeleteEmptyColumn => self.run_model_command(hwnd, ModelCommand::DeleteEmptyColumn, None),
             MenuCommand::ModelInsertSimpleColumn => self.run_model_command(hwnd, ModelCommand::InsertSimpleColumn, None),
+            MenuCommand::ModelCellPadding => self.run_model_command(hwnd, ModelCommand::CellPadding, None),
             MenuCommand::ModelRowHeight => self.run_model_command(hwnd, ModelCommand::RowHeight, None),
             MenuCommand::ModelCellWidth => self.run_model_command(hwnd, ModelCommand::CellWidth, None),
             MenuCommand::ModelRectangleMerge => self.run_model_command(hwnd, ModelCommand::RectangleMerge, Some(ProviderId::OpenAiResponses)),
@@ -1207,7 +1209,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1283,7 +1285,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1309,6 +1311,7 @@ impl WindowState {
                     else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
+                    else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
                     else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
@@ -1369,6 +1372,12 @@ impl WindowState {
             } else if solid_background {
                 match self.capture_agent_solid_background_request(hwnd) {
                     Ok(Some(target)) => Ok(target),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if command == ModelCommand::CellPadding {
+                match self.capture_agent_cell_padding_request(hwnd) {
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::CellPadding(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1539,6 +1548,7 @@ impl WindowState {
             else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1792,6 +1802,13 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 표 범위나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
+        if let Some(OpenAiEditRequest::CellPadding((tab, target, review, _))) = &openai_edit {
+            if self.active_document_tab() != Some(*tab) || !self.active_document_allows_cell_edit()
+                || self.preview.borrow().verify_agent_cell_padding(target, review).is_err()
+            {
+                return self.set_notice(hwnd, "확인한 셀 또는 문서가 변경되어 전송하지 않았습니다.");
+            }
+        }
         if let Some(OpenAiEditRequest::RowHeight((tab, target, review, _))) = &openai_edit {
             if self.active_document_tab() != Some(*tab) || !self.active_document_allows_cell_edit()
                 || self.preview.borrow().verify_agent_row_height(target, review).is_err()
@@ -1824,7 +1841,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (section_tabs || section_merge || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || apply_style || basic_list_create || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || command == ModelCommand::RowHeight || line_numbers || subdivision || join_tables || rectangle_merge || repeat_titles || table_page_break) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if (section_tabs || section_merge || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || apply_style || basic_list_create || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || matches!(command, ModelCommand::RowHeight | ModelCommand::CellPadding) || line_numbers || subdivision || join_tables || rectangle_merge || repeat_titles || table_page_break) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
@@ -2218,6 +2235,10 @@ impl WindowState {
             Ok(Ok(ModelOutput::OpenAiSimpleColumn(prepared))) => {
                 self.file_prompt.set(false);
                 self.confirm_prepared_simple_column(hwnd, prepared);
+            }
+            Ok(Ok(ModelOutput::OpenAiCellPadding(target))) => {
+                self.file_prompt.set(false);
+                self.confirm_prepared_cell_padding(hwnd, target);
             }
             Ok(Ok(ModelOutput::OpenAiRowHeight(target))) => {
                 self.file_prompt.set(false);

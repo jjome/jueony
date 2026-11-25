@@ -39,6 +39,31 @@ fn a033_cell_padding_approval() {
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
             assert_eq!(prepare(&editor).0.approve().apply(&mut editor, Selection { cell: other, ..selection }),
                 Err(AgentEditError::ChangedContext));
+            use jueony_editor_native::workspaces::{
+                FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore,
+            };
+            let profile = dir.path().join("profile");
+            std::fs::create_dir(&profile).unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "A033" }).unwrap() else { panic!() };
+            store.set_work_root(workspace, Some(dir.path())).unwrap();
+            let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let policy = WorkspaceMutations::for_workspace(root, &profile, workspace).unwrap();
+            let relative = FolderRelativePath::parse(std::path::Path::new(input.file_name().unwrap())).unwrap();
+            editor.bind_workspace_edit_policy(version, Some(profile.clone()), input.clone());
+            let locked = prepare(&editor).0.approve();
+            policy.protect_file(&relative, true).unwrap();
+            assert!(locked.apply(&mut editor, selection).is_err());
+            policy.protect_file(&relative, false).unwrap();
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            let mut other_editor = open();
+            let other_path = dir.path().join("same-content.hwpx");
+            std::fs::write(&other_path, &bytes).unwrap();
+            let other_version = other_editor.open_file(other_path).unwrap();
+            assert_eq!(prepare(&editor).0.approve().apply(
+                &mut other_editor, Selection { version: other_version, ..selection },
+            ), Err(AgentEditError::ChangedContext));
             let stale = prepare(&editor).0.approve();
             let changed = prepare(&editor).0.approve().apply(&mut editor, selection).unwrap();
             assert_eq!(changed.revision, version.revision + 1);

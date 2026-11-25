@@ -250,6 +250,18 @@ impl OpenAiResponses {
             "Propose the locally specified row height at slot 0.")
     }
 
+    pub const CELL_PADDING_PROMPT: &'static str = "로컬에서 지정한 셀 안 여백 변경을 제안하세요.";
+
+    pub fn generate_cell_padding(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::CELL_PADDING_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_table_cell_padding",
+            "Propose the locally specified cell padding at slot 0.")
+    }
+
     pub const SIMPLE_ROW_PROMPT: &'static str = "로컬에서 지정한 빈 행 삽입을 제안하세요.";
 
     pub fn generate_simple_row(

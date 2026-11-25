@@ -57,6 +57,10 @@ impl CellPaddingReview {
         Ok((Self { owner, units }, AgentReviewText { before, after: describe("셀 지정", units), changed: 1 }))
     }
 
+    pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
+        self.owner.verify(editor, selection.version, selection.page, Some(selection.cell), selection.format)
+    }
+
     pub(crate) fn approve(self) -> ApprovedCellPadding {
         ApprovedCellPadding(self)
     }

@@ -43,6 +43,7 @@ mod preview {
         }
     }
     pub(crate) mod table_cell_size {
+        pub(crate) enum PreparedCellPadding {}
         pub(crate) enum PreparedRowHeight {}
         pub(crate) enum PreparedCellWidth {}
         pub(crate) enum PreparedSimpleRow {}

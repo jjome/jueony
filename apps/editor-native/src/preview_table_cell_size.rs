@@ -7,6 +7,7 @@ pub(crate) struct MergedParagraphTarget {
     selection: CellParagraph,
 }
 
+pub(crate) type PreparedCellPadding = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText);
 pub(crate) type PreparedRowHeight = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_row_height::RowHeightReview, crate::agent_review::AgentReviewText);
 pub(crate) type PreparedCellWidth = (TableCellTarget, crate::agent_review::agent_cell_width::CellWidthReview, crate::agent_review::AgentReviewText);
 
@@ -199,6 +200,16 @@ impl Preview {
 
     pub(crate) fn verify_agent_row_height(
         &self, target: &TableCellTarget, review: &crate::agent_review::agent_row_height::RowHeightReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::{agent_cell_width::Selection, document_error};
+        self.verify_table_cell_target(target).map_err(document_error)?;
+        review.verify(&self.editor, Selection {
+            version: target.version, page: target.page, cell: target.cell, format: self.preferred_format(),
+        })
+    }
+
+    pub(crate) fn verify_agent_cell_padding(
+        &self, target: &TableCellTarget, review: &crate::agent_review::agent_cell_padding::CellPaddingReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {
         use crate::agent_review::{agent_cell_width::Selection, document_error};
         self.verify_table_cell_target(target).map_err(document_error)?;

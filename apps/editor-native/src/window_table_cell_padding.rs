@@ -60,7 +60,7 @@ fn display(units: [i16; 4]) -> String {
     }).join(", ")
 }
 
-fn parse_padding(value: &str) -> Option<Option<[i16; 4]>> {
+pub(super) fn parse_padding(value: &str) -> Option<Option<[i16; 4]>> {
     if value.trim().is_empty() {
         return Some(None);
     }

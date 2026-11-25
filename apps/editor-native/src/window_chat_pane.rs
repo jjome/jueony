@@ -27,6 +27,7 @@ use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
 use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
+use super::window_history_summary::HistorySummaryPane;
 
 #[path = "window_work_tree.rs"]
 mod work_tree;
@@ -80,6 +81,7 @@ impl PaneView {
 }
 
 pub(super) struct ChatPane {
+    pub(super) history_summary: HistorySummaryPane,
     controls: Cell<Option<Controls>>,
     workspace_button: Cell<Option<HWND>>,
     history_button: Cell<Option<HWND>>,
@@ -92,6 +94,7 @@ pub(super) struct ChatPane {
 impl Default for ChatPane {
     fn default() -> Self {
         Self {
+            history_summary: HistorySummaryPane::default(),
             controls: Cell::new(None), workspace_button: Cell::new(None), history_button: Cell::new(None),
             width: Cell::new(DEFAULT_WIDTH),
             work_tree: RefCell::new(None), drag: Cell::new(None), view: Cell::default(),
@@ -213,16 +216,25 @@ impl WindowState {
     pub(super) fn layout_chat_pane(&self, owner: HWND) {
         self.layout_workspace_pane(owner);
         self.resize_document_tabs(owner);
+        let summary_height = client_size(owner).map_or(0, |size| {
+            let dpi = dpi(owner);
+            let layout = self.chat_pane.layout(size.width, dpi);
+            let height = size.height as i32;
+            let available = if self.chat_pane.controls.get().is_some() {
+                (height / 2).min(scale(245, dpi))
+            } else { height };
+            self.chat_pane.history_summary.layout(owner, layout.right, available, dpi)
+        });
         if let (Some(size), Some(controls)) = (client_size(owner), self.chat_pane.controls.get()) {
             if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
                 let left = size.width as i32 - width - handle;
                 let height = size.height as i32;
-                for (window, x, control_width) in [
-                    (controls.splitter, left, handle),
-                    (controls.transcript, left + handle, width),
+                for (window, x, y, control_width) in [
+                    (controls.splitter, left, 0, handle),
+                    (controls.transcript, left + handle, summary_height, width),
                 ] {
                     unsafe {
-                        let _ = SetWindowPos(window, None, x, 0, control_width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+                        let _ = SetWindowPos(window, None, x, y, control_width, height - y, SWP_NOACTIVATE | SWP_NOZORDER);
                         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
                     }
                 }
@@ -399,6 +411,11 @@ impl WindowState {
 }
 
 impl ChatPane {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(super) fn transcript_window(&self) -> Option<HWND> {
+        self.controls.get().map(|controls| controls.transcript)
+    }
+
     fn limits(&self, width: u32, dpi: u32) -> Option<i32> {
         self.layout(width, dpi).right_limit_dip
     }
@@ -410,7 +427,7 @@ impl ChatPane {
     }
 
     fn layout(&self, width: u32, dpi: u32) -> workspace_layout::WorkspaceLayout {
-        let right = self.controls.get().map(|_| self.width.get());
+        let right = (self.controls.get().is_some() || self.history_summary.present()).then(|| self.width.get());
         workspace_layout(width as i32, dpi, self.workspace_button.get().is_some(), right, self.view.get().focused)
     }
 }

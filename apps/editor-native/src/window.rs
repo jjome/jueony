@@ -199,6 +199,8 @@ mod cell_find_test;
 mod comparison_test;
 #[path = "window_history_comparison.rs"]
 mod history_comparison;
+#[path = "window_history_summary.rs"]
+mod window_history_summary;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -711,6 +713,7 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
+        WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY => {
@@ -729,6 +732,7 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
@@ -746,6 +750,7 @@ unsafe extern "system" fn window_proc(
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     state.check_candidate_dispatch_target(None);
+    state.check_history_summary(hwnd, message == WM_COMMAND && lparam.0 == 0);
     LRESULT(0)
 }
 
@@ -3329,7 +3334,7 @@ impl WindowState {
             Ok(version) => version,
             Err(error) => return self.set_notice(hwnd, file_error_message(error)),
         };
-        self.show_open_document_comparison(hwnd, tab, &other, version, None, || true);
+        let _ = self.show_open_document_comparison(hwnd, tab, &other, version, None, || true);
     }
 
     fn show_open_document_comparison(
@@ -3337,11 +3342,11 @@ impl WindowState {
         other: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
         other_name: Option<&str>,
         scope_is_current: impl FnOnce() -> bool,
-    ) {
+    ) -> Option<jueony_editor_native::document_compare::DocumentComparison> {
         let compared = self.preview.borrow().compare_body(other, version);
         let compared = match compared {
             Ok(compared) => compared,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
         };
         let (before, mut after) = comparison_text(&compared);
         if let Some(name) = other_name {
@@ -3351,22 +3356,25 @@ impl WindowState {
         let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
         let index = match show_document_comparison(hwnd, &before, &after, &labels) {
             Ok(Some(index)) => index,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(None) => return scope_is_current().then_some(compared),
+            Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
         };
         if self.active_document_tab() != tab || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
             || self.active_document_tab() != tab || !scope_is_current()
         {
-            return self.set_notice(hwnd, "비교를 시작한 문서의 위치를 확인할 수 없습니다.");
+            self.set_notice(hwnd, "비교를 시작한 문서의 위치를 확인할 수 없습니다.");
+            return None;
         }
-        let Some(&(selection, _)) = targets.get(index) else { return };
+        let &(selection, _) = targets.get(index)?;
         let rect = self.preview.borrow_mut().follow_comparison(&compared, other, selection);
         let Some(rect) = rect else {
-            return self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
+            self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
+            return None;
         };
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
         invalidate(hwnd);
+        Some(compared)
     }
 
     fn inspect_selected_equation(&self, hwnd: HWND) {

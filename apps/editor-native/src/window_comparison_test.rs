@@ -238,7 +238,10 @@ fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
 #[test]
 fn workspace_pane_opens_history_after_normal_save_in_both_formats() {
     use jueony_editor_native::{CellTextPosition, ReplaceText, TextRange, workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
-    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, IsWindowVisible};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BM_CLICK, GetWindowTextW, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOZORDER, WM_TIMER,
+    };
 
     window_tabs_test::on_worker_desktop("workspace_pane_opens_history_after_normal_save_in_both_formats", || {
         let scratch = tempfile::tempdir().unwrap();
@@ -267,7 +270,17 @@ fn workspace_pane_opens_history_after_normal_save_in_both_formats() {
         state.load_view_profile(profile);
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
         state.toggle_workspace_pane(hwnd);
+        state.toggle_chat_pane(hwnd);
+        let transcript = state.chat_pane.transcript_window().expect("chat transcript");
+        let read = |window| {
+            let mut units = [0; 1024];
+            let count = unsafe { GetWindowTextW(window, &mut units) } as usize;
+            String::from_utf16_lossy(&units[..count])
+        };
+        let transcript_text = read(transcript);
+        assert!(transcript_text.contains("이력 업무"), "{transcript_text:?}");
         let button = unsafe { GetDlgItem(Some(hwnd), 1706) }.unwrap();
         assert!(unsafe { IsWindowVisible(button) }.as_bool());
         let click = || unsafe { SendMessageW(button, BM_CLICK, None, None) };
@@ -320,21 +333,49 @@ fn workspace_pane_opens_history_after_normal_save_in_both_formats() {
                 assert!(preview.committed_unit(u16::from(b'Y')));
                 let _ = preview.begin_text_drag(body_caret.x, body_caret.y + body_caret.height / 2.0);
                 assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+                assert!(preview.committed_unit(u16::from(b'Q')));
             }
             let revision = state.preview.borrow().document_version();
-            HISTORY_DRIVE.set(Some((false, 0, Instant::now() + Duration::from_secs(12))));
+            HISTORY_DRIVE.set(Some((false, 1, Instant::now() + Duration::from_secs(12))));
             HISTORY_REVIEW.set(None);
             let timer = unsafe { SetTimer(Some(hwnd), 0x432, 20, Some(drive_history_comparison)) };
             assert_ne!(timer, 0);
             click();
             unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
-            assert_eq!(HISTORY_REVIEW.take(), Some(1), "{extension}: {}", notice());
+            assert_eq!(HISTORY_REVIEW.take(), Some(2), "{extension}: {}", notice());
             let preview = state.preview.borrow();
             let current = preview.text_snapshot().unwrap();
             assert_eq!((current.version, current.paragraph, current.caret), (revision, DocumentSourceLocation::Cell(cell), 0));
             assert!(preview.has_unsaved_changes());
             assert_eq!(state.active_document_tab(), tab);
             assert!(!state.file_prompt.get());
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            drop(preview);
+
+            let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
+            let text = read(summary);
+            assert!(unsafe { IsWindowVisible(summary) }.as_bool());
+            assert!(text.contains("현재본") && text.contains(&versions[0].name)
+                && text.contains("대표 본문 변경") && text.contains("2행 1열"), "{text}");
+            assert_eq!(read(transcript), transcript_text);
+            let jump = unsafe { GetDlgItem(Some(hwnd), 1731) }.unwrap();
+            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+            let jump = unsafe { GetDlgItem(Some(hwnd), 1732) }.unwrap();
+            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph, DocumentSourceLocation::Cell(cell));
+            if extension == "hwp" {
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace: neighbor }).unwrap();
+                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(super::window_history_summary::SUMMARY_TIMER)), None) };
+                assert!(unsafe { GetDlgItem(Some(hwnd), 1730) }.is_err());
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            } else {
+                unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(b'Z' as usize)), Some(LPARAM(1))) };
+                assert_ne!(state.preview.borrow().document_version(), revision);
+                assert!(unsafe { GetDlgItem(Some(hwnd), 1730) }.is_err());
+            }
+            assert_eq!(read(transcript), transcript_text);
             assert_eq!(std::fs::read(&path).unwrap(), saved);
         }
     });

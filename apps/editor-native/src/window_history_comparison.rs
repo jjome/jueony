@@ -1,4 +1,5 @@
 use super::{WindowState, workspace_session_fixture};
+use super::window_history_summary::SummaryScope;
 use crate::{
     comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::show_saved_document_comparison,
     workspace_dialog::document_history::{HistoryComparison, choose_workspace_comparison},
@@ -88,12 +89,15 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        let Some(scope) = SummaryScope::capture(tab, current, store) else { return };
         let (name, bytes) = match selection {
             HistoryComparison::Current { name, bytes } => (name, bytes),
             HistoryComparison::Saved { before, after, comparison } => {
                 let (left, right) = comparison_text(comparison.report());
                 if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
                     self.set_notice(hwnd, error.to_string());
+                } else {
+                    self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
                 }
                 return;
             }
@@ -103,8 +107,13 @@ impl WindowState {
             Ok(version) => version,
             Err(_) => return self.set_notice(hwnd, "이력 문서를 열 수 없습니다."),
         };
-        self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), || {
+        let report = self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), || {
             same_document() && store.refresh().is_ok() && store.state().active_workspace() == Some(workspace)
         });
+        if let Some(report) = report {
+            let name_current = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "제목 없음".into());
+            self.publish_current_history_summary(hwnd, scope, report, other, [&name_current, &name]);
+        }
     }
 }

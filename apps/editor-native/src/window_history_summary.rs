@@ -1,0 +1,282 @@
+use super::{WindowState, invalidate};
+use crate::document_tabs::DocumentTabId;
+use jueony_editor_native::{
+    DocumentVersion, FontWeight, Jueony, Paragraph, ParagraphAlignment,
+    document_compare::{ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphChangeKind},
+    workspaces::{WorkspaceId, WorkspaceStore},
+};
+use std::{cell::RefCell, fmt::Write, ops::Range, path::PathBuf};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{GetFocus, SetFocus},
+            WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, HMENU,
+                KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer,
+                SetWindowPos, ShowWindow, WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VSCROLL,
+            },
+        },
+    },
+    core::{PCWSTR, w},
+};
+
+pub(super) const SUMMARY_TIMER: usize = 0x483;
+const TEXT: u16 = 1730;
+const BODY: u16 = 1731;
+const CELL: u16 = 1732;
+const CLOSE: u16 = 1733;
+
+#[derive(Default)]
+pub(super) struct HistorySummaryPane(RefCell<Option<Visible>>);
+
+pub(super) struct SummaryScope {
+    tab: DocumentTabId,
+    current: DocumentVersion,
+    workspace: WorkspaceId,
+    revision: u64,
+    directory: PathBuf,
+}
+
+impl SummaryScope {
+    pub(super) fn capture(tab: DocumentTabId, current: DocumentVersion, store: &WorkspaceStore) -> Option<Self> {
+        Some(Self {
+            tab, current, workspace: store.state().active_workspace()?, revision: store.state().revision(),
+            directory: store.directory().to_owned(),
+        })
+    }
+
+    fn workspace_is_current(&self) -> bool {
+        WorkspaceStore::open(&self.directory).is_ok_and(|store| {
+            store.state().active_workspace() == Some(self.workspace) && store.state().revision() == self.revision
+        })
+    }
+}
+
+struct Visible {
+    scope: SummaryScope,
+    text: HWND,
+    close: HWND,
+    navigation: Option<Navigation>,
+}
+
+struct Navigation {
+    report: DocumentComparison,
+    saved: Jueony,
+    targets: Vec<(HWND, ComparisonSelection)>,
+}
+
+impl Visible {
+    fn controls(&self) -> impl Iterator<Item = HWND> + '_ {
+        [self.text, self.close].into_iter().chain(
+            self.navigation.iter().flat_map(|navigation| navigation.targets.iter().map(|(window, _)| *window)))
+    }
+}
+
+impl HistorySummaryPane {
+    pub(super) fn present(&self) -> bool {
+        self.0.try_borrow().is_ok_and(|state| state.is_some())
+    }
+
+    pub(super) fn layout(&self, owner: HWND, right: Range<i32>, height: i32, dpi: u32) -> i32 {
+        let Ok(state) = self.0.try_borrow() else { return 0 };
+        let Some(visible) = state.as_ref() else { return 0 };
+        let controls: Vec<_> = visible.controls().collect();
+        drop(state);
+        let button_height = (26 * dpi as i32 / 96).max(26);
+        let count = controls.len() as i32 - 1;
+        let top = height - count * button_height;
+        if right.is_empty() || top < 52 * dpi as i32 / 96 {
+            for child in controls {
+                if unsafe { GetFocus() } == child { let _ = unsafe { SetFocus(Some(owner)) }; }
+                let _ = unsafe { ShowWindow(child, SW_HIDE) };
+            }
+            return 0;
+        }
+        let place = |window, y, height| unsafe {
+            let _ = SetWindowPos(window, None, right.start, y, right.end - right.start, height,
+                SWP_NOACTIVATE | SWP_NOZORDER);
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        };
+        place(controls[0], 0, top);
+        for (index, button) in controls.into_iter().skip(1).enumerate() {
+            place(button, top + index as i32 * button_height, button_height);
+        }
+        height
+    }
+}
+
+impl WindowState {
+    pub(super) fn publish_history_summary(
+        &self, owner: HWND, scope: SummaryScope, report: &DocumentComparison, names: [&str; 2],
+    ) {
+        let (text, _) = representative(report, names, false);
+        self.install_history_summary(owner, scope, &text, None);
+    }
+
+    pub(super) fn publish_current_history_summary(
+        &self, owner: HWND, scope: SummaryScope, report: DocumentComparison, saved: Jueony, names: [&str; 2],
+    ) {
+        let (text, targets) = representative(&report, names, true);
+        self.install_history_summary(owner, scope, &text, Some((report, saved, targets)));
+    }
+
+    fn install_history_summary(
+        &self, owner: HWND, scope: SummaryScope, text: &str,
+        navigation: Option<(DocumentComparison, Jueony, [Option<ComparisonSelection>; 2])>,
+    ) {
+        if self.active_document_tab() != Some(scope.tab) || !self.preview.borrow().is_current_version(scope.current)
+            || !scope.workspace_is_current()
+        {
+            return;
+        }
+        self.clear_history_summary(owner);
+        let text: Vec<_> = text.encode_utf16().chain([0]).collect();
+        let create = |class, label, style, id: u16| unsafe {
+            CreateWindowExW(Default::default(), class, label, WS_CHILD | WS_TABSTOP | style,
+                0, 0, 0, 0, Some(owner), Some(HMENU(id as usize as *mut _)), None, None)
+        };
+        let Ok(text) = create(w!("EDIT"), PCWSTR(text.as_ptr()),
+            WS_BORDER | WS_VSCROLL | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32), TEXT) else { return };
+        let Ok(close) = create(w!("BUTTON"), w!("비교 요약 닫기"), Default::default(), CLOSE) else {
+            let _ = unsafe { DestroyWindow(text) };
+            return;
+        };
+        let navigation = navigation.map(|(report, saved, targets)| {
+            let targets = [(BODY, w!("현재 문단으로 이동")), (CELL, w!("현재 표 셀로 이동"))]
+                .into_iter().zip(targets).filter_map(|((id, label), target)| {
+                    let target = target?;
+                    Some((create(w!("BUTTON"), label, Default::default(), id).ok()?, target))
+                }).collect();
+            Navigation { report, saved, targets }
+        });
+        let state = Visible { scope, text, close, navigation };
+        if unsafe { SetTimer(Some(owner), SUMMARY_TIMER, 600, None) } == 0 {
+            for child in state.controls() { let _ = unsafe { DestroyWindow(child) }; }
+            return;
+        }
+        self.chat_pane.history_summary.0.replace(Some(state));
+        self.layout_chat_pane(owner);
+    }
+
+    fn clear_history_summary(&self, owner: HWND) {
+        let Some(state) = self.chat_pane.history_summary.0.borrow_mut().take() else { return };
+        let _ = unsafe { KillTimer(Some(owner), SUMMARY_TIMER) };
+        for child in state.controls() {
+            if unsafe { GetFocus() } == child { let _ = unsafe { SetFocus(Some(owner)) }; }
+            let _ = unsafe { DestroyWindow(child) };
+        }
+        self.layout_chat_pane(owner);
+    }
+
+    pub(super) fn check_history_summary(&self, owner: HWND, check_workspace: bool) {
+        let stale = self.chat_pane.history_summary.0.try_borrow().is_ok_and(|state| {
+            state.as_ref().is_some_and(|state| {
+                let (Ok(tabs), Ok(view)) = (self.tabs.try_borrow(), self.preview.try_borrow()) else { return false };
+                tabs.as_ref().map(|tabs| tabs.session.active()) != Some(state.scope.tab)
+                    || !view.is_current_version(state.scope.current)
+                    || check_workspace && !state.scope.workspace_is_current()
+            })
+        });
+        if stale { self.clear_history_summary(owner); }
+    }
+
+    pub(super) fn history_summary_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {
+        if parameter.0 == 0 || word.0 >> 16 != 0 || !matches!(word.0 as u16, BODY | CELL | CLOSE) { return false; }
+        let source = HWND(parameter.0 as *mut _);
+        let matches_control = self.chat_pane.history_summary.0.borrow().as_ref()
+            .is_some_and(|state| state.controls().skip(1).any(|window| window == source));
+        if !matches_control { return false; }
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(owner, false) { return true; }
+        self.check_history_summary(owner, true);
+        if word.0 == CLOSE as usize {
+            self.clear_history_summary(owner);
+            return true;
+        }
+        let rect = self.chat_pane.history_summary.0.borrow().as_ref().and_then(|state| {
+            let nav = state.navigation.as_ref()?;
+            let (_, selection) = nav.targets.iter().find(|(window, _)| *window == source)?;
+            self.preview.borrow_mut().follow_comparison(&nav.report, &nav.saved, *selection)
+        });
+        if let Some(rect) = rect {
+            let _ = unsafe { SetFocus(Some(owner)) };
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.reveal_search_match(owner, rect.page_index, [rect; 2]);
+            invalidate(owner);
+        }
+        true
+    }
+}
+
+fn plain(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().map(|ch| {
+        if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            ' '
+        } else { ch }
+    })
+}
+
+fn excerpt(text: &str) -> String {
+    let mut flattened = plain(text);
+    let mut result: String = flattened.by_ref().take(64).collect();
+    if flattened.next().is_some() { result.push('…'); }
+    if result.trim().is_empty() { "(빈 내용)".into() } else { result }
+}
+
+fn paragraph(at: Paragraph) -> String {
+    format!("{}구역 {}문단", at.section + 1, at.index + 1)
+}
+
+fn representative(
+    report: &DocumentComparison, names: [&str; 2], current: bool,
+) -> (String, [Option<ComparisonSelection>; 2]) {
+    let before_kind = if current { "현재본" } else { "저장본" };
+    let [before, after] = names.map(|name| plain(name).collect::<String>());
+    let mut text = format!("버전 비교 요약\n기준 {before_kind} · {before}\n비교 저장본 · {after}\n");
+    let mut targets = [None; 2];
+    if let Some((hunk, change)) = report.hunks().iter().enumerate().find(|(_, hunk)| hunk.kind != ParagraphChangeKind::Equal) {
+        let _ = writeln!(text, "\n대표 본문 변경");
+        for (label, paragraphs, span) in [
+            ("기준", report.before_paragraphs(), &change.before),
+            ("비교", report.after_paragraphs(), &change.after),
+        ] {
+            if let Some(item) = paragraphs[span.clone()].first() {
+                let _ = writeln!(text, "{label} {} · {}", paragraph(item.address), excerpt(&item.text));
+            } else {
+                let _ = writeln!(text, "{label} · 해당 문단 없음");
+            }
+        }
+        if !change.before.is_empty() { targets[0] = Some(ComparisonSelection::Body { hunk, paragraph_offset: 0 }); }
+    } else if let Some(change) = report.paragraph_alignment_changes().first() {
+        let alignment = |value| match value {
+            ParagraphAlignment::Justify => "양쪽", ParagraphAlignment::Left => "왼쪽",
+            ParagraphAlignment::Right => "오른쪽", ParagraphAlignment::Center => "가운데",
+            ParagraphAlignment::Distribute => "배분", ParagraphAlignment::Split => "나눔",
+        };
+        let _ = writeln!(text, "\n대표 문단 정렬 변경\n기준 {} · {}\n비교 {} · {}",
+            paragraph(change.before_address), alignment(change.before_alignment),
+            paragraph(change.after_address), alignment(change.after_alignment));
+        targets[0] = Some(ComparisonSelection::ParagraphAlignment { change: 0 });
+    } else if let Some(change) = report.paragraph_weight_changes().first() {
+        let weight = |value| if value == FontWeight::Bold { "굵게" } else { "보통" };
+        let _ = writeln!(text, "\n대표 본문 굵기 변경\n기준 {} · {}\n비교 {} · {}",
+            paragraph(change.before_address), weight(change.before_weight),
+            paragraph(change.after_address), weight(change.after_weight));
+        targets[0] = Some(ComparisonSelection::ParagraphWeight { change: 0 });
+    }
+    if let Some(FlatTableComparison::Matched { changes, .. }) = report.flat_table()
+        && let Some(cell) = changes.first()
+    {
+        let location = format!("{} · {}행 {}열", paragraph(cell.address.table.anchor), cell.address.row + 1, cell.address.column + 1);
+        let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
+        targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
+    }
+    if targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+        let _ = writeln!(text, "\n표시할 변경이 없습니다.");
+    }
+    if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {
+        let _ = writeln!(text, "평면 표 비교 범위 밖의 셀은 요약에서 생략됩니다.");
+    }
+    (text.replace('\n', "\r\n"), targets)
+}

@@ -218,6 +218,15 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
             run([Step::First(Some(before.clone())), Step::Second(Some(after.clone()), None),
                 Step::Result(before.clone(), after.clone())].into());
             assert_eq!(snapshot(), original);
+            let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
+            let mut summary_text = [0; 1024];
+            let size = unsafe { GetWindowTextW(summary, &mut summary_text) } as usize;
+            let summary_text = String::from_utf16_lossy(&summary_text[..size]);
+            assert!(summary_text.contains(&format!("기준 저장본 · {before}")));
+            assert!(summary_text.contains(&format!("비교 저장본 · {after}")));
+            assert_eq!(summary_text.matches("2행 1열").count(), 2);
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1731) }.is_err());
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
             let label = "결재 제출본";
             run([Step::Label(before.clone(), None), Step::Name(None, None), Step::First(None)].into());
             assert!(history.labeled_versions(&document, format).unwrap().is_empty());
@@ -258,6 +267,7 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
             }
             run([Step::First(Some(label.into())), Step::Second(Some(after.clone()), Some(Switch::Tab))].into());
             assert_ne!(state.active_document_tab(), tab);
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1730) }.is_err());
             assert!(state.preview.borrow().notice().unwrap_or_default().contains("변경"));
             state.cycle_document_tab(hwnd, true);
             assert_eq!(state.active_document_tab(), tab);

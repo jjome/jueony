@@ -320,6 +320,26 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_paragraph_tabs_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        tabs: jueony_editor_native::ParagraphTabs,
+    ) -> Result<crate::agent_review::paragraph_tabs::ParagraphTabsReview, crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        crate::agent_review::paragraph_tabs::ParagraphTabsReview::prepare(
+            &self.editor, version, caret, scope, self.preferred_format(), tabs,
+        )
+    }
+
+    pub(crate) fn apply_paragraph_tabs_review(
+        &mut self, target: crate::agent_review::paragraph_tabs::ParagraphTabsReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        let next = target.approve().apply(&mut self.editor, version, caret, scope)?;
+        self.refresh_formatted_body(next);
+        Ok(())
+    }
+
     pub(crate) fn prepare_numbering_clear_review(
         &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     ) -> Result<crate::agent_review::numbering_clear::NumberingClearReview, crate::agent_review::AgentEditError> {

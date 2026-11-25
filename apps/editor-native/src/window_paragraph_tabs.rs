@@ -370,7 +370,7 @@ fn parse_basic_numbering(input: &str) -> Option<BasicNumbering> {
     fields.next().is_none().then_some(BasicNumbering { pattern, level, start })
 }
 
-fn format_tabs(tabs: &ParagraphTabs) -> Option<String> {
+pub(crate) fn format_tabs(tabs: &ParagraphTabs) -> Option<String> {
     let mut fields = vec![
         format!("자동왼쪽:{}", u8::from(tabs.auto_left)),
         format!("자동오른쪽:{}", u8::from(tabs.auto_right)),
@@ -382,7 +382,7 @@ fn format_tabs(tabs: &ParagraphTabs) -> Option<String> {
     Some(fields.join("; "))
 }
 
-fn parse_tabs(text: &str) -> Option<ParagraphTabs> {
+pub(super) fn parse_tabs(text: &str) -> Option<ParagraphTabs> {
     let mut fields = text.split(';').map(str::trim);
     let flag = |field: &str, name: &str| match field.strip_prefix(name)?.trim() {
         "0" => Some(false),

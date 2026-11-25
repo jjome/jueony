@@ -977,6 +977,7 @@ impl WindowState {
             MenuCommand::ModelParagraphOutline => self.run_model_command(hwnd, ModelCommand::ParagraphOutline, None),
             MenuCommand::AgentCreateBasicNumbering => self.review_local_numbering_creation(hwnd),
             MenuCommand::AgentClearParagraphNumbering => self.review_local_numbering_clear(hwnd),
+            MenuCommand::AgentParagraphTabs => self.review_local_paragraph_tabs(hwnd),
             MenuCommand::AgentCreateBasicBullet => self.review_local_bullet_creation(hwnd),
             MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),

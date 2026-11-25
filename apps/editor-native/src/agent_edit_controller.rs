@@ -362,6 +362,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_paragraph_tabs(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        tabs: jueony_editor_native::ParagraphTabs,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let target = preview.prepare_paragraph_tabs_review(scope, tabs).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::ParagraphTabs(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_numbering_clear(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -571,6 +582,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::ParagraphTabs(target) => next_style_scope()
+                .and_then(|scope| preview.apply_paragraph_tabs_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::NumberingClear(target) => next_style_scope()
                 .and_then(|scope| preview.apply_numbering_clear_review(target, scope).map_err(|error| error.to_string()))

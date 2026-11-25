@@ -419,7 +419,14 @@ impl Preview {
     pub(crate) fn apply_table_cell_size(
         &mut self, target: TableCellTarget, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            // The same path can name a different table after an external save.
+            match editor.view_source(version) {
+                Ok(_) | Err(FileError::NoFileBinding) => {}
+                Err(_) => return Err(DocumentError::StaleVersion),
+            }
+            editor.set_table_cell_size(version, cell, size)
+        })
     }
 
     pub(crate) fn apply_table_cell_padding(

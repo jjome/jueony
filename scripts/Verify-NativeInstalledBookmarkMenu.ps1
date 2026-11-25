@@ -13,7 +13,9 @@ param(
     [switch]$SaveAndReopenCopies,
     [switch]$TableJoinPngAndSelectionMenus,
     [switch]$CrossTabAndPreviewMenus,
-    [switch]$AgentProposalMenus
+    [switch]$AgentProposalMenus,
+    [switch]$AgentColumnInsertionMenu,
+    [uint32[]]$AbsentCommandIds
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,7 +38,7 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
-if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus -or $CrossTabAndPreviewMenus -or $AgentProposalMenus) {
+if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus -or $CrossTabAndPreviewMenus -or $AgentProposalMenus -or $AbsentCommandIds) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -121,6 +123,7 @@ $agentMenus = [ordered]@{
     'OpenAI 선택 본문 후보 비교…' = 1702
 }
 if ($AgentProposalMenus) {
+    if ($AgentColumnInsertionMenu) { $agentMenus.Add('OpenAI 오른쪽에 빈 열 추가 제안…',1646) }
     foreach ($item in $agentMenus.GetEnumerator()) {
         if (!$expected.Contains($item.Key)) { $expected.Add($item.Key,$item.Value) }
     }
@@ -148,6 +151,10 @@ foreach ($document in $Documents) {
             foreach ($id in $agentMenus.Values) {
                 if ([InstalledMenuGroup]::Find($Window,$id) -cne 'AI(&A)') { throw "Proposal command $id is outside the AI menu." }
             }
+        }
+        foreach ($id in $AbsentCommandIds) {
+            if ([InstalledMenuGroup]::Find($Window,$id)) { throw "Unexpected installed command $id." }
+            "PASS command $id absent from the installed menu."
         }
         if ($PageCopyAndCellSubdivision) {
             foreach ($command in 1621,1780,1615) {

@@ -9,10 +9,11 @@ param(
     [switch]$Hwp,
     [string]$DocumentCliSha256,
     [string]$PdfInfo,
-    [ValidateSet(1641,1642,1643,1644,1645,1702)][int]$ConsentMenu = 1702,
+    [ValidateSet(1641,1642,1643,1644,1645,1646,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
+    [switch]$SeedConsentMasterLine,
     [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
     [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
     [ValidateRange(15,120)][int]$ObserveSeconds = 45
@@ -20,6 +21,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Probe -ne 'Candidate' -and $ConsentMenu -ne 1702) { throw 'Consent menu selection requires the cancellation probe.' }
+if ($SeedConsentMasterLine -and ($Probe -ne 'Candidate' -or $ConsentMenu -ne 1644)) {
+    throw 'A synthetic master line can only be seeded for the deletion proposal cancellation.'
+}
 foreach ($item in @(
     @{ file="$SourceRoot/scripts/test-native-editor-portable-install.ps1"; names='Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow','Save-TestDocument' },
     @{ file="$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1"; names=@('End-Dialog') },
@@ -84,7 +88,7 @@ if ($Probe -eq 'Candidate') {
         if ([IO.Path]::GetExtension($ConsentDocument) -ine ".$format") { throw 'Synthetic document format differs from the probe.' }
         $fixture = $ConsentDocument
     }
-    if ($ConsentMenu -in 1642,1645) {
+    if ($ConsentMenu -in 1642,1645,1646) {
         if (!$ConsentCellPoint -or $ConsentCellPoint.Count -ne 2) { throw 'Supply the page-relative DIP coordinates of the synthetic cell caret.' }
         $hitSource = Get-Content -LiteralPath "$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1" -Raw
         Add-Type -TypeDefinition ([regex]::Match($hitSource,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
@@ -121,6 +125,8 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         $policy = Join-Path $scratch 'malformed-policy.json'
         [IO.File]::WriteAllText($policy,'{"version":1,"rules":[')
         $protected += Get-FileHash -LiteralPath $policy
+    }
+    if ($malformed -or $ConsentMenu -ne 1702) {
         $editScript = Get-Content -LiteralPath "$PSScriptRoot/Verify-NativeInstalledEdits.ps1" -Raw
         Add-Type -TypeDefinition ([regex]::Match($editScript,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
         Add-Type -AssemblyName System.Drawing
@@ -129,8 +135,17 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
         Use-Document $document {
             param($editor,$window)
+            if ($SeedConsentMasterLine) {
+                [JueonyPortableQa.Menu]::Invoke($window,'양쪽 공통 바탕쪽 문구...')
+                $seedDialog = Wait-EditorWindow $editor '양쪽 공통 바탕쪽 문구'
+                if ([JueonyPortableQa.Menu]::Owner($seedDialog) -ne $window -or
+                    ![JueonyPortableQa.Menu]::SetDialogText($seedDialog,610,'합성 기존 바탕쪽')) {
+                    throw 'Could not seed a synthetic master line.'
+                }
+                End-Dialog $seedDialog 1
+            }
             $selection = if ($ConsentSelection) { $ConsentSelection } elseif ($ConsentMenu -eq 1702) { '총사업비' }
-            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645) {
+            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645,1646) {
                 [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
@@ -147,7 +162,10 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                     ![JueonyPortableQa.Menu]::SetDialogText($local,610,$settings.value)) { throw 'Local proposal input was unavailable.' }
                 End-Dialog $local 1
             }
-            $input = Wait-EditorWindow $editor 'OpenAI 요청'
+            try { $input = Wait-EditorWindow $editor 'OpenAI 요청' } catch {
+                if ($malformed -or $ConsentMenu -ne 1702) { Save-ProbeWindow $window 'local-proposal-status.png' }
+                throw
+            }
             if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or
                 [JueonyPortableQa.Menu]::DialogText($input,100) -cne 'gpt-4.1-mini' -or
                 ![JueonyPortableQa.Menu]::SetDialogText($input,101,'synthetic-only-no-network')) { throw 'Synthetic OpenAI request dialog differed.' }
@@ -179,6 +197,22 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             }
             if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
                 throw 'External consent cancellation unexpectedly showed a response.'
+            }
+            if ($SeedConsentMasterLine) {
+                [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
+                [JueonyPortableQa.Menu]::Invoke($window,'창 닫기')
+                $deadline = [DateTime]::UtcNow.AddSeconds(8)
+                while (!$editor.HasExited) {
+                    $discard = [JueonyPortableQa.Menu]::FindWindow($editor.Id,'Jueony')
+                    if ($discard -ne [IntPtr]::Zero -and [JueonyPortableQa.Menu]::Owner($discard) -eq $window -and
+                        [JueonyPortableQa.Menu]::DialogText($discard,65535).Contains('저장하지 않은 변경 사항')) {
+                        End-Dialog $discard 7
+                        break
+                    }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw 'Could not exit after discarding the synthetic edit.' }
+                    Start-Sleep -Milliseconds 100
+                }
+                if (!$editor.WaitForExit(8000) -or $editor.ExitCode) { throw 'Seeded document did not close normally.' }
             }
         }
     } finally {

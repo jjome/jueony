@@ -1,4 +1,6 @@
-use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, ParagraphNumbering, ParagraphTabStop, ParagraphTabs};
+use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, FileError, ParagraphNumbering, ParagraphTabStop, ParagraphTabs,
+    view_preferences::DocumentContentFingerprint};
+use std::path::PathBuf;
 
 use crate::{document_tabs::DocumentTabId, preview::BodyFormattingTarget};
 
@@ -17,6 +19,15 @@ pub(super) struct FormattingTarget {
     body: BodyFormattingTarget,
     tab: Option<DocumentTabId>,
     workspace: Option<(Option<WorkspaceId>, u64)>,
+    source: Option<(PathBuf, DocumentContentFingerprint)>,
+}
+
+fn formatting_source(preview: &Preview) -> Result<Option<(PathBuf, DocumentContentFingerprint)>, FileError> {
+    match preview.view_source() {
+        Ok(source) => Ok(Some(source)),
+        Err(FileError::NoFileBinding) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 impl WindowState {
@@ -225,11 +236,20 @@ impl WindowState {
 
     pub(super) fn capture_formatting_target(&self, hwnd: HWND) -> Option<FormattingTarget> {
         match self.formatting_workspace() {
-            Ok(workspace) => Some(FormattingTarget {
-                body: self.preview.borrow().body_formatting_target(),
-                tab: self.active_document_tab(),
-                workspace,
-            }),
+            Ok(workspace) => {
+                let preview = self.preview.borrow();
+                let Ok(source) = formatting_source(&preview) else {
+                    drop(preview);
+                    self.set_notice(hwnd, "원본 파일을 확인할 수 없습니다. 파일을 다시 연 뒤 서식을 변경하세요.");
+                    return None;
+                };
+                Some(FormattingTarget {
+                    body: preview.body_formatting_target(),
+                    tab: self.active_document_tab(),
+                    workspace,
+                    source,
+                })
+            }
             Err(_) => {
                 self.set_notice(hwnd, "현재 업무 상태를 확인할 수 없습니다.");
                 None
@@ -241,6 +261,7 @@ impl WindowState {
         self.active_document_tab() == target.tab
             && preview.matches_body_formatting_target(&target.body)
             && self.formatting_workspace().is_ok_and(|workspace| workspace == target.workspace)
+            && formatting_source(preview).is_ok_and(|source| source == target.source)
     }
 
     pub(super) fn run_formatting_edit(

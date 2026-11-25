@@ -5,7 +5,7 @@ use jueony_editor_native::view_preferences::{
 };
 
 use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect}};
 
 use super::{HWND, MenuCommand, POINT, WindowState};
 
@@ -22,7 +22,11 @@ impl WindowState {
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let mut point = POINT::default();
         if unsafe { GetCursorPos(&mut point) }.is_err() {
-            return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
+            let mut owner = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut owner) }.is_err() {
+                return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
+            }
+            point = POINT { x: owner.left, y: owner.top };
         }
         let recent = self.load_recent_fonts().unwrap_or_default();
         let representative = self.load_representative_fonts();
@@ -41,7 +45,7 @@ impl WindowState {
                     Ok(_) => {}
                 }
             }),
-            Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 let committed = representative.ok().is_some_and(|expected| {
                     let Ok(fonts) = preview.capture_representative_fonts(&captured) else { return false };
                     self.font_preferences_store()
@@ -53,7 +57,7 @@ impl WindowState {
                     "대표 글꼴을 저장할 수 없습니다. 선택과 설정을 확인하고 다시 시도하세요."
                 });
             }),
-            Ok(Some(BodyFontChoice::ApplyRepresentative)) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(BodyFontChoice::ApplyRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 let applied = representative.ok().flatten().is_some_and(|expected| {
                     self.load_representative_fonts().ok().flatten().is_some_and(|current| {
                         current == expected && preview.apply_representative_fonts(captured, current.value()).is_ok()
@@ -142,6 +146,7 @@ pub(super) mod tests {
         static INPUT: Cell<Option<PopupInput>> = const { Cell::new(None) };
         static OPTION_KEY: Cell<Option<u8>> = const { Cell::new(None) };
         static BEFORE_KEY: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
+        static FORMAT_CHANGE: std::cell::RefCell<Option<(&'static str, std::path::PathBuf)>> = const { std::cell::RefCell::new(None) };
     }
 
     unsafe extern "system" fn drive_popup(hwnd: HWND, _: u32, timer: usize, _: u32) {
@@ -205,7 +210,149 @@ pub(super) mod tests {
         send_command(hwnd, command);
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
         BEFORE_KEY.with(Cell::take);
-        assert!(ACTION.with(Cell::get) > start, "popup timer ran");
+        assert!(ACTION.with(Cell::get) > start, "popup timer ran: {:?}",
+            unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }
+                .and_then(|state| state.preview.borrow().notice().map(str::to_owned)));
+    }
+
+    fn change_formatting_source_during_dialog(hwnd: HWND) {
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let (scenario, path) = FORMAT_CHANGE.take().unwrap();
+        let owner = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        match scenario {
+            "external-edit" => std::fs::write(path, b"external synthetic edit").unwrap(),
+            "same-bytes" => {
+                let previous = path.with_extension("displaced");
+                std::fs::rename(&path, &previous).unwrap();
+                std::fs::copy(previous, path).unwrap();
+            }
+            "tab" => assert!(owner.create_document_tab(hwnd, None)),
+            "new-binding" => owner.preview.borrow_mut().save_new_file(path).unwrap(),
+            "workspace" => {
+                let mut store = WorkspaceStore::open(&path).unwrap();
+                let name = format!("합성 변경 업무 {}", store.state().revision());
+                store.apply(WorkspaceCommand::CreateWorkspace { name: &name }).unwrap();
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn g120_format_modal_checks_bound_source_and_scope() {
+        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+        use crate::window::window_tabs_test::drive_single_line_dialog;
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+
+        on_test_desktop("G120FormattingSource", |desktop| {
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+            let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile.clone());
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph, byte };
+            let text = "앞한📝끝";
+            let blank = editor.create_document().unwrap();
+            let source = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+
+            for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let original = editor.encode_document(source, format).unwrap();
+                let baseline = editor.open_document(&original).unwrap();
+                let fonts = editor.body_font_ids_at(baseline, at(3)).unwrap();
+                let (font, name) = editor.font_declarations(baseline, 1).unwrap().remove(0);
+                assert_ne!(font, fonts[1]);
+                let old_tabs = editor.paragraph_tabs(baseline, paragraph).unwrap();
+                for command in [MenuCommand::FontLatin, MenuCommand::ParagraphTabs] {
+                    let font_menu = command == MenuCommand::FontLatin;
+                    for scenario in ["external-edit", "same-bytes", "tab", "new-binding", "workspace", "cancel", "apply"] {
+                        let input = scratch.path().join(format!("{font_menu}-{scenario}.{extension}"));
+                        std::fs::write(&input, &original).unwrap();
+                        assert!(state.create_document_tab(hwnd, Some(input.clone())));
+                        if font_menu {
+                            for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                            for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+                        }
+                        let version = || state.preview.borrow().page_with_version().unwrap().0;
+                        let before = version();
+                        let recent = state.load_recent_fonts().unwrap();
+                        let stored = profile.ensure().unwrap().join("recent-fonts.json");
+                        let stored_before = std::fs::read(&stored).ok();
+                        let binding = scratch.path().join(format!("{font_menu}-rebound.{extension}"));
+                        let callback = if matches!(scenario, "cancel" | "apply") { None } else {
+                            let path = match scenario {
+                                "new-binding" => binding.clone(),
+                                "workspace" => workspace_path.clone(),
+                                _ => input.clone(),
+                            };
+                            FORMAT_CHANGE.replace(Some((scenario, path)));
+                            Some(change_formatting_source_during_dialog as fn(HWND))
+                        };
+                        if font_menu {
+                            operate_popup_with(hwnd, command, (scenario != "cancel").then_some(b'1'), callback);
+                        } else {
+                            drive_single_line_dialog(&window, command, "문단 탭 위치",
+                                (scenario != "cancel").then_some("자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0"), callback);
+                        }
+                        assert!(FORMAT_CHANGE.take().is_none());
+                        if scenario == "tab" { state.cycle_document_tab(hwnd, true); }
+                        if scenario == "apply" {
+                            assert_eq!(version().revision, before.revision + 1, "{extension} {command:?}: {:?}", state.preview.borrow().notice());
+                            let output = scratch.path().join(format!("{font_menu}-edited.{extension}"));
+                            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let saved = editor.open_file(output).unwrap();
+                            assert_eq!(editor.paragraph(saved, paragraph), Ok(text));
+                            if font_menu {
+                                let mut expected = fonts;
+                                expected[1] = font;
+                                assert_eq!(editor.body_font_ids_at(saved, at(3)), Ok(expected));
+                                assert_eq!(state.load_recent_fonts().unwrap().visible(1).next(), Some(name.as_str()));
+                            } else {
+                                assert_eq!(editor.paragraph_tabs(saved, paragraph).unwrap().stops[0].position, 7200);
+                            }
+                            send_command(hwnd, MenuCommand::Undo);
+                            let output = scratch.path().join(format!("{font_menu}-undone.{extension}"));
+                            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let saved = editor.open_file(output).unwrap();
+                            assert_eq!(editor.body_font_ids_at(saved, at(3)), Ok(fonts));
+                            assert_eq!(editor.paragraph_tabs(saved, paragraph), Ok(old_tabs.clone()));
+                        } else {
+                            assert_eq!(version(), before, "{extension} {command:?} {scenario}");
+                            assert_eq!(state.load_recent_fonts().unwrap(), recent);
+                            assert_eq!(std::fs::read(&stored).ok(), stored_before);
+                        }
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, text);
+                        let expected: &[u8] = if scenario == "external-edit" { b"external synthetic edit" } else { &original };
+                        assert_eq!(std::fs::read(input).unwrap(), expected);
+                        println!("{extension} {command:?} {scenario}: verified");
+                    }
+                }
+            }
+            assert!(state.create_document_tab(hwnd, None));
+            let before = state.preview.borrow().current_paragraph_tabs().unwrap().0;
+            drive_single_line_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                Some("자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0"), None);
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap().0.revision, before.revision + 1);
+            assert!(matches!(state.preview.borrow().view_source(), Err(jueony_editor_native::FileError::NoFileBinding)));
+            assert!(state.create_document_tab(hwnd, None));
+            state.run_edit_key(hwnd, |preview| assert!(preview.insert_character('A')));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let before = state.preview.borrow().page_with_version().unwrap().0;
+            operate_popup(hwnd, MenuCommand::FontLatin, Some(b'1'));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, before.revision + 1);
+            assert!(matches!(state.preview.borrow().view_source(), Err(jueony_editor_native::FileError::NoFileBinding)));
+            println!("unbound font and paragraph tabs: verified");
+        });
     }
 
     #[test]

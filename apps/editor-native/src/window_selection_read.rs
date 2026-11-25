@@ -6,6 +6,17 @@ use std::path::PathBuf;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
 impl WindowState {
+    pub(super) fn approve_model_read_selection(&self, hwnd: HWND, expected: &str) -> bool {
+        let Some((review, description)) = self.preview.borrow().review_local_selection_read() else { return false };
+        if description.contains('\0') { return false; }
+        let Some(approval) = review.respond(show(hwnd, w!("문서 읽기 승인"), &description)) else { return false };
+        self.preview.borrow().finish_local_selection_read(approval).as_deref() == Some(expected)
+    }
+
+    pub(super) fn approve_model_read_replan(&self, hwnd: HWND) -> bool {
+        show(hwnd, w!("본문 읽기 제안 재계획"), "공급자가 일시적으로 응답하지 못했습니다 (503). 같은 선택 범위로 한 번만 다시 요청할까요?")
+    }
+
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;

@@ -36,6 +36,7 @@ pub(crate) enum ModelOutput {
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
+    ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     AnthropicRewrite(Vec<u8>),
@@ -140,7 +141,7 @@ struct CandidateDispatch {
     tab: Option<u64>,
     ready: Receiver<SyncSender<Option<NextCandidateRequest>>>,
     invalidated: Arc<Mutex<bool>>,
-    summary: Arc<Mutex<CandidateRunSummary>>,
+    summary: Option<Arc<Mutex<CandidateRunSummary>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -288,8 +289,27 @@ impl ModelJob {
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
         })?;
         if rounds.is_some() {
-            job.candidate_dispatch = Some(CandidateDispatch { tab, ready: pending, invalidated, summary });
+            job.candidate_dispatch = Some(CandidateDispatch { tab, ready: pending, invalidated, summary: Some(summary) });
         }
+        Ok(job)
+    }
+
+    pub(crate) fn spawn_openai_read_suggestion(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        tab: Option<u64>, retry: bool,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing N032 loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        let mut job = Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT);
+            Ok(ModelOutput::ReadSuggestion { retry, result })
+        })?;
+        let (_, ready) = mpsc::channel();
+        job.candidate_dispatch = Some(CandidateDispatch { tab, ready, invalidated: Arc::new(Mutex::new(false)), summary: None });
         Ok(job)
     }
 
@@ -315,10 +335,14 @@ impl ModelJob {
         })
     }
 
+    pub(crate) fn has_bound_selection(&self) -> bool {
+        self.candidate_dispatch.is_some()
+    }
+
     pub(crate) fn candidate_summary(&self) -> Option<CandidateRunSummary> {
         let dispatch = self.candidate_dispatch.as_ref()?;
         let stale = self.candidate_invalidated();
-        let mut summary = dispatch.summary.lock().ok()?.clone();
+        let mut summary = dispatch.summary.as_ref()?.lock().ok()?.clone();
         if stale {
             summary.end = Some(CandidateEnd::Stale);
         } else if self.cancellation.is_cancelled() {

@@ -59,6 +59,8 @@ mod print_preview;
 #[cfg(windows)]
 mod print_raster;
 #[cfg(windows)]
+mod pdf_ocr_copy_dialog;
+#[cfg(windows)]
 mod print_sink;
 #[cfg(windows)]
 mod print_workflow;

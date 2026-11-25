@@ -16,14 +16,21 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
-    pub(super) fn review_local_header_footer_creation(&self, hwnd: HWND, kind: jueony_editor_native::HeaderFooterKind) {
+    pub(super) fn review_local_header_footer(&self, hwnd: HWND, kind: jueony_editor_native::HeaderFooterKind, delete: bool) {
         if self.file_prompt.replace(true) {
             return;
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let staged = self.active_document_tab().ok_or_else(|| "검토할 문서 탭을 선택하세요.".to_owned())
-                .and_then(|tab| self.model_session.prepare_header_footer_creation(&self.preview.borrow(), tab, kind));
+                .and_then(|tab| {
+                    let preview = self.preview.borrow();
+                    if delete {
+                        self.model_session.prepare_header_footer_deletion(&preview, tab, kind)
+                    } else {
+                        self.model_session.prepare_header_footer_creation(&preview, tab, kind)
+                    }
+                });
             self.confirm_staged_agent_review(hwnd, staged);
         } else {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 검토하세요.");

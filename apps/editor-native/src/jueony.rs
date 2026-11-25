@@ -879,6 +879,13 @@ impl Jueony {
         self.host.resize_rectangle_axis(selection, axis, extent)
     }
 
+    pub(crate) fn resize_rectangle_axis_with_recording<P>(
+        &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.resize_rectangle_axis_with_recording(selection, axis, extent, publish)
+    }
+
     /// Resize one inline PNG. A size change creates one history entry.
     pub fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),

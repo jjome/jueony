@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[path = "rectangle_resize_recording.rs"]
+mod rectangle_resize_recording;
+pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizeProposal};
+use rectangle_resize_recording::RectangleResize;
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -31,6 +35,7 @@ pub enum ReplayError {
     ChangedCellGeometry,
     ChangedTableRowBreak,
     ChangedInlinePng,
+    ChangedRectangle,
     MissingMatch,
 }
 
@@ -63,6 +68,7 @@ enum Command {
     SetTableRowBreak(TableRowBreakChange),
     EnableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
+    ResizeRectangleAxis(RectangleResize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1152,6 +1158,7 @@ impl DocumentMacro {
             Command::SetTableRowBreak(_) => 9,
             Command::EnableTableHeadingRepeat(_) => 12,
             Command::ResizeInlinePng(_) => 10,
+            Command::ResizeRectangleAxis(_) => 13,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::InsertBlankTable(_) => 6,
@@ -1220,6 +1227,7 @@ impl DocumentMacro {
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
                 Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
+                Command::ResizeRectangleAxis(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetParagraphStyle(change) => self.variables.is_empty() && change.valid(),
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
@@ -1295,6 +1303,7 @@ impl DocumentMacro {
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,
                 Command::EnableTableHeadingRepeat(change) => change.enable_heading_repeat(&mut editor, version)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
+                Command::ResizeRectangleAxis(_) => return Err(ReplayError::ChangedRectangle),
                 Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,

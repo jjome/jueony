@@ -1115,3 +1115,73 @@ fn final_two_line_exchange_is_reviewed_scoped_and_never_replaces_targets() {
         assert_eq!(fs::read(&output).unwrap(), bytes);
     }
 }
+
+#[test]
+fn n038_rectangle_axis_recording_checks_source_and_restores_failed_publication() {
+    use crate::{DocumentError, DocumentFormat, PageLength, RectangleAxis};
+    use crate::macro_replay::{RectangleResizeProposal, ReplayError};
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "사각형 기록");
+    let other = new_workspace(scratch.path(), "다른 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let mut app = crate::open();
+    let seed = app.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap();
+    for (name, format, axis) in [
+        ("hwp", DocumentFormat::Hwp, RectangleAxis::Width),
+        ("hwpx", DocumentFormat::Hwpx, RectangleAxis::Height),
+    ] {
+        let bytes = app.encode_document(seed, format).unwrap();
+        let version = app.open_document(&bytes).unwrap();
+        let before = app.encode_document(version, format).unwrap();
+        let shape = app.page_layout(version, 0..1).unwrap().pages[0].basic_rectangle.unwrap();
+        let selection = app.rectangle_selection(version, 0, shape.owner).unwrap();
+        let (width, height) = selection.size();
+        let (old, expected) = match axis {
+            RectangleAxis::Width => (width, (PageLength(width.0 + 300), height)),
+            RectangleAxis::Height => (height, (width, PageLength(height.0 + 300))),
+        };
+        let extent = PageLength(old.0 + 300);
+        let review = || (axis, old, extent);
+        let proposal = RectangleResizeProposal::preview(&app, selection, format, axis, extent).unwrap();
+        assert_eq!(proposal.review(), review());
+
+        let gate = store.workspace_path(workspace, "recordings.lock").unwrap();
+        let blocker = lock_writers(&gate).unwrap();
+        assert!(matches!(proposal.approve().record(&mut app, selection, |recipe| store.save_recording(workspace, name, recipe)),
+            Ok(Err(MacroStoreError::Busy))));
+        assert_eq!(app.encode_document(version, format).unwrap(), before);
+        assert_eq!(app.undo(version), Err(DocumentError::HistoryUnavailable));
+        drop(blocker);
+
+        let stale = RectangleResizeProposal::preview(&app, selection, format, axis, extent).unwrap().approve();
+        let recorded = RectangleResizeProposal::preview(&app, selection, format, axis, extent).unwrap()
+            .approve().record(&mut app, selection, |recipe| store.save_recording(workspace, name, recipe)).unwrap().unwrap();
+        assert_eq!(recorded.revision, version.revision + 1);
+        assert!(stale.apply(&mut app, selection).is_err());
+        assert!(store.load_recording(other, name).unwrap().is_none());
+        let recipe = MacroStore::open(scratch.path()).unwrap().load_recording(workspace, name).unwrap().unwrap();
+        assert_eq!(recipe.recording_schema(), 13);
+
+        let wrong_source = app.rectangle_selection(recorded, 0, shape.owner).unwrap();
+        assert!(matches!(recipe.preview_recorded_rectangle_resize(&app, wrong_source, format),
+            Err(ReplayError::ChangedRectangle)));
+        let fresh = app.open_document(&bytes).unwrap();
+        let fresh_selection = app.rectangle_selection(fresh, 0, shape.owner).unwrap();
+        let wrong_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+        assert!(matches!(recipe.preview_recorded_rectangle_resize(&app, fresh_selection, wrong_format),
+            Err(ReplayError::ChangedRectangle)));
+        drop(recipe.preview_recorded_rectangle_resize(&app, fresh_selection, format).unwrap());
+        assert_eq!(app.undo(fresh), Err(DocumentError::HistoryUnavailable));
+        let applied = recipe.preview_recorded_rectangle_resize(&app, fresh_selection, format).unwrap()
+            .approve().apply(&mut app, fresh_selection).unwrap();
+        let reopened = app.open_document(&app.encode_document(applied, format).unwrap()).unwrap();
+        assert_eq!(app.rectangle_selection(reopened, 0, shape.owner).unwrap().size(), expected);
+        let after = app.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle.unwrap();
+        assert_eq!(after.owner, shape.owner);
+        assert_eq!((after.bounds.x, after.bounds.y, after.fill, after.stroke),
+            (shape.bounds.x, shape.bounds.y, shape.fill, shape.stroke));
+        let undo = app.undo(applied).unwrap();
+        assert_eq!(app.encode_document(undo, format).unwrap(), before);
+        assert_eq!(app.undo(undo), Err(DocumentError::HistoryUnavailable));
+    }
+}

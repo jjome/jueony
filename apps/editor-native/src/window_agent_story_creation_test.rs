@@ -32,7 +32,7 @@ fn a022_regular_ai_menu_deletes_only_the_confirmed_direct_story() {
                 let original = reader.header_footer_text(source, target).unwrap().to_owned();
                 let (_, review) = state.preview.borrow().prepare_header_footer_deletion(tab, kind).unwrap();
                 assert!(review.before.ends_with(&original));
-                assert!(review.after.contains("이어받는 1쪽"));
+                assert!(review.after.contains("이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다."));
                 let (before, at) = state.preview.borrow().body_insertion().unwrap();
                 for case in ["cancel", "stale", "apply"] {
                     REVIEW_ACTION.set(Some((case != "cancel", Instant::now() + Duration::from_secs(5))));
@@ -96,8 +96,10 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
         let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
         for (format, ext) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
             let bytes = seed.encode(format).unwrap();
-            for (kind, command) in [(HeaderFooterKind::Header, MenuCommand::AgentCreateHeader),
-                (HeaderFooterKind::Footer, MenuCommand::AgentCreateFooter)] {
+            for (kind, command, delete) in [
+                (HeaderFooterKind::Header, MenuCommand::AgentCreateHeader, MenuCommand::AgentDeleteHeader),
+                (HeaderFooterKind::Footer, MenuCommand::AgentCreateFooter, MenuCommand::AgentDeleteFooter),
+            ] {
                 let path = scratch.path().join(format!("source-{kind:?}.{ext}"));
                 std::fs::write(&path, &bytes).unwrap();
                 state.open_document_path(owner, path.clone());
@@ -140,6 +142,21 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
                 assert_eq!(created.anchor.section, 1);
                 assert_eq!(reader.header_footer_text(saved, created), Ok(""));
                 assert!(reader.header_footers(saved, 0).unwrap().is_empty());
+                let tab = state.active_document_tab().unwrap();
+                let (_, review) = state.preview.borrow().prepare_header_footer_deletion(tab, kind).unwrap();
+                assert!(review.before.ends_with("(빈 내용)"));
+                REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+                assert_ne!(timer, 0);
+                menu(owner, delete);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(REVIEW_ACTION.take().is_none());
+                let mut queued = MSG::default();
+                assert!(unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+                unsafe { DispatchMessageW(&queued); }
+                assert!(state.preview.borrow().header_footer_for_edit(kind).unwrap().is_none());
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().2, "");
                 menu(owner, MenuCommand::Undo);
                 assert!(state.preview.borrow().header_footer_for_edit(kind).unwrap().is_none());
                 let (undone, _) = state.preview.borrow().body_insertion().unwrap();

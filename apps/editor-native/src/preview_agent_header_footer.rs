@@ -43,16 +43,6 @@ impl Preview {
     ) -> Result<(HeaderFooterDeletionReview, crate::agent_review::AgentReviewText), DocumentError> {
         let target = self.header_footer_for_deletion(kind)?.ok_or(DocumentError::Unsupported)?;
         self.check_header_footer_deletion_context(&target)?;
-        // The existing character-format read port also verifies a single rendered line and run.
-        self.editor.header_footer_bold(target.version, target.address)?;
-        let mut inherited = 0;
-        for page in target.page + 1..self.page_count()? {
-            if self.editor.page_header_footer(target.version, page, kind)? == Some(target.address)
-                && self.editor.direct_page_header_footer(target.version, page, kind)?.is_none()
-            {
-                inherited += 1;
-            }
-        }
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
         let pages = match target.address.pages {
             HeaderFooterPages::All => "모든 쪽",
@@ -61,8 +51,8 @@ impl Preview {
         };
         let scope = format!("{}구역 · {pages} {name} · 현재 {}쪽", target.address.anchor.section + 1, u64::from(target.page) + 1);
         let comparison = crate::agent_review::AgentReviewText {
-            before: format!("{scope}\r\n{}", target.original),
-            after: format!("{scope} 직접 선언 삭제\r\n이 선언을 이어받는 {inherited}쪽에도 반영됩니다. 이전 구역의 정의가 표시될 수 있습니다."),
+            before: format!("{scope}\r\n{}", if target.original.is_empty() { "(빈 내용)" } else { &target.original }),
+            after: format!("{scope} 직접 선언 삭제\r\n이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다. 이전 구역의 정의가 표시될 수 있습니다."),
             changed: 1,
         };
         Ok((HeaderFooterDeletionReview { tab, target }, comparison))

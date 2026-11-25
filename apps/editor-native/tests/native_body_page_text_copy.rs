@@ -619,3 +619,47 @@ fn different_paper_body_page_is_a_separate_section_in_one_history_entry() {
         assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
     }
 }
+
+#[test]
+fn different_paper_body_page_approval_binds_independent_editing_hosts() {
+    for format in [rhwp_wrap::DocumentFormat::Hwp, rhwp_wrap::DocumentFormat::Hwpx] {
+        let source_bytes = fixture("처음복사본문끝", &["처음".len(), "복사본문".len()]).encode(format).unwrap();
+        let mut target_doc = fixture("앞가운데뒤", &["앞".len(), "가운데".len()]);
+        let mut setup = target_doc.section_page_setup(0).unwrap();
+        setup.orientation = rhwp_wrap::PageOrientation::Landscape;
+        setup.paper_height.0 += 8_000;
+        target_doc.set_section_page_setup(0, setup).unwrap();
+        let target_bytes = target_doc.encode(format).unwrap();
+
+        let mut origin = open();
+        let mut foreign = open();
+        let mut destination = open();
+        let source = origin.open_document(&source_bytes).unwrap();
+        let unrelated = foreign.open_document(&source_bytes).unwrap();
+        let target = destination.open_document(&target_bytes).unwrap();
+        assert_eq!(source, unrelated);
+        assert_eq!(source, target);
+
+        let approval = destination.preview_body_page_paper_paste_from(&origin, source, 1, target, 1).unwrap();
+        assert_eq!(
+            destination.apply_body_page_paper_paste_from(&foreign, approval),
+            Err(DocumentError::StaleVersion),
+        );
+        let approval = destination.preview_body_page_paper_paste_from(&origin, source, 1, target, 1).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        let changed = origin.paste_body(source, at, at, "수정").unwrap().version;
+        assert_eq!(
+            destination.apply_body_page_paper_paste_from(&origin, approval),
+            Err(DocumentError::StaleVersion),
+        );
+        assert_eq!(destination.undo(target), Err(DocumentError::HistoryUnavailable));
+        let source = origin.undo(changed).unwrap();
+        let approval = destination.preview_body_page_paper_paste_from(&origin, source, 1, target, 1).unwrap();
+        let applied = destination.apply_body_page_paper_paste_from(&origin, approval).unwrap();
+        assert_eq!(destination.page_layout(applied.version, 0..4).unwrap().total_pages, 4);
+        let restored = destination.undo(applied.version).unwrap();
+        assert_eq!(destination.page_layout(restored, 0..3).unwrap().total_pages, 3);
+        assert_eq!(destination.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(origin.paragraph(source, at.paragraph).unwrap(), "복사본문");
+    }
+}

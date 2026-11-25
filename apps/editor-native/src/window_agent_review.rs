@@ -452,6 +452,38 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn capture_agent_numbering_clone(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::numbering_clone::NumberingCloneReview>, String> {
+        let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let scope = self.next_style_scope()?;
+        let sources = {
+            let preview = self.preview.borrow();
+            preview.basic_numbering_target().ok_or("목록이 없는 일반 본문 문단을 확인하세요.")?;
+            preview.cloneable_basic_numberings().map_err(|_| "저장된 번호 모양을 읽을 수 없습니다.")?
+        };
+        let first = sources.first().ok_or("복제할 수 있는 기본 번호 모양이 없습니다.")?;
+        let ids = sources.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+        let label = format!("원본 번호 ID:수준 (1–7) · 복제 가능한 ID {ids}");
+        let Some(value) = crate::story_dialog::edit_single_line(hwnd, "AI 문단 번호 모양 복제", &label, &format!("{first}:1"))
+            .map_err(|error| error.to_string())? else { return Ok(None) };
+        let (source, level) = super::window_paragraph_tabs::parse_numbering_clone_choice(&value, &sources)
+            .ok_or("복제 가능한 번호 ID와 수준을 확인하세요.")?;
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &target) || self.next_style_scope()? != scope {
+            return Err("선택 중 문서나 업무가 바뀌었습니다.".into());
+        }
+        preview.prepare_numbering_clone_review(source, level, scope).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn review_agent_numbering_clone(
+        &self, hwnd: HWND, target: crate::agent_review::numbering_clone::NumberingCloneReview,
+    ) {
+        let staged = self.next_style_scope()
+            .and_then(|scope| self.model_session.prepare_numbering_clone(&self.preview.borrow(), scope, target));
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn capture_agent_next_style(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::next_paragraph_style::NextStyleReview>, String> {

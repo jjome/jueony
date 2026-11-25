@@ -294,6 +294,35 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_numbering_clone_review(
+        &self, source: u16, level: u8, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::numbering_clone::NumberingCloneReview, crate::agent_review::AgentEditError> {
+        let paragraph = self.basic_numbering_target().ok_or(crate::agent_review::AgentEditError::OutsideScope)?;
+        let review = crate::agent_review::numbering_clone::NumberingCloneReview::prepare(
+            &self.editor, self.version, paragraph, scope, source, level, self.preferred_format(),
+        )?;
+        review.preflight(&self.editor)?;
+        Ok(review)
+    }
+
+    pub(crate) fn check_numbering_clone_review(
+        &self, review: &crate::agent_review::numbering_clone::NumberingCloneReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let paragraph = self.basic_numbering_target().ok_or(crate::agent_review::AgentEditError::OutsideScope)?;
+        review.check(&self.editor, self.version, paragraph, scope)
+    }
+
+    pub(crate) fn apply_numbering_clone_review(
+        &mut self, review: crate::agent_review::numbering_clone::NumberingCloneReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let paragraph = self.basic_numbering_target().ok_or(crate::agent_review::AgentEditError::OutsideScope)?;
+        let (version, _) = review.approve().apply(&mut self.editor, self.version, paragraph, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn check_reviewed_style_rename(
         &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_rename::RenameReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {

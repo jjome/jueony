@@ -48,6 +48,10 @@ impl std::error::Error for FolderPickerError {}
 
 /// Chooses an existing folder on the supplied window's thread. Cancellation returns `None`.
 pub(crate) fn pick_folder(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = LINKED_FOLDER_REQUEST.take() {
+        return tests::drive_owned_picker(owner, &path, cancel);
+    }
     pick_with_title(owner, w!("업무에 연결할 폴더 선택"))
 }
 
@@ -58,6 +62,7 @@ pub(crate) fn pick_work_root(owner: HWND) -> Result<Option<PathBuf>, FolderPicke
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 thread_local! {
     pub(crate) static MOVE_DESTINATION: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LINKED_FOLDER_REQUEST: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 pub(crate) fn pick_work_move_destination(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
@@ -284,6 +289,10 @@ pub(crate) mod tests {
             let hwnd = unsafe { native.GetWindow()? };
             if validate_owner(hwnd).is_err() || unsafe { GetWindow(hwnd, GW_OWNER)? } != self.owner {
                 return Err(Error::new(E_FAIL, "unexpected folder picker owner"));
+            }
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            if let Some(opened) = crate::file_dialog::REFERENCE_PICKER_OPENED.take() {
+                opened();
             }
             if self.cancel {
                 return unsafe { dialog.Close(HRESULT::from_win32(ERROR_CANCELLED.0)) };

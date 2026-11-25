@@ -484,7 +484,8 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                     if message.hwnd == window.hwnd
                         && (window_special_input::special_character(message.message, message.wParam).is_some()
                             || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
-                            || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
+                            || (window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
+                                && !window.state.reference_focus_key(message.message, message.wParam)))
                     {
                         DispatchMessageW(&message);
                         continue;
@@ -709,6 +710,11 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
+        WM_KEYDOWN if state.reference_focus_key(message, wparam) => {
+            if lparam.0 & PREVIOUS_KEY_STATE == 0 {
+                state.focus_reference_pane();
+            }
+        }
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         WM_KEYDOWN if state.handle_default_body_style(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
@@ -2237,6 +2243,7 @@ impl WindowState {
                         .is_ok_and(|preview| preview.block_selection_active()))))
                 || (key == VK_F5.0 && !control && !shift)
                 || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
+                || (self.reference_focus_key(message.message, message.wParam) && self.reference_pane_focus_available())
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
@@ -2684,11 +2691,6 @@ impl WindowState {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.toggle_document_focus(hwnd);
             }
-            return true;
-        }
-        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && !shift
-            && self.focus_reference_pane()
-        {
             return true;
         }
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift

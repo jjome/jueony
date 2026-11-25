@@ -108,7 +108,7 @@ impl ReferencePane {
     }
 
     pub(super) fn focus(&self) -> bool {
-        if !unsafe { IsWindowVisible(self.list) }.as_bool() {
+        if !self.is_visible() {
             return false;
         }
         if self.selected_target().is_none() && self.snapshot.as_ref().is_some_and(|snapshot| !snapshot.rows.is_empty()) {
@@ -116,6 +116,10 @@ impl ReferencePane {
         }
         let _ = unsafe { SetFocus(Some(self.list)) };
         unsafe { GetFocus() == self.list }
+    }
+
+    pub(super) fn is_visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.list) }.as_bool()
     }
 
     pub(super) fn reload(&mut self, store: Option<&WorkspaceStore>) -> windows::core::Result<()> {
@@ -196,7 +200,9 @@ mod tests {
     use super::*;
     use super::super::super::{Window, window_tabs_test};
     use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
-    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+    use jueony_editor_native::{DocumentSourceLocation, Paragraph,
+        workspaces::{FolderRelativePath, LinkedOriginal, WorkspaceChange, WorkspaceCommand}};
+    use sha2::{Digest, Sha256};
     use std::fs;
     use std::{cell::Cell, time::{Duration, Instant}};
     use windows::Win32::{
@@ -205,9 +211,35 @@ mod tests {
             IDCANCEL, IsWindowVisible, KillTimer, LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN, PostQuitMessage, SetTimer},
     };
 
+    fn dispatch_reference_shortcut(window: &Window) {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_F6, VK_SHIFT},
+            WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, TranslateMessage},
+        };
+        let mut original = [0; 256];
+        unsafe { GetKeyboardState(&mut original) }.unwrap();
+        let mut keys = original;
+        keys[VK_CONTROL.0 as usize] = 0x80;
+        keys[VK_SHIFT.0 as usize] = 0;
+        let mut message = MSG::default();
+        unsafe {
+            PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(VK_F6.0.into()), LPARAM(1)).unwrap();
+            assert!(PeekMessageW(&mut message, Some(window.hwnd), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool());
+            assert_eq!(message.wParam.0, usize::from(VK_F6.0));
+            SetKeyboardState(&keys).unwrap();
+            assert!(super::super::super::pressed(VK_CONTROL.0));
+            if !window.state.route_tsf_key(&message) {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            SetKeyboardState(&original).unwrap();
+        }
+    }
+
     thread_local! {
         static DRIVE: Cell<Option<(bool, bool, Instant)>> = const { Cell::new(None) };
         static VERIFIED: Cell<bool> = const { Cell::new(false) };
+        static RELINK: Cell<bool> = const { Cell::new(false) };
     }
 
     unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
@@ -225,7 +257,13 @@ mod tests {
         let mut original = [0u16; 512];
         let read = unsafe { GetDlgItemTextW(dialog, 353, &mut original) } as usize;
         VERIFIED.set(if folder { selected == 0 }
-            else { selected == 1 && String::from_utf16_lossy(&original[..read]).contains("원본.pdf") });
+            else { selected == 1 && String::from_utf16_lossy(&original[..read]).contains("원본.") });
+        if RELINK.replace(false) && VERIFIED.get() {
+            let command = if folder { 359 } else { 358 };
+            if let Ok(button) = unsafe { GetDlgItem(Some(dialog), command) } {
+                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(button.0 as isize))) };
+            }
+        }
         if detach && VERIFIED.get() && let Ok(button) = unsafe { GetDlgItem(Some(dialog), 355) } {
             unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(355)), Some(LPARAM(button.0 as isize))) };
         }
@@ -250,11 +288,19 @@ mod tests {
             for dir in [&work, &linked_a, &linked_b] { fs::create_dir(dir).unwrap(); }
             let work_file = work.join("작업 문서.hwp");
             let nested = linked_a.join("열거하지 않을 하위 파일.hwpx");
-            let external = scratch.path().join("원본.pdf");
+            let external = scratch.path().join("원본.hwp");
+            let replacement = scratch.path().join("새 원본.hwpx");
+            let replacement_folder = scratch.path().join("새 연결 폴더");
+            fs::create_dir(&replacement_folder).unwrap();
+            let hwp = include_bytes!("../tests/fixtures/g071-following-two.hwp");
+            let hwpx = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+            let new_nested = replacement_folder.join(nested.file_name().unwrap());
+            let new_nested_bytes = include_bytes!("../tests/fixtures/basic-rectangle.hwpx");
             let first_external = scratch.path().join("먼저.pdf");
-            for (path, bytes) in [(&work_file, b"work" as &[u8]), (&nested, b"nested"), (&external, b"opaque reference")] {
+            for (path, bytes) in [(&work_file, b"work" as &[u8]), (&nested, hwpx), (&external, hwp), (&replacement, hwpx)] {
                 fs::write(path, bytes).unwrap();
             }
+            fs::write(&new_nested, new_nested_bytes).unwrap();
             store.set_work_root(a, Some(&work)).unwrap();
             let folder_a = store.attach_folder(a, &linked_a).unwrap();
             let folder_b = store.attach_folder(b, &linked_b).unwrap();
@@ -262,11 +308,13 @@ mod tests {
             fs::write(&first_external, b"first reference").unwrap();
             let first_id = store.attach_reference_file(a, &first_external, "먼저 연결").unwrap();
             let file_a = store.attach_reference_file(a, &external, "결재 참고").unwrap();
+            let relative = FolderRelativePath::parse(std::path::Path::new(nested.file_name().unwrap())).unwrap();
 
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.enable_document_tabs(hwnd).unwrap();
             state.toggle_workspace_pane(hwnd);
             let tree = unsafe { GetDlgItem(Some(hwnd), 1705) }.unwrap();
             let list = unsafe { GetDlgItem(Some(hwnd), LIST_ID as i32) }.unwrap();
@@ -312,7 +360,28 @@ mod tests {
 
             let enter = || unsafe { SendMessageW(list, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None) };
             let select = |row| unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None) };
-            assert!(state.focus_reference_pane());
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            service.set_text(0, 0, "한").unwrap();
+            assert!(state.tsf_is_composing());
+            dispatch_reference_shortcut(&window);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert!(state.tsf_is_composing());
+            service.end().unwrap();
+            unsafe { SendMessageW(hwnd, super::super::super::TSF_UPDATE_MESSAGE, None, None); }
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
+            assert!(state.reference_pane_focus_available());
+            dispatch_reference_shortcut(&window);
+            assert_eq!(unsafe { GetFocus() }, list);
+            unsafe { SendMessageW(list, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0.into())), None); }
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            let first_tab = state.active_document_tab();
+            assert!(state.create_document_tab(hwnd, None));
+            assert_ne!(state.active_document_tab(), first_tab);
+            window_tabs_test::shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0, true, false);
+            assert_eq!(state.active_document_tab(), first_tab);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
             let manage = |row, folder, detach| {
                 select(row);
                 VERIFIED.set(false);
@@ -325,7 +394,44 @@ mod tests {
             };
             manage(0, true, false);
             manage(2, false, false);
-            assert_eq!(store.read_reference_file(a, file_a).unwrap().0, b"opaque reference");
+            assert_eq!(store.read_reference_file(a, file_a).unwrap().0, hwp);
+            let relink = |folder, cancel| {
+                if folder {
+                    crate::folder_picker::LINKED_FOLDER_REQUEST.set(Some((replacement_folder.clone(), cancel)));
+                } else {
+                    crate::file_dialog::LINKED_REFERENCE_REQUEST.set(Some((replacement.clone(), cancel)));
+                }
+                RELINK.set(true);
+                manage(if folder { 0 } else { 2 }, folder, false);
+                assert!(!RELINK.get());
+                assert!(crate::folder_picker::LINKED_FOLDER_REQUEST.take().is_none());
+                assert!(crate::file_dialog::LINKED_REFERENCE_REQUEST.take().is_none());
+            };
+            for folder in [false, true] {
+                relink(folder, true);
+                let peer_path = profile.clone();
+                crate::file_dialog::REFERENCE_PICKER_OPENED.set(Some(Box::new(move || {
+                    let mut peer = WorkspaceStore::open(&peer_path).unwrap();
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: b }).unwrap();
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: a }).unwrap();
+                })));
+                relink(folder, false);
+                assert!(crate::file_dialog::REFERENCE_PICKER_OPENED.take().is_none());
+                assert_eq!(store.read_reference_file(a, file_a).unwrap().0, hwp);
+                assert_eq!(store.state().linked_folder(a, folder_a).unwrap().directory(), linked_a.canonicalize().unwrap());
+            }
+            relink(false, false);
+            store.refresh().unwrap();
+            let revision = store.state().revision();
+            let old_cite = LinkedOriginal::bind(&mut store, a, revision, folder_a, relative.clone(),
+                Sha256::digest(hwpx).into(), DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
+            assert_eq!(old_cite.open(&mut store).unwrap().bytes, hwpx);
+            relink(true, false);
+            assert_eq!(ids(a), [ReferenceId::Folder(folder_a), ReferenceId::File(first_id), ReferenceId::File(file_a)]);
+            assert_eq!(store.read_reference_file(a, file_a).unwrap().0, hwpx);
+            assert_eq!(store.state().linked_folder(a, folder_a).unwrap().directory(), replacement_folder.canonicalize().unwrap());
+            assert!(old_cite.open(&mut store).is_err());
+            assert_eq!(store.read_linked_document(a, folder_a, &relative).unwrap(), new_nested_bytes);
             select(2);
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: b }).unwrap();
             enter();
@@ -342,8 +448,10 @@ mod tests {
             assert_eq!(ids(a), [ReferenceId::Folder(folder_a), ReferenceId::File(first_id)]);
             assert_eq!(rows().len(), 2);
             assert!(state.preview.borrow().file_path().is_none());
-            assert_eq!(fs::read(external).unwrap(), b"opaque reference");
-            assert_eq!(fs::read(nested).unwrap(), b"nested");
+            assert_eq!(fs::read(external).unwrap(), hwp);
+            assert_eq!(fs::read(replacement).unwrap(), hwpx);
+            assert_eq!(fs::read(nested).unwrap(), hwpx);
+            assert_eq!(fs::read(new_nested).unwrap(), new_nested_bytes);
             assert_eq!(fs::read(work_file).unwrap(), b"work");
             select(1);
             store.detach_reference_file(a, first_id).unwrap();

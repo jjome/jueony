@@ -134,9 +134,15 @@ pub(crate) fn open_linked_reference(owner: HWND) -> Result<Option<PathBuf>, File
         pszSpec: w!("*.hwp;*.hwpx;*.pdf;*.docx;*.xlsx"),
     }])?;
     unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = LINKED_REFERENCE_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
     selected_filesystem_path(&dialog, owner)
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use modal_test::{LINKED_REFERENCE_REQUEST, REFERENCE_PICKER_OPENED};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use modal_test::TEMPORARY_REFERENCE_REQUEST;
 

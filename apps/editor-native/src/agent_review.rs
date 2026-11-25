@@ -92,8 +92,8 @@ pub(crate) mod paragraph_outline;
 pub(crate) mod numbering_clear;
 #[path = "agent_review/paragraph_tabs.rs"]
 pub(crate) mod paragraph_tabs;
-#[path = "agent_review/paragraph_background.rs"]
-pub(crate) mod paragraph_background;
+#[path = "agent_review/paragraph_decoration.rs"]
+pub(crate) mod paragraph_decoration;
 #[path = "agent_review/basic_list_create.rs"]
 pub(crate) mod basic_list_create;
 #[path = "agent_review/numbering_clone.rs"]

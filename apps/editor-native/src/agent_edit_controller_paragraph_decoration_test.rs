@@ -1,8 +1,14 @@
-use crate::agent_review::{AgentEditError, paragraph_background::ParagraphBackgroundReview};
+use crate::agent_review::{AgentEditError, paragraph_decoration::{ParagraphDecoration, ParagraphDecorationReview}};
 use jueony_editor_native::{DocumentFormat, Jueony, TextPosition};
 
 #[test]
-fn a016_paragraph_background_require_one_review_and_round_trip() {
+fn a016_paragraph_decoration_requires_one_review_and_round_trips() {
+    for kind in [ParagraphDecoration::Background, ParagraphDecoration::Border] {
+        exercise(kind);
+    }
+}
+
+fn exercise(kind: ParagraphDecoration) {
     use crate::{document_tabs::DocumentTabId, model_session::{ModelSession, PendingDocumentEdit}};
     use jueony_editor_native::{DocumentError, Paragraph, ParagraphAlignment, open};
     use std::fs;
@@ -17,8 +23,13 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
     let blank = seed.create_document().unwrap();
     let fixture = seed.paste_body(blank, caret, caret, "첫 문단🙂\n이웃 문단").unwrap().version;
     let fixture = seed.set_paragraph_alignment(fixture, first, ParagraphAlignment::Center).unwrap();
-    let border = [22, 48, 80];
-    let fixture = seed.set_paragraph_solid_border(fixture, first, border).unwrap();
+    let preserved = [22, 48, 80];
+    let is_border = matches!(kind, ParagraphDecoration::Border);
+    let fixture = if is_border {
+        seed.set_paragraph_solid_background(fixture, first, preserved).unwrap()
+    } else {
+        seed.set_paragraph_solid_border(fixture, first, preserved).unwrap()
+    };
     for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join(format!("original.{extension}"));
@@ -26,10 +37,10 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         fs::write(&source, &source_bytes).unwrap();
         let mut editor = open();
         let initial = editor.open_file(source.clone()).unwrap();
-        let original_background = editor.paragraph_solid_background(initial, first).unwrap();
-        let neighbor_background = editor.paragraph_solid_background(initial, neighbor).unwrap();
+        let original_background = kind.read(&editor, initial, first).unwrap();
+        let neighbor_background = kind.read(&editor, initial, neighbor).unwrap();
         let prepare = |editor: &Jueony, version| {
-            ParagraphBackgroundReview::prepare(editor, version, caret, scope, format, wanted).unwrap()
+            ParagraphDecorationReview::prepare(editor, version, caret, scope, format, kind, wanted).unwrap()
         };
         let session = ModelSession::default();
 
@@ -38,7 +49,7 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         live_preview.open_file(source.clone()).unwrap();
         let live_preview = std::cell::RefCell::new(live_preview);
         let live_version = live_preview.borrow().document_version();
-        let (blocked, _) = session.prepare_paragraph_background(&live_preview.borrow(), scope, wanted).unwrap();
+        let (blocked, _) = session.prepare_paragraph_decoration(&live_preview.borrow(), scope, kind, wanted).unwrap();
         session.confirm_review(blocked).unwrap().unwrap();
         let apply = |blocked_now| {
             session.apply_document_review(blocked, &live_preview, Some(1), || blocked_now,
@@ -50,7 +61,7 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         assert_eq!(live_preview.borrow().document_version(), live_version);
 
         use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
-        let stage = || session.prepare_paragraph_background(&live_preview.borrow(), scope, wanted).unwrap().0;
+        let stage = || session.prepare_paragraph_decoration(&live_preview.borrow(), scope, kind, wanted).unwrap().0;
         let consume = |id, active| {
             session.apply_document_review(id, &live_preview, Some(1), || false, || Ok(active), || Ok(None))
         };
@@ -70,15 +81,15 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         live_preview.borrow_mut().save_new_file(live_copy.clone()).unwrap();
         let mut live_readback = open();
         let saved = live_readback.open_file(live_copy).unwrap();
-        assert_eq!(live_readback.paragraph_solid_background(saved, first), Ok(Some(wanted)));
+        assert_eq!(kind.read(&live_readback, saved, first), Ok(Some(wanted)));
         live_preview.borrow_mut().restore_history(false);
-        assert_eq!(live_preview.borrow().paragraph_decoration_target(false).unwrap().1, original_background);
+        assert_eq!(live_preview.borrow().paragraph_decoration_target(is_border).unwrap().1, original_background);
 
         let cancelled = prepare(&editor, initial);
         let comparison = cancelled.comparison();
         assert!(comparison.before.contains("구역 1 · 문단 1 · 리비전 0"));
         assert!(comparison.after.contains("#123456"));
-        let id = session.stage_review(PendingDocumentEdit::ParagraphBackground(cancelled)).unwrap();
+        let id = session.stage_review(PendingDocumentEdit::ParagraphDecoration(cancelled)).unwrap();
         assert!(session.take_review(id).is_none());
         session.cancel_review();
         assert!(session.confirm_review(id).is_none());
@@ -93,7 +104,7 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         let host = (0..4).map(|index| Paragraph { index, ..first }).find(|&paragraph|
             unsupported.tables(container, paragraph).is_ok_and(|tables| !tables.is_empty())).unwrap();
         let protected = TextPosition { paragraph: host, byte: 0 };
-        assert!(matches!(ParagraphBackgroundReview::prepare(&unsupported, container, protected, scope, format, wanted),
+        assert!(matches!(ParagraphDecorationReview::prepare(&unsupported, container, protected, scope, format, kind, wanted),
             Err(AgentEditError::ProtectedRange)));
 
         let late = prepare(&editor, initial);
@@ -104,9 +115,9 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         assert_eq!(editor.undo(initial), Err(DocumentError::HistoryUnavailable));
 
         let stale = prepare(&editor, initial);
-        let id = session.stage_review(PendingDocumentEdit::ParagraphBackground(prepare(&editor, initial))).unwrap();
+        let id = session.stage_review(PendingDocumentEdit::ParagraphDecoration(prepare(&editor, initial))).unwrap();
         session.confirm_review(id).unwrap().unwrap();
-        let Some(PendingDocumentEdit::ParagraphBackground(approved)) = session.take_review(id) else {
+        let Some(PendingDocumentEdit::ParagraphDecoration(approved)) = session.take_review(id) else {
             panic!("missing confirmed paragraph-tabs review");
         };
         assert!(session.take_review(id).is_none());
@@ -118,14 +129,14 @@ fn a016_paragraph_background_require_one_review_and_round_trip() {
         editor.save_new_file(next, output.clone()).unwrap();
         let mut copy = open();
         let readback = copy.open_file(output).unwrap();
-        assert_eq!(copy.paragraph_solid_background(readback, first), Ok(Some(wanted)));
-        assert_eq!(copy.paragraph_solid_border(readback, first), Ok(Some(border)));
-        assert_eq!(copy.paragraph_solid_background(readback, neighbor), Ok(neighbor_background));
+        assert_eq!(kind.read(&copy, readback, first), Ok(Some(wanted)));
+        assert_eq!(kind.other().read(&copy, readback, first), Ok(Some(preserved)));
+        assert_eq!(kind.read(&copy, readback, neighbor), Ok(neighbor_background));
         assert_eq!(copy.paragraph(readback, first), Ok("첫 문단🙂"));
         assert_eq!(copy.paragraph(readback, neighbor), Ok("이웃 문단"));
         assert_eq!(copy.paragraph_alignment(readback, first), Ok(ParagraphAlignment::Center));
         let undo = editor.undo(next).unwrap();
-        assert_eq!(editor.paragraph_solid_background(undo, first), Ok(original_background));
+        assert_eq!(kind.read(&editor, undo, first), Ok(original_background));
         assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
         assert_eq!(fs::read(source).unwrap(), source_bytes);
         println!("{extension}: local review, stale guards, exact background and border readback, and one Undo");

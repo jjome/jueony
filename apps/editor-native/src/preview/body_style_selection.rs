@@ -320,18 +320,18 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn prepare_paragraph_background_review(
+    pub(crate) fn prepare_paragraph_decoration_review(
         &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
-        color: [u8; 3],
-    ) -> Result<crate::agent_review::paragraph_background::ParagraphBackgroundReview, crate::agent_review::AgentEditError> {
+        kind: crate::agent_review::paragraph_decoration::ParagraphDecoration, color: [u8; 3],
+    ) -> Result<crate::agent_review::paragraph_decoration::ParagraphDecorationReview, crate::agent_review::AgentEditError> {
         let (version, caret) = self.agent_body_insert_position()?;
-        crate::agent_review::paragraph_background::ParagraphBackgroundReview::prepare(
-            &self.editor, version, caret, scope, self.preferred_format(), color,
+        crate::agent_review::paragraph_decoration::ParagraphDecorationReview::prepare(
+            &self.editor, version, caret, scope, self.preferred_format(), kind, color,
         )
     }
 
-    pub(crate) fn apply_paragraph_background_review(
-        &mut self, target: crate::agent_review::paragraph_background::ParagraphBackgroundReview,
+    pub(crate) fn apply_paragraph_decoration_review(
+        &mut self, target: crate::agent_review::paragraph_decoration::ParagraphDecorationReview,
         scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     ) -> Result<(), crate::agent_review::AgentEditError> {
         let (version, caret) = self.agent_body_insert_position()?;

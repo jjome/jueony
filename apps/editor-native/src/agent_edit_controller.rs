@@ -12,8 +12,8 @@ use crate::preview::Preview;
 mod paragraph_tabs_tests;
 
 #[cfg(test)]
-#[path = "agent_edit_controller_paragraph_background_test.rs"]
-mod paragraph_background_tests;
+#[path = "agent_edit_controller_paragraph_decoration_test.rs"]
+mod paragraph_decoration_tests;
 
 pub(crate) enum ReviewDecision {
     Ignored,
@@ -370,14 +370,14 @@ impl ModelSession {
         })
     }
 
-    pub(crate) fn prepare_paragraph_background(
+    pub(crate) fn prepare_paragraph_decoration(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
-        color: [u8; 3],
+        kind: crate::agent_review::paragraph_decoration::ParagraphDecoration, color: [u8; 3],
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
-            let target = preview.prepare_paragraph_background_review(scope, color).map_err(|error| error.to_string())?;
+            let target = preview.prepare_paragraph_decoration_review(scope, kind, color).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
-            Ok((PendingDocumentEdit::ParagraphBackground(target), comparison))
+            Ok((PendingDocumentEdit::ParagraphDecoration(target), comparison))
         })
     }
 
@@ -604,8 +604,8 @@ impl ModelSession {
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
-            PendingDocumentEdit::ParagraphBackground(target) => next_style_scope()
-                .and_then(|scope| preview.apply_paragraph_background_review(target, scope).map_err(|error| error.to_string()))
+            PendingDocumentEdit::ParagraphDecoration(target) => next_style_scope()
+                .and_then(|scope| preview.apply_paragraph_decoration_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::ParagraphTabs(target) => next_style_scope()
                 .and_then(|scope| preview.apply_paragraph_tabs_review(target, scope).map_err(|error| error.to_string()))

@@ -983,7 +983,8 @@ impl WindowState {
             MenuCommand::AgentCreateBasicNumbering => self.review_local_numbering_creation(hwnd),
             MenuCommand::AgentClearParagraphNumbering => self.review_local_numbering_clear(hwnd),
             MenuCommand::AgentParagraphTabs => self.review_local_paragraph_tabs(hwnd),
-            MenuCommand::AgentParagraphBackground => self.review_local_paragraph_background(hwnd),
+            MenuCommand::AgentParagraphBackground => self.review_local_paragraph_decoration(hwnd, false),
+            MenuCommand::AgentParagraphBorder => self.review_local_paragraph_decoration(hwnd, true),
             MenuCommand::AgentCreateBasicBullet => self.review_local_bullet_creation(hwnd),
             MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
@@ -5960,6 +5961,10 @@ mod window_section_merge_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_agent_paragraph_tabs_test.rs"]
 mod window_agent_paragraph_tabs_test;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_agent_paragraph_decoration_test.rs"]
+mod window_agent_paragraph_decoration_test;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_form_copy_test.rs"]

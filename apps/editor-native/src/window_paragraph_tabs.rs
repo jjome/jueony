@@ -20,10 +20,12 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
-    pub(super) fn review_local_paragraph_background(&self, hwnd: HWND) {
+    pub(super) fn review_local_paragraph_decoration(&self, hwnd: HWND, border: bool) {
         if self.file_prompt.replace(true) {
             return;
         }
+        use crate::agent_review::paragraph_decoration::ParagraphDecoration;
+        let kind = if border { ParagraphDecoration::Border } else { ParagraphDecoration::Background };
         self.cancel_text_drag(hwnd);
         let staged = (|| {
             if !self.close_find_dialog() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
@@ -37,11 +39,11 @@ impl WindowState {
             let old = {
                 let preview = self.preview.borrow();
                 preview.agent_body_insert_position().map_err(|error| error.to_string())?;
-                preview.paragraph_decoration_target(false).map_err(|_| "일반 본문 문단의 배경을 확인하세요.")?.1
+                preview.paragraph_decoration_target(border).map_err(|_| "지원하는 일반 본문 문단의 테두리·배경을 확인하세요.")?.1
             };
             let initial = old.map_or_else(String::new, |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
             let input = crate::story_dialog::edit_single_line(
-                hwnd, "문단 단색 배경 검토", "색상 (#RRGGBB)", &initial,
+                hwnd, if border { "문단 실선 테두리 검토" } else { "문단 단색 배경 검토" }, "색상 (#RRGGBB)", &initial,
             ).map_err(|error| error.to_string())?;
             let Some(input) = input else { return Ok(None) };
             let Ok(Some(color)) = super::parse_solid_background(&input) else {
@@ -51,7 +53,7 @@ impl WindowState {
             if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
                 return Err("서식을 열었을 때의 대상이 변경되었습니다.".to_owned());
             }
-            self.model_session.prepare_paragraph_background(&preview, scope, color).map(Some)
+            self.model_session.prepare_paragraph_decoration(&preview, scope, kind, color).map(Some)
         })();
         match staged {
             Ok(Some(review)) => self.confirm_staged_agent_review(hwnd, Ok(review)),

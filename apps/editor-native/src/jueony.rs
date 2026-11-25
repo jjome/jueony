@@ -844,6 +844,20 @@ impl Jueony {
         self.host.remove_cut_inline_png(version, owner, png)
     }
 
+    /// Capture the exact physical page, owner, and stored Rectangle extents.
+    pub fn rectangle_selection(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<crate::RectangleSelection, DocumentError> {
+        self.host.rectangle_selection(version, page, owner)
+    }
+
+    /// Change one axis of a captured Rectangle and create one history entry.
+    pub fn resize_rectangle_axis(
+        &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_rectangle_axis(selection, axis, extent)
+    }
+
     /// Resize one inline PNG. A size change creates one history entry.
     pub fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),

@@ -633,6 +633,12 @@ pub struct BodyObjectAddress {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RectangleResizeAxis {
+    Width,
+    Height,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyObjectKind {
     Table,
     Picture,
@@ -1837,6 +1843,18 @@ impl Document {
     /// List direct body objects and their stored properties in control order.
     pub fn body_objects(&self, paragraph: BodyParagraph) -> Option<Vec<BodyObject>> {
         self.inner.body_objects(paragraph)
+    }
+
+    /// Resize one physical axis of an untransformed direct body Rectangle.
+    /// The expected width and height are the stored extents captured at inspection.
+    pub fn resize_body_rectangle_axis(
+        &mut self,
+        owner: BodyObjectAddress,
+        expected: (PageLength, PageLength),
+        axis: RectangleResizeAxis,
+        extent: PageLength,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.resize_body_rectangle_axis(owner, expected, axis, extent)
     }
 
     /// Read one paragraph in a direct body text box at the current owner address.

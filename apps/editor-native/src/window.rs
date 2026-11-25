@@ -2717,11 +2717,53 @@ impl WindowState {
         let Some(rectangle) = self.visible_selected_rectangle(hwnd, &self.preview.borrow()) else {
             return;
         };
-        let bounds = rectangle.bounds;
-        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
-            bounds.x, bounds.y, bounds.width, bounds.height);
-        if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
-            self.set_notice(hwnd, error.to_string());
+        let tab = self.active_document_tab();
+        let selection = self.preview.borrow().rectangle_selection(rectangle);
+        let Ok(selection) = selection else {
+            let bounds = rectangle.bounds;
+            let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+                bounds.x, bounds.y, bounds.width, bounds.height);
+            if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
+                self.set_notice(hwnd, error.to_string());
+            }
+            return;
+        };
+        let (width, height) = selection.size();
+        let original = format!("{}, {}", width.0, height.0);
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "선택 사각형 정보", "너비, 높이 (HWPUNIT) 중 하나만 변경", &original,
+        ) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let size = edited.split_once(',').and_then(|(width, height)| {
+            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
+        });
+        let Some((new_width, new_height)) = size else {
+            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분한 정수로 입력하세요.");
+        };
+        if tab != self.active_document_tab()
+            || self.visible_selected_rectangle(hwnd, &self.preview.borrow()) != Some(rectangle)
+        {
+            return self.set_notice(hwnd, "선택한 사각형이 바뀌어 크기를 적용하지 않았습니다.");
+        }
+        use jueony_editor_native::RectangleAxis;
+        let (axis, extent) = match (new_width != width.0, new_height != height.0) {
+            (true, false) => (RectangleAxis::Width, new_width),
+            (false, true) => (RectangleAxis::Height, new_height),
+            (false, false) => return,
+            (true, true) => return self.set_notice(hwnd, "너비와 높이 중 하나만 변경하세요."),
+        };
+        let result = self.preview.borrow_mut().resize_rectangle_axis(selection, axis, jueony_editor_native::PageLength(extent));
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 사각형이 바뀌어 크기를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 사각형의 크기를 변경할 수 없습니다."),
         }
     }
 

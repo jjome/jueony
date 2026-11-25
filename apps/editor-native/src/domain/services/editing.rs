@@ -757,6 +757,32 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.inline_png_size(&document.document, owner)
     }
 
+    pub(crate) fn rectangle_size(
+        &self, document: &EngineDocument<E>, page: u32, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.rectangle_size(&document.document, page, owner)
+    }
+
+    pub(crate) fn resize_rectangle_axis(
+        &self, document: &mut EngineDocument<E>, selection: crate::RectangleSelection,
+        axis: crate::RectangleAxis, extent: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.publish_recorded_edit(document, selection.version, |engine, document| {
+            if !engine.resize_rectangle_axis(document, selection, axis, extent)? {
+                return Ok(false);
+            }
+            let expected = match axis {
+                crate::RectangleAxis::Width => (extent, selection.size.1),
+                crate::RectangleAxis::Height => (selection.size.0, extent),
+            };
+            if engine.rectangle_size(document, selection.page, selection.owner).ok() != Some(expected) {
+                return Err(DocumentError::Unsupported);
+            }
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))
+            .map(|result| result.unwrap_or_else(|never| match never {}))
+    }
+
     pub(crate) fn resize_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         owner: BodyObjectAddress, size: (PageLength, PageLength),

@@ -38,13 +38,13 @@ impl OfficeHit {
     }
 }
 
-struct Sources {
+pub(super) struct Sources {
     documents: Vec<(FolderRelativePath, Document)>,
     pdfs: Option<TemporaryReferences>,
 }
 
 impl Sources {
-    fn search(
+    pub(super) fn search(
         &mut self, store: &mut WorkspaceStore, query: &str, folder: FolderId,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,
     ) -> Result<(Vec<(String, SearchCitation)>, bool), TemporaryReferenceError> {
@@ -86,7 +86,7 @@ impl Sources {
         Ok((results, has_more))
     }
 
-    fn attach(
+    pub(super) fn attach(
         store: &mut WorkspaceStore, folder: FolderId, mut paths: Vec<FolderRelativePath>,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,
     ) -> Result<Self, TemporaryReferenceError> {
@@ -162,7 +162,7 @@ impl Sources {
         })
     }
 
-    fn preview(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<String, TemporaryReferenceError> {
+    pub(super) fn preview(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<String, TemporaryReferenceError> {
         let (_, document) = self.documents.get(hit.source).ok_or_else(stale)?;
         let excerpt = match (document, &hit.hit) {
             (Document::Pdf(id), Hit::Pdf(hit)) if *id == hit.reference() => self.pdfs()?.read_mixed(store, hit)?,
@@ -173,7 +173,7 @@ impl Sources {
         Ok(excerpt.to_owned())
     }
 
-    fn bind_original(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<OriginalBinding, String> {
+    pub(super) fn bind_original(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<OriginalBinding, String> {
         let Some((_, Document::Excel(reference))) = self.documents.get(hit.source) else {
             return Err(stale().to_string());
         };
@@ -181,7 +181,7 @@ impl Sources {
         reference.bind_original(store, citation).map(OriginalBinding::Excel)
     }
 
-    fn selected(self, selection: OfficeHit) -> Result<SelectedReference, TemporaryReferenceError> {
+    pub(super) fn selected(self, selection: OfficeHit) -> Result<SelectedReference, TemporaryReferenceError> {
         let (_, document) = self.documents.into_iter().nth(selection.source).ok_or_else(stale)?;
         match (document, selection.hit) {
             (Document::Pdf(id), Hit::Pdf(citation)) if id == citation.reference() => {

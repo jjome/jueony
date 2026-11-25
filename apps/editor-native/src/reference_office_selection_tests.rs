@@ -304,19 +304,22 @@ fn exercise_excel_original(registered: bool) {
 
     let scratch = tempfile::tempdir().unwrap();
     let linked = scratch.path().join("linked");
+    let profile = scratch.path().join("profile");
     std::fs::create_dir(&linked).unwrap();
+    std::fs::create_dir(&profile).unwrap();
     let file = linked.join("sample.xlsx");
     let original = date_fixture::ranked_fixture("이전");
     std::fs::write(&file, &original).unwrap();
-    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
     let WorkspaceChange::WorkspaceCreated(workspace) =
         store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 셀 원본" }).unwrap()
     else { panic!("workspace") };
-    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let folder = (!registered).then(|| store.attach_folder(workspace, &linked).unwrap());
     let linked_id = registered.then(|| store.attach_reference_file(workspace, &file, "합성 예산").unwrap());
     let revision = store.state().revision();
     let path = FolderRelativePath::parse(Path::new("sample.xlsx")).unwrap();
-    let sources = RefCell::new(Sources::attach(&mut store, folder, vec![path], None, revision).unwrap());
+    let sources = folder.map(|folder| RefCell::new(
+        Sources::attach(&mut store, folder, vec![path], None, revision).unwrap()));
     let workbook = linked_id.map(|id| ExcelReference::attach_registered(&mut store, id).unwrap());
     let store = RefCell::new(store);
     let find = |query: &str, _| {
@@ -326,7 +329,7 @@ fn exercise_excel_original(registered: bool) {
                 SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) }))).collect();
             return Ok((rows, more, 0));
         }
-        sources.borrow_mut().search(&mut store.borrow_mut(), query, folder, None, revision)
+        sources.as_ref().unwrap().borrow_mut().search(&mut store.borrow_mut(), query, folder.unwrap(), None, revision)
             .map(|(rows, more)| (rows, more, 0)).map_err(|error| error.to_string())
     };
     let preview = |hit: &SearchCitation| {
@@ -334,14 +337,14 @@ fn exercise_excel_original(registered: bool) {
         if let (Some(workbook), Hit::Excel(citation)) = (&workbook, &hit.hit) {
             return workbook.read_citation(&mut store.borrow_mut(), citation).map(str::to_owned).map_err(|error| error.to_string());
         }
-        sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string())
+        sources.as_ref().unwrap().borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string())
     };
     let bind = |hit: &SearchCitation| {
         let SearchCitation::Office(hit) = hit else { panic!("office hit") };
         if let (Some(workbook), Hit::Excel(citation)) = (&workbook, &hit.hit) {
             return workbook.bind_original(&mut store.borrow_mut(), citation).map(OriginalBinding::Excel);
         }
-        sources.borrow().bind_original(&mut store.borrow_mut(), hit)
+        sources.as_ref().unwrap().borrow().bind_original(&mut store.borrow_mut(), hit)
     };
     let open = |binding: &OriginalBinding| {
         let OriginalBinding::Excel(binding) = binding else { panic!("excel token") };

@@ -162,11 +162,17 @@ pub(crate) fn select_workspace_citation(
     if paths.iter().all(|path| is_office(path.as_path())) {
         return office::select(owner, store, folder, paths, pdf, revision);
     }
-    if paths.iter().any(|path| path_format(path.as_path()).is_none()) {
+    if paths.iter().any(|path| path_format(path.as_path()).is_none())
+        && !supported_mixed_selection(paths.iter().map(|path| path.as_path()))
+    {
         return Err(WrongFormat);
     }
     let count = paths.len();
+    let (paths, excel): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| path_format(path.as_path()).is_some());
+    let mixed = !excel.is_empty();
     let sources = RefCell::new(Some(native::NativeSources::new(store, workspace, revision, folder, paths.clone()).map_err(Reference)?));
+    let office = mixed.then(|| office::Sources::attach(store, folder, excel, None, revision))
+        .transpose().map_err(ReferenceSelectionDialogError::Temporary)?.map(RefCell::new);
     let store = RefCell::new(store);
     let start = |generation, query, question, stable| {
         let mut slot = sources.borrow_mut();
@@ -187,40 +193,68 @@ pub(crate) fn select_workspace_citation(
     };
     let verify_scope = || sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
         .check_scope(&mut store.borrow_mut());
-    let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+    let finish = |completion: PreparedSearch, generation, query: &str, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
         let (current, matches, hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
         let rows = native_rows(&current, matches)?;
+        let rows = match &office {
+            Some(office) => {
+                let mut store = store.borrow_mut();
+                mixed_rows(rows, &mut office.borrow_mut(), &mut store, folder, revision, query)
+                    .and_then(|rows| current.check_scope(&mut store).map(|()| rows))
+            }
+            None => Ok(rows),
+        };
         sources.replace(Some(current));
-        let result = publish(rows).map_err(|error| error.to_string());
+        let result = publish(rows?).map_err(|error| error.to_string());
         drop(hold);
         result
     };
     let preview = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
             .preview(&mut store.borrow_mut(), &load_file, citation),
-        _ => Err(WrongFormat.to_string()),
+        SearchCitation::Office(hit) => office.as_ref().ok_or_else(|| WrongFormat.to_string())?
+            .borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
     };
     let bind_original = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
             .bind_original(&mut store.borrow_mut(), citation)
             .map(OriginalBinding::Native),
-        _ => Err(WrongFormat.to_string()),
+        SearchCitation::Office(hit) => office.as_ref().ok_or_else(|| WrongFormat.to_string())?
+            .borrow().bind_original(&mut store.borrow_mut(), hit),
     };
     let open_original = |binding: &OriginalBinding| match binding {
         OriginalBinding::Native(binding) => original_source_text(binding, &mut store.borrow_mut()),
-        _ => Err(WrongFormat.to_string()),
+        OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
+        OriginalBinding::LinkedFile(_) => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let mut background = BackgroundSearch::new(&start, &finish);
-    if count <= MAX_AUTO_SOURCES { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
-    let citation = match search_citation(owner, count, true, true, None, &preview, Some(original), Some(background))? {
+    if !mixed && count <= MAX_AUTO_SOURCES { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
+    let citation = match search_citation(owner, count, !mixed, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
-        Some(_) => return Err(WrongFormat),
+        Some(SearchCitation::Office(hit)) => return office.ok_or(WrongFormat)?.into_inner().selected(hit)
+            .map(Some).map_err(ReferenceSelectionDialogError::Temporary),
         None => return Ok(None),
     };
     let selected = sources.into_inner().ok_or_else(|| Windows(display_error()))?.into_selection(citation)
         .map_err(|error| Windows(Error::new(E_FAIL, error)))?;
     Ok(Some(SelectedReference::Native(selected)))
+}
+
+fn supported_mixed_selection<'a>(mut paths: impl Iterator<Item = &'a Path>) -> bool {
+    paths.try_fold(0, |count, path| {
+        (count < 64 && (path_format(path).is_some() || is_excel(path))).then_some(count + 1)
+    }).is_some()
+}
+
+fn mixed_rows(
+    (mut rows, more, unavailable): SearchOutput, office: &mut office::Sources,
+    store: &mut WorkspaceStore, folder: FolderId, revision: u64, query: &str,
+) -> Result<SearchOutput, String> {
+    let (excel, excel_more) = office.search(store, query, folder, None, revision)
+        .map_err(|error| error.to_string())?;
+    rows.extend(excel);
+    Ok((rows, more || excel_more, unavailable))
 }
 
 fn native_rows(
@@ -522,8 +556,10 @@ impl Browser<'_> {
         if id == CHOOSE {
             if files_only {
                 let office_count = entries.iter().filter(|entry| is_office(entry.path.as_path())).count();
-                if office_count != 0 && office_count != entries.len() {
-                    set_text(window, STATUS, "HWP·HWPX와 PDF·DOCX·XLSX는 각각 선택해 검색하세요.")?;
+                if office_count != 0 && office_count != entries.len()
+                    && !supported_mixed_selection(entries.iter().map(|entry| entry.path.as_path()))
+                {
+                    set_text(window, STATUS, "HWP·HWPX와 함께 검색할 자료는 XLSX만 선택하세요. 파일은 최대 64개입니다.")?;
                     return Ok(false);
                 }
                 let paths = entries.iter().map(|entry| entry.path.clone()).collect();
@@ -567,7 +603,7 @@ type SearchOutput = (Vec<(String, SearchCitation)>, bool, usize);
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<SearchOutput, String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 type SearchStart<'a> = dyn Fn(u64, String, bool, Option<SelectionStamp>) -> Result<PendingSearch, String> + 'a;
-type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
+type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &str, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
     -> Result<(), String> + 'a;
 
 struct BackgroundSearch<'a> {
@@ -824,7 +860,7 @@ impl Search<'_> {
             return set_text(window, STATUS, "검색어가 바뀌었습니다. 다시 검색하세요.");
         }
         let result = result.and_then(|result| {
-            (background.publish)(result, generation, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
+            (background.publish)(result, generation, &query, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
         });
         match result {
             Ok(()) => {
@@ -1314,6 +1350,137 @@ mod original_preview_tests {
     use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
         WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow, WM_TIMER}};
 
+    mod excel_fixture {
+        include!("../tests/support/excel_fixture.rs");
+    }
+
+    #[test]
+    fn linked_browser_searches_same_stem_native_and_excel_citations() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::create_dir(&profile).unwrap();
+        let names = ["same.hwp", "same.hwpx", "same.xlsx"];
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let version = editor.paste_body(blank, at, at, "CITE-48000").unwrap().version;
+        let hwp = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let table_version = editor.insert_table(version, TextPosition { byte: "CITE-48000".len(), ..at }, 1, 2).unwrap();
+        let anchor = Paragraph { section: 0, index: 1 };
+        let table = editor.tables(table_version, anchor).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        let table_version = editor.replace_cell_text(ReplaceCellText {
+            version: table_version, range: CellTextRange { paragraph: cell, bytes: 0..0 },
+            replacement: "셀 CITE-48000",
+        }).unwrap().version;
+        let bytes = [
+            hwp,
+            editor.encode_document(table_version, DocumentFormat::Hwpx).unwrap(),
+            excel_fixture::ranked_fixture("이전"),
+        ];
+        for (name, original) in names.iter().zip(&bytes) {
+            std::fs::write(linked.join(name), original).unwrap();
+        }
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "참고 자료 업무" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        assert!(store.list_folder(other, folder, &FolderRelativePath::root()).is_err());
+        let state = DialogState::new(Stage::Browse(Browser {
+            store: &store, workspace, roots: vec![folder], files: Vec::new(),
+            selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
+            selected_registered: RefCell::new(Vec::new()), pdf: false,
+            cursor: RefCell::new(None), selected: RefCell::new(None), attach: Cell::new(false),
+            supplied_file: RefCell::new(None),
+        }));
+        let Stage::Browse(browser) = &state.stage else { unreachable!() };
+        let module = unsafe { GetModuleHandleW(None) }.unwrap();
+        let template = dialog_template("합성", 289, &BROWSER_CONTROLS);
+        let window = unsafe {
+            CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
+        }.unwrap();
+        let result = (|| -> windows::core::Result<()> {
+            let entries = browser.cursor.borrow();
+            let entries = &entries.as_ref().unwrap().entries;
+            assert_eq!(entries.len(), names.len());
+            assert!(names.iter().all(|name| entries.iter().any(|entry| entry.path.as_path() == Path::new(name))));
+            send(window, FILES, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1)))?;
+            assert!(browser.handle(window, CHOOSE, 0)?);
+            Ok(())
+        })();
+        unsafe { DestroyWindow(window) }.unwrap();
+        result.unwrap();
+        let (selected_folder, paths) = browser.selected.take().unwrap();
+        drop(state);
+        assert_eq!(selected_folder, folder);
+        assert_eq!(paths.len(), 3);
+        let identities: Vec<_> = paths.iter().map(|path| {
+            store.read_linked_original_snapshot(workspace, folder, path).unwrap().1
+        }).collect();
+        assert!(identities.iter().enumerate().all(|(i, id)| !identities[..i].contains(id)));
+        let (native_paths, excel): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| !is_excel(path.as_path()));
+        let revision = store.state().revision();
+        let native = native::NativeSources::new(&store, workspace, revision, folder, native_paths).unwrap();
+        let mut office = office::Sources::attach(&mut store, folder, excel, None, revision).unwrap();
+        let pending = PendingSearch::start(native, 1, "CITE-48000".to_owned(), false, None,
+            WorkspaceStore::read_linked_original_snapshot).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let prepared = loop {
+            if let Some(result) = pending.try_finish() { break result.unwrap(); }
+            assert!(std::time::Instant::now() < deadline, "native worker timed out");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let (native, hits, hold) = prepared.confirm(&mut store, 1).unwrap();
+        let (rows, _, _) = mixed_rows(native_rows(&native, hits).unwrap(), &mut office, &mut store,
+            folder, revision, "CITE-48000").unwrap();
+        drop(hold);
+        let mut originals = Vec::new();
+        for (name, location, original) in [
+            ("same.hwp", DocumentSourceLocation::Body(at.paragraph), "CITE-48000"),
+            ("same.hwpx", DocumentSourceLocation::Cell(cell), "셀 CITE-48000"),
+        ] {
+            let row_prefix = format!("{name} · ");
+            let (_, SearchCitation::Native(citation)) = rows.iter().find(|(label, hit)| {
+                label.starts_with(&row_prefix) && matches!(hit, SearchCitation::Native(hit) if hit.location() == location)
+            }).unwrap()
+            else { panic!("native citation") };
+            let token = native.bind_original(&mut store, citation).unwrap();
+            assert_eq!(original_source_text(&token, &mut store).unwrap(), original);
+            originals.push(token);
+        }
+        let (_, SearchCitation::Office(hit)) = rows.iter().find(|(label, _)| label == "same.xlsx · 현행!C10").unwrap()
+        else { panic!("Excel citation") };
+        let OriginalBinding::Excel(token) = office.bind_original(&mut store, hit).unwrap()
+        else { panic!("Excel original") };
+        assert_eq!(token.open(&mut store).unwrap(), "열째 CITE-48000");
+        let moved = scratch.path().join("relinked");
+        std::fs::create_dir(&moved).unwrap();
+        for (name, original) in names.iter().zip(&bytes) {
+            std::fs::write(moved.join(name), original).unwrap();
+        }
+        store.relink_folder(workspace, revision, folder, &moved).unwrap();
+        let excel_path = FolderRelativePath::parse(Path::new("same.xlsx")).unwrap();
+        let (relinked, new_identity) = store.read_linked_original_snapshot(workspace, folder, &excel_path).unwrap();
+        assert_eq!(relinked, bytes[2]);
+        assert!(!identities.contains(&new_identity));
+        assert!(native.check_scope(&mut store).is_err());
+        assert!(originals.iter().all(|token| original_source_text(token, &mut store).is_err()));
+        assert!(token.open(&mut store).is_err());
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert!(store.list_folder(other, folder, &FolderRelativePath::root()).is_err());
+        assert!(token.open(&mut store).is_err());
+        for (name, original) in names.iter().zip(&bytes) {
+            assert_eq!(&std::fs::read(linked.join(name)).unwrap(), original);
+        }
+    }
+
     #[test]
     fn linked_original_button_keeps_the_selected_body_and_rejects_path_replacement() {
         exercise_original(false);
@@ -1395,7 +1562,7 @@ mod original_preview_tests {
         };
         let published = Cell::new(0);
         let current = RefCell::new(None);
-        let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let finish = |completion: PreparedSearch, generation, _: &str, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
             let (sources, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
             if count == 3 && matches.citations.len() == 3 {
                 let labels = matches.citations.iter().map(|hit| sources.read(hit).unwrap().0).collect::<Vec<_>>();

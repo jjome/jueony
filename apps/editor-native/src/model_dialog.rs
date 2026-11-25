@@ -297,7 +297,7 @@ pub(crate) fn show_document_comparison(owner: HWND, before: &str, after: &str) -
         return Err(ModelDialogError::TextUnavailable);
     }
     let state = DialogState::new(Stage::Comparison { before, after });
-    run_dialog(owner, &state, "문서 본문 비교", 272, &COMPARISON_CONTROLS)?;
+    run_dialog(owner, &state, "문서 본문·일반 표 비교", 272, &COMPARISON_CONTROLS)?;
     Ok(())
 }
 

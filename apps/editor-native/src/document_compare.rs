@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
-use crate::{DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph};
+use crate::{CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, TableAddress};
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
 const MAX_SOURCE_LOCATIONS: usize = 16_384;
@@ -99,6 +99,18 @@ pub struct DocumentComparison {
     before: Snapshot,
     after: Snapshot,
     hunks: Vec<ParagraphChange>,
+    table: Option<FlatTableComparison>,
+}
+
+pub struct ComparedCell {
+    pub address: CellParagraph,
+    pub before: String,
+    pub after: String,
+}
+
+pub enum FlatTableComparison {
+    Unavailable,
+    Matched { table: TableAddress, changes: Vec<ComparedCell> },
 }
 
 impl DocumentComparison {
@@ -120,6 +132,10 @@ impl DocumentComparison {
 
     pub fn hunks(&self) -> &[ParagraphChange] {
         &self.hunks
+    }
+
+    pub fn flat_table(&self) -> Option<&FlatTableComparison> {
+        self.table.as_ref()
     }
 
     /// Reject a previously displayed comparison after either source closes or changes.
@@ -146,6 +162,20 @@ pub fn compare_documents(
     after_editor: &Jueony,
     after: DocumentVersion,
 ) -> Result<DocumentComparison, DocumentCompareError> {
+    compare(before_editor, before, after_editor, after, false)
+}
+
+pub fn compare_documents_with_flat_table(
+    before_editor: &Jueony, before: DocumentVersion,
+    after_editor: &Jueony, after: DocumentVersion,
+) -> Result<DocumentComparison, DocumentCompareError> {
+    compare(before_editor, before, after_editor, after, true)
+}
+
+fn compare(
+    before_editor: &Jueony, before: DocumentVersion,
+    after_editor: &Jueony, after: DocumentVersion, include_table: bool,
+) -> Result<DocumentComparison, DocumentCompareError> {
     let before_owner = before_editor.host_identity();
     let after_owner = after_editor.host_identity();
     if Arc::ptr_eq(&before_owner, &after_owner) && before.document == after.document {
@@ -155,13 +185,21 @@ pub fn compare_documents(
     let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before)?;
     let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
-    Ok(DocumentComparison { before, after, hunks })
+    let table = if include_table {
+        Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
+    } else {
+        None
+    };
+    Ok(DocumentComparison { before, after, hunks, table })
 }
 
 struct Snapshot {
     owner: Arc<()>,
     version: DocumentVersion,
     paragraphs: Vec<ComparedParagraph>,
+    first_table: Option<TableAddress>,
+    multiple_tables: bool,
+    remaining_text_bytes: usize,
 }
 
 impl Snapshot {
@@ -172,11 +210,18 @@ impl Snapshot {
         let locations = editor.source_locations(version).map_err(lookup)?;
         let mut paragraphs = Vec::new();
         let mut remaining = MAX_TEXT_BYTES;
+        let mut first_table = None;
+        let mut multiple_tables = false;
         for (index, location) in locations.enumerate() {
             if index == MAX_SOURCE_LOCATIONS {
                 return Err(DocumentCompareError::TooManyLocations(side));
             }
-            let DocumentSourceLocation::Body(address) = location else { continue };
+            let DocumentSourceLocation::Body(address) = location else {
+                let DocumentSourceLocation::Cell(cell) = location else { continue };
+                let first = first_table.get_or_insert(cell.table);
+                multiple_tables |= *first != cell.table;
+                continue;
+            };
             if paragraphs.len() == MAX_BODY_PARAGRAPHS {
                 return Err(DocumentCompareError::TooManyParagraphs(side));
             }
@@ -187,7 +232,7 @@ impl Snapshot {
             remaining -= text.len();
             paragraphs.push(ComparedParagraph { address, text: text.to_owned() });
         }
-        Ok(Self { owner, version, paragraphs })
+        Ok(Self { owner, version, paragraphs, first_table, multiple_tables, remaining_text_bytes: remaining })
     }
 
     fn validate(&self, editor: &Jueony, side: ComparisonSide) -> Result<(), DocumentCompareError> {
@@ -198,6 +243,45 @@ impl Snapshot {
         editor.source_locations(self.version).map(|_| ())
             .map_err(|error| DocumentCompareError::Unreadable { side, error })
     }
+}
+
+fn compare_flat_table(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Result<FlatTableComparison, DocumentCompareError> {
+    use FlatTableComparison::{Matched, Unavailable};
+    let Some(table) = before.first_table.filter(|table| Some(*table) == after.first_table) else {
+        return Ok(Unavailable);
+    };
+    if before.multiple_tables || after.multiple_tables {
+        return Ok(Unavailable);
+    }
+    let sides = [(before_editor, before, ComparisonSide::Before), (after_editor, after, ComparisonSide::After)];
+    let size = |(editor, snapshot, side): (&Jueony, &Snapshot, ComparisonSide)| {
+        editor.flat_source_table_size(snapshot.version, table, MAX_BODY_PARAGRAPHS)
+            .map_err(|error| DocumentCompareError::Unreadable { side, error })
+    };
+    let after_size = size(sides[1])?;
+    let Some((rows, columns)) = size(sides[0])?.filter(|dimensions| Some(*dimensions) == after_size) else {
+        return Ok(Unavailable);
+    };
+    let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];
+    let mut changes = Vec::new();
+    for row in 0..rows {
+        for column in 0..columns {
+            let address = CellParagraph { table, row, column, paragraph: 0 };
+            let location = DocumentSourceLocation::Cell(address);
+            let left = before_editor.source_text(before.version, location);
+            let right = after_editor.source_text(after.version, location);
+            let (Ok(left), Ok(right)) = (left, right) else { return Ok(Unavailable) };
+            for (index, (text, side)) in [(left, ComparisonSide::Before), (right, ComparisonSide::After)].into_iter().enumerate() {
+                remaining[index] = remaining[index].checked_sub(text.len()).ok_or(DocumentCompareError::TextTooLarge(side))?;
+            }
+            if left != right {
+                changes.push(ComparedCell { address, before: left.to_owned(), after: right.to_owned() });
+            }
+        }
+    }
+    Ok(Matched { table, changes })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

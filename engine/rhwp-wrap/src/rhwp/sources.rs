@@ -18,6 +18,28 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn flat_source_table_size(&self, address: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
+        let host = body_paragraph(&self.core, address.anchor)?;
+        let table = body_table(&self.core, address)?;
+        let (rows, columns) = (table.row_count, table.col_count);
+        let cells = usize::from(rows) * usize::from(columns);
+        if !supports_table_sources(host) || table.common.locked || cells == 0 || cells > max_cells
+            || table.cells.len() != cells || host.controls.iter().filter(|control| matches!(control, Control::Table(_))).count() != 1
+        {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::with_capacity(cells);
+        for cell in &table.cells {
+            if cell.row >= rows || cell.col >= columns || cell.row_span != 1 || cell.col_span != 1
+                || !seen.insert((cell.row, cell.col)) || !supports_cell_source(cell)
+                || !matches!(cell.paragraphs.as_slice(), [paragraph] if supports_cell_paragraph_source(paragraph))
+            {
+                return None;
+            }
+        }
+        Some((rows, columns))
+    }
+
     pub(crate) fn source_text(&self, location: DocumentSourceLocation) -> Result<&str, SourceReadError> {
         let missing = SourceReadError::NotFound;
         let unsupported = SourceReadError::UnsupportedContent;

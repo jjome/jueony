@@ -1,5 +1,6 @@
 use super::{WindowState, invalidate};
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
+use crate::model_job::CandidateReviewEnd;
 use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
@@ -15,10 +16,20 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
+    pub(super) fn candidate_workspace_changed(&self, hwnd: HWND) {
+        self.model_session.stop_candidate_for_workspace_change();
+        if self.preview.borrow().notice().is_some_and(|message| message.starts_with("AI 본문 후보 요청 ")) {
+            self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 AI 후보 요청을 중지했습니다.");
+        }
+    }
+
     pub(super) fn show_candidate_progress(&self, hwnd: HWND, id: usize) {
         let Some(summary) = self.model_session.candidate_summary(id) else { return };
         if summary.end.is_some() || summary.calls.is_empty() { return; }
-        let message = format!("AI 본문 후보 요청 {}/{}회 시작 · Ctrl+Shift+M으로 취소", summary.calls.len(), summary.limit);
+        let reported = summary.calls.iter().filter(|usage| matches!(usage,
+            Some(jueony_editor_native::model_runtime::OpenAiUsage::Reported { .. })
+        )).count();
+        let message = format!("AI 본문 후보 요청 {}/{}회 시작 · 공급자 사용량 보고 {}회 · Ctrl+Shift+M으로 취소", summary.calls.len(), summary.limit, reported);
         if self.preview.borrow().notice() != Some(message.as_str()) {
             self.set_notice(hwnd, message);
         }
@@ -187,12 +198,12 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
-        self.review_body_candidates(hwnd, replacements);
+        self.review_body_candidates(hwnd, replacements, None);
         self.file_prompt.set(false);
     }
 
     /// The caller holds the window's modal guard through final approval.
-    pub(super) fn review_body_candidates(&self, hwnd: HWND, replacements: &[String]) {
+    pub(super) fn review_body_candidates(&self, hwnd: HWND, replacements: &[String], run: Option<usize>) {
         let chosen = self.choose_local_body_candidate(hwnd, replacements);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -200,11 +211,24 @@ impl WindowState {
         match chosen {
             Ok(Some((review, comparison))) => {
                 let staged = self.model_session.stage_prepared_document_review(&self.preview.borrow(), review, comparison);
-                self.confirm_staged_agent_review(hwnd, staged);
+                self.confirm_staged_review(hwnd, staged, run);
             }
-            Ok(None) => self.set_notice(hwnd, "AI 후보 검토를 취소했습니다."),
-            Err(message) => self.set_notice(hwnd, message),
+            Ok(None) => {
+                if let Some(run) = run { self.model_session.finish_candidate_review(run, CandidateReviewEnd::Cancelled); }
+                self.set_notice(hwnd, "AI 후보 검토를 취소했습니다.");
+            }
+            Err(message) => {
+                if let Some(run) = run { self.model_session.finish_candidate_review(run, CandidateReviewEnd::Rejected); }
+                self.set_notice(hwnd, message);
+            }
         }
+    }
+
+    pub(super) fn review_converged_body_candidate(&self, hwnd: HWND, run: usize, review: WindowAgentReview, replacement: String) {
+        let staged = self.model_session.prepare_document_review(&self.preview.borrow(), review, |review| review.receive(vec![AgentToolCall {
+            id: "converged_candidate".into(), name: crate::agent_review::REPLACE_BODY_TOOL.into(), slot: 0, replacement,
+        }]));
+        self.confirm_staged_review(hwnd, staged, Some(run));
     }
 
     fn choose_local_body_candidate(
@@ -366,21 +390,39 @@ impl WindowState {
     }
 
     pub(super) fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
+        self.confirm_staged_review(hwnd, staged, None);
+    }
+
+    fn confirm_staged_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>, run: Option<usize>) {
+        let finish_candidate = |end| {
+            if let Some(run) = run { self.model_session.finish_candidate_review(run, end); }
+        };
         let (id, comparison) = match staged {
             Ok(staged) => staged,
-            Err(message) => return self.set_notice(hwnd, message),
+            Err(message) => {
+                finish_candidate(CandidateReviewEnd::Rejected);
+                return self.set_notice(hwnd, message);
+            }
         };
         let original_focus = unsafe { GetFocus() };
         let accepted = confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let declined = matches!(&accepted, Ok(false));
         restore_review_focus(hwnd, original_focus);
 
         match self.model_session.resolve_document_review(id, accepted.map_err(|error| error.to_string())) {
-            ReviewDecision::Ignored => {}
-            ReviewDecision::Notice(message) => self.set_notice(hwnd, message),
+            ReviewDecision::Ignored => finish_candidate(CandidateReviewEnd::Cancelled),
+            ReviewDecision::Notice(message) => {
+                finish_candidate(if declined { CandidateReviewEnd::Cancelled } else { CandidateReviewEnd::Rejected });
+                self.set_notice(hwnd, message);
+            }
             ReviewDecision::Queue => {
                 if unsafe { PostMessageW(Some(hwnd), AGENT_APPLY_MESSAGE, WPARAM(id), Default::default()) }.is_err() {
                     self.model_session.discard_document_review(id);
+                    finish_candidate(CandidateReviewEnd::Rejected);
                     self.set_notice(hwnd, "AI 제안 적용을 예약하지 못했습니다.");
+                } else if run.is_some() {
+                    finish_candidate(CandidateReviewEnd::Approved);
+                    self.set_notice(hwnd, "AI 제안 편집을 승인했습니다. 적용을 기다립니다.");
                 }
             }
         }

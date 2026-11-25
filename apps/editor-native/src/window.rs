@@ -927,7 +927,16 @@ impl WindowState {
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             self.close_chat_pane(hwnd);
             let result = WorkspaceSession::for_management(workspace_session_fixture())
-                .and_then(|session| session.manage(|store| show_workspace_dialog(hwnd, store)));
+                .and_then(|session| session.manage(|store| {
+                    let active = |store: &WorkspaceStore| {
+                        let state = store.state();
+                        state.active_workspace().and_then(|id| state.workspace(id).map(|workspace| (id, workspace.active_thread())))
+                    };
+                    let before = active(store);
+                    let result = show_workspace_dialog(hwnd, store);
+                    if active(store) != before { self.candidate_workspace_changed(hwnd); }
+                    result
+                }));
             match result {
                 Ok(notice) => self.set_notice(hwnd, notice),
                 Err(error) => show_file_error(hwnd, &error.to_string()),
@@ -1408,14 +1417,12 @@ impl WindowState {
                 self.review_agent_replace_primary(hwnd, target, &[crate::agent_review::ReplacePrimaryCall { slot: 0, replacement }]);
             }
             Ok(Ok(ModelOutput::ConvergedBodyCandidate(replacement))) => match edit {
-                Some(edit) if self.body_candidate_target_is_current(&edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
-                    id: "converged_candidate".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement,
-                }]),
+                Some(edit) if self.body_candidate_target_is_current(&edit) => self.review_converged_body_candidate(hwnd, id, edit, replacement),
                 _ => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             },
             Ok(Ok(ModelOutput::OpenAiBodyCandidates(candidates))) => {
                 if edit.is_some_and(|edit| self.body_candidate_target_is_current(&edit)) {
-                    self.review_body_candidates(hwnd, &candidates);
+                    self.review_body_candidates(hwnd, &candidates, Some(id));
                 } else {
                     self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
                 }

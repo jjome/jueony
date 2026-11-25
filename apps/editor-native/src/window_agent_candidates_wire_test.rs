@@ -61,7 +61,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
-                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "converge-apply", "converge-decline", "cancel-wire", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
+                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "converge-apply", "converge-decline", "cancel-wire", "workspace-switch", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
                 (false, true, DocumentFormat::Hwp) => &["revision-race"],
                 (false, true, DocumentFormat::Hwpx) => &["tab-race"],
                 (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
@@ -120,7 +120,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                         "converge-apply" | "converge-decline" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
-                        "stale-wire" | "revision-race" | "nested-borrow" => vec![reply(json!("\"첫 후보\""))],
+                        "stale-wire" | "revision-race" | "nested-borrow" | "workspace-switch" => vec![reply(json!("\"첫 후보\""))],
                         "stale-third" | "stale-inflight" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "decline" => candidates.iter().map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
                         _ => ["첫 후보", "둘째 후보", "셋째 후보"].iter()
@@ -156,7 +156,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 if BOUNDED {
                     assert!(prompt.starts_with(&format!("아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다.")));
                     assert!(prompt.contains("전체 입력 최대 12000자, 전체 대기 최대 120초"));
-                    for _ in 1..request_count {
+                    for index in 1..request_count {
                         assert!(!state.model_session.has_review());
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
                         release.send(()).unwrap();
@@ -171,7 +171,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                         };
                         assert_eq!(observed, request_body);
                         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
-                        assert!(state.preview.borrow().notice().unwrap().contains("회 시작"));
+                        let status = state.preview.borrow().notice().unwrap().to_owned();
+                        assert!(status.contains(&format!("{}/{}회 시작", index + 1, rounds)));
+                        assert!(status.contains("공급자 사용량 보고"));
                     }
                 } else {
                     assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
@@ -197,7 +199,16 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     select_middle(state);
                     assert_ne!(state.active_document_tab(), request_tab);
                     assert!(state.preview.borrow().is_current_version(request_version));
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
+                    assert!(!state.preview.borrow().notice().unwrap_or_default().contains("회 시작"));
                     assert_eq!(std::fs::read(other).unwrap(), bytes);
+                }
+                if case == "workspace-switch" {
+                    state.show_candidate_progress(owner, worker_id);
+                    assert!(state.preview.borrow().notice().unwrap().contains("1/3회 시작"));
+                    state.candidate_workspace_changed(owner);
+                    state.show_candidate_progress(owner, worker_id);
+                    assert_eq!(state.preview.borrow().notice(), Some("업무 또는 채팅이 바뀌어 AI 후보 요청을 중지했습니다."));
                 }
                 if case == "revision-race" {
                     use crate::selection::Direction::Right;
@@ -262,20 +273,35 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 let shown = matches!(case, "apply" | "decline");
                 let converged = matches!(case, "converge-apply" | "converge-decline");
                 if BOUNDED {
-                    use crate::model_job::CandidateEnd;
+                    use crate::model_job::{CandidateEnd, CandidateReviewEnd};
                     use jueony_editor_native::model_runtime::OpenAiUsage;
                     let summary = state.model_session.candidate_summary(worker_id).unwrap();
                     assert_eq!(summary.limit, rounds);
                     assert_eq!(summary.calls.len(), request_count);
-                    assert_eq!(summary.calls[0], Some(OpenAiUsage::Reported { input_tokens: 12, output_tokens: 3 }));
+                    if case != "workspace-switch" {
+                        assert_eq!(summary.calls[0], Some(OpenAiUsage::Reported { input_tokens: 12, output_tokens: 3 }));
+                    }
                     let end = match case {
                         "cancel-wire" => { assert_eq!(summary.calls[1], None); CandidateEnd::Cancelled }
+                        "workspace-switch" => { assert_eq!(summary.calls, vec![None]); CandidateEnd::Cancelled }
                         "failure" => { assert_eq!(summary.calls[1], None); CandidateEnd::InvalidResponse }
                         "duplicate" => CandidateEnd::InvalidResponse,
                         _ if converged => CandidateEnd::Converged,
                         _ => { assert_eq!(summary.calls[1], Some(OpenAiUsage::Missing)); CandidateEnd::Ready }
                     };
                     assert_eq!(summary.end, Some(end));
+                    let expected_review = match case {
+                        "apply" | "converge-apply" => Some(CandidateReviewEnd::Approved),
+                        "decline" | "converge-decline" => Some(CandidateReviewEnd::Cancelled),
+                        _ => None,
+                    };
+                    assert_eq!(summary.review, expected_review);
+                    if let Some(review) = expected_review {
+                        let expected = if review == CandidateReviewEnd::Approved {
+                            "AI 제안 편집을 승인했습니다. 적용을 기다립니다."
+                        } else { "AI 제안 적용을 취소했습니다." };
+                        assert_eq!(state.preview.borrow().notice(), Some(expected));
+                    }
                 }
                 assert_eq!(STEPS.get(), if shown { candidates.len() + 10 } else if converged { 10 } else { 0 });
                 let displayed = DISPLAYED.take();
@@ -296,7 +322,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     let message = match case {
                         "duplicate" if !BOUNDED => "같은 문구의 후보가 둘 이상 있습니다.",
                         "duplicate" | "failure" => invalid.as_str(),
-                        "cancel-wire" => "AI 요청을 취소했습니다.",
+                        "cancel-wire" | "workspace-switch" => "AI 요청을 취소했습니다.",
                         "stale-wire" | "revision-race" | "tab-race" => "검토 대상 문서 또는 선택 범위가 바뀌었습니다.",
                         _ => unreachable!(),
                     };

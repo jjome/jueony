@@ -5,7 +5,7 @@ use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
 
 use crate::agent_review::{AgentToolPortError, BookmarkReview, DeleteBookmarkReview, ReplacePrimaryReview, SplitPrimaryReview, WindowAgentReview};
 use crate::chat_record::ChatRecording;
-use crate::model_job::{CandidateRunSummary, ModelJob, ModelOutput};
+use crate::model_job::{CandidateReviewEnd, CandidateRunSummary, ModelJob, ModelOutput};
 
 // Window-local timers use low, fixed IDs. Request and review IDs are never reused.
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0x1_0000);
@@ -109,6 +109,19 @@ impl ModelSession {
         }
         self.last_candidate_summary.borrow().as_ref()
             .filter(|(last_id, _)| *last_id == id).map(|(_, summary)| summary.clone())
+    }
+
+    pub(crate) fn finish_candidate_review(&self, id: usize, end: CandidateReviewEnd) {
+        if let Some((stored, summary)) = self.last_candidate_summary.borrow_mut().as_mut() {
+            if *stored == id { summary.review = Some(end); }
+        }
+    }
+
+    pub(crate) fn stop_candidate_for_workspace_change(&self) {
+        self.last_candidate_summary.replace(None);
+        if let Some(request) = self.request.borrow().as_ref() {
+            if request.worker.candidate_summary().is_some() { request.worker.cancel(); }
+        }
     }
 
     pub(crate) fn check_candidate_dispatch(

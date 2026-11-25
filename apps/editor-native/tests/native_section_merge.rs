@@ -32,7 +32,10 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
     ] {
         let mut editor = open();
-        let version = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+        let input = scratch.path().join(format!("source.{ext}"));
+        let input_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let version = editor.open_file(input.clone()).unwrap();
         let original = editor.encode_document(version, format).unwrap();
         let layout = editor.page_layout(version, 0..5).unwrap();
         assert_eq!(layout.total_pages, 5);
@@ -65,11 +68,18 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
         let note = editor.add_body_note(note, start, jueony_editor_native::note_editing::BodyNoteKind::Footnote).unwrap().version;
         assert!(matches!(editor.preview_section_merge(note, 1), Err(DocumentError::Unsupported)));
         let bookmark = editor.open_document(&original).unwrap();
-        let bookmark = editor.add_body_bookmark(bookmark, start, "보호").unwrap().version;
+        let right_start = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+        let bookmark = editor.add_body_bookmark(bookmark, right_start, "보호").unwrap().version;
         assert!(matches!(editor.preview_section_merge(bookmark, 1), Err(DocumentError::Unsupported)));
         let columns = editor.open_document(&original).unwrap();
         let columns = editor.set_section_columns(columns, 0, 2, PageLength(1200)).unwrap();
         assert!(matches!(editor.preview_section_merge(columns, 1), Err(DocumentError::Unsupported)));
+
+        for protected in [table, note, bookmark, columns] {
+            let bytes = editor.encode_document(protected, format).unwrap();
+            assert_eq!(editor.merge_section_boundary(protected, 1), Err(DocumentError::Unsupported));
+            assert_eq!(editor.encode_document(protected, format).unwrap(), bytes);
+        }
 
         let review = editor.preview_section_merge(version, 1).unwrap();
         let edit = editor.apply_section_merge(review, version, 1).unwrap();
@@ -77,6 +87,7 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
         assert_eq!(edit.caret, TextPosition { byte: "앞🙂".len(), ..start });
         let path = scratch.path().join(format!("approved-merge.{ext}"));
         editor.save_new_file(edit.version, path.clone()).unwrap();
+        let saved = std::fs::read(&path).unwrap();
         let reopened = editor.open_file(path).unwrap();
         for (section, index, text) in [(0, 0, "앞문단"), (0, 1, "앞🙂뒤"), (0, 2, "뒷문단"), (1, 0, "보존구역")] {
             assert_eq!(editor.paragraph(reopened, Paragraph { section, index }).unwrap(), text);
@@ -85,6 +96,7 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
         assert_eq!(editor.section_page_setup(reopened, 1).unwrap(), neighbor);
         let after = editor.page_layout(reopened, 0..4).unwrap();
         assert_eq!(after.total_pages, 4);
+        assert_eq!(editor.caret_rect(edit.version, edit.caret), editor.caret_rect(reopened, edit.caret));
         assert_eq!(after.pages[0], layout.pages[0]);
         let mut shifted = layout.pages[4].clone();
         shifted.index = 3;
@@ -93,5 +105,9 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
         assert_eq!(editor.encode_document(undone, format).unwrap(), original);
         assert_eq!(editor.page_layout(undone, 0..5).unwrap(), layout);
         assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
+        assert_eq!(std::fs::read(input).unwrap(), input_bytes);
+        println!("{format:?}: file reopen, right-side protection, caret and Undo/Redo passed");
     }
 }

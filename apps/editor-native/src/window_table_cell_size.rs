@@ -576,8 +576,8 @@ mod tests {
             for (allow, move_cell) in [(false, false), (true, true), (true, false)] {
                 point(0);
                 let before = version();
-                let sealed = state.preview.borrow().capture_agent_join_tables().unwrap();
-                let (id, text) = state.model_session.prepare_join_tables(&state.preview.borrow(), sealed).unwrap();
+                let sealed = state.preview.borrow().capture_agent_join_tables(state.active_document_tab().map(|tab| tab.get())).unwrap();
+                let (id, text) = state.model_session.prepare_join_tables(&state.preview.borrow(), sealed, state.active_document_tab().map(|tab| tab.get())).unwrap();
                 assert!(text.after.contains("빈 구분 문단"));
                 assert_eq!(version(), before);
                 let decision = state.model_session.resolve_document_review(id, Ok(allow));

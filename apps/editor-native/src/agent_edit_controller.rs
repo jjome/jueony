@@ -121,8 +121,9 @@ impl ModelSession {
 
     pub(crate) fn prepare_join_tables(
         &self, preview: &Preview, target: crate::agent_review::JoinTablesTarget,
+        tab: Option<u64>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.stage_internal_review(|| preview.propose_agent_join_tables(target)
+        self.stage_internal_review(|| preview.propose_agent_join_tables(target, tab)
             .map(|(review, text)| (PendingDocumentEdit::JoinTables(review), text))
             .map_err(|error| error.to_string()))
     }
@@ -485,7 +486,7 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }
-            PendingDocumentEdit::JoinTables(review) => preview.apply_agent_join_tables(review.approve()).map(|()| true)
+            PendingDocumentEdit::JoinTables(review) => preview.apply_agent_join_tables(review.approve(), tab).map(|()| true)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SolidBackground(original_tab, target) => {
                 if tab != original_tab || !preview.check_agent_solid_background(&target) {

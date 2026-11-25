@@ -1354,7 +1354,7 @@ impl WindowState {
                     ModelCommand::RepeatTitles => self.active_document_tab().map(|tab| tab.get())
                         .ok_or(crate::agent_review::AgentEditError::ChangedContext)
                         .and_then(|tab| preview.capture_agent_repeat_titles(tab).map(|target| OpenAiEditRequest::RepeatTitles(tab, target))),
-                    ModelCommand::JoinTables => preview.capture_agent_join_tables().map(OpenAiEditRequest::JoinTables),
+                    ModelCommand::JoinTables => preview.capture_agent_join_tables(self.active_document_tab().map(|tab| tab.get())).map(OpenAiEditRequest::JoinTables),
                     ModelCommand::Subdivision { rows, columns } => preview.capture_supported_agent_subdivision(rows, columns).map(OpenAiEditRequest::Subdivision),
                     ModelCommand::BookmarkDelete => preview.capture_supported_agent_bookmark_delete().map(OpenAiEditRequest::Delete),
                     ModelCommand::BookmarkRename => preview.capture_supported_agent_bookmark_rename().map(OpenAiEditRequest::Rename),
@@ -1540,6 +1540,11 @@ impl WindowState {
                 self.preview.borrow().check_reviewed_style_rename(tab, target).is_ok()
             }) {
                 return self.set_notice(hwnd, "확인한 스타일이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::JoinTables(target)) = &openai_edit {
+            if self.preview.borrow().check_agent_join_tables(self.active_document_tab().map(|tab| tab.get()), target).is_err() {
+                return self.set_notice(hwnd, "확인한 표나 원본이 바뀌어 전송하지 않았습니다.");
             }
         }
         if let Some(OpenAiEditRequest::SectionTabs(target)) = &openai_edit {
@@ -1878,7 +1883,7 @@ impl WindowState {
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiJoinTables(target))) => {
-                let staged = self.model_session.prepare_join_tables(&self.preview.borrow(), target);
+                let staged = self.model_session.prepare_join_tables(&self.preview.borrow(), target, self.active_document_tab().map(|tab| tab.get()));
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiHeaderFooterText(target))) => {

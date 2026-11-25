@@ -70,6 +70,10 @@ impl WindowState {
                 let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
                 return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
             }
+            protection_popup::Action::Move => {
+                let identity = identity.ok_or("이동할 작업 문서를 선택하세요.")?;
+                return self.move_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
+            }
         };
         let fresh = session()?.ok_or("업무가 바뀌었습니다.")?;
         let store = fresh.store();
@@ -132,6 +136,48 @@ impl WindowState {
         Ok(())
     }
 
+    fn move_work_tree_document(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        path: FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let Some(target) = crate::folder_picker::pick_work_move_destination(owner)? else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let mut session = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = session.store_mut();
+        if store.state().active_workspace() != Some(workspace) || store.state().revision() != revision {
+            return Err("업무가 바뀌었습니다.".into());
+        }
+        let held = self.selected_work_document(store, token, &path, identity)?;
+        let source = held.path().to_owned();
+        let root = store.resolve_work_root_directory(workspace, &FolderRelativePath::root())?;
+        let target = store.resolve_work_root_save_parent(workspace, &target)
+            .map_err(|_| "현재 업무 작업 폴더 안의 실제 폴더를 선택하세요.")?;
+        let parent = FolderRelativePath::parse(target.path().strip_prefix(root.path())?)?;
+        let destination = FolderRelativePath::parse(&parent.as_path().join(path.as_path().file_name().ok_or("파일 이름이 없습니다.")?))?;
+        let prepared = store.prepare_document_move(workspace, path, &parent)?;
+        if store.state().revision() != revision { return Err("업무가 바뀌었습니다.".into()) }
+        drop(held);
+        self.rename_work_document_binding(store, prepared.into(), &source)?;
+        let updated = self.chat_pane.work_tree.borrow().as_ref()
+            .is_some_and(|tree| tree.reload_select_file(store, &destination).is_ok());
+        self.refresh_file_view(owner);
+        self.set_notice(owner, if updated { "작업 문서를 이동했습니다." }
+            else { "이동은 완료했지만 목록 선택을 복원하지 못했습니다. 작업 문서 목록을 새로 고치세요." });
+        Ok(())
+    }
+
+    fn selected_work_document(
+        &self, store: &WorkspaceStore, token: isize, path: &FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<OpenedWorkspaceFile, Box<dyn std::error::Error>> {
+        let tree = self.chat_pane.work_tree.borrow();
+        let (_, _, _, file) = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?.protection_row(store)?
+            .filter(|(current, relative, ..)| *current == token && relative == path)
+            .ok_or("선택한 작업 항목이 바뀌었습니다.")?;
+        let held = file.ok_or("선택한 작업 문서가 바뀌었습니다.")?;
+        if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
+        Ok(held)
+    }
+
     fn rename_work_tree_document(
         &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
         path: FolderRelativePath, identity: LinkedFileIdentity,
@@ -145,14 +191,7 @@ impl WindowState {
         if store.state().active_workspace() != Some(workspace) || store.state().revision() != revision {
             return Err("업무가 바뀌었습니다.".into());
         }
-        let held = {
-            let tree = self.chat_pane.work_tree.borrow();
-            let (_, _, _, file) = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?.protection_row(store)?
-                .filter(|(current, relative, ..)| *current == token && *relative == path)
-                .ok_or("선택한 작업 항목이 바뀌었습니다.")?;
-            file.ok_or("선택한 작업 문서가 바뀌었습니다.")?
-        };
-        if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
+        let held = self.selected_work_document(store, token, &path, identity)?;
         let source = held.path().to_owned();
         let prepared = store.prepare_document_rename(workspace, path.clone(), &new_name)?;
         if store.state().revision() != revision { return Err("업무가 바뀌었습니다.".into()) }
@@ -468,6 +507,104 @@ mod tests {
             SetDlgItemTextW(dialog, 610, PCWSTR(value.as_ptr())).unwrap();
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
         }
+    }
+
+    #[test]
+    fn nr24_move_work_tree_picker_preserves_dirty_document_and_selects_moved_row() {
+        window_tabs_test::on_worker_desktop("nr24_move_work_tree_picker", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            let root = scratch.path().join("work");
+            let nested = root.join("folder").join("nested");
+            std::fs::create_dir_all(&nested).unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.enable_document_tabs(owner).unwrap();
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.toggle_workspace_pane(owner);
+            for ext in ["hwp", "hwpx"] {
+                let name = format!("문서.{ext}");
+                let prior = root.join(&name);
+                let published = nested.join(&name);
+                let source = FolderRelativePath::parse(Path::new(&name)).unwrap();
+                let mut editor = open();
+                let blank = editor.create_document().unwrap();
+                let (_, history) = editor.save_document_with_automatic_history(blank, Some(prior.clone()), &mut store, workspace).unwrap();
+                history.unwrap();
+                let git_id = editor.workspace_history_document_id(blank, &mut store, workspace).unwrap().unwrap();
+                let bytes = std::fs::read(&prior).unwrap();
+                assert!(state.create_document_tab(owner, Some(prior.clone())));
+                let active = state.active_document_tab().unwrap();
+                state.preview.borrow_mut().committed_unit('한' as u16);
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    let s = preview.text_snapshot().unwrap();
+                    (s.version, s.text.to_owned(), s.caret, s.anchor)
+                };
+                let dirty = snapshot();
+                state.chat_pane.work_tree.borrow().as_ref().unwrap().reload_select_file(&store, &source).unwrap();
+                let selection = || state.chat_pane.work_tree.borrow().as_ref().unwrap().protection_row(&store).unwrap().unwrap();
+                let run = |target: &Path, cancel| {
+                    let (token, path, _, held) = selection();
+                    let identity = held.unwrap().identity().unwrap();
+                    crate::folder_picker::MOVE_DESTINATION.set(Some((target.to_owned(), cancel)));
+                    let result = state.move_work_tree_document(owner, token, workspace, store.state().revision(), path, identity);
+                    assert!(crate::folder_picker::MOVE_DESTINATION.take().is_none());
+                    result
+                };
+                run(&nested, true).unwrap();
+                assert!(run(scratch.path(), false).is_err());
+                std::fs::write(&published, b"occupied").unwrap();
+                assert!(run(&nested, false).is_err());
+                assert_eq!(std::fs::read(&published).unwrap(), b"occupied");
+                std::fs::remove_file(&published).unwrap();
+                let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                let locks = WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap();
+                let parent = FolderRelativePath::parse(Path::new("folder")).unwrap();
+                locks.protect_directory(&parent, true).unwrap();
+                assert!(run(&nested, false).is_err());
+                locks.protect_directory(&parent, false).unwrap();
+                assert!(state.create_document_tab(owner, Some(prior.clone())));
+                let duplicate = run(&nested, false).unwrap_err();
+                assert!(duplicate.to_string().contains("중복 탭"));
+                state.close_active_tab(owner);
+                assert_eq!(state.active_document_tab(), Some(active));
+                assert_eq!(std::fs::read(&prior).unwrap(), bytes);
+                assert_eq!(snapshot(), dirty);
+                assert!(!published.exists());
+                run(&nested, false).unwrap();
+                assert_eq!(snapshot(), dirty);
+                assert!(!prior.exists());
+                assert_eq!(std::fs::read(&published).unwrap(), bytes);
+                assert_eq!(selection().1.as_path(), Path::new("folder").join("nested").join(&name));
+                assert!(state.create_document_tab(owner, None));
+                run(&root, false).unwrap();
+                assert_eq!(selection().1, source);
+                assert!(!published.exists());
+                state.cycle_document_tab(owner, true);
+                assert_eq!(state.active_document_tab(), Some(active));
+                assert_eq!(snapshot(), dirty);
+                assert!(state.preview.borrow().has_unsaved_changes());
+                assert_eq!(state.preview.borrow().file_path(), Some(prior.canonicalize().unwrap().as_path()));
+                state.preview.borrow_mut().restore_history(false);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+                state.preview.borrow_mut().restore_history(true);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
+                state.preview.borrow_mut().save_workspace_file(None, &profile, workspace).unwrap();
+                assert_eq!(state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap(), Some(git_id));
+                let saved = editor.open_file(prior).unwrap();
+                assert_eq!(editor.paragraph(saved, Paragraph { section: 0, index: 0 }).unwrap(), "한");
+            }
+            drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        });
     }
 
     #[test]

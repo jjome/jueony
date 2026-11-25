@@ -55,6 +55,19 @@ pub(crate) fn pick_work_root(owner: HWND) -> Result<Option<PathBuf>, FolderPicke
     pick_with_title(owner, w!("업무 작업 폴더 선택"))
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static MOVE_DESTINATION: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn pick_work_move_destination(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = MOVE_DESTINATION.take() {
+        return tests::drive_owned_picker(owner, &path, cancel);
+    }
+    pick_with_title(owner, w!("작업 문서를 이동할 폴더 선택"))
+}
+
 fn pick_with_title(owner: HWND, title: windows::core::PCWSTR) -> Result<Option<PathBuf>, FolderPickerError> {
     validate_owner(owner)?;
     let _apartment = DialogApartment::enter()?;

@@ -322,6 +322,37 @@ impl WorkDocumentTree {
         Ok(())
     }
 
+    pub(crate) fn reload_select_file(
+        &self, store: &WorkspaceStore, destination: &FolderRelativePath,
+    ) -> Result<(), WorkTreeError> {
+        use windows::Win32::UI::Controls::{TVGN_CHILD, TVGN_NEXT, TVGN_ROOT, TVM_EXPAND, TVM_SELECTITEM};
+        self.reload(store)?;
+        let token_at = |item| {
+            let mut info = TVITEMW { mask: TVIF_PARAM, hItem: HTREEITEM(item), ..Default::default() };
+            (self.send(TVM_GETITEMW, WPARAM(0), LPARAM((&mut info as *mut TVITEMW) as isize)) != 0)
+                .then_some(info.lParam.0).ok_or(WorkTreeError::StaleItem)
+        };
+        let mut item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_ROOT as usize), LPARAM(0));
+        let mut prefix = std::path::PathBuf::new();
+        for component in destination.as_path().components() {
+            let parent = item;
+            self.expand(store, HTREEITEM(parent), token_at(parent)?)?;
+            self.send(TVM_EXPAND, WPARAM(TVE_EXPAND.0 as usize), LPARAM(parent));
+            prefix.push(component.as_os_str());
+            item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CHILD as usize), LPARAM(parent));
+            while item != 0 && self.row(token_at(item)?)?.path.as_path() != prefix {
+                item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_NEXT as usize), LPARAM(item));
+            }
+            if item == 0 { return Err(WorkTreeError::StaleItem) }
+        }
+        if self.row(token_at(item)?)?.kind != FolderEntryKind::File
+            || self.send(TVM_SELECTITEM, WPARAM(TVGN_CARET as usize), LPARAM(item)) == 0
+        {
+            return Err(WorkTreeError::StaleItem);
+        }
+        Ok(())
+    }
+
     pub(crate) fn publish_renamed_row(
         &self, token: isize, destination: FolderRelativePath,
     ) -> Result<(), WorkTreeError> {

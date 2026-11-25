@@ -16,10 +16,15 @@ pub struct PreparedDocumentRename {
     revision: u64,
     source: FolderRelativePath,
     destination: FolderRelativePath,
+    keep_name: bool,
     decision: Prepared<Side, Binding>,
 }
 
 pub struct PreparedDocumentMove(PreparedDocumentRename);
+
+impl From<PreparedDocumentMove> for PreparedDocumentRename {
+    fn from(prepared: PreparedDocumentMove) -> Self { prepared.0 }
+}
 
 #[derive(Clone, Copy)]
 enum Side { Source, Destination }
@@ -33,17 +38,16 @@ impl WorkspaceStore {
         self.prepare_document_relocation(workspace, source, destination, false)
     }
 
-    /// Capture movement between two existing non-root directories in the active work folder.
+    /// Capture movement between distinct existing directories within the active work root.
     pub fn prepare_document_move(
         &mut self, workspace: WorkspaceId, source: FolderRelativePath, target_parent: &FolderRelativePath,
     ) -> io::Result<PreparedDocumentMove> {
-        let invalid = || Error::new(ErrorKind::InvalidInput, "이동하려면 서로 다른 작업 하위 폴더와 HWP/HWPX 문서가 필요합니다.");
+        let invalid = || Error::new(ErrorKind::InvalidInput, "이동하려면 서로 다른 작업 폴더와 HWP/HWPX 문서가 필요합니다.");
         let path = source.as_path();
-        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).ok_or_else(invalid)?;
+        let parent = path.parent().ok_or_else(invalid)?;
         let name = path.file_name().ok_or_else(invalid)?;
         let target = target_parent.as_path();
-        if target.as_os_str().is_empty()
-            || same_windows_name(parent.as_os_str(), target.as_os_str())
+        if parent == target
             || crate::file_storage::path_format(path).is_none()
         {
             return Err(invalid());
@@ -54,9 +58,7 @@ impl WorkspaceStore {
 
     /// Commit the checked move with the same atomic no-replace operation as a rename.
     pub fn commit_document_move(&mut self, prepared: PreparedDocumentMove) -> io::Result<()> {
-        self.commit_document_rename_checked(prepared.0, |_, source, target| {
-            require_same_file_name(source, target)
-        }).map(|_| ())
+        self.commit_document_rename(prepared.into())
     }
 
     fn prepare_document_relocation(
@@ -80,7 +82,8 @@ impl WorkspaceStore {
                 |side| resolve(*side, &from, &to)).map_err(denied)
         })?;
         Ok(PreparedDocumentRename {
-            profile: self.directory().to_owned(), workspace, revision, source, destination, decision,
+            profile: self.directory().to_owned(), workspace, revision, source, destination,
+            keep_name: require_distinct_directories, decision,
         })
     }
 
@@ -110,6 +113,9 @@ impl WorkspaceStore {
             scopes.insert(0, LinkedFileIdentity::read(&file)?);
             let from = endpoint(&source, true, scopes, locks);
             prepared.decision.recheck(|side| resolve(*side, &from, &to)).map_err(denied)?;
+            if prepared.keep_name {
+                require_same_file_name(&source, &target)?;
+            }
             verify(&file, &source, &target)?;
             rename_handle(&file, &target)?;
             Ok(target)
@@ -247,7 +253,6 @@ mod tests {
             let identity = LinkedFileIdentity::read(&File::open(&from)?)?;
             let prepare = |store: &mut WorkspaceStore| store.prepare_document_move(workspace, source.clone(), &target_parent);
             assert!(store.prepare_document_move(workspace, source.clone(), &relative("출발/문서")).is_err());
-            assert!(store.prepare_document_move(workspace, source.clone(), &FolderRelativePath::root()).is_err());
             assert!(store.prepare_document_move(workspace, relative(&format!("출발/문서/원본.{}", ext.to_uppercase())), &target_parent).is_err());
             let lock_file = |store: &WorkspaceStore, flag| active_mutations(store, workspace)?.protect_file(&source, flag);
             let lock_directory = |store: &WorkspaceStore, path, flag| {

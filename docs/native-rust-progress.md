@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 64.2%** · 기능별 실행 작업 완료 158/246 · 부분 80
+**전체 구현 완료율 64.6%** · 기능별 실행 작업 완료 159/246 · 부분 79
 
 검증 81/246 · 부분 156 · Agent 64/121 · 부분 20
 
@@ -27,7 +27,7 @@
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 2/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
-| [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 15/25 · 부분 10 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
+| [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 27/43 · 부분 16 | 11/43 · 부분 32 | 18/35 · 부분 3 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
@@ -447,7 +447,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G038](<features/07-formatting-and-styles.md#g038>) 스타일 순서 이동과 참조 재배치 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | — | [Win32 문단 스타일 순서 이동](evidence/native-rust/g038-win32-style-order.md) |
 | [G039](<features/07-formatting-and-styles.md#g039>) 특수 영역의 스타일 모양 전파 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | — | [본문 각주 스타일 전파](evidence/native-rust/g039-direct-footnote-style-propagation.md) |
 | [G113](<features/07-formatting-and-styles.md#g113>) 새 글꼴 선언과 언어별 글꼴 참조 보존 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | — | [언어별 글꼴 재열기](evidence/native-rust/g113-font-declarations-roundtrip.md) |
-| [G120](<features/07-formatting-and-styles.md#g120>) 글자·문단 대화상자의 오래된 적용 대상 거절 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | — | [구역 기본 탭의 서식 대상 보호](evidence/native-rust/nr-11-g120-section-tab-dialog-scope.md) · [Win32 글꼴·문단 탭 대화상자 외부 원본 교체 거절](evidence/native-rust/g120-format-modal-bound-source.md) |
+| [G120](<features/07-formatting-and-styles.md#g120>) 글자·문단 대화상자의 오래된 적용 대상 거절 | [NR-11](#nr-11) | ☑ 완료 | ◐ 부분 | — | [구역 기본 탭의 서식 대상 보호](evidence/native-rust/nr-11-g120-section-tab-dialog-scope.md) · [Win32 글꼴·문단 탭 대화상자 외부 원본 교체 거절](evidence/native-rust/g120-format-modal-bound-source.md) · [HWP·HWPX 중첩 탭 대화상자의 독립 승인·오래된 대상 거절](evidence/native-rust/g120-nested-paragraph-tab-ownership.md) |
 | [N011](<features/07-formatting-and-styles.md#n011>) 스타일 가져오기·내보내기 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [네 형식 조합의 원본 변경 거절](evidence/native-rust/nr-11-n011-style-import-source-fingerprint.md) · [HWPX 스타일 사본의 다음 링크·재가져오기](evidence/native-rust/n011-hwpx-style-copy-next-link.md) |
 | [N012](<features/07-formatting-and-styles.md#n012>) 범위 글자 스타일의 영구 정의 연결 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [일반 본문 글자 스타일 실제 메뉴](evidence/native-rust/n012-win32-body-character-style-identity.md) · [글자 스타일 선택 재검증](evidence/native-rust/nr-11-n012-native-selection-recheck.md) |
 | [N013](<features/07-formatting-and-styles.md#n013>) 스타일마당과 사용자 번호키 재할당 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [변경된 문서의 저장 단축키 보호](evidence/native-rust/n013-dirty-saved-shortcut-protection.md) · [수동 번호 배정 확인·거절](evidence/native-rust/n013-manual-shortcut-confirmation-scope.md) |

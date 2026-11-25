@@ -105,7 +105,7 @@ fn field_xml(id: usize, value: &str) -> String {
     format!(r#"<hp:t>가😀</hp:t><hp:ctrl><hp:fieldBegin id="{id}" type="CLICK_HERE" name="시험{id}" editable="1" dirty="1"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">Clickhere:set:44:Direction:wstring:2:입력 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>{value}</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{id}"/></hp:ctrl><hp:t>끝</hp:t>"#)
 }
 
-fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreferencesStore) -> StoredCellSelection {
+fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreferencesStore) -> [StoredCellSelection; 2] {
     let mut editor = jueony_editor_native::open();
     let version = editor.open_document(bytes).unwrap();
     let roots = editor.tables(version, TABLE).unwrap();
@@ -137,8 +137,7 @@ fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreference
     assert_eq!(fields[0].value, VALUE);
     verify_cell_field_xml(&editor.encode_document(version, DocumentFormat::Hwpx).unwrap(), VALUE);
     verify_cell_field_xml(&altered.encode_document(altered_version, DocumentFormat::Hwpx).unwrap(), "나😀가다");
-    let [_, last] = selections;
-    last
+    selections
 }
 
 fn verify_cell_field_xml(bytes: &[u8], value: &str) {
@@ -173,7 +172,7 @@ fn visit_footnote(window: &Window, range: Option<(usize, usize)>) -> (usize, usi
     selection
 }
 
-fn exercise_cells(window: &Window) {
+fn exercise_cells(window: &Window, expected: &[StoredCellSelection; 2], fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint) {
     let state = &window.state;
     state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 });
     assert!(state.preview.borrow().input_field_at_caret().unwrap().is_none());
@@ -187,6 +186,7 @@ fn exercise_cells(window: &Window) {
         window_tabs_test::click_table_cell(window, 0, column, false);
         let version = state.preview.borrow().page_with_version().unwrap().0;
         assert!(state.preview.borrow().cell_view_active());
+        assert_eq!(state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(&expected[usize::from(column)]));
         assert!(state.preview.borrow().input_field_at_caret().is_err());
         assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditBodyInputField as usize)), None); }
@@ -220,13 +220,12 @@ fn native_cell_input_field_boundary_survives_restart() {
             let path = scratch.path().join(format!("fields.{extension}"));
             std::fs::write(&path, bytes).unwrap();
             let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
-            let last = verify_depth_one_fixture(bytes, changed, &store);
+            let expected = verify_depth_one_fixture(bytes, changed, &store);
             let fingerprint = store.cell_document_fingerprint(bytes).unwrap();
             window.state.open_document_path(window.hwnd, path);
             assert_eq!(visit_input_field(&window, Some((3, 0))), (3, 0));
             assert_eq!(visit_footnote(&window, Some((3, 3))), (3, 3));
-            exercise_cells(&window);
-            assert_eq!(window.state.preview.borrow().capture_cell_view(fingerprint), Some(last));
+            exercise_cells(&window, &expected, fingerprint);
         }
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
@@ -255,18 +254,43 @@ fn cell_input_field_boundary_probe() {
         let views = profile.ensure().unwrap();
         window.state.load_view_profile(profile);
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
-        for extension in ["hwp", "hwpx"] {
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
             let path = root.join(format!("fields.{extension}"));
             let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
-            let fingerprint = store.cell_document_fingerprint(&std::fs::read(&path).unwrap()).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
             let snapshot = store.load().unwrap();
             let saved = snapshot.cell_selection().unwrap();
             window.state.open_document_path(window.hwnd, path);
             assert_eq!(window.state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(saved));
             assert!(window.state.preview.borrow().input_field_at_caret().is_err());
-            exercise_cells(&window);
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_document(&bytes).unwrap();
+            let table = CellTablePath::new(editor.tables(version, TABLE).unwrap()[0], &[]).unwrap();
+            let resolver = editor.cell_view_resolver(version).unwrap();
+            let expected = [0, 1].map(|column| {
+                let cell = CellCoordinate { row: 0, column };
+                StoredCellSelection::capture(fingerprint, table.clone(),
+                    CellViewLocation::Block { anchor: cell, focus: cell }, &resolver).unwrap()
+            });
+            assert_eq!(saved, &expected[1]);
+            exercise_cells(&window, &expected, fingerprint);
             assert_eq!(visit_input_field(&window, None), (3, 0));
             assert_eq!(visit_footnote(&window, None), (3, 3));
+            let empty = editor.open_document(&fixture("")).unwrap();
+            let empty = editor.encode_document(empty, format).unwrap();
+            let empty_path = root.join(format!("empty-cell.{extension}"));
+            std::fs::write(&empty_path, &empty).unwrap();
+            window.state.open_document_path(window.hwnd, empty_path.clone());
+            let empty_version = editor.open_document(&empty).unwrap();
+            let table = CellTablePath::new(editor.tables(empty_version, TABLE).unwrap()[0], &[]).unwrap();
+            let resolver = editor.cell_view_resolver(empty_version).unwrap();
+            let cell = CellCoordinate { row: 0, column: 0 };
+            assert!(resolver.cell_paragraph(&table, cell, 0).is_none());
+            position_input_field(&window);
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert!(window.state.preview.borrow().input_field_at_caret().is_err());
+            assert_eq!(std::fs::read(empty_path).unwrap(), empty);
         }
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });

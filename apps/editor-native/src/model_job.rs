@@ -1,7 +1,8 @@
 use jueony_editor_native::model_runtime::{
-    AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationOutcome, GenerationRequest,
-    HyperClovaChatCompletions, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId,
-    ProviderPort, model_credentials::CredentialStore,
+    AnthropicMessages, ApiKey, Cancellation, ChatModelApproval, ChatModelSettings, GeminiGenerateContent,
+    GenerationOutcome, GenerationRequest, HyperClovaChatCompletions, ModelFailure, ModelReferenceData,
+    ModelSelection, NetworkConsent, OpenAiCompatibleLoopback, OpenAiResponses, ProviderId, ProviderPort,
+    institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request}, model_credentials::CredentialStore,
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use std::io;
@@ -592,6 +593,32 @@ impl ModelJob {
         Self::spawn_request(selection, prompt, consent, key, Some(references))
     }
 
+    /// The caller supplies the live chat setting and citations revalidated after the review.
+    pub(crate) fn spawn_local_text(
+        current: &ChatModelSettings,
+        approval: ChatModelApproval,
+        prompt: String,
+        references: Option<ModelReferenceData>,
+    ) -> io::Result<Self> {
+        let selection = current.selection();
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
+        }
+        let consent = approval.into_network_consent(current)
+            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
+        let request = GenerationRequest { selection, prompt: &prompt, consent: Some(&consent) };
+        let policy_path = std::env::var_os(POLICY_PATH_VARIABLE);
+        check_configured_request(
+            policy_path.as_deref().map(std::path::Path::new), &request, false, references.is_some(),
+        ).map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()))?;
+        let selection = selection.clone();
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            OpenAiCompatibleLoopback::generate(request, references, cancellation, REQUEST_TIMEOUT)
+                .map(ModelOutput::Text)
+        })
+    }
+
     fn spawn_request(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
@@ -740,6 +767,95 @@ fn candidate_request_permit_is_revoked_before_consumption() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn local_settings(workspace: u64, thread: u64, port: u16) -> ChatModelSettings {
+        let (workspace, thread) = serde_json::from_value(serde_json::json!([workspace, thread])).unwrap();
+        let selection = ModelSelection::openai_compatible_loopback(
+            "synthetic-local".into(), port.try_into().unwrap(),
+        ).unwrap();
+        ChatModelSettings::new(workspace, thread, selection)
+    }
+
+    #[test]
+    fn local_text_worker_rejects_stale_chat_or_port_before_spawn() {
+        let approved = local_settings(1, 2, 43210);
+        for current in [
+            local_settings(1, 3, 43210),
+            local_settings(3, 2, 43210),
+            local_settings(1, 2, 43211),
+        ] {
+            let result = ModelJob::spawn_local_text(
+                &current, ChatModelApproval::from_user_approval(&approved), "합성 질문".into(), None,
+            );
+            assert_eq!(result.err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[cfg(feature = "model-loopback-tests")]
+    #[test]
+    #[ignore = "requires Windows loopback access and an isolated unmanaged profile"]
+    fn local_text_worker_returns_only_text_and_cancels_in_flight() {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::{Ipv4Addr, TcpListener},
+            time::Instant,
+        };
+
+        for cancel in [false, true] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let settings = local_settings(1, 2, listener.local_addr().unwrap().port());
+            let worker = ModelJob::spawn_local_text(
+                &settings, ChatModelApproval::from_user_approval(&settings), "합성 질문".into(), None,
+            ).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(4);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("synthetic worker request was not received: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "POST /v1/chat/completions HTTP/1.1\r\n");
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" { break; }
+                let (name, value) = line.split_once(':').unwrap();
+                assert!(!name.eq_ignore_ascii_case("Authorization"));
+                if name.eq_ignore_ascii_case("Content-Length") {
+                    length = Some(value.trim().parse().unwrap());
+                }
+            }
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({
+                "model": "synthetic-local", "stream": false,
+                "messages": [{ "role": "user", "content": "합성 질문" }],
+            }));
+            if cancel {
+                worker.cancel();
+                assert!(matches!(worker.finish().unwrap(), Err(ModelFailure::Cancelled)));
+            } else {
+                let body = br#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic text"}}]}"#;
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                stream.write_all(body).unwrap();
+                let ModelOutput::Text(output) = worker.finish().unwrap().unwrap() else {
+                    panic!("local worker must publish text only");
+                };
+                assert_eq!(output.text, "synthetic text");
+                assert_eq!(&output.selection, settings.selection());
+            }
+        }
+    }
 
     struct SyntheticProvider(std::thread::ThreadId);
 

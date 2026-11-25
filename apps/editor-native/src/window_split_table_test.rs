@@ -105,6 +105,14 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             assert!(state.preview.borrow().can_edit_table_span(false));
             command(MenuCommand::MergeTableCells);
+            if format == DocumentFormat::Hwp {
+                assert_eq!(version(), before);
+                assert_eq!(state.preview.borrow().page().unwrap(), page);
+                command(MenuCommand::Undo);
+                assert_eq!(version(), before);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                continue;
+            }
             assert_eq!(version().revision, before.revision + 1);
             command(MenuCommand::Undo);
             let undone = version();

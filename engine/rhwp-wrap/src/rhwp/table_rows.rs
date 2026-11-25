@@ -860,7 +860,7 @@ fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: 
     verify_split_page(core, &saved)
 }
 
-fn verify_split_page(core: &DocumentCore, saved: &EngineDocument) -> Result<(), EditDocumentError> {
+pub(super) fn verify_split_page(core: &DocumentCore, saved: &EngineDocument) -> Result<(), EditDocumentError> {
     let failed = EditDocumentError::EditFailed;
     let reopened = saved.project_page(0, true).map_err(|_| failed)?;
     let tree = core.build_page_render_tree(0).map_err(|_| failed)?;

@@ -6,9 +6,10 @@ use ::rhwp::model::{
 };
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::table_rows::verify_split_page;
 use super::table_spans::clear_reflow_state;
 use super::{body_table, unmerged_cell, EngineDocument};
-use crate::{CellParagraph, EditDocumentError, NestedTableAddress, TableStructureError};
+use crate::{CellParagraph, DocumentFormat, EditDocumentError, NestedTableAddress, TableStructureError};
 
 impl EngineDocument {
     pub(crate) fn nested_tables_in_cell(
@@ -44,6 +45,7 @@ impl EngineDocument {
         let expected_section = section_model_digest(&expected_section);
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
+        let hwp = self.opened_format == Some(DocumentFormat::Hwp);
 
         self.atomic_edit(|core| {
             core.reshape_nested_table_cells_native(anchor.section, anchor.paragraph, &path, row, column, end_column)
@@ -58,6 +60,20 @@ impl EngineDocument {
                 || document_resource_state(document) != resources
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if hwp {
+                // The live HWP layout can diverge from its same-format save
+                // even when the section and resource digests are preserved.
+                let failed = EditDocumentError::EditFailed;
+                let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| failed)?;
+                if !output.content_loss().is_empty() {
+                    return Err(failed);
+                }
+                let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed)?;
+                if saved.core.page_count() != 1 || core.page_count() != 1 {
+                    return Err(failed);
+                }
+                verify_split_page(core, &saved)?;
             }
             Ok(())
         }).map_err(|error| match error {
@@ -76,6 +92,9 @@ impl EngineDocument {
         &self, address: NestedTableAddress, row: u16, column: u16, end_column: Option<u16>,
     ) -> Result<(usize, u16, Box<Table>), TableStructureError> {
         use TableStructureError::{TableNotFound, UnsupportedContent};
+        if self.opened_format == Some(DocumentFormat::Hwp) && self.core.page_count() != 1 {
+            return Err(UnsupportedContent);
+        }
         let parent = address.parent;
         let outer = body_table(&self.core, parent.table).ok_or(TableNotFound)?;
         let (parent_index, cell) = unmerged_cell(outer, parent.row, parent.column).map_err(|_| UnsupportedContent)?;

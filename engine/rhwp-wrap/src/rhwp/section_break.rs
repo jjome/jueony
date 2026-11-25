@@ -12,14 +12,19 @@ use super::{EngineDocument, parse_body_caret_rect, structurally_editable_paragra
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
-    pub(crate) fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+    pub(crate) fn section_break_fingerprint(&self, at: TextPosition) -> Result<[u8; 32], EditDocumentError> {
+        self.section_break_source(at)?;
+        self.caret_rect(at).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let section = &self.core.document().sections[at.paragraph.section];
+        Ok(::rhwp::model::raw_provenance::section_model_digest(&copy_section_model(section)))
+    }
+
+    fn section_break_source(&self, at: TextPosition) -> Result<&Paragraph, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let failed = EditDocumentError::EditFailed;
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph)?;
         let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
         let suffix = &paragraph.text[at.byte..];
-        let offset = prefix.chars().count();
-        let BodyParagraph { section, paragraph: index } = at.paragraph;
+        let section = at.paragraph.section;
         let document = self.core.document();
         let original = &document.sections[section];
         let setup = self.section_page_setup(section).map_err(|_| unsupported)?;
@@ -35,6 +40,18 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
+        Ok(paragraph)
+    }
+
+    pub(crate) fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let paragraph = self.section_break_source(at)?;
+        let (prefix, suffix) = paragraph.text.split_at(at.byte);
+        let offset = prefix.chars().count();
+        let BodyParagraph { section, paragraph: index } = at.paragraph;
+        let document = self.core.document();
+        let original = &document.sections[section];
         let prefix = prefix.to_owned();
         let suffix = suffix.to_owned();
         let shapes = character_shapes(paragraph).ok_or(unsupported)?;

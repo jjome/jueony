@@ -15,7 +15,7 @@ $edits = "$PSScriptRoot/Verify-NativeInstalledEdits.ps1"
 foreach ($item in @(
     @{file=$portable; names='Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow','Save-TestDocument'},
     @{file=$stories; names=@('End-Dialog')},
-    @{file=$edits; names='Use-Document','Get-InspectionCopy','Get-Section'}
+    @{file=$edits; names='Use-Document','Get-InspectionCopy','Get-Section','Save-ProbeWindow'}
 )) {
     $ast = [scriptblock]::Create((Get-Content -LiteralPath $item.file -Raw)).Ast
     foreach ($name in $item.names) {
@@ -36,6 +36,7 @@ if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256 -or (Get-FileHash -L
 }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
+Add-Type -AssemblyName System.Drawing
 foreach ($file in "$SourceRoot/scripts/native-verification/Test-InstalledPdfReference.ps1",$stories,$edits) {
     $text = Get-Content -LiteralPath $file -Raw
     Add-Type -TypeDefinition ([regex]::Match($text,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
@@ -62,7 +63,11 @@ function Get-Rectangle([string]$Path) {
 function Open-Properties($Editor,[IntPtr]$Window,[string]$Expected) {
     [PictureHit]::Select($Window,208,264)
     [ProbeEditMenu]::PopupKey($Window,80)
-    $dialog = Wait-EditorWindow $Editor '선택 사각형 정보'
+    try { $dialog = Wait-EditorWindow $Editor '선택 사각형 정보' } catch {
+        Save-ProbeWindow $Window "p-failure-$($Editor.Id).png"
+        "Expected editable dimensions $Expected; original SHA-256 $((Get-FileHash -LiteralPath $inputPath).Hash)." | Write-Host
+        throw
+    }
     if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $Window -or [JueonyPortableQa.Menu]::DialogText($dialog,610) -cne $Expected) {
         throw 'The P key did not open editable rectangle properties with the expected values.'
     }
@@ -82,11 +87,12 @@ foreach ($axis in 'width','height') {
             $dialog = Open-Properties $editor $window $original
             if (![JueonyPortableQa.Menu]::SetDialogText($dialog,610,$requested)) { throw 'Rectangle extent field was unavailable.' }
             End-Dialog $dialog $button
+            "P drawer closed after $axis decision $button."
         }
         End-Dialog (Open-Properties $editor $window $requested) 2
         Save-TestDocument $window $editor $after
         [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
-        End-Dialog (Open-Properties $editor $window $original) 2
+        Start-Sleep -Milliseconds 300
         Save-TestDocument $window $editor $undo
     }
     foreach ($copy in @(@{path=$after; size=$arranged; display=$requested},@{path=$undo; size=$before; display=$original})) {

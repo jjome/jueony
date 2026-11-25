@@ -89,12 +89,11 @@ fn copies_one_proven_page_as_text_with_bound_revisions_and_one_undo() {
 }
 
 #[test]
-fn cross_format_page_text_keeps_the_destination_paper_and_page_boundaries() {
+fn different_paper_page_text_keeps_the_destination_paper_and_page_boundaries() {
     use jueony_editor_native::{PageLength, PageOrientation};
 
     let source_fixture = fixture("원본앞옮길 텍스트원본뒤", &["원본앞".len(), "옮길 텍스트".len()]);
     let target_fixture = fixture("대상앞왼쪽오른쪽대상뒤", &["대상앞".len(), "왼쪽오른쪽".len()]);
-    let scratch = tempfile::tempdir().unwrap();
     let mut editor = open();
     let target_paragraph = Paragraph { section: 0, index: 1 };
     let at = TextPosition { paragraph: target_paragraph, byte: "왼쪽".len() };
@@ -104,7 +103,8 @@ fn cross_format_page_text_keeps_the_destination_paper_and_page_boundaries() {
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
     ];
-    for (source_index, target_index) in [(0, 1), (1, 0)] {
+    for (source_index, target_index) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let scratch = tempfile::tempdir().unwrap();
         let (source_wire, source_format, source_ext) = formats[source_index];
         let (target_wire, target_format, target_ext) = formats[target_index];
         let source_path = scratch.path().join(format!("paper-source.{source_ext}"));
@@ -146,7 +146,7 @@ fn cross_format_page_text_keeps_the_destination_paper_and_page_boundaries() {
         assert_eq!(pasted.caret, TextPosition { byte: at.byte + "옮길 텍스트".len(), ..at });
         assert_eq!(editor.caret_rect(pasted.version, pasted.caret).unwrap().page_index, 1);
         editor.save_new_file(pasted.version, output_path.clone()).unwrap();
-        let reopened = editor.open_file(output_path).unwrap();
+        let reopened = editor.open_file(output_path.clone()).unwrap();
         assert_eq!(editor.paragraph(reopened, target_paragraph).unwrap(), "왼쪽옮길 텍스트오른쪽");
         assert_eq!(editor.section_page_setup(reopened, 0), Ok(target_paper));
         assert_eq!(editor.section_solid_background(reopened, 0), Ok(color));
@@ -161,6 +161,10 @@ fn cross_format_page_text_keeps_the_destination_paper_and_page_boundaries() {
         let restored = editor.undo(pasted.version).unwrap();
         assert_eq!(editor.encode_document(restored, target_format).unwrap(), undo_bytes);
         assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(restored).unwrap();
+        assert_eq!(editor.page_layout(redone, 0..3).unwrap(), after);
+        assert_eq!(editor.encode_document(redone, target_format).unwrap(), std::fs::read(output_path).unwrap());
+        println!("{source_format:?} -> {target_format:?}: target paper, reopen, Undo and Redo matched");
         assert_eq!(editor.page_layout(source, 0..3).unwrap(), source_before);
         assert_eq!(editor.encode_document(source, source_format).unwrap(), source_undo_bytes);
         assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);

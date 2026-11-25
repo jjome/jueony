@@ -95,6 +95,13 @@ impl Document {
         self.inner.view_cell_hit(page, x, y)
     }
 
+    /// Resolve a hit inside a supported root-table field's laid-out text.
+    pub fn view_cell_input_field(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(CellInputField<'_>, usize)> {
+        self.inner.view_cell_input_field(page, x, y)
+    }
+
     pub fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
         self.inner.view_cell_caret(position)
     }

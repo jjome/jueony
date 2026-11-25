@@ -2,13 +2,55 @@ use ::rhwp::renderer::layout::{CellContext, EmbeddedTextMeasurer, TextMeasurer};
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType, TextRunNode};
 
 use super::{body_table, page_rect, parse_body_caret_rect, scalar_json_field, Control, EngineDocument};
-use crate::{BodyParagraph, CaretRect, CellViewPosition, NestedTableOwner, TableAddress, TableCellRegion};
+use crate::{BodyParagraph, CaretRect, CellInputField, CellParagraph, CellViewPosition, NestedTableOwner, TableAddress, TableCellRegion};
 
 type PathEntry = (usize, usize, usize);
 
 impl EngineDocument {
     pub(crate) fn view_page_count(&self) -> u32 {
         self.core.page_count()
+    }
+
+    pub(crate) fn view_cell_input_field(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(CellInputField<'_>, usize)> {
+        let (hit, caret) = self.view_cell_hit(page, x, y)?;
+        if !hit.owners.is_empty() || caret.page_index != page {
+            return None;
+        }
+        let target = CellParagraph {
+            table: hit.root, row: hit.row, column: hit.column, paragraph: hit.paragraph,
+        };
+        let field = self.cell_input_field_in(target)?;
+        let byte = hit.byte.checked_sub(field.bytes.start)?;
+        if !field.value.is_char_boundary(byte) {
+            return None;
+        }
+        let table = body_table(&self.core, hit.root)?;
+        let (index, cell) = super::unmerged_cell(table, hit.row, hit.column).ok()?;
+        let source = &cell.paragraphs.get(hit.paragraph)?.text;
+        let start = source.get(..field.bytes.start)?.chars().count();
+        let end = start + field.value.chars().count();
+        let path = [(hit.root.control, index, hit.paragraph)];
+        let tree = self.core.build_page_render_tree(page).ok()?;
+        let mut matching = 0;
+        visit(&tree.root, &mut |node| {
+            let RenderNodeType::TextRun(run) = &node.node_type else { return };
+            let bounds = page_rect(node.bbox);
+            let Some(run_start) = run.char_start else { return };
+            let Some(run_end) = run_start.checked_add(run.text.chars().count()) else { return };
+            let (lo, hi) = (start.max(run_start), end.min(run_end));
+            if lo >= hi || !(bounds.y <= y && y < bounds.y + bounds.height) {
+                return;
+            }
+            let edge = |scalar| run_caret(run, bounds, page, hit.root.anchor, &path, source, scalar);
+            if let (Some(left), Some(right)) = (edge(lo), edge(hi)) {
+                if left.x <= x && x < right.x {
+                    matching += 1;
+                }
+            }
+        });
+        (matching == 1).then_some((field, byte))
     }
 
     pub(crate) fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {

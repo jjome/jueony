@@ -88,6 +88,22 @@ impl CellViewResolver for EngineCellViewResolver<'_> {
 }
 
 impl EngineCellViewResolver<'_> {
+    /// Read a field from page coordinates in this resolver's document revision.
+    /// The returned byte offset is relative to the field value.
+    pub fn input_field_hit(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::field_editing::CellInputField<'_>, usize)> {
+        use crate::field_editing::{CellInputField, CellInputFieldAddress};
+
+        let (field, byte) = self.document.view_cell_input_field(page, x, y)?;
+        let address = CellInputFieldAddress {
+            paragraph: crate::adapters::app_cell(field.address.paragraph),
+            control: field.address.control,
+            field_id: field.address.field_id,
+        };
+        Some((CellInputField { address, bytes: field.bytes, value: field.value }, byte))
+    }
+
     pub fn hit(&self, page: u32, x: f64, y: f64) -> Option<(CellTablePath, CellViewLocation, crate::PageCaretRect)> {
         let (position, caret) = self.document.view_cell_hit(page, x, y)?;
         let owners = position.owners.iter().map(|owner| Some(NestedTableOwner {

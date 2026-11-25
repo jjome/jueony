@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 67.1%** · 기능별 실행 작업 완료 165/246 · 부분 73
+**전체 구현 완료율 67.5%** · 기능별 실행 작업 완료 166/246 · 부분 72
 
-검증 82/246 · 부분 155 · Agent 65/121 · 부분 20
+검증 82/246 · 부분 155 · Agent 66/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 32/43 · 부분 11 | 11/43 · 부분 32 | 19/35 · 부분 3 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 33/43 · 부분 10 | 11/43 · 부분 32 | 20/35 · 부분 3 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -415,7 +415,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G024](<features/06-editing-and-selection.md#g024>) 본문 책갈피와 탐색 이력 | [NR-10](#nr-10) · [NR-14](#nr-14) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-14-g024-win32-point-bookmark-navigation.md) |
 | [G108](<features/06-editing-and-selection.md#g108>) 본문 모양 복사 원자적 되돌리기 | [NR-10](#nr-10) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g108-body-format-copy.md) |
 | [G109](<features/06-editing-and-selection.md#g109>) 본문·표·중첩 표 찾기와 안전한 바꾸기 | [NR-10](#nr-10) | ☑ 완료 | ◐ 부분 | — | [중첩 표 찾기와 실제 설치 교체](evidence/native-rust/nr-10-g109-installed-nested-find-35d8c0c0.md) |
-| [G114](<features/06-editing-and-selection.md#g114>) 선택한 표·그림·도형 잘라내기 실패 보호 | [NR-10](#nr-10) | ◐ 진행 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g114-inline-png-cut.md) · [지원 밖 사각형 잘라내기 거절과 PNG·본문 회귀](evidence/native-rust/nr-04-g114-rectangle-clipboard-boundary-c85df627.md) · [두 형식에서 구조를 유지하는 2×2 표 복원 재현](evidence/native-rust/nr-04-g114-typed-table-fragment-485df38c.md) · [두 형식의 2×2 표 조각 래퍼 추출·원자적 복원](evidence/native-rust/nr-04-g114-plain-table-port-489e4007.md) · [HWP·HWPX 구조 복사·붙여넣기, 잘못된 페이로드 거절](evidence/native-rust/nr-04-g114-table-clipboard-c655d625.md) · [표 삭제 뒤 HWPX 문단 식별자가 달라지는 범위 재현](evidence/native-rust/nr-04-g114-table-cut-e63b3f0c.md) · [HWP 2×2 표 잘라내기, 게시 실패와 외부 교체 시 보존](evidence/native-rust/nr-04-g114-hwp-cut-bce64234.md) |
+| [G114](<features/06-editing-and-selection.md#g114>) 선택한 표·그림·도형 잘라내기 실패 보호 | [NR-10](#nr-10) | ◐ 진행 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g114-inline-png-cut.md) · [지원 밖 사각형 잘라내기 거절과 PNG·본문 회귀](evidence/native-rust/nr-04-g114-rectangle-clipboard-boundary-c85df627.md) · [두 형식에서 구조를 유지하는 2×2 표 복원 재현](evidence/native-rust/nr-04-g114-typed-table-fragment-485df38c.md) · [두 형식의 2×2 표 조각 래퍼 추출·원자적 복원](evidence/native-rust/nr-04-g114-plain-table-port-489e4007.md) · [HWP·HWPX 구조 복사·붙여넣기, 잘못된 페이로드 거절](evidence/native-rust/nr-04-g114-table-clipboard-c655d625.md) · [표 삭제 뒤 HWPX 문단 식별자가 달라지는 범위 재현](evidence/native-rust/nr-04-g114-table-cut-e63b3f0c.md) · [HWP 2×2 표 잘라내기, 게시 실패와 외부 교체 시 보존](evidence/native-rust/nr-04-g114-hwp-cut-bce64234.md) · [전체 선택을 확인하는 HWP 메뉴·키 잘라내기](evidence/native-rust/nr-04-g114-cut-menu-e53fb6f3.md) · [HWPX 문단 ID 참조 보존 제약](evidence/native-rust/nr-04-g114-hwpx-id-e53fb6f3.md) |
 | [G115](<features/06-editing-and-selection.md#g115>) Unicode 단어 삭제와 블록 선택 경계 | [NR-10](#nr-10) | ☑ 완료 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g115-f3-visual-lines.md) · [본문·셀 단어 삭제와 F3의 양형식 Windows 검증](evidence/native-rust/nr-10-g115-shortcut-selection-boundary.md) |
 | [G117](<features/06-editing-and-selection.md#g117>) 본문·셀 잘라내기의 rich clipboard 성공 확인 | [NR-10](#nr-10) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g117-nested-confirmed-cut.md) |
 | [G118](<features/06-editing-and-selection.md#g118>) 표 셀 경계의 자동 단어 삭제 보호 | [NR-10](#nr-10) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g115-g118-block-section.md) |
@@ -476,7 +476,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [A051](<features/08-tables.md#a051>) 비병합 셀의 지정 행·열 분할 | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [정규 OpenAI 지정 셀 분할](evidence/native-rust/a051-openai-subdivision-release-menu.md) · [호환 표 붙이기·지정 셀 분할 실제 Windows](evidence/native-rust/nr-12-a049-a051-2c5b2733.md) |
 | [G040](<features/08-tables.md#g040>) 단순 문자열→표·표→문자열 변환 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [Windows 표 변환의 탭·쉼표·세미콜론](evidence/native-rust/g040-win32-explicit-delimiters.md) |
 | [G041](<features/08-tables.md#g041>) 정수 자동 채우기 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [Windows F5 정수 채우기와 양형식 검증](evidence/native-rust/nr-12-table-integer-menu.md) |
-| [G042](<features/08-tables.md#g042>) 셀 높이/너비 수동 균등 경로 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [G042 HWP 치수와 G098 행 회귀](evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) · [HWP 독립 열 균등과 행 치수·동형식 재열기 보존](evidence/native-rust/nr-12-g042-hwp-column-axis.md) |
+| [G042](<features/08-tables.md#g042>) 셀 높이/너비 수동 균등 경로 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [G042 HWP 치수와 G098 행 회귀](evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) · [HWP 독립 열 균등과 행 치수·동형식 재열기 보존](evidence/native-rust/nr-12-g042-hwp-column-axis.md) · [두 형식에서 HWP/HWPX 행과 열 균등을 두 순서로 적용·재열기](evidence/native-rust/nr-12-g042-hwp-sequence.md) |
 | [G043](<features/08-tables.md#g043>) 연속 여러 제목 행과 반복 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [격리 Windows 근거](evidence/native-rust/nr-12-table-pagination-menu.md) · [두 쪽 양형식 실제 제목행 반복](evidence/native-rust/g043-win32-repeat-heading.md) |
 | [G044](<features/08-tables.md#g044>) 표·셀 보호 상태의 Native 재확인 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 기본 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [표·셀 크기의 양형식 Windows 늦은 파일/잠금 거절](evidence/native-rust/nr-12-g123-g044-b03e1ca7.md) · [읽기 전용·업무·표·이웃 셀 보호 아래 행 삽입](evidence/native-rust/nr-12-g044-a035-agent-protection.md) · [열 삽입·빈 행/열 삭제의 외부 파일과 편집 보호](evidence/native-rust/nr-12-g044-a036-a038-grid-protection.md) |
 | [G045](<features/08-tables.md#g045>) HWPX 셀 안 여백 네 방향·기본값 복귀 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [HWPX 셀의 네 방향 안 여백](evidence/native-rust/nr-12-g045-hwpx-cell-padding.md) |

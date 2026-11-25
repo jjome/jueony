@@ -18,16 +18,24 @@ struct State<'a> {
     workspace: WorkspaceId,
     pick: &'a PickFile<'a>,
     ids: RefCell<Vec<LinkedFileId>>,
+    initial: Cell<Option<LinkedFileId>>,
     busy: Cell<bool>,
     failure: RefCell<Option<Error>>,
 }
 
 pub(super) fn show(owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId) -> windows::core::Result<()> {
+    show_selected_file(owner, store, workspace, None)
+}
+
+pub(super) fn show_selected_file(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, initial: Option<LinkedFileId>,
+) -> windows::core::Result<()> {
     let title = store.state().workspace(workspace).ok_or_else(|| Error::from(E_FAIL))?.name();
     let template = native_template(&format!("{title}의 연결 참고 파일"), 194, &CONTROLS);
     let state = State {
         store: RefCell::new(store), workspace, pick: &crate::file_dialog::open_linked_reference,
         ids: RefCell::new(Vec::new()), busy: Cell::new(false), failure: RefCell::new(None),
+        initial: Cell::new(initial),
     };
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state)? };
     finish_result(result, state.failure.into_inner())
@@ -85,7 +93,11 @@ fn refresh(window: HWND, state: &State<'_>, notice: &str) -> windows::core::Resu
     let files = store.state().active_workspace().filter(|id| *id == state.workspace)
         .and_then(|id| store.state().workspace(id)).map_or(&[][..], |workspace| workspace.linked_reference_files());
     let rows: Vec<_> = files.iter().map(|file| (file.id(), file.display_name().to_owned())).collect();
-    let selected = selected(window, state)?.filter(|id| rows.iter().any(|row| row.0 == *id))
+    let initial = state.initial.take();
+    if initial.is_some_and(|id| !rows.iter().any(|row| row.0 == id)) {
+        return Err(Error::new(E_FAIL, "선택한 참고 파일 연결이 변경됐습니다."));
+    }
+    let selected = initial.or(selected(window, state)?).filter(|id| rows.iter().any(|row| row.0 == *id))
         .or_else(|| rows.first().map(|row| row.0));
     state.ids.replace(rows.iter().map(|row| row.0).collect());
     replace_rows(window, FILES, &rows, selected)?;
@@ -221,7 +233,7 @@ mod tests {
             Ok(answer.take())
         };
         let state = State { store: RefCell::new(&mut store), workspace, pick: &pick,
-            ids: RefCell::new(Vec::new()), busy: Cell::new(false), failure: RefCell::new(None) };
+            ids: RefCell::new(Vec::new()), busy: Cell::new(false), failure: RefCell::new(None), initial: Cell::new(None) };
         let template = native_template("합성 연결 참고 파일", 194, &CONTROLS);
         let instance = unsafe { GetModuleHandleW(None) }.unwrap();
         let window = unsafe {

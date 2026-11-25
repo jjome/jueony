@@ -526,6 +526,7 @@ struct FolderBrowser<'a> {
     cursor: RefCell<Option<FolderCursor>>,
     busy: Cell<bool>,
     failure: RefCell<Option<Error>>,
+    initial: Option<FolderId>,
 }
 
 struct FolderCursor {
@@ -537,6 +538,30 @@ struct FolderCursor {
 fn show_folder_dialog(
     owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, prompts: FolderPrompts<'_>,
 ) -> windows::core::Result<()> {
+    show_folder_dialog_with_selection(owner, store, workspace, prompts, None)
+}
+
+pub(crate) fn manage_reference_file(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, file: jueony_editor_native::workspaces::LinkedFileId,
+) -> windows::core::Result<()> {
+    reference_file_dialog::show_selected_file(owner, store, workspace, Some(file))
+}
+
+pub(crate) fn manage_reference_folder(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, folder: FolderId,
+) -> windows::core::Result<()> {
+    show_folder_dialog_with_selection(owner, store, workspace, FolderPrompts::native(), Some(folder))
+}
+
+fn show_folder_dialog_with_selection(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, prompts: FolderPrompts<'_>,
+    initial: Option<FolderId>,
+) -> windows::core::Result<()> {
+    store.refresh().map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+    if initial.is_some_and(|folder| store.state().active_workspace() != Some(workspace)
+        || store.state().linked_folder(workspace, folder).is_none()) {
+        return Err(Error::new(E_FAIL, "선택한 참고 폴더 연결이 변경됐습니다."));
+    }
     let name = store.state().workspace(workspace)
         .ok_or_else(|| Error::new(E_FAIL, "폴더를 표시할 업무를 찾을 수 없습니다."))?.name();
     let template = native_template(&format!("{name}의 연결 폴더"), 237, &FOLDER_CONTROLS);
@@ -548,6 +573,7 @@ fn show_folder_dialog(
         cursor: RefCell::new(None),
         busy: Cell::new(false),
         failure: RefCell::new(None),
+        initial,
     };
     // The nested picker and message box finish before the folder browser returns.
     let result = unsafe { run_native_dialog(owner, &template, Some(folder_proc), &state)? };
@@ -558,7 +584,7 @@ unsafe extern "system" fn folder_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         let state = unsafe { &*(parameter.0 as *const FolderBrowser<'_>) };
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
-        if let Err(error) = refresh_roots(window, state, None, "") {
+        if let Err(error) = refresh_roots(window, state, state.initial, "") {
             folder_failure(window, state, error);
         }
         return 1;
@@ -932,7 +958,7 @@ mod tests {
         };
         let state = FolderBrowser { store: RefCell::new(&mut store), workspace: owner,
             prompts: FolderPrompts { pick: &pick, confirm: &|_, _| Ok(false) },
-            roots: RefCell::new(Vec::new()), cursor: RefCell::new(None), busy: Cell::new(false), failure: RefCell::new(None) };
+            roots: RefCell::new(Vec::new()), cursor: RefCell::new(None), busy: Cell::new(false), failure: RefCell::new(None), initial: None };
         let template = native_template("합성 연결 폴더", 237, &FOLDER_CONTROLS);
         let instance = unsafe { GetModuleHandleW(None) }.unwrap();
         let window = unsafe { CreateDialogIndirectParamW(Some(HINSTANCE(instance.0)), template.as_ptr().cast(), None,

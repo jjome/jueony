@@ -2653,6 +2653,11 @@ impl WindowState {
             }
             return true;
         }
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && !shift
+            && self.focus_reference_pane()
+        {
+            return true;
+        }
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
             && self.focus_chat_splitter(hwnd)
         {

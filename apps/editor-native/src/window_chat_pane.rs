@@ -34,7 +34,7 @@ mod work_tree;
 
 #[path = "workspace_reference_pane.rs"]
 mod reference_pane;
-use reference_pane::ReferencePane;
+use reference_pane::{ReferenceId, ReferencePane};
 
 #[path = "workspace_layout.rs"]
 mod workspace_layout;
@@ -166,6 +166,12 @@ impl WindowState {
     }
 
     pub(super) fn workspace_pane_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {
+        if self.chat_pane.reference_pane.borrow().as_ref()
+            .is_some_and(|pane| pane.handles_activation(word, parameter))
+        {
+            self.manage_selected_reference(owner);
+            return true;
+        }
         if word.0 == HISTORY_BUTTON_ID
             && self.chat_pane.history_button.get().is_some_and(|button| button.0 as isize == parameter.0)
         {
@@ -179,6 +185,34 @@ impl WindowState {
         }
         self.open_workspaces(owner);
         true
+    }
+
+    pub(super) fn focus_reference_pane(&self) -> bool {
+        !self.file_prompt.get() && !self.tsf_is_composing()
+            && self.chat_pane.reference_pane.borrow().as_ref().is_some_and(ReferencePane::focus)
+    }
+
+    fn manage_selected_reference(&self, owner: HWND) {
+        let target = self.chat_pane.reference_pane.borrow().as_ref().and_then(ReferencePane::selected_target);
+        let Some((workspace, revision, id)) = target else { return };
+        if !self.begin_file_prompt(owner) {
+            return;
+        }
+        let result = WorkspaceSession::existing(workspace_session_fixture()).and_then(|session| {
+            let Some(mut session) = session.filter(|session| session.active_workspace_id() == Some(workspace)
+                && session.store().state().revision() == revision) else {
+                return Err("참고 자료 연결이나 현재 업무가 변경됐습니다. 목록에서 다시 선택하세요.".into());
+            };
+            match id {
+                ReferenceId::File(file) => crate::workspace_dialog::manage_reference_file(owner, session.store_mut(), workspace, file),
+                ReferenceId::Folder(folder) => crate::workspace_dialog::manage_reference_folder(owner, session.store_mut(), workspace, folder),
+            }.map_err(Into::into)
+        });
+        if let Err(error) = result {
+            self.set_notice(owner, error.to_string());
+        }
+        self.refresh_workspace_pane_label();
+        self.end_file_prompt(owner);
     }
 
     pub(super) fn refresh_workspace_pane_label(&self) {

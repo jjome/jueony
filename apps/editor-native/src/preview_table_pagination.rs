@@ -1,5 +1,6 @@
 use super::*;
-use jueony_editor_native::TablePagination;
+use crate::agent_review::agent_table_page_break::{ApprovedPageBreak, PageBreakContext, PageBreakReview};
+use jueony_editor_native::{TablePageBreak, TablePagination};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct TablePaginationTarget {
@@ -59,6 +60,33 @@ impl Preview {
         Ok(())
     }
 
+    fn agent_page_break_context(&self, tab: u64) -> Result<PageBreakContext, AgentEditError> {
+        let table = self.repeat_titles_context(tab)?;
+        let (_, CellViewLocation::Caret { byte, .. }) = self.cell_view_location()
+            .ok_or(AgentEditError::ChangedContext)? else {
+                return Err(AgentEditError::ChangedContext);
+            };
+        if self.cell_focus.is_some_and(|focus| focus.anchor.is_some()) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(PageBreakContext { table, byte: byte as usize })
+    }
+
+    pub(crate) fn prepare_agent_table_page_break(&self, tab: u64, mode: TablePageBreak)
+        -> Result<(PageBreakReview, crate::agent_review::AgentReviewText), AgentEditError>
+    {
+        PageBreakReview::prepare(&self.editor, self.agent_page_break_context(tab)?, mode)
+    }
+
+    pub(crate) fn apply_agent_table_page_break(&mut self, tab: u64, approval: ApprovedPageBreak)
+        -> Result<(), AgentEditError>
+    {
+        let context = self.agent_page_break_context(tab)?;
+        let version = approval.apply(&mut self.editor, context)?;
+        self.publish_cell_caret(version, context.caret());
+        Ok(())
+    }
+
     pub(crate) fn apply_table_pagination(
         &mut self, target: TablePaginationTarget, options: TablePagination,
     ) -> Result<bool, DocumentError> {
@@ -90,5 +118,89 @@ mod tests {
         assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
         assert!(preview.has_nested_read_selection());
         assert!(preview.capture_agent_repeat_titles(1).is_err());
+        assert!(preview.prepare_agent_table_page_break(1, TablePageBreak::Cell).is_err());
+    }
+
+    #[test]
+    fn a007_page_break_only_approval_keeps_cell_page_and_title_flags() {
+        use jueony_editor_native::{CellTextRange, ReplaceCellText};
+        let scratch = tempfile::tempdir().unwrap();
+        let mut author = jueony_editor_native::open();
+        let blank = author.create_document().unwrap();
+        let anchor = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let seeded = author.insert_table(blank, anchor, 2, 2).unwrap();
+        let table = (0..3).find_map(|index| author.tables(seeded, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let other = CellParagraph { row: 1, column: 1, ..cell };
+        let seeded = author.replace_cell_text(ReplaceCellText { version: seeded,
+            range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "제목",
+        }).unwrap().version;
+        let seeded = author.replace_cell_text(ReplaceCellText { version: seeded,
+            range: CellTextRange { paragraph: other, bytes: 0..0 }, replacement: "이웃값",
+        }).unwrap().version;
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (old, new) in [(TablePageBreak::Row, TablePageBreak::None),
+                (TablePageBreak::None, TablePageBreak::Cell), (TablePageBreak::Cell, TablePageBreak::Row)] {
+                let before = TablePagination { page_break: old, header_rows: 1, repeat_header: true };
+                let revision = author.open_document(&author.encode_document(seeded, format).unwrap()).unwrap();
+                let revision = author.set_table_pagination(revision, table, before).unwrap();
+                let input = scratch.path().join(format!("input-{old:?}.{extension}"));
+                let bytes = author.encode_document(revision, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                let mut preview = Preview::new().unwrap();
+                preview.open_file(input.clone()).unwrap();
+                let version = preview.version;
+                let caret = CellTextPosition { paragraph: cell, byte: "제".len() };
+                preview.publish_cell_caret(version, caret);
+                let page = preview.page().unwrap().index;
+                let selection = preview.cell_view_location().unwrap();
+                assert!(matches!(preview.prepare_agent_table_page_break(4, old), Err(AgentEditError::InvalidRange)));
+                let mut wrong_page = preview.agent_page_break_context(4).unwrap();
+                wrong_page.table.page += 1;
+                assert!(PageBreakReview::prepare(&preview.editor, wrong_page, new).is_err());
+                let prepare = |preview: &Preview| preview.prepare_agent_table_page_break(4, new).unwrap().0;
+                assert!(prepare(&preview).respond(false).is_none());
+                assert_eq!(preview.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                let wrong_tab = prepare(&preview).respond(true).unwrap();
+                assert!(matches!(preview.apply_agent_table_page_break(5, wrong_tab), Err(AgentEditError::ChangedContext)));
+                let wrong_caret = prepare(&preview).respond(true).unwrap();
+                preview.publish_cell_caret(version, CellTextPosition { byte: 0, ..caret });
+                assert!(matches!(preview.apply_agent_table_page_break(4, wrong_caret), Err(AgentEditError::ChangedContext)));
+                preview.publish_cell_caret(version, caret);
+                let stale = prepare(&preview).respond(true).unwrap();
+                let approval = prepare(&preview).respond(true).unwrap();
+                preview.apply_agent_table_page_break(4, approval).unwrap();
+                let edited = preview.version;
+                assert_eq!(edited.revision, version.revision + 1);
+                assert_eq!(preview.page().unwrap().index, page);
+                assert_eq!(preview.cell_view_location(), Some(selection));
+                assert!(matches!(preview.apply_agent_table_page_break(4, stale), Err(AgentEditError::ChangedContext)));
+
+                let copy = scratch.path().join(format!("copy-{old:?}.{extension}"));
+                preview.editor.save_new_file(edited, copy.clone()).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(copy).unwrap();
+                assert_eq!(reader.table_pagination(saved, table), Ok(TablePagination { page_break: new, ..before }));
+                assert_eq!(reader.cell_caret_rect(saved, caret).unwrap().page_index, page);
+                assert_eq!(reader.cell_paragraph(saved, cell), Ok("제목"));
+                assert_eq!(reader.cell_paragraph(saved, other), Ok("이웃값"));
+                let undone = preview.editor.undo(edited).unwrap();
+                assert_eq!(preview.editor.table_pagination(undone, table), Ok(before));
+                assert_eq!(preview.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                println!("{format:?} {old:?} → {new:?}: saved, caret and titles preserved, one Undo");
+            }
+        }
+
+        let merged = scratch.path().join("merged.hwpx");
+        std::fs::write(&merged, include_bytes!("../tests/fixtures/split-merged-heading.hwpx")).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(merged).unwrap();
+        let version = preview.version;
+        let table = preview.editor.tables(version, Paragraph { section: 0, index: 36 }).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        preview.publish_cell_caret(version, CellTextPosition { paragraph: cell, byte: 0 });
+        assert!(preview.prepare_agent_table_page_break(4, TablePageBreak::Cell).is_err());
+        assert_eq!(preview.editor.undo(version), Err(DocumentError::HistoryUnavailable));
     }
 }

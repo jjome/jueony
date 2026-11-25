@@ -326,15 +326,15 @@ fn n038_table_insert_model_replays_only_the_approved_slot() {
                 let bound = editor.open_file(input.clone()).unwrap();
                 let context = ManualContext { workspace, tab: 1, version: bound, format, target: ManualTarget::Table(cell) };
                 let authorize = |editor: &_, destination: &str| PreparedManualRequest::prepare(&store, name, editor, context.clone()).unwrap()
-                    .with_table_recording_destination(&store, destination).unwrap()
+                    .with_recording_destination(&store, destination).unwrap()
                     .approve_transmission().accept_response(plan, &store, editor, &context).unwrap().approve();
                 let before_publish = editor.encode_document(bound, format).unwrap();
-                assert!(authorize(&editor, name).apply_and_save_table_as(&store, &mut editor, &context, name).is_err());
+                assert!(authorize(&editor, name).apply_and_save_as(&store, &mut editor, &context, name).is_err());
                 assert_eq!(editor.encode_document(bound, format).unwrap(), before_publish);
                 assert!(editor.undo(bound).is_err());
                 let saved_name = "별도 보존 정의";
                 store.save(workspace, saved_name, "전", "후").unwrap();
-                let published = authorize(&editor, saved_name).apply_and_save_table_as(&store, &mut editor, &context, saved_name).unwrap();
+                let published = authorize(&editor, saved_name).apply_and_save_as(&store, &mut editor, &context, saved_name).unwrap();
                 assert_eq!(published.revision, bound.revision + 1);
                 assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
                 let restored = editor.undo(published).unwrap();
@@ -874,6 +874,219 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                 assert_eq!(editor.cell_paragraph(saved_version, CellParagraph { column: 1, ..cell }), Ok("이웃"));
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(revision(), undone);
+                set_macro_test_input(None);
+            }
+        }
+        set_institutional_policy_fixture(None);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
+    use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{PageLength, TextPosition, macro_replay::InlinePngResizeProposal};
+    on_test_desktop("N038PngSave", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무 이름" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&macro_path).unwrap();
+        let policy = scratch.path().join("policy.json");
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let window = Window::create().unwrap();
+        let (owner, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        unsafe { let _ = SetFocus(Some(owner)); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(provider);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let original = "합성 그림 기준 원문";
+        let before_size = (PageLength(3000), PageLength(2200));
+        let after_size = (PageLength(3800), PageLength(2600));
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+        let png = editor.page_layout(fixture, 0..1).unwrap().pages[0].pictures[0].png.clone();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: original,
+        }).unwrap();
+        let seed = editor.insert_inline_png(version, TextPosition { paragraph, byte: 0 }, before_size.0, before_size.1, &png).unwrap();
+        {
+            let plan = r#"{"steps":[{"command":"resize_inline_png","slot":1}]}"#;
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let workspace_name = format!("합성 그림 {ext}");
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &workspace_name }).unwrap()
+                    else { panic!("workspace") };
+                let root = scratch.path().join(format!("work-{ext}"));
+                std::fs::create_dir(&root).unwrap();
+                workspaces.set_work_root(workspace, Some(&root)).unwrap();
+                let input = root.join(format!("private-source.{ext}"));
+                let original_bytes = editor.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &original_bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(input.clone())));
+                let original_version = editor.open_file(input.clone()).unwrap();
+                let picture = editor.page_layout(original_version, 0..1).unwrap().pages[0].pictures[0].owner.unwrap();
+                let name = "로컬 전용 정의 이름";
+                store.save(workspace, name, "전", "후").unwrap();
+                InlinePngResizeProposal::preview(&editor, original_version, picture, after_size).unwrap().approve()
+                    .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                    .unwrap().unwrap();
+                let select = || {
+                    let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+                    assert!(state.preview.borrow_mut().begin_text_drag(
+                        bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
+                    ).is_some());
+                };
+                select();
+                let revision = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = revision();
+                let saved_name = "별도 업무 기록";
+                store.save(workspace, saved_name, "전", "후").unwrap();
+                let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+                let held = std::rc::Rc::new(RefCell::new(None));
+                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply"] {
+                    set_macro_test_input(Some(saved_name));
+                    let launch = || {
+                        let steps = VecDeque::from([
+                            ("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize),
+                        ]);
+                        run_macro_steps(&window, steps, None, true);
+                    };
+                    EDIT_ACCEPT.set(case != "decline-edit");
+                    EDIT_REVIEWS.set(0);
+                    let timer = unsafe { SetTimer(Some(owner), 6093, 20, Some(answer_edit)) };
+                    assert_ne!(timer, 0);
+                    if case == "decline-send" {
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(port));
+                        decline_network_review(owner, provider, model, launch);
+                        assert_eq!(OPENAI_WIRE.take(), Some(port));
+                        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    } else {
+                        let response = if case == "wrong-plan" { plan.replace("slot\":1", "slot\":2") } else { plan.into() };
+                        let response = json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed",
+                            "content":[{"type":"output_text","text":response}]}]});
+                        let (release, gate) = mpsc::channel();
+                        let (port, observed, server) = openai_server_with_statuses(
+                            vec![("200 OK", response.to_string().into_bytes())], false, Some(gate));
+                        OPENAI_WIRE.set(Some(port));
+                        with_review_driver(owner, provider, Some(model), None, None, launch);
+                        let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                        assert_eq!(request["input"], plan);
+                        assert_eq!(request["store"], false);
+                        assert!(!request.to_string().contains(name));
+                        assert!(!request.to_string().contains(saved_name));
+                        assert!(!request.to_string().contains(original));
+                        assert!(!request.to_string().contains("3800"));
+                        assert!(!request.to_string().contains("private-source"));
+                        release.send(()).unwrap();
+                        server.join().unwrap();
+                        wait_for_worker(state);
+                        if case == "publish-failure" {
+                            let held = std::rc::Rc::clone(&held);
+                            let path = publish_gate.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                use std::os::windows::fs::OpenOptionsExt;
+                                *held.borrow_mut() = Some(std::fs::OpenOptions::new().write(true)
+                                    .create(true).truncate(false).share_mode(0).open(path).unwrap());
+                            })));
+                        }
+                        let composition = (case == "composing").then(|| {
+                            let service = std::rc::Rc::new(state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
+                            let during_approval = service.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || assert!(during_approval.start().unwrap()))));
+                            service
+                        });
+                        if case == "late-source" {
+                            let source = input.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let moved = source.with_extension("original");
+                                std::fs::rename(&source, &moved).unwrap();
+                                std::fs::copy(moved, source).unwrap();
+                            })));
+                        }
+                        let set_protection = move |profile: &Path, locked| {
+                            use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+                            let policies = WorkspaceStore::open(profile).unwrap();
+                            let root = policies.state().workspace(workspace).unwrap().work_root().unwrap();
+                            WorkspaceMutations::for_workspace(root, profile, workspace).unwrap()
+                                .protect_directory(&FolderRelativePath::root(), locked).unwrap();
+                        };
+                        if case == "late-selection" {
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                                let mut preview = state.preview.borrow_mut();
+                                let _ = preview.begin_text_drag(-1.0, -1.0);
+                                assert!(preview.picture_resize_for_edit().is_err());
+                            })));
+                        }
+                        if case == "late-lock" {
+                            let profile = workspace_path.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || set_protection(&profile, true))));
+                        }
+                        let id = state.model_session.test_worker().unwrap().id;
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                        if case == "late-lock" {
+                            set_protection(&workspace_path, false);
+                        }
+                        if let Some(composition) = composition {
+                            assert!(state.tsf_is_composing());
+                            composition.end().unwrap();
+                        }
+                        if case == "late-source" {
+                            std::fs::remove_file(&input).unwrap();
+                            std::fs::rename(input.with_extension("original"), &input).unwrap();
+                        }
+                        if case == "publish-failure" {
+                            assert!(held.borrow_mut().take().is_some());
+                        }
+                    }
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert!(!state.model_session.has_request(), "{ext}/{case}");
+                    assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
+                    assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
+                    assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+                    if case == "late-selection" { select(); }
+                    assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
+                }
+
+                assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                let saved = scratch.path().join(format!("approved.{ext}"));
+                state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                eprintln!("{ext}: synthetic source {} bytes, saved copy {} bytes", original_bytes.len(), std::fs::metadata(&saved).unwrap().len());
+                let saved_version = editor.open_file(saved).unwrap();
+                let reopened = editor.page_layout(saved_version, 0..1).unwrap();
+                assert_eq!(reopened.total_pages, 1);
+                let [reopened_picture] = reopened.pages[0].pictures.as_slice() else { panic!("one inline picture") };
+                assert_eq!(reopened_picture.png, png);
+                assert_eq!(editor.inline_png_size(saved_version, picture), Ok(after_size));
+                assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
+                menu(owner, MenuCommand::Undo);
+                let undone = revision();
+                select();
+                assert_eq!(state.preview.borrow().picture_resize_for_edit().unwrap().size, before_size);
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
                 set_macro_test_input(None);

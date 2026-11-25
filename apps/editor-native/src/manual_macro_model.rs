@@ -8,6 +8,7 @@ pub enum ManualTarget {
     Body(TextRange),
     Alignment(Paragraph),
     Table(CellParagraph),
+    InlinePng(crate::BodyObjectAddress),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +66,7 @@ enum Step {
     DeleteEmptyRow { slot: u8 },
     DeleteEmptyColumn { slot: u8 },
     ReplaceCell { slot: u8 },
+    ResizeInlinePng { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -93,7 +95,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::ResizeInlinePng(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -107,6 +109,7 @@ impl PreparedManualRequest {
             [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
+            [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
@@ -122,9 +125,8 @@ impl PreparedManualRequest {
         Ok(prepared)
     }
 
-    pub fn with_table_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
-        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. } | Step::DeleteEmptyRow { .. } | Step::DeleteEmptyColumn { .. } | Step::ReplaceCell { .. })
-        {
+    pub fn with_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
+        if !self.can_save_recording() {
             return Err(ManualModelError::InvalidPlan);
         }
         self.save_as = Some(store.list(self.context.workspace).map_err(ManualModelError::Store)?
@@ -132,8 +134,8 @@ impl PreparedManualRequest {
         Ok(self)
     }
 
-    pub fn can_save_table(&self) -> bool {
-        matches!(self.context.target, ManualTarget::Table(_))
+    pub fn can_save_recording(&self) -> bool {
+        matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_))
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {
@@ -163,6 +165,8 @@ impl PreparedManualRequest {
                 self.table_review(editor, current, *cell)?;
                 Ok(())
             }
+            ManualTarget::InlinePng(owner) => self.recipe.preview_recorded_inline_png_resize(editor, current.version, *owner)
+                .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => self.recipe.preview_recorded_body(editor, current.version, range.clone())
                 .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Alignment(paragraph) => self.recipe.preview_center_paragraph(editor, current.version, *paragraph)
@@ -224,6 +228,17 @@ impl ApprovedManualTransmission {
 
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
+        if let ManualTarget::InlinePng(owner) = self.0.context.target {
+            let [before, after] = self.0.recipe.preview_recorded_inline_png_resize(
+                editor, self.0.context.version, owner,
+            ).map_err(ManualModelError::Replay)?.review();
+            let describe = |size: (crate::PageLength, crate::PageLength)| format!(
+                "구역 {} · 문단 {} · 인라인 PNG {}\n너비 {} × 높이 {} HWPUNIT",
+                owner.anchor.section + 1, owner.anchor.index + 1, owner.control + 1,
+                size.0.0, size.1.0,
+            );
+            return Ok((describe(before), describe(after)));
+        }
         if let [Command::ReplaceCellParagraph(change)] = self.0.recipe.commands.as_slice() {
             let cell = change.target;
             let label = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
@@ -258,16 +273,21 @@ impl ManualReplayReview {
 impl ApprovedManualReplay {
     /// Publish a separately requested recording in the same edit transaction.
     /// Normal AI replay uses apply and does not write a new recording.
-    pub fn apply_and_save_table_as(
+    pub fn apply_and_save_as(
         self, store: &MacroStore, editor: &mut Jueony, current: &ManualContext, name: &str,
     ) -> Result<DocumentVersion, ManualModelError> {
         let Some(destination) = self.0.save_as.as_ref().filter(|definition| definition.name() == name) else {
             return Err(ManualModelError::ChangedContext);
         };
         self.0.check(store, editor, current)?;
-        let ManualTarget::Table(cell) = current.target else { return Err(ManualModelError::InvalidPlan) };
         let version = current.version;
         let publish = |recipe: &DocumentMacro| store.insert_recording_for_reviewed_definition(destination, recipe);
+        if let ManualTarget::InlinePng(owner) = current.target {
+            return self.0.recipe.preview_recorded_inline_png_resize(editor, version, owner)
+                .and_then(|review| review.approve().record(editor, version, publish))
+                .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
+        }
+        let ManualTarget::Table(cell) = current.target else { return Err(ManualModelError::InvalidPlan) };
         let result = match self.0.plan.steps[0] {
             Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell.table, current.format, publish)),
@@ -313,6 +333,8 @@ impl ApprovedManualReplay {
                 }
                 _ => Err(ManualModelError::InvalidPlan),
             },
+            ManualTarget::InlinePng(owner) => self.0.recipe.preview_recorded_inline_png_resize(editor, version, *owner)
+                .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => {
                 let pending = self.0.recipe.preview_recorded_body(editor, version, range.clone())
                     .map_err(ManualModelError::Replay)?.approve();

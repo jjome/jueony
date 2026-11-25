@@ -39,10 +39,10 @@ fn masked_delete_replay_can_publish_a_separate_record_in_one_undo() {
             let baseline = editor.encode_document(version, format).unwrap();
             let context = ManualContext { workspace, tab: 1, version, format, target: ManualTarget::Table(cell) };
             let request = PreparedManualRequest::prepare(&store, &name, &editor, context.clone()).unwrap()
-                .with_table_recording_destination(&store, &destination).unwrap().approve_transmission();
+                .with_recording_destination(&store, &destination).unwrap().approve_transmission();
             let plan = request.wire_plan(&store, &editor, &context).unwrap();
             let review = request.accept_response(&plan, &store, &editor, &context).unwrap();
-            let applied = review.approve().apply_and_save_table_as(&store, &mut editor, &context, &destination).unwrap();
+            let applied = review.approve().apply_and_save_as(&store, &mut editor, &context, &destination).unwrap();
             assert_eq!(applied.revision, version.revision + 1);
             assert_eq!(store.load_recording(workspace, &destination).unwrap(), store.load_recording(workspace, &name).unwrap());
             let undo = editor.undo(applied).unwrap();

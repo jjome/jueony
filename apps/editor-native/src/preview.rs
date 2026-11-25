@@ -1,5 +1,5 @@
 #[derive(Clone, Copy)]
-pub(crate) enum ManualTargetKind { Body, Alignment, Table }
+pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng }
 
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
@@ -3735,6 +3735,7 @@ impl Preview {
     pub(crate) fn manual_model_context(&self, workspace: jueony_editor_native::workspaces::WorkspaceId, tab: u64, kind: ManualTargetKind) -> Option<ManualContext> {
         let target = match kind {
             ManualTargetKind::Alignment => ManualTarget::Alignment(self.body_insertion().ok()?.1.paragraph),
+            ManualTargetKind::InlinePng => ManualTarget::InlinePng(self.picture_resize_for_edit().ok()?.owner),
             ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
             ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
                 ManualTarget::Body(self.body_recording_range().ok()?),
@@ -3761,7 +3762,7 @@ impl Preview {
 
     pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext, save_as: Option<&str>) -> Result<(), ManualModelError> {
         let version = match save_as {
-            Some(name) => approved.apply_and_save_table_as(store, &mut self.editor, current, name)?,
+            Some(name) => approved.apply_and_save_as(store, &mut self.editor, current, name)?,
             None => approved.apply(store, &mut self.editor, current)?,
         };
         self.cancel_pending_input();
@@ -3771,6 +3772,7 @@ impl Preview {
                 self.apply_edit(Ok(EditReceipt { version, caret }));
             }
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
+            ManualTarget::InlinePng(_) => self.refresh_picture_resize(version),
             ManualTarget::Table(cell) => {
                 let caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
                 self.finish_table_structure(version, caret, "승인한 표 기록을 재생했습니다.");

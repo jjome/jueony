@@ -27,3 +27,15 @@ cargo test --release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu 
 - `workspace` 필터 **32 통과, 1 실패, 0 기본 제외, 162 필터 제외**, Cargo 종료 101. 원시 `tests.log` SHA-256 `71b4b4436977e8cb88c529e8decc4c02b3f8c33d369085da4bf150198e50d1db`.
 - 실패 `workspaces::linked_folders::tests::detached_read_denied_root_preserves_acl_and_neighbor_across_restart`. 폐기 폴더에서 `icacls /deny` 호출은 성공 상태였으나, ACL 조회 출력이 전후 동일해 `linked_folder_tests.rs:260`에서 실패했다. 이후 제품의 연결 해제 및 재열기 단언에는 이르지 못했다. ACL 변경이 실제 적용되는 별도 Windows 검수 환경에서 해당 표적을 재현해야 한다. 이번 결과만으로 ACL이 적용되지 않은 원인이나 제품 결함은 특정할 수 없다.
 - 업무 루트 단일 표적은 묶음 안에서 통과했고, 동일 실행 파일로 정확히 지정해 다시 **1 통과, 종료 0**이었다. 두 업무의 동명 하위 파일 격리, 새 프로세스 재열기, 중첩 루트 거절, 공유 위반과 이동·같은 경로의 다른 폴더 거절을 검사했다. 원시 `work-root-exact.log` SHA-256 `23cff42e52dec355c10aa06171b9cf7097f83066089217d7d57fecad4fc6d585`.
+
+## ACL 단일 표적 환경 대조
+
+동일 EXE의 지문을 확인하고 새 합성 폴더에서 `icacls /deny` 전후의 조회 출력, SDDL, 폴더 열거를 비교했다. 두 실행은 동일 사용자 SID, NTFS, 관리자 토큰 없음이었다. 기본 샌드박스에서는 명령이 종료 0을 반환했지만 SDDL과 조회 결과가 그대로였고 폴더 열거가 성공했다. 승인된 일반 실행에서는 같은 명령으로 명시적 거부 ACE가 생겼고 폴더 열거는 접근 거부였다. 합성 폴더의 ACE를 제거한 뒤 최초 SDDL로 복원된 것도 확인했다. 실행 환경에 따라 거부 ACE의 반영 여부가 달라졌다. 이를 유발한 샌드박스 내부 구현은 확인하지 않았다.
+
+승인된 일반 실행에서 새 임시 경로를 지정하고 동일 EXE에 `--exact workspaces::linked_folders::tests::detached_read_denied_root_preserves_acl_and_neighbor_across_restart --test-threads=1`을 한 번 실행했다. **1 통과, 종료 0**. 이 실행은 읽기 거부, 연결 해제, 이웃 업무 보존과 별도 프로세스 재열기까지 도달했다. 앞의 기본 샌드박스 묶음 종료 101은 별도 결과로 유지한다. 제품 소스 수정·재빌드 없이 합성 폴더에서만 ACL을 검사했다.
+
+| `build/task17/9a797b58` 로그 | SHA-256 |
+| --- | --- |
+| acl-sandbox.log | c214e3a220174906fed5d14780f26ff52320edbe4be8211ab1165653355fe129 |
+| acl-approved-control.log | 8ceb57568469e0c827597f789e629dcc5d53ccd67e41fff7bdFbef9a74b3aafc |
+| acl-approved-test.log | be989069a1c23fcbb4d518845f2b8a922e34bd559226c5beca2e9a7a623b18f4 |

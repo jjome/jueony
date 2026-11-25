@@ -1,21 +1,24 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$ScratchDirectory,
-    [int[]]$Points = @(), [switch]$CapturePointerLayout)
+    [int[]]$Points = @(), [switch]$CapturePointerLayout, [switch]$RestoreDirection)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $kitDirectory = (Resolve-Path -LiteralPath $Kit).Path
 $run = Split-Path -Parent $kitDirectory
-$revision = 'a2accde5382a138d81f41c4307088345d85df561'
-$trusted = '7d2f0e5cc6a2d8d0025a79f9e06119efc00c5be5d41adf9d686180cf9de8843e'
+$revision = '26b3b61dbb26ee0fde3a89dba96e94f925d26e06'
 function Digest([string]$Path) { (Get-FileHash -LiteralPath $Path).Hash.ToLowerInvariant() }
 $receipt = Get-Content (Join-Path $run 'build-receipt.json') -Raw | ConvertFrom-Json
 $kitReceipt = Get-Content (Join-Path $run 'kit-result.json') -Raw | ConvertFrom-Json
+$trusted = $kitReceipt.ManifestSha256
+$packageReceipt = Get-Content (Join-Path $run 'package-result.json') -Raw | ConvertFrom-Json
 $package = Join-Path $kitDirectory 'package'
 if ((Get-Content (Join-Path $run 'source.log') -TotalCount 1) -cne $revision -or
+    (Digest (Join-Path $run 'product.tar')) -ne '27097b2015e8999a01758f0b603311bb847ae3e25109504e6eedeae1b271aa72' -or
     $receipt.sourceId -cne '2d33cc40da36477e' -or $receipt.patchCount -ne 256 -or
-    $kitReceipt.ManifestSha256 -ne $trusted -or (Digest (Join-Path $package 'package.json')) -ne $trusted) {
-    throw 'Use the exact verified a2accde5 kit for G110.'
+    $packageReceipt.ManifestSha256 -ne $trusted -or (Digest (Join-Path $package 'package.json')) -ne $trusted -or
+    (Resolve-Path -LiteralPath $kitReceipt.Directory).Path -ne $kitDirectory) {
+    throw 'Use the exact verified 26b3b61d kit.'
 }
 $qa = Join-Path $root 'scripts/test-native-editor-portable-install.ps1'
 $nodes = [scriptblock]::Create((Get-Content -LiteralPath $qa -Raw)).Ast
@@ -36,6 +39,13 @@ public static class N016Window {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out Rect rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window,IntPtr target,uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window,int id);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,IntPtr process);
+    [StructLayout(LayoutKind.Sequential)] struct Gui {
+        public uint size, flags;
+        public IntPtr active, focus, capture, menu, moveSize, caret;
+        public Rect caretBounds;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id,ref Gui gui);
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr window,int index);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
     static extern IntPtr Send(IntPtr window,uint message,UIntPtr flags,IntPtr point,uint mode,uint ms,out UIntPtr result);
@@ -53,11 +63,38 @@ public static class N016Window {
             Send(hwnd,0x202,UIntPtr.Zero,point,2,1200,out _) == IntPtr.Zero)
             throw new InvalidOperationException("Owned click timed out.");
     }
+    static IntPtr Message(IntPtr window,uint message,int w,int l) {
+        if (Send(window,message,(UIntPtr)(uint)w,(IntPtr)l,2,1200,out UIntPtr result) == IntPtr.Zero)
+            throw new InvalidOperationException("Owned edit message timed out.");
+        return (IntPtr)(long)result.ToUInt64();
+    }
+    static int Position(IntPtr edit,int offset) => Message(edit,0xd6,offset,0).ToInt32();
+    public static void SelectReverse(IntPtr dialog) {
+        var edit = GetDlgItem(dialog,610);
+        int anchor = Position(edit,3), focus = Position(edit,0);
+        if (anchor == -1 || focus == -1) throw new InvalidOperationException("Cannot locate field endpoints.");
+        anchor += 3 << 16; focus += 3 << 16;
+        Message(edit,0x201,1,anchor);
+        try { Message(edit,0x200,1,focus); } finally { Message(edit,0x202,0,focus); }
+    }
+    public static int[] ObserveDirection(IntPtr dialog) {
+        var edit = GetDlgItem(dialog,610);
+        int span = Message(edit,0xb0,0,0).ToInt32();
+        var gui = new Gui { size = (uint)Marshal.SizeOf<Gui>() };
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(edit,IntPtr.Zero),ref gui) || gui.focus != edit || gui.caret != edit)
+            throw new InvalidOperationException("The owned read-only EDIT has no observable native caret.");
+        return new[] { span & 65535, (span >> 16) & 65535, gui.caretBounds.left, (short)Position(edit,0), (short)Position(edit,3) };
+    }
 }
 '@
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 $install = & (Join-Path $kitDirectory 'Install-NativeEditorPortable.ps1') -PackageDirectory $package `
     -ExpectedManifestSha256 $trusted -InstallRoot $scratch
+if ($RestoreDirection) {
+    $workspaceDirectory = (New-Item -ItemType Directory -Path (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
+    $workspace = '{"schema":1,"state":{"revision":7,"next_id":3,"active_workspace":1,"workspaces":[{"id":1,"name":"합성 누름틀 업무","active_thread":2,"threads":[{"id":2,"title":"합성","messages":[]}]}]}}'
+    [IO.File]::WriteAllText((Join-Path $workspaceDirectory 'workspaces.json'),$workspace)
+}
 $seed = Join-Path $root 'apps/editor-native/tests/fixtures/nested-cell-search.hwpx'
 $seedHash = Digest $seed
 if ($seedHash -ne '48118d8afbc573274e1bf8e7c2407f233c13d4d024886c33758d66227a257565') { throw 'Unexpected table fixture.' }
@@ -130,6 +167,25 @@ function Save-View([IntPtr]$Window,[string]$Name) {
 function Close-Normally($Editor) {
     if (!$Editor.CloseMainWindow() -or !$Editor.WaitForExit(10000) -or $Editor.ExitCode -ne 0) { throw 'Expected normal exit 0.' }
 }
+function Open-Field($Editor,[IntPtr]$Window,[int]$Column) {
+    [N016Window]::Click($Window,$Points[2*$Column],$Points[2*$Column+1])
+    [JueonyPortableQa.Menu]::Invoke($Window,'캐럿 위치의 누름틀 편집')
+    $dialog = Wait-EditorWindow $Editor '표 셀 누름틀 값 보기'
+    if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $Window -or ![N016Window]::ReadOnly($dialog) -or
+        [JueonyPortableQa.Menu]::DialogText($dialog,610) -cne '가😀나') { throw 'Invalid field read view.' }
+    $dialog
+}
+function Cancel-Field($Editor,[IntPtr]$Dialog) {
+    [JueonyPortableQa.Menu]::Command($Dialog,2)
+    $limit = [DateTime]::UtcNow.AddSeconds(5)
+    while ([JueonyPortableQa.Menu]::FindWindow($Editor.Id,'표 셀 누름틀 값 보기') -ne [IntPtr]::Zero) {
+        if ([DateTime]::UtcNow -ge $limit) { throw 'Read view did not close on Cancel.' }
+        Start-Sleep -Milliseconds 50
+    }
+}
+function Is-Reverse($Coordinates) {
+    $Coordinates[0] -eq 0 -and $Coordinates[1] -eq 3 -and $Coordinates[2] -eq $Coordinates[3] -and $Coordinates[2] -ne $Coordinates[4]
+}
 Convert-Copy $fixture (Join-Path $scratch 'field.hwp')
 Convert-Copy (Join-Path $scratch 'field.hwp') (Join-Path $scratch 'field.hwpx')
 $results = foreach ($extension in 'hwpx','hwp') {
@@ -142,6 +198,16 @@ $results = foreach ($extension in 'hwpx','hwp') {
     }
     $owners = Owner-Fingerprint $baseline
     $copy = Join-Path $scratch "copy.$extension"
+    $selection = $null
+    $restored = $null
+    $record = $null
+    $writerPid = $null
+    $readerPid = $null
+    $priorRecordPaths = @()
+    if ($RestoreDirection) {
+        $priorRecordPaths = @(Get-ChildItem (Join-Path $profile 'Jueony') -Recurse -File -Filter '*.cell-input-field.json' -ErrorAction SilentlyContinue |
+            ForEach-Object FullName)
+    }
     $editor = Start-TestProcess $install.EditorExecutable @($path) $scratch
     try {
         $window = Wait-EditorWindow $editor "field.$extension — Jueony"
@@ -149,23 +215,47 @@ $results = foreach ($extension in 'hwpx','hwp') {
         Save-View $window "$extension-cells.png"
         if ($CapturePointerLayout) { Close-Normally $editor; continue }
         if ($Points.Count -ne 4) { throw 'Pass two client click points from the layout capture.' }
-        $dialogs = @(for ($column=0; $column -lt 2; $column++) {
-            [N016Window]::Click($window,$Points[2*$column],$Points[2*$column+1])
-            [JueonyPortableQa.Menu]::Invoke($window,'캐럿 위치의 누름틀 편집')
-            $dialog = Wait-EditorWindow $editor '표 셀 누름틀 값 보기'
-            if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $window -or ![N016Window]::ReadOnly($dialog) -or
-                [JueonyPortableQa.Menu]::DialogText($dialog,610) -cne '가😀나') { throw 'Invalid field read view.' }
-            [JueonyPortableQa.Menu]::Command($dialog,2)
-            $limit = [DateTime]::UtcNow.AddSeconds(5)
-            while ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'표 셀 누름틀 값 보기') -ne [IntPtr]::Zero) {
-                if ([DateTime]::UtcNow -ge $limit) { throw 'Read view did not close on Cancel.' }
-                Start-Sleep -Milliseconds 50
+        $columns = if ($RestoreDirection) { 1 } else { 2 }
+        $dialogs = @(for ($column=0; $column -lt $columns; $column++) {
+            $dialog = Open-Field $editor $window $column
+            if ($RestoreDirection) {
+                [N016Window]::SelectReverse($dialog)
+                $selection = [N016Window]::ObserveDirection($dialog)
             }
+            Cancel-Field $editor $dialog
             '0x{0:X}' -f $dialog.ToInt64()
         })
-        Save-TestDocument $window $editor $copy
+        if (!$RestoreDirection) { Save-TestDocument $window $editor $copy }
+        $writerPid = $editor.Id
         Close-Normally $editor
     } finally { Stop-TestProcess $editor; $editor.Dispose() }
+    if ($RestoreDirection) {
+        $records = @(Get-ChildItem (Join-Path $profile 'Jueony') -Recurse -File -Filter '*.cell-input-field.json' -ErrorAction SilentlyContinue |
+            Where-Object FullName -NotIn $priorRecordPaths)
+        if ($records.Count -gt 1) { throw 'More than one field record appeared for this document.' }
+        $entry = $records | Select-Object -First 1
+        $recordHash = $null
+        if ($entry) {
+            $record = Get-Content -LiteralPath $entry.FullName -Raw | ConvertFrom-Json
+            $recordHash = [Convert]::ToHexString([byte[]]$record.selection.fingerprint.content).ToLowerInvariant()
+        }
+        $reader = Start-TestProcess $install.EditorExecutable @($path) $scratch
+        try {
+            $readerPid = $reader.Id
+            $window = Wait-EditorWindow $reader "field.$extension — Jueony"
+            $dialog = Open-Field $reader $window 0
+            $restored = [N016Window]::ObserveDirection($dialog)
+            Cancel-Field $reader $dialog
+            Close-Normally $reader
+        } finally { Stop-TestProcess $reader; $reader.Dispose() }
+        if ((Digest $path) -ne $inputHash) { throw 'Input bytes changed.' }
+        [ordered]@{ format=$extension; writerPid=$writerPid; readerPid=$readerPid; sourceSha256=$inputHash;
+            selection=$selection; restored=$restored; record=$record; recordDocumentSha256=$recordHash;
+            passed=((Is-Reverse $selection) -and (Is-Reverse $restored) -and $null -ne $record -and
+                $recordHash -eq $inputHash -and $record.selection.anchor -eq 7 -and $record.selection.focus -eq 0 -and $record.selection.field_id -eq 10);
+            normalExitCodes=@(0,0) }
+        continue
+    }
     $copyHash = Digest $copy
     $reader = Start-TestProcess $install.EditorExecutable @($copy) $scratch
     try { $null = Wait-EditorWindow $reader "copy.$extension — Jueony"; Close-Normally $reader }
@@ -182,3 +272,6 @@ $results = foreach ($extension in 'hwpx','hwp') {
 }
 [ordered]@{ basis=$revision; manifest=$trusted; points=$Points; results=@($results) } | ConvertTo-Json -Depth 6 |
     Tee-Object (Join-Path $scratch 'result.json')
+if ($RestoreDirection -and @($results | Where-Object { !$_.passed }).Count) {
+    throw 'At least one installed format did not publish and restore the reversed selection.'
+}

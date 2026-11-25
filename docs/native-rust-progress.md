@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 56.1%** · 기능별 실행 작업 완료 138/246 · 부분 100
+**전체 구현 완료율 56.9%** · 기능별 실행 작업 완료 140/246 · 부분 98
 
 검증 79/246 · 부분 158 · Agent 61/121 · 부분 20
 
@@ -26,7 +26,7 @@
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 7/11 · 부분 4 | 3/11 · 부분 8 | 1/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 1/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
-| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 10/15 · 부분 5 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
+| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 12/15 · 부분 3 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 14/25 · 부분 11 | 2/25 · 부분 23 | 9/16 · 부분 2 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 21/43 · 부분 22 | 11/43 · 부분 32 | 17/35 · 부분 4 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 15/23 · 부분 8 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
@@ -76,9 +76,9 @@
 
 **문서 엔진 주입·편집·실행 취소**
 
-공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. `dc13e2df`에서 합성 Agent의 검증된 단일 본문 범위 삭제를 실제 Windows 승인·적용과 같은 형식 사본 검사, 한 Undo로 양형식에서 확인했다. [승인 본문 삭제](evidence/native-rust/nr-21-a004-body-range-deletion.md) G042·A048/A049·G063의 현재 래퍼·어댑터·편집 서비스 계약과 코드 위치를 기존 설계 문서 다섯 곳에 반영했다. [편집 서비스](../apps/editor-native/.dosa/domain/services/editing.md) · [래퍼 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) A002 일반 본문 단일 캐럿에서 2~3개 문단 삽입을 내부 승인에 결속했다. HWP/HWPX 앞뒤 내용·서식·원본·재열기·단일 Undo 및 표·혼합 모양·잘못된 UTF-8/리비전 거절을 확인했다. [A002 다문단 삽입 승인](evidence/native-rust/nr-03-a002-body-paragraph-insert-approval.md) A001 검토한 한 문단 초안은 명시 승인 뒤에만 제목 없는 별도 탭으로 열린다. 실제 Win32 승인·취소·업무 변경과 양형식 저장·재열기·기존 탭 및 원본 보존을 검증했다. [A001 별도 초안 승인](evidence/native-rust/nr-03-a001-approved-body-draft.md) A001 1663은 사용자가 직접 입력한 요청의 전송 동의와 한 문단 응답의 별도 편집 승인을 거쳐 새 탭을 연다. 합성 두 형식 각각 8건에서 취소·stale·스키마 거절, 저장·재열기, 기존 탭과 원본을 확인했다. [새 문서 초안 메뉴](evidence/native-rust/nr-03-a001-openai-draft-menu.md) A002 1664는 사용자가 입력한 2~3개 문단을 일반 본문의 현재 캐럿에 한 번 삽입한다. 양형식 각각 8건에서 적용·취소·stale·저장/재열기와 Undo를 확인했다. [정규 다문단 삽입](evidence/native-rust/nr-03-a002-body-paragraph-insert-model-menu.md)
+공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. `dc13e2df`에서 합성 Agent의 검증된 단일 본문 범위 삭제를 실제 Windows 승인·적용과 같은 형식 사본 검사, 한 Undo로 양형식에서 확인했다. [승인 본문 삭제](evidence/native-rust/nr-21-a004-body-range-deletion.md) G042·A048/A049·G063의 현재 래퍼·어댑터·편집 서비스 계약과 코드 위치를 기존 설계 문서 다섯 곳에 반영했다. [편집 서비스](../apps/editor-native/.dosa/domain/services/editing.md) · [래퍼 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) A002 일반 본문 단일 캐럿에서 2~3개 문단 삽입을 내부 승인에 결속했다. HWP/HWPX 앞뒤 내용·서식·원본·재열기·단일 Undo 및 표·혼합 모양·잘못된 UTF-8/리비전 거절을 확인했다. [A002 다문단 삽입 승인](evidence/native-rust/nr-03-a002-body-paragraph-insert-approval.md) A001 검토한 한 문단 초안은 명시 승인 뒤에만 제목 없는 별도 탭으로 열린다. 실제 Win32 승인·취소·업무 변경과 양형식 저장·재열기·기존 탭 및 원본 보존을 검증했다. [A001 별도 초안 승인](evidence/native-rust/nr-03-a001-approved-body-draft.md) A001 1663은 사용자가 직접 입력한 요청의 전송 동의와 한 문단 응답의 별도 편집 승인을 거쳐 새 탭을 연다. 합성 두 형식 각각 8건에서 취소·stale·스키마 거절, 저장·재열기, 기존 탭과 원본을 확인했다. [새 문서 초안 메뉴](evidence/native-rust/nr-03-a001-openai-draft-menu.md) A002 1664는 사용자가 입력한 2~3개 문단을 일반 본문의 현재 캐럿에 한 번 삽입한다. 양형식 각각 8건에서 적용·취소·stale·저장/재열기와 Undo를 확인했다. [정규 다문단 삽입](evidence/native-rust/nr-03-a002-body-paragraph-insert-model-menu.md) A001 새 초안 검토에 요청 탭·개정·업무·채팅과 TSF 상태를 묶었다. A002 여러 문단 삽입 승인도 업무 세대와 조합 변경을 거절한다. HWP/HWPX의 두/세 문단·앞뒤 내용/서식·원본·재열기·단일 Undo를 격리 Windows에서 확인했다.
 
-[Windows 공개 편집·이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md)
+[Windows 공개 편집·이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) · [새 초안과 여러 문단 삽입 양형식 실제 Windows 보호](evidence/native-rust/a001-a002-context-5dd50900.md)
 
 #### NR-04
 
@@ -405,8 +405,8 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [A001](<features/06-editing-and-selection.md#a001>) 새 본문 문서 작성 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [새 문서 초안 전송·승인과 저장](evidence/native-rust/nr-03-a001-openai-draft-menu.md) |
-| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [양형식 1664 사용자 승인과 Undo](evidence/native-rust/nr-03-a002-body-paragraph-insert-model-menu.md) |
+| [A001](<features/06-editing-and-selection.md#a001>) 새 본문 문서 작성 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-08](#nr-08) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [새 문서 초안 전송·승인과 저장](evidence/native-rust/nr-03-a001-openai-draft-menu.md) · [새 초안과 여러 문단 삽입 양형식 실제 Windows 보호](evidence/native-rust/a001-a002-context-5dd50900.md) |
+| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [양형식 1664 사용자 승인과 Undo](evidence/native-rust/nr-03-a002-body-paragraph-insert-model-menu.md) · [새 초안과 여러 문단 삽입 양형식 실제 Windows 보호](evidence/native-rust/a001-a002-context-5dd50900.md) |
 | [A003](<features/06-editing-and-selection.md#a003>) 본문 범위 교체 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [실제 선택 본문 제안과 256패치 글자 모양 대조](evidence/native-rust/nr-21-a003-native-variable-length-approval.md) |
 | [A004](<features/06-editing-and-selection.md#a004>) 본문 범위 삭제 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [Windows 구현 및 검증](evidence/native-rust/nr-21-a004-body-range-deletion.md) |
 | [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☑ 완료 | ◐ 부분 | — | [실제 Windows 표 셀 두벌식](evidence/native-rust/nr-04-cell-input-window.md) · [Windows 두벌식과 본문 편집](evidence/native-rust/nr-04-selection-clipboard-windows.md) · [비동기 TSF 대기 쓰기](evidence/native-rust/nr-04-g019-preserve-queued-write-lock.md) · [한글 조합·입력 반영 대기 중 AI 편집 Windows 차단](evidence/native-rust/nr-04-g019-agent-tsf-6d8d408b.md) |

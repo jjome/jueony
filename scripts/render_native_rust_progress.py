@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -202,7 +203,10 @@ def main():
         if not OUTPUT.is_file() or OUTPUT.read_bytes().replace(b"\r\n", b"\n") != content:
             parser.exit(1, f"Stale checklist: {OUTPUT}\n")
     else:
-        OUTPUT.write_bytes(content)
+        with TemporaryDirectory(dir=OUTPUT.parent) as directory:
+            staged = Path(directory) / OUTPUT.name
+            staged.write_bytes(content)
+            staged.replace(OUTPUT)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,8 @@ const RECORD_HEADING_REPEAT: u16 = 645;
 const RUN_HEADING_REPEAT: u16 = 646;
 const RECORD_FINAL_TWO_LINE: u16 = 647;
 const RUN_FINAL_TWO_LINE: u16 = 648;
+const EXPORT_FINAL_TWO_LINE: u16 = 649;
+const IMPORT_FINAL_TWO_LINE: u16 = 650;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -64,6 +66,8 @@ pub(crate) enum MacroLibraryAction {
     NewDefinition,
     RecordFinalTwoLine,
     RunFinalTwoLine(usize),
+    ExportFinalTwoLine(usize),
+    ImportFinalTwoLine,
     ImportDefinition,
     Run(usize),
     RunCell(usize),
@@ -211,8 +215,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (RECORD_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::RecordFinalTwoLine),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
+        (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
+        (EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -279,8 +284,11 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
-    let replay = unsafe { GetDlgItem(Some(window), RUN_FINAL_TWO_LINE.into())? };
-    let _ = unsafe { EnableWindow(replay, recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some())) };
+    let has_evidence = recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some());
+    for id in [RUN_FINAL_TWO_LINE, EXPORT_FINAL_TWO_LINE] {
+        let button = unsafe { GetDlgItem(Some(window), id.into())? };
+        let _ = unsafe { EnableWindow(button, has_evidence) };
+    }
     state.displayed.set(index);
     Ok(())
 }
@@ -295,16 +303,21 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
     if index >= state.definitions.len() {
         let row = index - state.definitions.len();
         let (name, recipe) = &state.two_line[row];
-        if command != RUN_FINAL_TWO_LINE || recipe.resolved_format.is_none() {
+        if !matches!(command, RUN_FINAL_TWO_LINE | EXPORT_FINAL_TWO_LINE) || recipe.resolved_format.is_none() {
             return Ok(());
         }
         let lines = recipe.lines.join("\r\n");
         for (id, value) in [(NAME, name.as_str()), (NEEDLE, recipe.source.as_str()), (REPLACEMENT, &lines)] {
             verify_text(window, id, &terminated(value))?;
         }
-        return close_with(window, state, MacroLibraryAction::RunFinalTwoLine(row));
+        let action = if command == EXPORT_FINAL_TWO_LINE {
+            MacroLibraryAction::ExportFinalTwoLine(row)
+        } else {
+            MacroLibraryAction::RunFinalTwoLine(row)
+        };
+        return close_with(window, state, action);
     }
-    if command == RUN_FINAL_TWO_LINE {
+    if matches!(command, RUN_FINAL_TWO_LINE | EXPORT_FINAL_TWO_LINE) {
         return Ok(());
     }
     for (id, value) in detail_fields(&state.definitions[index]) {
@@ -432,6 +445,8 @@ fn native_template() -> Vec<u32> {
         (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
         (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 222, 18], TAB, "마지막 본문 문단에 두 줄 삽입"),
         (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
+        (EXPORT_FINAL_TWO_LINE, BUTTON, [278, 394, 92, 18], TAB, "두 줄 기록 내보내기"),
+        (IMPORT_FINAL_TWO_LINE, BUTTON, [278, 417, 92, 18], TAB, "두 줄 기록 가져오기"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

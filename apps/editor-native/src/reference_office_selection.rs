@@ -48,9 +48,18 @@ impl Sources {
         &mut self, store: &mut WorkspaceStore, query: &str, folder: FolderId,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,
     ) -> Result<(Vec<(String, SearchCitation)>, bool), TemporaryReferenceError> {
+        self.search_checked(store, query, folder, extractor, revision, &|| Ok(()))
+    }
+
+    pub(super) fn search_checked(
+        &mut self, store: &mut WorkspaceStore, query: &str, folder: FolderId,
+        extractor: Option<&PopplerPdfExtractor>, revision: u64,
+        check: &dyn Fn() -> Result<(), TemporaryReferenceError>,
+    ) -> Result<(Vec<(String, SearchCitation)>, bool), TemporaryReferenceError> {
         let mut results = Vec::new();
         let mut has_more = false;
         for position in 0..self.documents.len() {
+            check()?;
             let (_, document) = &self.documents[position];
             let (hits, more) = match self.find_document(store, document, query) {
                 Ok(matches) => matches,
@@ -87,8 +96,16 @@ impl Sources {
     }
 
     pub(super) fn attach(
+        store: &mut WorkspaceStore, folder: FolderId, paths: Vec<FolderRelativePath>,
+        extractor: Option<&PopplerPdfExtractor>, revision: u64,
+    ) -> Result<Self, TemporaryReferenceError> {
+        Self::attach_checked(store, folder, paths, extractor, revision, &|| Ok(()))
+    }
+
+    pub(super) fn attach_checked(
         store: &mut WorkspaceStore, folder: FolderId, mut paths: Vec<FolderRelativePath>,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,
+        check: &dyn Fn() -> Result<(), TemporaryReferenceError>,
     ) -> Result<Self, TemporaryReferenceError> {
         if paths.len() > MAX_SOURCES {
             return Err(TemporaryReferenceError::Index(ReferenceError::LimitReached));
@@ -102,6 +119,7 @@ impl Sources {
         let mut pdfs = None;
         let mut remaining = MAX_OFFICE_TEXT_BYTES;
         for path in paths {
+            check()?;
             let (document, bytes) = if is_pdf(path.as_path()) {
                 let extractor = extractor.ok_or(TemporaryReferenceError::InvalidPath)?;
                 if pdfs.is_none() {
@@ -128,6 +146,18 @@ impl Sources {
             documents.push((path, document));
         }
         Ok(Self { documents, pdfs })
+    }
+
+    pub(super) fn hold_workbooks(
+        &self, store: &mut WorkspaceStore, check: &dyn Fn() -> Result<(), TemporaryReferenceError>,
+        holds: &mut Vec<jueony_editor_native::workspaces::LinkedDocumentHold>,
+    ) -> Result<(), TemporaryReferenceError> {
+        for (_, document) in &self.documents {
+            check()?;
+            let Document::Excel(reference) = document else { return Err(stale()) };
+            holds.push(reference.hold_linked_for_publication(store)?);
+        }
+        Ok(())
     }
 
     #[cfg(test)]

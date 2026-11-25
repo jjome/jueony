@@ -9,6 +9,112 @@ mod corpus;
 mod date_fixture;
 
 #[test]
+fn mixed_excel_callback_cost_sample() {
+    use std::time::{Duration, Instant};
+    use jueony_editor_native::{Paragraph, TextPosition};
+    use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, PostThreadMessageW, WM_APP};
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    let profile = scratch.path().join("profile");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::create_dir(&profile).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 성능" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let revision = store.state().revision();
+    let bytes = date_fixture::repeated_cells(8_000);
+    let paths: Vec<_> = (0..12).map(|index| {
+        let name = format!("sample-{index}.xlsx");
+        std::fs::write(linked.join(&name), &bytes).unwrap();
+        FolderRelativePath::parse(Path::new(&name)).unwrap()
+    }).collect();
+    let started = std::time::Instant::now();
+    let mut sources = Sources::attach(&mut store, folder, paths.clone(), None, revision).unwrap();
+    eprintln!("Excel attach: {:?}; bytes/workbook: {}", started.elapsed(), bytes.len());
+    for query in ["SYNTHETIC-008000", "NO MATCH", "SYNTHETIC-000002"] {
+        let started = std::time::Instant::now();
+        let (rows, _) = sources.search(&mut store, query, folder, None, revision).unwrap();
+        assert_eq!(rows.len(), if query == "NO MATCH" { 0 } else { 12 });
+        eprintln!("Excel completion callback {query}: {:?}", started.elapsed());
+    }
+    let native_name = FolderRelativePath::parse(Path::new("selected.hwpx")).unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let document = editor.paste_body(blank, at, at, "SYNTHETIC-008000").unwrap().version;
+    std::fs::write(linked.join(native_name.as_path()), editor.encode_document(document, DocumentFormat::Hwpx).unwrap()).unwrap();
+    let launch = |store: &WorkspaceStore, generation, query: &str, cached| {
+        PendingSearch::start_with_excel(
+            native::NativeSources::new(store, workspace, revision, folder, vec![native_name.clone()]).unwrap(),
+            generation, query.to_owned(), false, None, WorkspaceStore::read_linked_original_snapshot,
+            Some(MixedSearch { paths: paths.clone(), cached }),
+        ).unwrap()
+    };
+    let mut cached = None;
+    for (generation, query) in [(1, "SYNTHETIC-008000"), (2, "NO MATCH"), (3, "SYNTHETIC-000002")] {
+        let started = Instant::now();
+        let pending = launch(&store, generation, query, cached.take());
+        let scheduled = started.elapsed();
+        let mut message = MSG::default();
+        let signal = WM_APP + 22;
+        let mut samples = 0;
+        let mut slowest = Duration::ZERO;
+        let mut completion = loop {
+            if let Some(result) = pending.try_finish() { break result.unwrap(); }
+            assert!(started.elapsed() < Duration::from_secs(60));
+            let tick = Instant::now();
+            unsafe {
+                let _ = PeekMessageW(&mut message, None, signal, signal, PM_REMOVE);
+                PostThreadMessageW(GetCurrentThreadId(), signal, WPARAM(71), LPARAM(0)).unwrap();
+                assert!(PeekMessageW(&mut message, None, signal, signal, PM_REMOVE).as_bool());
+            }
+            assert_eq!(message.wParam.0, 71);
+            slowest = slowest.max(tick.elapsed());
+            samples += 1;
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let excel = completion.mixed.take().unwrap();
+        let before_publish = Instant::now();
+        let (_, native_hits, holds) = completion.confirm(&mut store, generation).unwrap();
+        let publish_scope = before_publish.elapsed();
+        assert_eq!(excel.rows.len(), if generation == 2 { 0 } else { 12 });
+        assert_eq!(native_hits.citations.len(), if generation == 1 { 1 } else { 0 });
+        assert!(samples > 0);
+        let workbook = linked.join(paths[0].as_path());
+        assert!(std::fs::rename(&workbook, workbook.with_extension("parked")).is_err());
+        drop(holds);
+        eprintln!("mixed worker {query}: total {:?}; enqueue {scheduled:?}; scope {publish_scope:?}; {samples} messages, max {slowest:?}", started.elapsed());
+        cached = Some(excel.sources);
+    }
+    let checks = Cell::new(0);
+    let cancelled = cached.as_mut().unwrap().search_checked(&mut store, "SYNTHETIC-008000",
+        folder, None, revision, &|| {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 { Err(TemporaryReferenceError::WrongChat) } else { Ok(()) }
+        });
+    assert!(matches!(cancelled, Err(TemporaryReferenceError::WrongChat)));
+    assert_eq!(checks.get(), 2);
+    let workbook = linked.join(paths[0].as_path());
+    std::fs::rename(&workbook, workbook.with_extension("parked")).unwrap();
+    std::fs::write(&workbook, &bytes).unwrap();
+    assert!(cached.as_ref().unwrap().hold_workbooks(&mut store, &|| Ok(()), &mut Vec::new()).is_err());
+
+    let pending = launch(&store, 4, "SYNTHETIC-008000", None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let completion = loop {
+        if let Some(result) = pending.try_finish() { break result.unwrap(); }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+    assert!(completion.confirm(&mut store, 4).is_err());
+    assert!(std::fs::rename(&workbook, workbook.with_extension("released")).is_ok());
+}
+
+#[test]
 fn office_batch_rejects_duplicate_sources_and_duplicate_approved_citations() {
     let scratch = tempfile::tempdir().unwrap();
     let linked = scratch.path().join("linked");

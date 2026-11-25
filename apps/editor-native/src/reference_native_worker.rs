@@ -93,14 +93,36 @@ pub(in super::super) struct PreparedSearch {
     sources: NativeSources,
     matches: ReferenceMatches,
     holds: Vec<LinkedDocumentHold>,
+    pub(in super::super) mixed: Option<MixedResults>,
+}
+
+pub(in super::super) struct MixedSearch {
+    pub(in super::super) paths: Vec<FolderRelativePath>,
+    pub(in super::super) cached: Option<office::Sources>,
+}
+
+pub(in super::super) struct MixedResults {
+    pub(in super::super) sources: office::Sources,
+    pub(in super::super) rows: Vec<(String, SearchCitation)>,
+    pub(in super::super) more: bool,
 }
 
 impl PendingSearch {
     pub(in super::super) fn start(
+        sources: NativeSources, generation: u64, query: String, question: bool,
+        stable: Option<SelectionStamp>,
+        reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
+            -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_with_excel(sources, generation, query, question, stable, reader, None)
+    }
+
+    pub(in super::super) fn start_with_excel(
         mut sources: NativeSources, generation: u64, query: String, question: bool,
         stable: Option<SelectionStamp>,
         reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
+        mixed: Option<MixedSearch>,
     ) -> Result<Self, String> {
         let count = sources.slots.len();
         if count == 0 || (stable.is_some() && count > MAX_AUTO_SOURCES) {
@@ -146,6 +168,19 @@ impl PendingSearch {
                 if exhausted.get() { return Err(LinkedFolderError::AutomaticReadBudgetExceeded.to_string()); }
                 let mut matches = result?;
                 if unstable.get() { return Err(ReferenceError::StaleCitation.to_string()); }
+                let check_excel = || {
+                    if stop.load(Ordering::Acquire) { Err(TemporaryReferenceError::WrongChat) } else { Ok(()) }
+                };
+                let mixed = mixed.map(|job| {
+                    let mut office = match job.cached {
+                        Some(office) => office,
+                        None => office::Sources::attach_checked(&mut store, sources.folder, job.paths,
+                            None, sources.revision, &check_excel)?,
+                    };
+                    let (rows, more) = office.search_checked(&mut store, &query, sources.folder,
+                        None, sources.revision, &check_excel)?;
+                    Ok::<_, TemporaryReferenceError>(MixedResults { sources: office, rows, more })
+                }).transpose().map_err(|error| error.to_string())?;
                 let mut budget = stable.and_then(|_| automatic_budget(count));
                 let mut holds = Vec::with_capacity(count);
                 let mut withdrawn = false;
@@ -177,8 +212,12 @@ impl PendingSearch {
                     }
                 }
                 if withdrawn { matches = sources.find_indexed(&query, question)?; }
+                if let Some(mixed) = &mixed {
+                    mixed.sources.hold_workbooks(&mut store, &check_excel, &mut holds)
+                        .map_err(|error| error.to_string())?;
+                }
                 sources.check_scope(&mut store)?;
-                Ok(PreparedSearch { generation, sources, matches, holds })
+                Ok(PreparedSearch { generation, sources, matches, holds, mixed })
             })();
             if !stop.load(Ordering::Acquire) {
                 let _ = sender.send(result);

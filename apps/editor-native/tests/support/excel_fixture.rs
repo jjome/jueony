@@ -19,6 +19,13 @@ pub fn ranked_fixture(previous_sheet: &str) -> Vec<u8> {
     "#)
 }
 
+pub fn repeated_cells(count: usize) -> Vec<u8> {
+    let rows = (2..count + 2).map(|row| format!(
+        r#"<row r="{row}"><c r="C{row}" t="inlineStr"><is><t>SYNTHETIC-{row:06}</t></is></c></row>"#
+    )).collect::<String>();
+    package("worksheets/current.xml", "이전", "48000", "제목", &rows)
+}
+
 fn package(target: &str, second_name: &str, amount: &str, text: &str, rows: &str) -> Vec<u8> {
     let workbook = format!(r#"<workbook xmlns="{NS}" xmlns:r="{REL}"><sheets>
       <sheet name="현행" sheetId="1" r:id="rId1"/><sheet name="{second_name}" sheetId="2" r:id="rId2"/>

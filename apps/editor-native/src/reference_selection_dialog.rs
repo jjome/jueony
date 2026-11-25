@@ -19,7 +19,7 @@ mod native;
 #[path = "reference_linked_file_selection.rs"]
 mod linked_file;
 use jueony_editor_native::workspaces::LinkedFileId;
-use native::worker::{MAX_AUTO_SOURCES, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
+use native::worker::{MAX_AUTO_SOURCES, MixedSearch, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -171,8 +171,7 @@ pub(crate) fn select_workspace_citation(
     let (paths, excel): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| path_format(path.as_path()).is_some());
     let mixed = !excel.is_empty();
     let sources = RefCell::new(Some(native::NativeSources::new(store, workspace, revision, folder, paths.clone()).map_err(Reference)?));
-    let office = mixed.then(|| office::Sources::attach(store, folder, excel, None, revision))
-        .transpose().map_err(ReferenceSelectionDialogError::Temporary)?.map(RefCell::new);
+    let office = RefCell::new(None);
     let store = RefCell::new(store);
     let start = |generation, query, question, stable| {
         let mut slot = sources.borrow_mut();
@@ -181,7 +180,13 @@ pub(crate) fn select_workspace_citation(
             None => native::NativeSources::new(&store.borrow(), workspace, revision, folder, paths.clone())
                 .map_err(|error| error.to_string())?,
         };
-        PendingSearch::start(sources, generation, query, question, stable, WorkspaceStore::read_linked_original_snapshot)
+        if mixed {
+            let excel = MixedSearch { paths: excel.clone(), cached: office.borrow_mut().take() };
+            PendingSearch::start_with_excel(sources, generation, query, question, stable,
+                WorkspaceStore::read_linked_original_snapshot, Some(excel))
+        } else {
+            PendingSearch::start(sources, generation, query, question, stable, WorkspaceStore::read_linked_original_snapshot)
+        }
     };
     let probe = || {
         let mut slot = sources.borrow_mut();
@@ -193,34 +198,32 @@ pub(crate) fn select_workspace_citation(
     };
     let verify_scope = || sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
         .check_scope(&mut store.borrow_mut());
-    let finish = |completion: PreparedSearch, generation, query: &str, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+    let finish = |mut completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let excel = completion.mixed.take();
         let (current, matches, hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
-        let rows = native_rows(&current, matches)?;
-        let rows = match &office {
-            Some(office) => {
-                let mut store = store.borrow_mut();
-                mixed_rows(rows, &mut office.borrow_mut(), &mut store, folder, revision, query)
-                    .and_then(|rows| current.check_scope(&mut store).map(|()| rows))
-            }
-            None => Ok(rows),
-        };
+        let (mut rows, mut more, unavailable) = native_rows(&current, matches)?;
+        if let Some(excel) = excel {
+            rows.extend(excel.rows);
+            more |= excel.more;
+            office.replace(Some(excel.sources));
+        }
         sources.replace(Some(current));
-        let result = publish(rows?).map_err(|error| error.to_string());
+        let result = publish((rows, more, unavailable)).map_err(|error| error.to_string());
         drop(hold);
         result
     };
     let preview = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
             .preview(&mut store.borrow_mut(), &load_file, citation),
-        SearchCitation::Office(hit) => office.as_ref().ok_or_else(|| WrongFormat.to_string())?
-            .borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
+        SearchCitation::Office(hit) => office.borrow().as_ref().ok_or_else(|| WrongFormat.to_string())?
+            .preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
     };
     let bind_original = |hit: &SearchCitation| match hit {
         SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
             .bind_original(&mut store.borrow_mut(), citation)
             .map(OriginalBinding::Native),
-        SearchCitation::Office(hit) => office.as_ref().ok_or_else(|| WrongFormat.to_string())?
-            .borrow().bind_original(&mut store.borrow_mut(), hit),
+        SearchCitation::Office(hit) => office.borrow().as_ref().ok_or_else(|| WrongFormat.to_string())?
+            .bind_original(&mut store.borrow_mut(), hit),
     };
     let open_original = |binding: &OriginalBinding| match binding {
         OriginalBinding::Native(binding) => original_source_text(binding, &mut store.borrow_mut()),
@@ -232,7 +235,7 @@ pub(crate) fn select_workspace_citation(
     if !mixed && count <= MAX_AUTO_SOURCES { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
     let citation = match search_citation(owner, count, !mixed, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
-        Some(SearchCitation::Office(hit)) => return office.ok_or(WrongFormat)?.into_inner().selected(hit)
+        Some(SearchCitation::Office(hit)) => return office.into_inner().ok_or(WrongFormat)?.selected(hit)
             .map(Some).map_err(ReferenceSelectionDialogError::Temporary),
         None => return Ok(None),
     };
@@ -245,16 +248,6 @@ fn supported_mixed_selection<'a>(mut paths: impl Iterator<Item = &'a Path>) -> b
     paths.try_fold(0, |count, path| {
         (count < 64 && (path_format(path).is_some() || is_excel(path))).then_some(count + 1)
     }).is_some()
-}
-
-fn mixed_rows(
-    (mut rows, more, unavailable): SearchOutput, office: &mut office::Sources,
-    store: &mut WorkspaceStore, folder: FolderId, revision: u64, query: &str,
-) -> Result<SearchOutput, String> {
-    let (excel, excel_more) = office.search(store, query, folder, None, revision)
-        .map_err(|error| error.to_string())?;
-    rows.extend(excel);
-    Ok((rows, more || excel_more, unavailable))
 }
 
 fn native_rows(
@@ -603,7 +596,7 @@ type SearchOutput = (Vec<(String, SearchCitation)>, bool, usize);
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<SearchOutput, String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 type SearchStart<'a> = dyn Fn(u64, String, bool, Option<SelectionStamp>) -> Result<PendingSearch, String> + 'a;
-type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &str, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
+type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
     -> Result<(), String> + 'a;
 
 struct BackgroundSearch<'a> {
@@ -860,7 +853,7 @@ impl Search<'_> {
             return set_text(window, STATUS, "검색어가 바뀌었습니다. 다시 검색하세요.");
         }
         let result = result.and_then(|result| {
-            (background.publish)(result, generation, &query, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
+            (background.publish)(result, generation, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
         });
         match result {
             Ok(()) => {
@@ -1433,18 +1426,19 @@ mod original_preview_tests {
         let (native_paths, excel): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| !is_excel(path.as_path()));
         let revision = store.state().revision();
         let native = native::NativeSources::new(&store, workspace, revision, folder, native_paths).unwrap();
-        let mut office = office::Sources::attach(&mut store, folder, excel, None, revision).unwrap();
-        let pending = PendingSearch::start(native, 1, "CITE-48000".to_owned(), false, None,
-            WorkspaceStore::read_linked_original_snapshot).unwrap();
+        let pending = PendingSearch::start_with_excel(native, 1, "CITE-48000".to_owned(), false, None,
+            WorkspaceStore::read_linked_original_snapshot, Some(MixedSearch { paths: excel, cached: None })).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let prepared = loop {
+        let mut prepared = loop {
             if let Some(result) = pending.try_finish() { break result.unwrap(); }
             assert!(std::time::Instant::now() < deadline, "native worker timed out");
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
+        let excel = prepared.mixed.take().unwrap();
         let (native, hits, hold) = prepared.confirm(&mut store, 1).unwrap();
-        let (rows, _, _) = mixed_rows(native_rows(&native, hits).unwrap(), &mut office, &mut store,
-            folder, revision, "CITE-48000").unwrap();
+        let (mut rows, _, _) = native_rows(&native, hits).unwrap();
+        rows.extend(excel.rows);
+        let office = excel.sources;
         drop(hold);
         let mut originals = Vec::new();
         for (name, location, original) in [
@@ -1567,7 +1561,7 @@ mod original_preview_tests {
         };
         let published = Cell::new(0);
         let current = RefCell::new(None);
-        let finish = |completion: PreparedSearch, generation, _: &str, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
             let (sources, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
             if count == 3 && matches.citations.len() == 3 {
                 let labels = matches.citations.iter().map(|hit| sources.read(hit).unwrap().0).collect::<Vec<_>>();

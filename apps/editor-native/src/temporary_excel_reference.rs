@@ -3,7 +3,7 @@ use std::ops::Range;
 use super::*;
 use crate::{
     model_runtime::ModelReferenceData, reference_transfer::MAX_EXCERPT_BYTES,
-    workspaces::{FolderId, FolderRelativePath, LinkedFileId, LinkedFileIdentity, LinkedFileSnapshot},
+    workspaces::{FolderId, FolderRelativePath, LinkedDocumentHold, LinkedFileId, LinkedFileIdentity, LinkedFileSnapshot},
 };
 
 #[path = "excel_workbook.rs"]
@@ -293,14 +293,25 @@ impl ExcelReference {
         if let Some(registered) = &self.registered {
             return registered.verified_bytes(store, &self.scope.profile, self.scope.workspace, self.source.fingerprint);
         }
-        let Some((folder, path, expected_identity)) = &self.linked else { return verified_source(&self.source) };
-        let (bytes, identity) = store.read_linked_original_snapshot(self.scope.workspace, *folder, path)
+        if self.linked.is_none() { return verified_source(&self.source); }
+        self.verified_linked_bytes(store).map(|(bytes, _)| bytes)
+    }
+
+    /// Keep a verified linked workbook stable until its search results are published.
+    pub fn hold_linked_for_publication(&self, store: &mut WorkspaceStore) -> Result<LinkedDocumentHold, TemporaryReferenceError> {
+        self.scope.checked_index(store)?;
+        self.verified_linked_bytes(store).map(|(_, hold)| hold)
+    }
+
+    fn verified_linked_bytes(&self, store: &WorkspaceStore) -> Result<(Vec<u8>, LinkedDocumentHold), TemporaryReferenceError> {
+        let (folder, path, expected_identity) = self.linked.as_ref().ok_or(TemporaryReferenceError::SourceChanged)?;
+        let (bytes, identity, hold) = store.read_linked_original_held_with_budget(self.scope.workspace, *folder, path, None)
             .map_err(TemporaryReferenceError::LinkedRead)?;
         if identity != *expected_identity {
             return Err(TemporaryReferenceError::SourceChanged);
         }
         check_fingerprint(&self.source, &bytes)?;
-        Ok(bytes)
+        Ok((bytes, hold))
     }
 }
 

@@ -88,6 +88,13 @@ impl CellViewResolver for EngineCellViewResolver<'_> {
 }
 
 impl EngineCellViewResolver<'_> {
+    pub fn has_exact_flat_grid(&self, table: &CellTablePath, rows: u16, columns: u16) -> bool {
+        let (root, owners) = engine_path(table);
+        owners.is_empty()
+            && self.document.flat_source_table_size(root, usize::from(rows) * usize::from(columns))
+                == Some((rows, columns))
+    }
+
     /// Read a field from page coordinates in this resolver's document revision.
     /// The returned byte offset is relative to the field value.
     pub fn input_field_hit(

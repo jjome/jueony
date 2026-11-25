@@ -4173,7 +4173,9 @@ impl Preview {
         let (path, CellViewLocation::Block { anchor, focus }) = self.cell_view_location()? else { return None };
         let rows = (anchor.row.min(focus.row), anchor.row.max(focus.row));
         let columns = (anchor.column.min(focus.column), anchor.column.max(focus.column));
-        (path.owners().is_empty() && rows == (0, 1) && columns == (0, 1)).then(|| path.root())
+        let resolver = self.editor.cell_view_resolver(self.version).ok()?;
+        (rows == (0, 1) && columns == (0, 1) && resolver.has_exact_flat_grid(&path, 2, 2))
+            .then(|| path.root())
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {

@@ -4607,10 +4607,14 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
         let state = &window.state;
         let hwnd = window.hwnd;
         unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
-        let scratch = tempfile::tempdir().unwrap();
         let first = Paragraph { section: 0, index: 0 };
         let at = TextPosition { paragraph: first, byte: 0 };
-        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        for (format, extension, via_menu) in [
+            (DocumentFormat::Hwp, "hwp", false),
+            (DocumentFormat::Hwp, "hwp", true),
+            (DocumentFormat::Hwpx, "hwpx", true),
+        ] {
+            let scratch = tempfile::tempdir().unwrap();
             let mut author = jueony_editor_native::open();
             let blank = author.create_document().unwrap();
             let target_bytes = author.encode_document(blank, format).unwrap();
@@ -4662,7 +4666,13 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             let version = || state.preview.borrow().page_with_version().unwrap().0;
             let copy = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0, true, false);
             let paste = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0, true, false);
-            let cut = || shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_X.0, true, false);
+            let cut = || {
+                if via_menu {
+                    command(hwnd, MenuCommand::Cut);
+                } else {
+                    shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_X.0, true, false);
+                }
+            };
             click_table_cell(&window, 0, 0, false);
             let source_version = version();
             shortcut(state, hwnd, VK_F5.0, false, false);
@@ -4687,15 +4697,13 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
 
             let publication_failure = Err(ClipboardError::TransferFailed);
-            SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
-            command(hwnd, MenuCommand::Cut);
-            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(publication_failure));
-            assert_eq!(version(), source_version);
-            SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
-            cut();
-            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), (format == DocumentFormat::Hwpx).then_some(publication_failure));
-            assert_eq!(version(), source_version);
-            assert!(SYNTHETIC_TABLE_PASTE.take().is_none());
+            for error in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+                SYNTHETIC_TABLE_WRITE.set(Some(Err(error)));
+                cut();
+                assert_eq!(SYNTHETIC_TABLE_WRITE.take(), (format == DocumentFormat::Hwpx).then_some(Err(error)));
+                assert_eq!(version(), source_version);
+                assert!(SYNTHETIC_TABLE_PASTE.take().is_none());
+            }
             if format == DocumentFormat::Hwp {
                 let backup = scratch.path().join("external-replacement-original.hwp");
                 std::fs::rename(&source, &backup).unwrap();
@@ -4770,7 +4778,28 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
                 }
             }
             assert_eq!(std::fs::read(&target).unwrap(), target_bytes);
-            println!("{extension}: exact block copy, failed publication, invalid payload and same-format roundtrip with one Undo/Redo");
+            let larger = author.open_document(&target_bytes).unwrap();
+            let larger = author.insert_table_with_width(larger, at, 3, 3, PageLength(21_500)).unwrap();
+            let larger_bytes = author.encode_document(larger.version, format).unwrap();
+            let larger_path = scratch.path().join(format!("larger.{extension}"));
+            std::fs::write(&larger_path, &larger_bytes).unwrap();
+            state.open_document_path(hwnd, larger_path.clone());
+            window.draw_initial_frame().unwrap();
+            click_table_cell(&window, 0, 0, false);
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            for key in [VK_RIGHT, VK_DOWN] { shortcut(state, hwnd, key.0, false, false); }
+            let larger_version = version();
+            assert!(!state.preview.borrow().cell_view_overlay().1.is_empty());
+            assert_eq!(state.preview.borrow().selected_whole_table_for_copy(), None);
+            SYNTHETIC_TABLE_WRITE.set(Some(publication_failure));
+            SYNTHETIC_TEXT_CUT.set(Some(publication_failure));
+            copy();
+            cut();
+            assert_eq!(SYNTHETIC_TABLE_WRITE.take(), Some(publication_failure));
+            assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(publication_failure));
+            assert_eq!(version(), larger_version);
+            assert_eq!(std::fs::read(&larger_path).unwrap(), larger_bytes);
+            println!("{extension} menu={via_menu}: clipboard roundtrip and 3×3 partial selection protection");
         }
     });
 }

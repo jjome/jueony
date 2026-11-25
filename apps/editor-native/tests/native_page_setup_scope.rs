@@ -149,44 +149,74 @@ fn vertical_margins_keep_equal_columns_and_neighbor_after_round_trip() {
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
     ] {
-        let version = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
-        let before = editor.encode_document(version, format).unwrap();
-        let original = editor.section_page_setup(version, 0).unwrap();
-        let last = editor.section_page_setup(version, 1).unwrap();
-        let page_count = editor.page_layout(version, 0..1).unwrap().total_pages;
-        let before_layout = editor.page_layout(version, 0..page_count).unwrap();
-        assert!(before_layout.pages[0].text.iter().any(|run| run.bounds.x > before_layout.pages[0].size.width / 2.0));
-        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
-        let caret = editor.caret_rect(version, at).unwrap();
-        let mut horizontal = original;
-        horizontal.margins.left = PageLength(original.margins.left.0 + 100);
-        assert_eq!(editor.set_section_range_page_setup(version, 0..2, horizontal), Err(DocumentError::Unsupported));
-        assert_eq!(editor.encode_document(version, format).unwrap(), before);
+        let scratch = tempfile::tempdir().unwrap();
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let input = scratch.path().join(format!("original.{extension}"));
+        let input_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        for scope in ["current", "selected", "all"] {
+            let version = editor.open_file(input.clone()).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let original = editor.section_page_setup(version, 0).unwrap();
+            let last = editor.section_page_setup(version, 1).unwrap();
+            let page_count = editor.page_layout(version, 0..1).unwrap().total_pages;
+            let before_layout = editor.page_layout(version, 0..page_count).unwrap();
+            assert!(before_layout.pages[0].text.iter().any(|run| run.bounds.x > before_layout.pages[0].size.width / 2.0));
+            let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
+            let caret = editor.caret_rect(version, at).unwrap();
+            let mut horizontal = original;
+            horizontal.margins.left = PageLength(original.margins.left.0 + 100);
+            assert_eq!(editor.set_section_range_page_setup(version, 0..2, horizontal), Err(DocumentError::Unsupported));
+            let mut invalid = original;
+            invalid.margins.top = original.paper_height;
+            assert_eq!(editor.set_all_section_page_setup(version, invalid), Err(DocumentError::InvalidPageGeometry));
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
 
-        let mut vertical = original;
-        vertical.margins.top = PageLength(original.margins.top.0 + 100);
-        let updated = editor.set_section_range_page_setup(version, 0..1, vertical).unwrap();
-        assert_eq!(updated.revision, version.revision + 1);
-        let saved = editor.encode_document(updated, format).unwrap();
-        let reopened = editor.open_document(&saved).unwrap();
-        for current in [updated, reopened] {
-            assert_eq!(editor.section_page_setup(current, 0), Ok(vertical));
-            assert_eq!(editor.section_page_setup(current, 1), Ok(last));
-            assert_eq!(editor.section_columns(current, 0), Ok((2, PageLength(1200))));
-            assert_eq!(editor.paragraph(current, at.paragraph), Ok(body.as_str()));
-            let layout = editor.page_layout(current, 0..page_count).unwrap();
-            assert_eq!(layout.total_pages, before_layout.total_pages);
-            assert_eq!(layout.pages.last(), before_layout.pages.last());
-            assert!(layout.pages[0].text.iter().any(|run| run.bounds.x > layout.pages[0].size.width / 2.0));
-            let current_caret = editor.caret_rect(current, at).unwrap();
-            assert_eq!(current_caret.page_index, caret.page_index);
-            assert_eq!(current_caret.x, caret.x);
-            assert!(current_caret.y > caret.y);
+            let mut vertical = original;
+            vertical.margins.top.0 += 100;
+            vertical.margins.bottom.0 += 125;
+            vertical.margins.header.0 += 150;
+            vertical.margins.footer.0 += 175;
+            let request = |editor: &mut jueony_editor_native::Jueony, version| match scope {
+                "current" => editor.set_section_page_setup(version, 0, vertical),
+                "selected" => editor.set_section_range_page_setup(version, 0..1, vertical),
+                "all" => editor.set_all_section_page_setup(version, vertical),
+                _ => unreachable!(),
+            };
+            let updated = request(&mut editor, version).unwrap();
+            assert_eq!(updated.revision, version.revision + 1);
+            assert_eq!(request(&mut editor, updated), Ok(updated));
+            assert_eq!(request(&mut editor, version), Err(DocumentError::StaleVersion));
+            let output = scratch.path().join(format!("{scope}.{extension}"));
+            editor.save_new_file(updated, output.clone()).unwrap();
+            let saved = std::fs::read(&output).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            for current in [updated, reopened] {
+                assert_eq!(editor.section_page_setup(current, 0), Ok(vertical));
+                assert_eq!(editor.section_page_setup(current, 1), Ok(if scope == "all" { vertical } else { last }));
+                assert_eq!(editor.section_columns(current, 0), Ok((2, PageLength(1200))));
+                assert_eq!(editor.section_columns(current, 1), Ok((1, PageLength(0))));
+                assert_eq!(editor.paragraph(current, at.paragraph), Ok(body.as_str()));
+                let layout = editor.page_layout(current, 0..page_count).unwrap();
+                assert_eq!(layout.total_pages, before_layout.total_pages);
+                if scope != "all" {
+                    assert_eq!(layout.pages.last(), before_layout.pages.last());
+                }
+                assert!(layout.pages[0].text.iter().any(|run| run.bounds.x > layout.pages[0].size.width / 2.0));
+                let current_caret = editor.caret_rect(current, at).unwrap();
+                assert_eq!(current_caret.page_index, caret.page_index);
+                assert_eq!(current_caret.x, caret.x);
+                assert!(current_caret.y > caret.y);
+            }
+            assert_eq!(editor.page_layout(updated, 0..page_count), editor.page_layout(reopened, 0..page_count));
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
+            assert_eq!(std::fs::read(&input).unwrap(), input_bytes);
+            println!("{format:?} {scope}: exact margins, columns, disk reopen, and Undo/Redo passed");
         }
-        let undone = editor.undo(updated).unwrap();
-        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
-        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
-        let redone = editor.redo(undone).unwrap();
-        assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
     }
 }

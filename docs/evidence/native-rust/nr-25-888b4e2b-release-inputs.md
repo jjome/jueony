@@ -10,3 +10,7 @@
 ~~~
 
 실행기는 전용 target에서 cargo build --release --locked --offline --jobs 1로 GUI, jueony-doc, jueony-workspace를 빌드하고, 성공한 경우에만 영수증과 키트 및 폐기 경로 설치 검수를 생성한다. 준비 실행기와 중단 로그 build-resume2.log는 build/nr25/release-888b4e2b에 있다.
+
+## 전용 캐시 오프라인 메타데이터
+
+첫 해석은 gix-pack sparse 인덱스 항목이 없어 실패했다(metadata.log). 작업 nr22의 nr22-mixed-888b 캐시에 이미 있는 index와 crate 아카이브를 전용 복사본에 보완했다. 이후 같은 소스의 cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-gnu가 301개 패키지로 성공했다. 이력 어댑터의 해석된 직접 의존에는 gix 0.87.1과 gix-pack 0.74.2가 있다. 결과는 metadata.json, 대기 측정은 wait.log에 기록한다.

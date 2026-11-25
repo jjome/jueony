@@ -1,6 +1,10 @@
 use super::*;
 use jueony_editor_native::reference_index::{ReferenceId, ReferenceIndex, ReferenceMatches};
 
+#[cfg(test)]
+#[path = "reference_native_worker.rs"]
+mod worker;
+
 type Reader<'a> = dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
     -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + 'a;
 

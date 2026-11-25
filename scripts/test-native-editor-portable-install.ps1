@@ -9,6 +9,7 @@ param(
     [switch]$GuiSmoke,
     [switch]$ProfileSmoke,
     [switch]$TabbedPageBreakSmoke,
+    [switch]$MissingWorkspaceCliRetry,
     [string]$DisposableProfileRoot
 )
 
@@ -17,6 +18,7 @@ Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'Portable installation regression requires Windows.' }
 if ($ProfileSmoke -and !$GuiSmoke) { throw 'Profile smoke requires GUI smoke.' }
 if ($TabbedPageBreakSmoke -and !$GuiSmoke) { throw 'Tabbed page break smoke requires GUI smoke.' }
+if ($MissingWorkspaceCliRetry -and $GuiSmoke) { throw 'The missing-module retry probe uses CLI smoke only.' }
 
 function Get-LocalExistingItem([string]$Path, [switch]$Directory) {
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath))
@@ -544,6 +546,38 @@ $manifest | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $upgradeManifest
 $upgradeSha = (Get-FileHash -LiteralPath $upgradeManifest -Algorithm SHA256).Hash.ToLowerInvariant()
 $null = & $verify -VerifyDirectory $upgrade -ExpectedManifestSha256 $upgradeSha
 $newVersion = Join-Path $root ('Jueony-{0}-win-x64' -f $upgradeVersion)
+if ($MissingWorkspaceCliRetry) {
+    $module = 'jueony-workspace.exe'
+    if (!$manifest['includesWorkspaceCommandLine']) { throw "The selected kit must declare $module." }
+    $modulePath = Join-Path $upgrade $module
+    $held = Join-Path $scratch $module
+    [IO.File]::Move($modulePath, $held)
+    Assert-Failure { & $installer -PackageDirectory $upgrade -ExpectedManifestSha256 $upgradeSha -InstallRoot $root } 'file inventory differs from the declared payload'
+    if ((Test-Path -LiteralPath $newVersion) -or
+        @(Get-ChildItem -LiteralPath $root -Force -Filter '.jueony-install-*').Count) {
+        throw 'A missing module left a published version or staging content.'
+    }
+    $null = & $verify -VerifyDirectory $older.Directory -ExpectedManifestSha256 $older.ManifestSha256
+    [IO.File]::Move($held, $modulePath)
+    $newer = & $installer -PackageDirectory $upgrade -ExpectedManifestSha256 $upgradeSha -InstallRoot $root
+    $null = & $verify -VerifyDirectory $newer.Directory -ExpectedManifestSha256 $upgradeSha
+    $null = & $verify -VerifyDirectory $older.Directory -ExpectedManifestSha256 $older.ManifestSha256
+    Assert-InstalledCli $newer $docs $scratch
+    if ((Compare-Object $originalDocuments (Get-FileHash -LiteralPath $docs -Algorithm SHA256) -Property Path,Hash) -or
+        (Get-FileHash -LiteralPath $neighbor -Algorithm SHA256).Hash -cne $neighborHash -or
+        @(Get-ChildItem -LiteralPath $root -Force -Filter '.jueony-install-*').Count) {
+        throw 'Retry changed adjacent data or left staging content.'
+    }
+    [pscustomobject]@{
+        Result = 'PASS'
+        MissingModule = $module
+        Rejection = 'Package file inventory differs from the declared payload.'
+        PreviousVersion = $older.Directory
+        InstalledVersion = $newer.Directory
+        ManifestSha256 = $newer.ManifestSha256
+    }
+    return
+}
 'Existing path with the new version name.' | Set-Content -LiteralPath $newVersion
 $collisionHash = (Get-FileHash -LiteralPath $newVersion -Algorithm SHA256).Hash
 Assert-Failure { & $installer -PackageDirectory $upgrade -ExpectedManifestSha256 $upgradeSha -InstallRoot $root } 'destination already exists'

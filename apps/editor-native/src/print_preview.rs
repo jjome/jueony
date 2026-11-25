@@ -42,6 +42,11 @@ const ONE_UP: u16 = 584;
 const TWO_UP: u16 = 585;
 const FOUR_UP: u16 = 586;
 const SAVE_COPY: u16 = 587;
+const STOCK_FIRST: u16 = 588;
+const STOCKS: [(u16, OutputSheet); 4] = [
+    (STOCK_FIRST, OutputSheet::A4Portrait), (STOCK_FIRST + 1, OutputSheet::A4Landscape),
+    (STOCK_FIRST + 2, OutputSheet::LetterPortrait), (STOCK_FIRST + 3, OutputSheet::LetterLandscape),
+];
 const LAYOUTS: [(u16, NUpMode); 3] = [
     (ONE_UP, NUpMode::One), (TWO_UP, NUpMode::Two), (FOUR_UP, NUpMode::Four),
 ];
@@ -52,6 +57,48 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 const BASE_DPI: u32 = 96;
 const MAX_RENDER_DPI: u32 = 192;
 const MAX_PREVIEW_BYTES: usize = 96 * 1024 * 1024;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OutputSheet {
+    #[default]
+    A4Portrait,
+    A4Landscape,
+    LetterPortrait,
+    LetterLandscape,
+}
+
+impl OutputSheet {
+    fn label(self) -> &'static str {
+        match self {
+            Self::A4Portrait => "A4 세로",
+            Self::A4Landscape => "A4 가로",
+            Self::LetterPortrait => "Letter 세로",
+            Self::LetterLandscape => "Letter 가로",
+        }
+    }
+
+    fn orientation(self) -> PageOrientation {
+        match self {
+            Self::A4Portrait | Self::LetterPortrait => PageOrientation::Portrait,
+            Self::A4Landscape | Self::LetterLandscape => PageOrientation::Landscape,
+        }
+    }
+
+    fn portrait(self) -> Sheet {
+        match self {
+            Self::A4Portrait | Self::A4Landscape => Sheet::A4,
+            Self::LetterPortrait | Self::LetterLandscape => Sheet { width: 816.0, height: 1056.0 },
+        }
+    }
+
+    fn size(self) -> Sheet {
+        let Sheet { width, height } = self.portrait();
+        match self.orientation() {
+            PageOrientation::Portrait => Sheet { width, height },
+            PageOrientation::Landscape => Sheet { width: height, height: width },
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum PrintPreviewError {
@@ -108,6 +155,7 @@ pub(crate) fn show_print_preview(
         pdf: Arc::new(pdf),
         document_pages,
         mode: Cell::new(NUpMode::One),
+        stock: Cell::new(OutputSheet::default()),
         offset: Cell::new(0),
         job: RefCell::new(None),
         bitmap: RefCell::new(None),
@@ -149,6 +197,7 @@ struct PreviewState {
     pdf: Arc<Vec<u8>>,
     document_pages: Vec<u32>,
     mode: Cell<NUpMode>,
+    stock: Cell<OutputSheet>,
     offset: Cell<u32>,
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
@@ -225,6 +274,7 @@ impl PreviewState {
         if mode == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
             return Ok(());
         }
+        let stock = self.stock.get();
         let path = match crate::file_dialog::save_new_pdf(window) {
             Ok(Some(path)) => path,
             Ok(None) => return Ok(()),
@@ -236,7 +286,7 @@ impl PreviewState {
         let source = self.pdf.clone();
         let count = self.count();
         let worker = thread::Builder::new().name("n-up-pdf".into())
-            .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, path))
+            .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, stock, path))
             .map_err(PrintPreviewError::Worker)?;
         self.export.replace(Some(worker));
         self.export_notice.replace(None);
@@ -263,6 +313,15 @@ impl PreviewState {
         self.request(window, first / mode.pages_per_sheet(), window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))
     }
 
+    fn change_stock(&self, window: HWND, stock: OutputSheet) -> Result<(), PrintPreviewError> {
+        if self.mode.get() == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+            return Ok(());
+        }
+        self.stock.set(stock);
+        self.export_notice.replace(None);
+        self.refresh(window).map_err(Into::into)
+    }
+
     fn refresh(&self, window: HWND) -> WinResult<()> {
         let offset = self.offset.get();
         let loading = self.job.borrow().is_some();
@@ -274,8 +333,8 @@ impl PreviewState {
             NUpMode::One => format!("문서 {first}쪽 ({}/{})", offset + 1, self.count()),
             mode => {
                 let range = pages.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ") + "쪽";
-                format!("A4 세로 · {}쪽 모아 보기 · {}/{}장 · 문서 {range}",
-                    mode.pages_per_sheet(), offset + 1, self.sheet_count())
+                format!("{} · {}쪽 모아 보기 · {}/{}장 · 문서 {range}",
+                    self.stock.get().label(), mode.pages_per_sheet(), offset + 1, self.sheet_count())
             }
         };
         if loading { caption.push_str(" · 그리는 중"); }
@@ -291,6 +350,10 @@ impl PreviewState {
             for (id, mode) in LAYOUTS {
                 let _ = EnableWindow(control(window, id)?, !loading && !exporting && self.mode.get() != mode);
             }
+            for (id, stock) in STOCKS {
+                let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.stock.get() != stock;
+                let _ = EnableWindow(control(window, id)?, selectable);
+            }
             let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting && self.mode.get() != NUpMode::One);
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
@@ -304,7 +367,7 @@ impl PreviewState {
         }
         let bitmap = self.bitmap.borrow();
         if let Some(page) = bitmap.as_ref() {
-            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), &page.rasters)?;
+            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), self.stock.get(), &page.rasters)?;
             #[cfg(test)]
             self.painted.set(Some(self.offset.get()));
         }
@@ -361,7 +424,7 @@ fn fit_page(viewport: RECT, paper_width: f32, paper_height: f32, dpi: u32) -> Op
 }
 
 fn draw_sheet(
-    dc: HDC, viewport: RECT, dpi: u32, mode: NUpMode, rasters: &[PrintRasterPage],
+    dc: HDC, viewport: RECT, dpi: u32, mode: NUpMode, stock: OutputSheet, rasters: &[PrintRasterPage],
 ) -> Result<(), PrintPreviewError> {
     if mode == NUpMode::One {
         let [raster] = rasters else { return Err(PrintPreviewError::InvalidLayout) };
@@ -370,14 +433,14 @@ fn draw_sheet(
         }
         return Ok(());
     }
-    let a4 = Sheet::A4;
-    let Some(paper) = fit_page(viewport, a4.width, a4.height, dpi) else { return Ok(()) };
+    let size = stock.size();
+    let Some(paper) = fit_page(viewport, size.width, size.height, dpi) else { return Ok(()) };
     let layout = preview_sheet_layout(PageRect {
         x: f64::from(paper.left),
         y: f64::from(paper.top),
         width: f64::from(paper.right - paper.left),
         height: f64::from(paper.bottom - paper.top),
-    }, mode)
+    }, mode, stock)
         .map_err(|_| PrintPreviewError::InvalidLayout)?;
     let sources: Vec<_> = rasters.iter().map(|page| NUpPage {
         page_index: page.index,
@@ -397,10 +460,10 @@ fn draw_sheet(
     Ok(())
 }
 
-fn preview_sheet_layout(bounds: PageRect, mode: NUpMode) -> Result<NUpLayout, crate::n_up::NUpError> {
-    let a4 = Sheet::A4;
-    NUpLayout::new(bounds, NUpSize { width: a4.width.into(), height: a4.height.into() },
-        PageOrientation::Portrait, mode, 16.0)
+fn preview_sheet_layout(bounds: PageRect, mode: NUpMode, stock: OutputSheet) -> Result<NUpLayout, crate::n_up::NUpError> {
+    let size = stock.portrait();
+    NUpLayout::new(bounds, NUpSize { width: size.width.into(), height: size.height.into() },
+        stock.orientation(), mode, 16.0)
 }
 
 fn raster_rect(rect: PageRect) -> RECT {
@@ -467,6 +530,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             state.change_layout(window, mode)
         }
         WM_COMMAND if word.0 >> 16 == 0 && command == SAVE_COPY => state.save_pdf_copy(window),
+        WM_COMMAND if word.0 >> 16 == 0 && (STOCK_FIRST..STOCK_FIRST + STOCKS.len() as u16).contains(&command) => {
+            state.change_stock(window, STOCKS[usize::from(command - STOCK_FIRST)].1)
+        }
         WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => {
             if state.export.borrow().is_some() { Ok(()) }
             else { close_dialog(window, CLOSE as isize).map_err(Into::into) }
@@ -501,10 +567,14 @@ fn native_template() -> Vec<u32> {
         (CLOSE, BUTTON, [310, 250, 32, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 352, 277, 0, 0];
+    let count = (controls.len() + STOCKS.len()) as u16;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 300, 0, 0];
     units.extend("인쇄 미리보기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
-    for (id, class, bounds, style, text) in controls {
+    let stock_controls = STOCKS.into_iter().enumerate().map(|(index, (id, stock))| {
+        (id, BUTTON, [10 + 82 * index as u16, 273, 78, 17], WS_TABSTOP.0, stock.label())
+    });
+    for (id, class, bounds, style, text) in controls.into_iter().chain(stock_controls) {
         if units.len() % 2 != 0 { units.push(0); }
         let style = style | (WS_CHILD | WS_VISIBLE).0;
         units.extend([style as u16, (style >> 16) as u16, 0, 0]);
@@ -585,7 +655,7 @@ mod tests {
             let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
             let original = SelectObject(dc, HGDIOBJ(bitmap.0));
             assert!(!original.is_invalid());
-            let result = draw_sheet(dc, viewport, BASE_DPI, NUpMode::Four, group);
+            let result = draw_sheet(dc, viewport, BASE_DPI, NUpMode::Four, OutputSheet::default(), group);
             let pixels = [(130, 100), (270, 100), (130, 295), (270, 295)]
                 .map(|(x, y)| GetPixel(dc, x, y).0);
             let _ = SelectObject(dc, original);
@@ -600,18 +670,18 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_preview_navigates_a_real_two_page_pdf() {
         if env::var_os(CHILD).is_some() {
+            use std::ffi::c_void;
+            use windows::Win32::Foundation::HANDLE;
+            windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+                mode: *const c_void, flags: u32, access: u32, attrs: *const c_void) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let name = format!("Jueony-G127-{}", std::process::id()).encode_utf16().chain([0]).collect::<Vec<_>>();
+            let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(),
+                std::ptr::null(), 0, 0x0087, std::ptr::null()) };
+            assert!(!desktop.is_invalid());
+            assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
+            // Keep the handle until child exit, when WinRT can no longer hold desktop references.
             if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
-                use std::ffi::c_void;
-                use windows::Win32::Foundation::HANDLE;
-                windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
-                    mode: *const c_void, flags: u32, access: u32, attrs: *const c_void) -> HANDLE);
-                windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-                let name = format!("Jueony-G127-{}", std::process::id()).encode_utf16().chain([0]).collect::<Vec<_>>();
-                let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(),
-                    std::ptr::null(), 0, 0x0087, std::ptr::null()) };
-                assert!(!desktop.is_invalid());
-                assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
-                // Keep the handle until child exit, when WinRT can no longer hold desktop references.
                 let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
                 for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
                     for format in ["hwp", "hwpx"] {
@@ -719,6 +789,9 @@ mod tests {
             let pdf = std::fs::read(directory.as_ref().unwrap().path().join("saved.pdf"))
                 .map_err(|_| "accepted PDF copy was not written")?;
             if !pdf.starts_with(b"%PDF-") { return Err("accepted PDF copy is invalid"); }
+            if !pdf.windows(b"/MediaBox [0 0 792 612]".len()).any(|window| window == b"/MediaBox [0 0 792 612]") {
+                return Err("saved PDF did not use the selected Letter landscape sheet");
+            }
             driver.phase.set(phase + 1);
             send_command(dialog, ONE_UP);
             return Ok(());
@@ -726,8 +799,12 @@ mod tests {
         let (first, second) = if driver.color_fixture { (3, 4) } else { (5, 3) };
         let expected = match phase {
             1 => format!("문서 {second}쪽 (2/2)"),
-            3 | 4 => format!("A4 세로 · {}쪽 모아 보기 · 1/1장 · 문서 {first}, {second}쪽",
-                if phase == 3 { 2 } else { 4 }),
+            3 | 4 => {
+                let stock = if cfg!(feature = "native-isolated-desktop-tests") && driver.color_fixture && phase == 4 {
+                    "Letter 가로"
+                } else { "A4 세로" };
+                format!("{stock} · {}쪽 모아 보기 · 1/1장 · 문서 {first}, {second}쪽", if phase == 3 { 2 } else { 4 })
+            }
             _ => format!("문서 {first}쪽 (1/2)"),
         };
         let mut label = [0; 64];
@@ -767,6 +844,10 @@ mod tests {
         }
         #[cfg(feature = "native-isolated-desktop-tests")]
         if phase == 3 && driver.color_fixture {
+            send_command(dialog, STOCK_FIRST + 3);
+            if state.stock.get() != OutputSheet::LetterLandscape || state.job.borrow().is_some() {
+                return Err("paper selection did not update the rendered sheet");
+            }
             let scratch = tempfile::tempdir().map_err(|_| "could not create synthetic PDF directory")?;
             let path = scratch.path().join("cancelled.pdf");
             crate::file_dialog::modal_test::PDF_SAVE_REQUEST.set(Some((path.clone(), true)));
@@ -775,6 +856,7 @@ mod tests {
             driver.phase.set(phase);
             if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some()
                 || path.exists() || state.export.borrow().is_some()
+                || state.stock.get() != OutputSheet::LetterLandscape
             {
                 return Err("cancelled PDF copy started an export or created a file");
             }

@@ -16,3 +16,13 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 앱 서비스 표적 1개 통과, 실패 0. HWP·HWPX의 너비·높이 각각에 대해 잘못된 쪽·소유자, 0 입력, 오래된 버전, 동일값 무변경, 동일 형식 저장·재열기, 위치·채움·선 보존, 단일 Undo/Redo를 확인했다. 테스트 실행은 1.06초였다. 링크 직전에 가용 메모리 2GiB 확인을 적용했다. 격리 HWND 회귀의 취소 기대값을 갱신했고, 이번에는 그 표적과 `--all-targets`를 실행하지 않았다.
 
 로그는 `build/b178-vendor/app-manifest.log`, `build/b178-vendor/app-bin-check.log`, `build/b178-vendor/app-service-target.log`에 있다.
+
+## 최신 기준 이식 및 격리 HWND 검증
+
+로컬 기준 `f23ddfe0`. 검증한 소스 HEAD는 `d9cadfd8489c981844daf5cc35505cc834c9a351`이다. `git range-diff 9070baac..ba1a11a1 f23ddfe0..48fbdf2a`에서 이식 커밋 5개가 모두 동일했다. 이후 회귀 커밋은 실제 P 속성창 테스트만 확장했다.
+
+동일 준비 엔진 ID `2d33cc40da36477e`, 256패치. 준비 매니페스트 SHA-256은 `f7b313c66ec97ef58b208dbf281af11678a204301c2455f8d123234d16ae3539`다. 캐시 `librhwp.rlib` SHA-256 `4e551c6ae8ba8805064a74eab8f8f3729eb3e00d999d15b7e5d794857b2cf406`가 검사 전후 일치했고 엔진은 다시 컴파일하지 않았다.
+
+Windows GNU Rust 1.93.1 오프라인 단일 잡 검증에서 정상 `cargo check --all-targets`가 통과했다. 동일 소스에서 `cargo test --features native-isolated-desktop-tests --bin jueony-editor-native native_basic_rectangle_paints_owner_bounds_in_both_formats -- --test-threads=1 --nocapture`는 1개 통과, 실패 0이었다. HWP·HWPX에서 각 축의 P 키 승인과 취소, 기존 탭·쪽·가시 영역 제한, 위치·채움·선, 단일 Undo/Redo와 저장 재열기를 확인했다. 동일 바이너리에서 `recovery_menu_discards_only_v3_target_with_unusable_companion`도 1개 통과했다. 전체 테스트 스위트와 외부 한글은 실행하지 않았다.
+
+원시 로그는 `build/b178-vendor/integrated-all-targets-final.log`, `build/b178-vendor/integrated-p-hwnd.log`, `build/b178-vendor/integrated-recovery-smoke.log`, `build/b178-vendor/integrated-cache.sha.log`에 있다.

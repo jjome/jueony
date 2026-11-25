@@ -3749,6 +3749,25 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn capture_body_line_recording(&self) -> Result<(DocumentVersion, TextRange), ReplayError> {
+        let range = self.body_recording_range()?;
+        if !range.bytes.is_empty() || self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(ReplayError::ChangedText);
+        }
+        Ok((self.version, range))
+    }
+
+    pub(crate) fn preview_body_line_recording(
+        &self, captured: (DocumentVersion, TextRange), text: &str,
+    ) -> Result<jueony_editor_native::macro_replay::BodySelectionProposal, ReplayError> {
+        if self.capture_body_line_recording()? != captured {
+            return Err(ReplayError::ChangedText);
+        }
+        jueony_editor_native::macro_replay::BodySelectionProposal::preview(
+            &self.editor, captured.0, captured.1, "", text,
+        )
+    }
+
     fn body_recording_range(&self) -> Result<TextRange, ReplayError> {
         if let Some(range) = self.agent_selection().map_err(|_| ReplayError::ChangedText)? {
             return Ok(range);

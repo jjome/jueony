@@ -4510,11 +4510,18 @@ impl WindowState {
                     self.apply_reviewed_macro(hwnd, input);
                     Ok(None)
                 }
-                MacroLibraryAction::RecordBody(index) | MacroLibraryAction::RunBody(index) => {
+                MacroLibraryAction::RecordBody(index) | MacroLibraryAction::RecordBodyLine(index) | MacroLibraryAction::RunBody(index) => {
                     let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
-                    let record = matches!(action, MacroLibraryAction::RecordBody(_));
-                    let proposal = if record {
+                    let record = !matches!(action, MacroLibraryAction::RunBody(_));
+                    let proposal = if matches!(action, MacroLibraryAction::RecordBodyLine(_)) {
+                        let captured = self.preview.borrow().capture_body_line_recording()
+                            .map_err(|_| "일반 본문 문단에 선택 없이 캐럿을 놓으세요.")?;
+                        let Some(text) = crate::story_dialog::edit_single_line(
+                            hwnd, "본문 한 줄 입력 기록", "기록할 글을 입력하거나 붙여넣으세요.", "",
+                        )? else { return Ok(None) };
+                        self.preview.borrow().preview_body_line_recording(captured, &text)
+                    } else if record {
                         let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
                             else { return Ok(None) };
                         self.preview.borrow().preview_body_recording(Some((&input.recipe, &input.variables)), None)
@@ -4522,7 +4529,7 @@ impl WindowState {
                         let recording = store.load_recording(workspace, definition.name())?
                             .ok_or("이 정의에 저장된 본문 선택 기록이 없습니다.")?;
                         self.preview.borrow().preview_body_recording(None, Some(&recording))
-                    }.map_err(|_| "기록과 일치하는 한 문단의 본문 범위를 선택하세요.")?;
+                    }.map_err(|_| "기록과 일치하는 일반 본문 캐럿 또는 한 문단의 선택을 확인하세요.")?;
                     let (before, after) = self.preview.borrow().body_recording_review(&proposal)
                         .map_err(|_| "대상 문단을 읽을 수 없습니다.")?;
                     if !crate::model_dialog::confirm_body_selection_macro(hwnd, &before, &after)? {

@@ -55,13 +55,21 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
                     assert_eq!(selected.0, target as isize);
                 }
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+            } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
+                && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize; String::from_utf16_lossy(&title[..len]) == "본문 한 줄 입력 기록" }
+            {
+                DRAFT_VALUES.with_borrow(|value| {
+                    if let Some(text) = value {
+                        SetDlgItemTextW(popup, 610, PCWSTR(text.as_ptr())).unwrap();
+                    }
+                });
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
                 SetDlgItemTextW(popup, 580, PCWSTR(rows.as_ptr())).unwrap();
@@ -2148,6 +2156,78 @@ fn native_manual_json_exchange_replays_in_both_formats() {
                 }
                 assert_eq!(fs::read(&doc).unwrap(), original);
             }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_plain_line_recording_reads_literal_text_and_replays() {
+    use jueony_editor_native::TextPosition;
+    on_test_desktop("PlainLineMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macros = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let macros = MacroStore::open(&macros).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let body = "가🧩나";
+        let line = "새🙂 ${literal}";
+        let at = TextPosition { paragraph, byte: "가🧩".len() };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace") };
+            macros.save(workspace, "입력", "x", "y").unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let seed = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: body,
+            }).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let before = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &before).unwrap();
+            let open = || {
+                window.state.open_document_path(window.hwnd, source.clone());
+                window.state.preview.borrow_mut().return_from_story(at);
+            };
+            let current = || {
+                let preview = window.state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                (snapshot.version, snapshot.text.to_owned())
+            };
+            let record = |approval| {
+                DRAFT_VALUES.set(Some(line.encode_utf16().chain([0]).collect()));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 659), ("본문 한 줄 입력 기록", IDOK.0 as usize),
+                    ("본문 선택 치환 확인", approval),
+                ]), None, true);
+                DRAFT_VALUES.set(None);
+            };
+            open();
+            record(IDCANCEL.0 as usize);
+            assert!(macros.load_recording(workspace, "입력").unwrap().is_none());
+            assert_eq!(current().1, body);
+            record(IDOK.0 as usize);
+            let expected = format!("가🧩{line}나");
+            assert_eq!(current().1, expected);
+            assert!(macros.load_recording(workspace, "입력").unwrap().is_some());
+            open();
+            let initial = current();
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 629), ("본문 선택 치환 확인", IDOK.0 as usize),
+            ]), None, true);
+            assert_eq!(current().0.revision, initial.0.revision + 1);
+            assert_eq!(current().1, expected);
+            let target = scratch.path().join(format!("result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
+            let saved = editor.open_file(target).unwrap();
+            assert_eq!(editor.paragraph(saved, paragraph).unwrap(), expected);
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(current().1, body);
+            assert_eq!(std::fs::read(source).unwrap(), before);
         }
     });
 }

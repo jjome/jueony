@@ -46,6 +46,7 @@ const ALIGNMENT_TARGET: u16 = 655;
 const EXPORT_MANUAL: u16 = 656;
 const IMPORT_MANUAL: u16 = 657;
 const REQUEST_MANUAL_MODEL: u16 = 658;
+const RECORD_BODY_LINE: u16 = 659;
 const ALIGNMENT_CHOICES: [(ParagraphAlignment, &str); 5] = [
     (ParagraphAlignment::Center, "가운데"),
     (ParagraphAlignment::Left, "왼쪽"),
@@ -111,6 +112,7 @@ pub(crate) enum MacroLibraryAction {
     RunSection(usize),
     CopyForm(usize),
     RecordBody(usize),
+    RecordBodyLine(usize),
     RunBody(usize),
     RecordBackground(usize),
     RunBackground(usize),
@@ -241,7 +243,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (REQUEST_MANUAL_MODEL | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | DELETE, 0) => choose_displayed(window, state, id),
+        (RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -313,7 +315,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, _) => "정의 또는 기록을 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [REQUEST_MANUAL_MODEL, EXPORT_MANUAL, RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, DELETE] {
+    for id in [RECORD_BODY_LINE, REQUEST_MANUAL_MODEL, EXPORT_MANUAL, RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -388,6 +390,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN_SECTION => MacroLibraryAction::RunSection(index),
         COPY_FORM => MacroLibraryAction::CopyForm(index),
         RECORD_BODY => MacroLibraryAction::RecordBody(index),
+        RECORD_BODY_LINE => MacroLibraryAction::RecordBodyLine(index),
         RUN_BODY => MacroLibraryAction::RunBody(index),
         RECORD_BACKGROUND => MacroLibraryAction::RecordBackground(index),
         RUN_BACKGROUND => MacroLibraryAction::RunBackground(index),
@@ -484,7 +487,7 @@ fn native_template() -> Vec<u32> {
         (RECORD_BACKGROUND, BUTTON, [12, 348, 124, 18], TAB, "구역 단색 배경 기록"),
         (RUN_BACKGROUND, BUTTON, [145, 348, 124, 18], TAB, "구역 배경 기록 실행"),
         (RECORD_BODY, BUTTON, [12, 325, 124, 18], TAB, "본문 선택 치환 기록"),
-        (RUN_BODY, BUTTON, [145, 325, 124, 18], TAB, "본문 선택 기록 실행"),
+        (RUN_BODY, BUTTON, [145, 325, 124, 18], TAB, "본문 기록 실행"),
         (DRAFT_LETTER, BUTTON, [12, 302, 100, 18], TAB, "공문 기본 초안"),
         (DRAFT_PLAN, BUTTON, [118, 302, 100, 18], TAB, "계획 기본 초안"),
         (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
@@ -500,6 +503,7 @@ fn native_template() -> Vec<u32> {
         (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "본문·정렬 기록 내보내기"),
         (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "본문·정렬 기록 가져오기"),
         (REQUEST_MANUAL_MODEL, BUTTON, [12, 555, 124, 18], TAB, "본문·정렬 기록 AI 요청"),
+        (RECORD_BODY_LINE, BUTTON, [145, 555, 124, 18], TAB, "본문 한 줄 입력 기록"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

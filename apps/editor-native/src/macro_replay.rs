@@ -869,6 +869,12 @@ impl ApprovedCenterParagraph {
     }
 }
 
+fn plain_single_line_insertion(text: &str) -> bool {
+    const MAX_INSERTION_BYTES: usize = 16 * 1024;
+    !text.is_empty() && text.len() <= MAX_INSERTION_BYTES
+        && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
 pub struct BodySelectionProposal {
     owner: Arc<()>,
     version: DocumentVersion,
@@ -887,9 +893,17 @@ impl BodySelectionProposal {
             return Err(ReplayError::ChangedText);
         }
         if range.bytes.is_empty() {
+            if !plain_single_line_insertion(after) {
+                return Err(ReplayError::ChangedText);
+            }
+            let failure = |error| ReplayError::Recipe(document_error(error));
+            let plain_body = editor.editable_body_addresses_in_section(version, range.paragraph.section)
+                .map_err(failure)?.any(|address| address == range.paragraph)
+                && editor.tables(version, range.paragraph).map_err(failure)?.is_empty();
             let at = range.bytes.start;
-            let beside_tab = paragraph[..at].ends_with('\t') || paragraph[at..].starts_with('\t');
-            if !beside_tab || after.chars().count() != 1 || after.chars().any(char::is_control) {
+            let legacy_tab = after.chars().count() == 1
+                && (paragraph[..at].ends_with('\t') || paragraph[at..].starts_with('\t'));
+            if !plain_body && !legacy_tab {
                 return Err(ReplayError::ChangedText);
             }
         }
@@ -1252,11 +1266,8 @@ impl DocumentMacro {
                 if before == replacement || replacement.chars().any(char::is_control) {
                     return None;
                 }
-                if start == end {
-                    let adjacent = paragraph_before[..*start].ends_with('\t') || paragraph_before[*start..].starts_with('\t');
-                    if !adjacent || replacement.chars().count() != 1 {
-                        return None;
-                    }
+                if start == end && !plain_single_line_insertion(replacement) {
+                    return None;
                 }
                 Some("본문 단일 범위 편집")
             }

@@ -25,13 +25,16 @@ impl BodyPageRemoval {
 
 impl EngineDocument {
     pub(crate) fn preview_body_page_removal(&self, page: u32) -> Result<BodyPageRemoval, EditDocumentError> {
-        if page >= self.core.page_count().saturating_sub(1) {
+        if page == 0 || page >= self.core.page_count().saturating_sub(1) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         self.verify_plain_body_page(page)
     }
 
     pub(super) fn plain_body_page_for_paste(&self, page: u32) -> Result<BodyParagraph, EditDocumentError> {
+        if self.core.page_count() < 2 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         self.verify_plain_body_page(page).map(|owner| owner.paragraph())
     }
 
@@ -40,7 +43,7 @@ impl EngineDocument {
         let doc = self.core.document();
         let [section] = doc.sections.as_slice() else { return Err(unsupported) };
         let pages = self.core.page_count();
-        if pages > 32 || page == 0 || page >= pages
+        if pages > 32 || page >= pages
             || !doc_info_can_rebuild(doc) || !raw_section_can_rebuild(section, &copy_section_model(section))
             || doc.provenance.hwp3_lineage
         {

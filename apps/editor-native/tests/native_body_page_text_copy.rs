@@ -573,7 +573,10 @@ fn different_paper_body_page_is_a_separate_section_in_one_history_entry() {
         let target = editor.open_document(&target_doc.encode(wire).unwrap()).unwrap();
         let target_before = editor.encode_document(target, format).unwrap();
         let source_before = editor.encode_document(source, format).unwrap();
-        assert!(matches!(editor.preview_body_page_removal(target, 2), Err(DocumentError::Unsupported)));
+        for boundary in [0, 2] {
+            assert!(matches!(editor.preview_body_page_removal(target, boundary), Err(DocumentError::Unsupported)));
+            assert!(matches!(editor.preview_body_page_paper_paste(source, boundary, target, 1), Err(DocumentError::Unsupported)));
+        }
         assert!(matches!(editor.preview_body_page_paper_paste(source, 1, source, 1), Err(DocumentError::InvalidRange)));
 
         let cancelled = editor.preview_body_page_paper_paste(source, 1, target, 1).unwrap();
@@ -634,6 +637,33 @@ fn different_paper_body_page_is_a_separate_section_in_one_history_entry() {
         assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(restored_source, 0));
         assert!(editor.section_page_setup(reopened, 2).is_err());
         for (section, index, text) in [(0, 0, "처음"), (0, 1, "가운데"), (0, 2, "마지막"), (1, 0, "붙일 문단")] {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index }).unwrap(), text);
+        }
+        let undone = editor.undo(applied.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), target_before);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), saved_bytes);
+        assert_eq!(editor.encode_document(restored_source, format).unwrap(), source_before);
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+
+        let target = editor.undo(redone).unwrap();
+        let first = editor.preview_body_page_paper_paste(restored_source, 1, target, 0).unwrap();
+        assert_eq!(first.target(), (target, 0));
+        assert!(first.restores_target_paper());
+        let applied = editor.apply_body_page_paper_paste(first).unwrap();
+        assert_eq!(applied.version.revision, target.revision + 1);
+        assert_eq!(applied.caret, TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 });
+        let output = scratch.path().join(format!("after-first.{ext}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let saved_bytes = std::fs::read(&output).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(paper));
+        assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(restored_source, 0));
+        assert_eq!(editor.section_page_setup(reopened, 2), Ok(paper));
+        assert!(editor.section_page_setup(reopened, 3).is_err());
+        for (section, index, text) in [(0, 0, "처음"), (1, 0, "붙일 문단"), (2, 0, "가운데"), (2, 1, "마지막")] {
             assert_eq!(editor.paragraph(reopened, Paragraph { section, index }).unwrap(), text);
         }
         let undone = editor.undo(applied.version).unwrap();

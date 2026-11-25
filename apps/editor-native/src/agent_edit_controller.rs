@@ -361,14 +361,14 @@ impl ModelSession {
         })
     }
 
-    pub(crate) fn prepare_numbering_create(
+    pub(crate) fn prepare_basic_list_create(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
-        numbering: jueony_editor_native::BasicNumbering,
+        list: crate::agent_review::basic_list_create::BasicListCreation,
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
-            let target = preview.prepare_numbering_create_review(scope, numbering).map_err(|error| error.to_string())?;
+            let target = preview.prepare_basic_list_create_review(scope, list).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
-            Ok((PendingDocumentEdit::NumberingCreate(target), comparison))
+            Ok((PendingDocumentEdit::BasicListCreate(target), comparison))
         })
     }
 
@@ -549,8 +549,8 @@ impl ModelSession {
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
-            PendingDocumentEdit::NumberingCreate(target) => next_style_scope()
-                .and_then(|scope| preview.apply_numbering_create_review(target, scope).map_err(|error| error.to_string()))
+            PendingDocumentEdit::BasicListCreate(target) => next_style_scope()
+                .and_then(|scope| preview.apply_basic_list_create_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::NumberingClone(target) => next_style_scope()
                 .and_then(|scope| preview.apply_numbering_clone_review(target, scope).map_err(|error| error.to_string()))

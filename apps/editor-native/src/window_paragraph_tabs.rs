@@ -50,7 +50,6 @@ impl WindowState {
     }
 
     pub(super) fn create_basic_bullet(&self, hwnd: HWND) {
-        use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -63,25 +62,18 @@ impl WindowState {
             return self.set_notice(hwnd, "기본 문자가 이미 저장되어 있습니다. 문단 글머리표 메뉴를 사용하세요.");
         }
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let mut point = POINT::default();
-        if unsafe { GetCursorPos(&mut point) }.is_err() {
-            return self.set_notice(hwnd, "글머리표 메뉴 위치를 확인할 수 없습니다.");
-        }
-        let choices: Vec<_> = available.iter().enumerate()
-            .map(|(index, character)| (index as u16, character.to_string())).collect();
         self.file_prompt.set(true);
-        let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &choices, None);
+        let chosen = choose_basic_bullet(hwnd, &available);
         self.file_prompt.set(false);
         match chosen {
-            Ok(Some(id)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let character = available[usize::from(id)];
+            Ok(Some(character)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 match preview.create_basic_bullet(paragraph, character) {
                     Ok(()) => preview.show_notice("새 기본 글머리표를 현재 문단에 적용했습니다."),
                     Err(_) => preview.show_notice("현재 문단에 새 기본 글머리표를 만들 수 없습니다."),
                 }
             }),
             Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "글머리표 메뉴를 열 수 없습니다."),
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -344,6 +336,18 @@ impl WindowState {
             self.refresh_file_view(hwnd);
         }
     }
+}
+
+pub(super) fn choose_basic_bullet(hwnd: HWND, available: &[char]) -> Result<Option<char>, &'static str> {
+    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.map_err(|_| "글머리표 메뉴 위치를 확인할 수 없습니다.")?;
+    let choices: Vec<_> = available.iter().enumerate()
+        .map(|(index, character)| (index as u16, character.to_string())).collect();
+    crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &choices, None)
+        .map(|choice| choice.and_then(|id| available.get(usize::from(id)).copied()))
+        .map_err(|_| "글머리표 메뉴를 열 수 없습니다.")
 }
 
 pub(super) fn choose_basic_numbering(hwnd: HWND) -> Result<Option<BasicNumbering>, &'static str> {

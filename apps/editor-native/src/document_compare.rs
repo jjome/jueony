@@ -114,6 +114,22 @@ pub struct ParagraphAlignmentChange {
     pub after_alignment: ParagraphAlignment,
 }
 
+/// Zero-based indices into the report. A paragraph offset is relative to the
+/// selected side of its hunk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ComparisonSelection {
+    Body { hunk: usize, paragraph_offset: usize },
+    ParagraphAlignment { change: usize },
+    FlatTableCell { change: usize },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComparisonDestination {
+    pub side: ComparisonSide,
+    pub version: DocumentVersion,
+    pub location: DocumentSourceLocation,
+}
+
 pub struct ComparedCell {
     pub address: CellParagraph,
     pub before: String,
@@ -155,6 +171,50 @@ impl DocumentComparison {
 
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
+    }
+
+    /// Validate both source revisions immediately before resolving a position.
+    /// A missing row or an empty side of a hunk has no destination.
+    pub fn resolve_destination(
+        &self, before_editor: &Jueony, after_editor: &Jueony, side: ComparisonSide,
+        selection: ComparisonSelection,
+    ) -> Result<Option<ComparisonDestination>, DocumentCompareError> {
+        self.validate_current(before_editor, after_editor)?;
+        let (editor, snapshot) = match side {
+            ComparisonSide::Before => (before_editor, &self.before),
+            ComparisonSide::After => (after_editor, &self.after),
+        };
+        let Some(location) = self.selected_location(snapshot, side, selection) else { return Ok(None) };
+        editor.source_text(snapshot.version, location)
+            .map_err(|error| DocumentCompareError::Unreadable { side, error })?;
+        Ok(Some(ComparisonDestination { side, version: snapshot.version, location }))
+    }
+
+    fn selected_location(
+        &self, snapshot: &Snapshot, side: ComparisonSide, selection: ComparisonSelection,
+    ) -> Option<DocumentSourceLocation> {
+        match selection {
+            ComparisonSelection::Body { hunk, paragraph_offset } => {
+                let hunk = self.hunks.get(hunk)?;
+                let range = match side {
+                    ComparisonSide::Before => hunk.before.clone(),
+                    ComparisonSide::After => hunk.after.clone(),
+                };
+                let paragraph = snapshot.paragraphs.get(range)?.get(paragraph_offset)?;
+                Some(DocumentSourceLocation::Body(paragraph.address))
+            }
+            ComparisonSelection::ParagraphAlignment { change } => {
+                let change = self.paragraph_alignment_changes.get(change)?;
+                Some(DocumentSourceLocation::Body(match side {
+                    ComparisonSide::Before => change.before_address,
+                    ComparisonSide::After => change.after_address,
+                }))
+            }
+            ComparisonSelection::FlatTableCell { change } => {
+                let FlatTableComparison::Matched { changes, .. } = self.table.as_ref()? else { return None };
+                Some(DocumentSourceLocation::Cell(changes.get(change)?.address))
+            }
+        }
     }
 
     /// Reject a previously displayed comparison after either source closes or changes.
@@ -482,6 +542,10 @@ mod tests {
                 before_address: target, after_address: target,
                 before_alignment: ParagraphAlignment::Left, after_alignment: ParagraphAlignment::Right,
             }]);
+            assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::After,
+                ComparisonSelection::ParagraphAlignment { change: 0 }), Ok(Some(ComparisonDestination {
+                    side: ComparisonSide::After, version: after, location: DocumentSourceLocation::Body(target),
+                })));
             assert!(matches!(report.flat_table(), Some(FlatTableComparison::Unavailable)));
             assert_eq!(report.validate_current(&editor, &editor), Ok(()));
             assert!(editor.encode_document(before, format).unwrap() == before_snapshot);
@@ -536,6 +600,14 @@ mod tests {
         assert_eq!(report.after_paragraphs()[2], ComparedParagraph {
             address: Paragraph { section: 0, index: 2 }, text: "앞😀é끝".to_owned(),
         });
+        let changed = ComparisonSelection::Body { hunk: 3, paragraph_offset: 0 };
+        for (side, version, index) in [(ComparisonSide::Before, before, 3), (ComparisonSide::After, edited, 2)] {
+            assert_eq!(report.resolve_destination(&editor, &editor, side, changed), Ok(Some(ComparisonDestination {
+                side, version, location: DocumentSourceLocation::Body(Paragraph { section: 0, index }),
+            })));
+        }
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::After,
+            ComparisonSelection::Body { hunk: 1, paragraph_offset: 0 }), Ok(None));
         assert!(!format!("{report:?} {:?}", report.before_paragraphs()).contains("삭제할 문단"));
         let repeated = compare_documents(&editor, before, &editor, edited).unwrap();
         assert_eq!(repeated.hunks(), report.hunks());
@@ -550,6 +622,8 @@ mod tests {
         assert_eq!(report.validate_current(&editor, &editor), Err(DocumentCompareError::Unreadable {
             side: ComparisonSide::After, error: DocumentError::StaleVersion,
         }));
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::Before, changed),
+            Err(DocumentCompareError::Unreadable { side: ComparisonSide::After, error: DocumentError::StaleVersion }));
         let redone = editor.redo(undone).unwrap();
         assert_eq!(editor.paragraph(redone, final_position).unwrap(), "마무리");
     }
@@ -566,29 +640,46 @@ mod tests {
             table: editor.tables(version, anchor).unwrap()[0], row: 0, column: 0, paragraph: 0,
         };
         let original = editor.replace_cell_text(ReplaceCellText {
-            version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "셀 내용 하나",
+            version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "1,200만 원",
         }).unwrap().version;
         let file = editor.encode_document(original, DocumentFormat::Hwp).unwrap();
         let revised = editor.replace_cell_text(ReplaceCellText {
             version: original,
-            range: CellTextRange { paragraph: cell, bytes: 0.."셀 내용 하나".len() },
-            replacement: "셀 내용 둘",
+            range: CellTextRange { paragraph: cell, bytes: 0.."1,200만 원".len() },
+            replacement: "1,450만 원",
         }).unwrap().version;
         let revised_file = editor.encode_document(revised, DocumentFormat::Hwpx).unwrap();
         let before = editor.open_document(&file).unwrap();
         let after = editor.open_document(&revised_file).unwrap();
-        assert_eq!(editor.source_text(before, DocumentSourceLocation::Cell(cell)).unwrap(), "셀 내용 하나");
-        assert_eq!(editor.source_text(after, DocumentSourceLocation::Cell(cell)).unwrap(), "셀 내용 둘");
+        assert_eq!(editor.source_text(before, DocumentSourceLocation::Cell(cell)).unwrap(), "1,200만 원");
+        assert_eq!(editor.source_text(after, DocumentSourceLocation::Cell(cell)).unwrap(), "1,450만 원");
 
         let report = compare_documents(&editor, before, &editor, after).unwrap();
         let body = report.before_paragraphs();
         assert_eq!(body, report.after_paragraphs());
         assert!(body.iter().any(|item| item.text.is_empty()));
         assert_eq!(body.first().unwrap().address, FIRST);
-        assert!(body.iter().all(|item| item.address != anchor && !item.text.starts_with("셀 내용")));
+        assert!(body.iter().all(|item| item.address != anchor && !item.text.contains("만 원")));
         assert!(body.iter().any(|item| item.address.index > 1 && item.text == "테이블 뒤"));
         assert_eq!(report.hunks().len(), 1);
         assert_eq!(report.hunks()[0].kind, ParagraphChangeKind::Equal);
+        let selected = ComparisonSelection::FlatTableCell { change: 0 };
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::Before, selected), Ok(None));
+        let before_bytes = editor.encode_document(before, DocumentFormat::Hwp).unwrap();
+        let after_bytes = editor.encode_document(after, DocumentFormat::Hwpx).unwrap();
+        let report = compare_documents_with_flat_table(&editor, before, &editor, after).unwrap();
+        for (side, version) in [(ComparisonSide::Before, before), (ComparisonSide::After, after)] {
+            assert_eq!(report.resolve_destination(&editor, &editor, side, selected), Ok(Some(ComparisonDestination {
+                side, version, location: DocumentSourceLocation::Cell(cell),
+            })));
+        }
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::After,
+            ComparisonSelection::FlatTableCell { change: 1 }), Ok(None));
+        assert!(editor.encode_document(before, DocumentFormat::Hwp).unwrap() == before_bytes);
+        assert!(editor.encode_document(after, DocumentFormat::Hwpx).unwrap() == after_bytes);
+        editor.close_document(before).unwrap();
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::After, selected),
+            Err(DocumentCompareError::Unreadable { side: ComparisonSide::Before, error: DocumentError::DocumentNotFound }));
     }
 
     #[test]

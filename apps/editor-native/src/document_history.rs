@@ -1,14 +1,26 @@
 use crate::{
     DocumentFormat, SaveReceipt,
-    workspaces::{WorkspaceId, WorkspaceStore, WorkspaceStoreError},
+    workspaces::{FolderRelativePath, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceRootError, WorkspaceStore, WorkspaceStoreError},
 };
 use jueony_document_history_gix::{Format, WorkspaceHistory as Repository};
+use std::path::Path;
 
 #[derive(Debug)]
 pub enum HistoryError {
     Workspace(WorkspaceStoreError),
     MissingWorkspace,
+    WorkRoot(WorkspaceRootError),
     Backend(jueony_document_history_gix::Error),
+}
+
+pub(crate) fn authorize_save_path(
+    store: &mut WorkspaceStore, workspace: WorkspaceId, path: &Path,
+) -> Result<ResolvedWorkspaceDirectory, HistoryError> {
+    let parent = path.parent().ok_or(HistoryError::WorkRoot(WorkspaceRootError::OutsideRoot))?;
+    let name = path.file_name().ok_or(HistoryError::WorkRoot(WorkspaceRootError::OutsideRoot))?;
+    FolderRelativePath::parse(Path::new(name)).map_err(|error| HistoryError::WorkRoot(error.into()))?;
+    store.refresh().map_err(HistoryError::Workspace)?;
+    store.resolve_work_root_save_parent(workspace, parent).map_err(HistoryError::WorkRoot)
 }
 
 pub struct WorkspaceSaveOutcome {
@@ -42,3 +54,7 @@ fn history_format(format: DocumentFormat) -> Format {
         DocumentFormat::Hwpx => Format::Hwpx,
     }
 }
+
+#[cfg(test)]
+#[path = "document_history_tests.rs"]
+mod tests;

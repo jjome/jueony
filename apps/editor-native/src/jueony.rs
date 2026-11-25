@@ -2011,8 +2011,11 @@ impl Jueony {
         &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
         workspace: crate::workspaces::WorkspaceId, document: &str, name: &str,
     ) -> Result<crate::document_history::WorkspaceSaveOutcome, FileError> {
-        use crate::document_history::{WorkspaceHistory, WorkspaceSaveOutcome};
+        use crate::document_history::{WorkspaceHistory, WorkspaceSaveOutcome, authorize_save_path};
+        let authorization = authorize_save_path(store, workspace, self.host.bound_save_path(version)?);
         let (receipt, history) = self.host.save_document_with_history(version, |receipt, bytes| {
+            let _held = authorization?;
+            let _current = authorize_save_path(store, workspace, &receipt.path)?;
             WorkspaceHistory::open(store, workspace)?.record_verified(document, name, receipt, bytes)
         })?;
         Ok(WorkspaceSaveOutcome { receipt, history })

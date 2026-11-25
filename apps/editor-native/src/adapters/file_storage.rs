@@ -99,6 +99,11 @@ impl FileBinding {
         self.format
     }
 
+    #[cfg(windows)]
+    pub(crate) fn path(&self) -> &Path {
+        &self.file.path
+    }
+
     pub(crate) fn verify_source(&self) -> Result<(), FileError> {
         self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
     }

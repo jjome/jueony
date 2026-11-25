@@ -1,15 +1,13 @@
-#![cfg(windows)]
-
 use std::fs;
 
-use jueony_editor_native::{
+use crate::{
     DocumentFormat, FileError, Paragraph, ReplaceText, TextRange, open,
     document_history::{HistoryError, WorkspaceHistory},
-    workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+    workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceRootError, WorkspaceStore},
 };
 
 #[test]
-fn workspace_save_records_only_verified_file_bytes_and_keeps_disk_receipts() {
+fn native_workspace_history() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = WorkspaceStore::open(temp.path()).unwrap();
     let mut create_workspace = |name| match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
@@ -18,12 +16,18 @@ fn workspace_save_records_only_verified_file_bytes_and_keeps_disk_receipts() {
     };
     let a = create_workspace("A");
     let b = create_workspace("B");
+    let root_a = temp.path().join("work-a");
+    let root_b = temp.path().join("work-b");
+    fs::create_dir(&root_a).unwrap();
+    fs::create_dir(&root_b).unwrap();
+    store.set_work_root(a, Some(&root_a)).unwrap();
+    store.set_work_root(b, Some(&root_b)).unwrap();
     assert!(!temp.path().join("DocumentHistory").exists());
 
     let mut editor = open();
     let body = Paragraph { section: 0, index: 0 };
     for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-        let path = temp.path().join(format!("source.{extension}"));
+        let path = root_a.join(format!("source.{extension}"));
         let blank = editor.create_document().unwrap();
         let opened = editor.replace_text(ReplaceText {
             version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "원본",
@@ -54,12 +58,27 @@ fn workspace_save_records_only_verified_file_bytes_and_keeps_disk_receipts() {
         let second = fs::read(&path).unwrap();
         assert_ne!(first, second);
         assert_eq!(history_a.read("문서", format, "v1").unwrap().as_deref(), Some(first.as_slice()));
-        editor.save_workspace_document(next, &mut store, b, "문서", "v1").unwrap().history.unwrap();
-        assert_eq!(history_b.read("문서", format, "v1").unwrap().as_deref(), Some(fs::read(&path).unwrap().as_slice()));
+        let cross = editor.save_workspace_document(next, &mut store, b, "문서", "v1").unwrap();
+        assert_eq!(cross.receipt.path, path);
+        assert!(matches!(cross.history, Err(HistoryError::WorkRoot(WorkspaceRootError::OutsideRoot))));
+        assert_eq!(history_b.read("문서", format, "v1").unwrap(), None);
 
+        let other_path = root_b.join(format!("source.{extension}"));
+        editor.save_new_file(next, other_path.clone()).unwrap();
+        editor.save_workspace_document(next, &mut store, b, "문서", "v1").unwrap().history.unwrap();
+        assert_eq!(history_b.read("문서", format, "v1").unwrap().as_deref(), Some(fs::read(other_path).unwrap().as_slice()));
+
+        let outside = temp.path().join(format!("outside.{extension}"));
+        editor.save_new_file(next, outside.clone()).unwrap();
+        let rejected = editor.save_workspace_document(next, &mut store, a, "문서", "outside").unwrap();
+        assert_eq!(rejected.receipt.path, outside);
+        assert!(matches!(rejected.history, Err(HistoryError::WorkRoot(WorkspaceRootError::OutsideRoot))));
+        assert_eq!(history_a.read("문서", format, "outside").unwrap(), None);
+
+        let rebound = editor.open_file(path.clone()).unwrap();
         fs::write(&path, &first).unwrap();
         assert!(matches!(
-            editor.save_workspace_document(next, &mut store, a, "문서", "external"),
+            editor.save_workspace_document(rebound, &mut store, a, "문서", "external"),
             Err(FileError::ExternalChange)
         ));
         assert_eq!(history_a.read("문서", format, "external").unwrap(), None);

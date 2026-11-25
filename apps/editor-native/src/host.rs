@@ -1652,6 +1652,12 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn bound_save_path(&self, version: DocumentVersion) -> Result<&std::path::Path, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).map(FileBinding::path).ok_or(FileError::NoFileBinding)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn save_document_with_history<E>(
         &mut self, version: DocumentVersion,
         record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,

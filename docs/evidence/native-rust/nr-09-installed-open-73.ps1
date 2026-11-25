@@ -81,6 +81,7 @@ foreach ($pair in 0..5) {
             if ($load.buildersBefore -or $load.buildersAfter -or $load.cpu -gt 35 -or $load.freeBytes -lt 2GB) {
                 throw 'Host load or memory precondition failed.'
             }
+            $startedUtc = [DateTime]::UtcNow.ToString('o')
             $timer = [Diagnostics.Stopwatch]::StartNew()
             $editor = Start-TestProcess $kit.exe @($source) $out
             try {
@@ -91,10 +92,12 @@ foreach ($pair in 0..5) {
                     Start-Sleep -Milliseconds 5
                 } while ($true)
                 $timer.Stop()
+                $observedUtc = [DateTime]::UtcNow.ToString('o')
                 $builders = Get-Builders
                 if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode) { throw 'Editor did not close normally.' }
                 if ((Get-FileHash $source).Hash -cne $hashes[$format]) { throw 'Synthetic source changed.' }
-                [pscustomobject]@{pair=$pair; format=$format; kit=$kit.id; milliseconds=$timer.Elapsed.TotalMilliseconds; buildersAtWindow=$builders} |
+                [pscustomobject]@{pair=$pair; format=$format; kit=$kit.id; milliseconds=$timer.Elapsed.TotalMilliseconds;
+                    startedUtc=$startedUtc; observedUtc=$observedUtc; buildersAtWindow=$builders} |
                     ConvertTo-Json -Compress | Add-Content "$out/opens.jsonl"
                 if ($builders) { throw 'Build overlap at document window observation.' }
             } finally { Stop-TestProcess $editor; $editor.Dispose() }

@@ -375,11 +375,14 @@ mod tests {
         EditAndUndo,
         ReplaceEditor,
         ReplaceSource(PathBuf, Vec<u8>),
+        ReplaceSourceIdentity(PathBuf),
+        LockSource(PathBuf),
         SwitchTab(PathBuf),
     }
 
     thread_local! {
         static ACTION: RefCell<Option<Action>> = const { RefCell::new(None) };
+        static SIZE_SOURCE_LOCK: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
     }
 
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -427,6 +430,16 @@ mod tests {
                         state.preview.replace(next);
                     }
                     Action::ReplaceSource(path, bytes) => std::fs::write(path, bytes).unwrap(),
+                    Action::ReplaceSourceIdentity(path) => {
+                        let displaced = path.with_extension("displaced");
+                        std::fs::rename(&path, &displaced).unwrap();
+                        std::fs::copy(displaced, path).unwrap();
+                    }
+                    Action::LockSource(path) => {
+                        use std::os::windows::fs::OpenOptionsExt;
+                        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+                        SIZE_SOURCE_LOCK.replace(Some(lock));
+                    }
                     Action::SwitchTab(input) => assert!(state.create_document_tab(owner, Some(input))),
                     _ => {}
                 }
@@ -1577,6 +1590,21 @@ mod tests {
                     version: source, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
                 }).unwrap().version;
             }
+            let hwpx = editor.encode_document(source, DocumentFormat::Hwpx).unwrap();
+            let protected_fixtures = [
+                ("protected-cell", "<hp:tc ", 2, " protect=\"0\"", " protect=\"1\""),
+                ("locked-table", "<hp:tbl ", 0, " lock=\"0\"", " lock=\"1\""),
+            ].map(|(name, tag, index, old, new)| {
+                let bytes = rewrite_table_fixture(&hwpx, |mut xml| {
+                    let start = xml.match_indices(tag).nth(index).unwrap().0;
+                    let end = start + xml[start..].find('>').unwrap();
+                    let attributes = xml[start..end].replace(old, new);
+                    assert_ne!(attributes, xml[start..end]);
+                    xml.replace_range(start..end, &attributes);
+                    xml
+                });
+                (name, bytes)
+            });
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = scratch.path().join(format!("source.{ext}"));
                 let other = scratch.path().join(format!("other.{ext}"));
@@ -1627,6 +1655,14 @@ mod tests {
                 assert!(!state.preview.borrow().has_unsaved_changes());
                 assert_eq!(std::fs::read(&input).unwrap(), replacement);
                 std::fs::write(&input, &bytes).unwrap();
+
+                open_dialog(&window, Action::LockSource(input.clone()));
+                assert!(SIZE_SOURCE_LOCK.with_borrow_mut(Option::take).is_some());
+                assert_eq!(state.preview.borrow().notice(), Some("표 크기 창을 열었을 때의 대상이 변경되었습니다."));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), original);
+                assert_eq!(selected_size(), initial);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
 
                 let unchanged = scratch.path().join(format!("unchanged.{ext}"));
                 state.preview.borrow_mut().save_new_file(unchanged.clone()).unwrap();
@@ -1688,9 +1724,52 @@ mod tests {
                             (if column == 0 { applied.0 } else { width }, if row == 0 { applied.1 } else { height }));
                     }
                 }
-                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                state.open_document_path(hwnd, input.clone());
+                click_table_cell(&window, 0, 0, false);
+                let original = version();
+                open_dialog(&window, Action::ReplaceSourceIdentity(input.clone()));
+                assert_eq!(notice(), stale);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), original);
+                assert_eq!(selected_size(), initial);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                std::fs::remove_file(input.with_extension("displaced")).unwrap();
                 assert_eq!(std::fs::read(other).unwrap(), bytes);
-                println!("{ext}: exact modal units, cancel, stale editor/selection/version/tab/source, one Undo/Redo and reopen");
+                println!("{ext}: exact modal units, cancel, stale editor/selection/version/tab/source, identical-byte replacement, sharing lock, one Undo/Redo and reopen");
+
+                for (case, fixture) in &protected_fixtures {
+                    let mut verifier = jueony_editor_native::open();
+                    let fixture_version = verifier.open_document(fixture).unwrap();
+                    let protected = if format == DocumentFormat::Hwpx {
+                        fixture.clone()
+                    } else {
+                        verifier.encode_document(fixture_version, format).unwrap()
+                    };
+                    let path = scratch.path().join(format!("{case}.{ext}"));
+                    std::fs::write(&path, &protected).unwrap();
+                    let protected_version = verifier.open_file(path.clone()).unwrap();
+                    let table = verifier.tables(protected_version, anchor).unwrap()[0];
+                    let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                    let baseline = verifier.page_layout(protected_version, 0..1).unwrap();
+                    assert!(verifier.set_table_cell_size(protected_version, cell, (PageLength(11339), precise.1)).is_err(), "{ext}/{case}");
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    click_table_cell(&window, 0, 0, false);
+                    let before = version();
+                    assert!(!edit_menu_enabled(hwnd, MenuCommand::TableCellSize), "{ext}/{case}");
+                    command(hwnd, MenuCommand::TableCellSize);
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(version(), before);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert_eq!(std::fs::read(path).unwrap(), protected);
+                    let output = scratch.path().join(format!("{case}-copy.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let reopened = verifier.open_file(output).unwrap();
+                    assert_eq!(verifier.page_layout(reopened, 0..1).unwrap(), baseline, "{ext}/{case}");
+                    let table = verifier.tables(reopened, anchor).unwrap()[0];
+                    assert!(verifier.table_cell_size(reopened, CellParagraph { table, ..cell }).is_err());
+                    println!("{ext}/{case}: size edit disabled; bytes, layout, Undo and reopened protection retained");
+                }
             }
         });
     }

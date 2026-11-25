@@ -719,17 +719,6 @@ impl EngineDocument {
         Ok(PageLayout { total_pages, pages })
     }
 
-    pub(super) fn direct_body_rectangle_pair(
-        &self, page: u32,
-    ) -> Result<Option<[crate::PageBasicRectangle; 2]>, LayoutDocumentError> {
-        if page >= self.core.page_count() {
-            return Err(LayoutDocumentError::InvalidPageRange);
-        }
-        let tree = self.core.build_page_render_tree(page)
-            .map_err(|_| LayoutDocumentError::LayoutFailed)?;
-        Ok(objects::preview_basic_rectangles(&self.core, &tree.root, page_rect(tree.root.bbox)))
-    }
-
     fn project_page(&self, index: u32, include_content: bool) -> Result<Page, LayoutDocumentError> {
         self.project_page_inner(index, include_content, false)
     }
@@ -741,6 +730,12 @@ impl EngineDocument {
             self.core.build_page_render_tree(index)
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
+        let rectangles = include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten();
+        let (basic_rectangle, basic_rectangle_pair) = match rectangles {
+            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None),
+            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair)),
+            None => (None, None),
+        };
         let mut page = Page {
             png_background: self.project_png_background(index, &tree.root),
             gradient_background: tree.root.children.iter().find_map(|node| {
@@ -774,8 +769,7 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
-            basic_rectangle_pair: include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten(),
-            basic_rectangle: include_content.then(|| objects::preview_basic_rectangle(&self.core, &tree.root, size)).flatten(),
+            basic_rectangle, basic_rectangle_pair,
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);

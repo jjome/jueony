@@ -21,3 +21,11 @@ cargo test --offline --locked --jobs 1 --manifest-path engine/rhwp-wrap/Cargo.to
 전용 오프라인 Windows GNU 캐시에서 `view_preferences` 표적 20건이 통과했다. 신규 HWP/HWPX 검사에서 실제 저장·재열기한 쌍의 역순과 활성 위치, 중복과 다른 업무·쪽·내용 지문 거절, 점유 핸들에 의한 게시 실패 시 기존 쌍과 문서 원본 보존을 검사했다. 기존 단일 스키마 6 회귀도 통과했다. 로그는 `build/rhwp-wrap/n015-pair-ui-3fd60da4/storage.log`다.
 
 실제 HWND `n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus`를 추가하고 링크 없는 타입 검사를 실행했다. 01의 릴리스 캐시를 사용하거나 GUI 실행 파일을 새로 링크하지 않았다. 실제 마우스 입력·활성 테두리 렌더링·창 재열기 실측은 01과 링크 순번 조율 후 남는다. 통합 시 공유 지점은 `window.rs`의 버튼 다운·페인트, `preview.rs`의 사각형 포커스 초기화와 단일 개체 전용 가드, `rhwp.rs`의 페이지 생성부다. 04 쪽 붙이기와 접하는 `rhwp/pictures.rs`·`jueony.rs`에는 새 쌍을 PNG 단독 쪽으로 잘못 판단하지 않도록 가드만 추가했다.
+
+## 페이지 후보 탐색 통합과 인쇄 대조
+
+`project_page_inner`는 하나의 기존 렌더 트리에서 후보를 한 번 모은다. 적격 후보 하나면 기존 `basic_rectangle`을, 정확히 두 개면 소유 주소 순서로 `basic_rectangle_pair`를 채운다. 공개 별도 쌍 조회와 그 별도 트리 생성은 삭제했다. 양형식 표적은 제품의 일반 `layout` 결과를 읽는다.
+
+직접 Windows GNU 래퍼 연결로 일반 layout과 합성 인라인 PNG 인쇄 대조 두 표적이 통과했다. 양형식 사각형 쌍의 화면 투영 전후 동일 쪽 PDF 바이트가 일치했다. PNG는 일반 투영에서 그림을 확인했고 인쇄 미리보기 PDF 바이트가 일반 PDF 출력과 일치했다. 화면 선택과 활성 테두리는 앱의 `Frame`에만 있으며, 실제 인쇄와 미리보기는 문서와 쪽을 엔진의 `render_pages_pdf_native`에 넘긴다. 물리 프린터와 실제 HWND 선택은 실행하지 않았다. D2Coding 폴백 미설치 경고가 있었으며 글꼴 외관은 비교 범위에 포함되지 않는다.
+
+실행은 `build/rhwp-wrap/n015-pair-one-pass/pair.ps1`, 결과는 같은 폴더의 `pair.log`다. 새 앱·릴리스 링크는 생략했다. 04 후보 `4ad131de`와 `813c7cc9`, 로컬 main `41a71932`에 대해 `git merge-tree --write-tree`를 실행했다.

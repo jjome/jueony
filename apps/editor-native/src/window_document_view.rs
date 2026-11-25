@@ -127,27 +127,27 @@ impl WindowState {
         let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
         let field = preview.selected_cell_input_field(focus)?;
         let snapshot = binding.store.load_cell_input_field_view()
-            .map_err(|error| report_cell_input_field_view_error("load", error)).ok()?;
+            .map_err(|error| report_cell_input_field_view_error("load", &error)).ok()?;
         let range = snapshot.value().and_then(|saved| saved.restore(fingerprint, &field));
         Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
     }
 
     pub(super) fn persist_cell_input_field_view(
         &self, opened: OpenCellInputFieldView, focus: &CellInputFieldFocus, range: (usize, usize),
-    ) {
+    ) -> Result<(), ViewPreferencesError> {
         let binding = self.document_view.borrow();
-        let Some(binding) = binding.as_ref() else { return };
+        let Some(binding) = binding.as_ref() else { return Ok(()) };
         let preview = self.preview.borrow();
         if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
             || self.cell_input_field_fingerprint(binding, &preview) != Some(opened.fingerprint)
         {
-            return;
+            return Ok(());
         }
-        let Some(field) = preview.selected_cell_input_field(focus) else { return };
-        let Some(selection) = CellInputFieldView::capture(opened.fingerprint, &field, range) else { return };
-        if let Err(error) = binding.store.save_cell_input_field_view(&opened.snapshot, selection) {
-            report_cell_input_field_view_error("save", error);
-        }
+        let Some(field) = preview.selected_cell_input_field(focus) else { return Ok(()) };
+        let Some(selection) = CellInputFieldView::capture(opened.fingerprint, &field, range) else {
+            return Ok(());
+        };
+        cell_input_field_publication_result(binding.store.save_cell_input_field_view(&opened.snapshot, selection))
     }
 
     fn cell_input_field_fingerprint(
@@ -370,7 +370,7 @@ impl DocumentViewBinding {
     }
 }
 
-fn report_cell_input_field_view_error(operation: &str, error: ViewPreferencesError) {
+fn report_cell_input_field_view_error(operation: &str, error: &ViewPreferencesError) {
     let reason = match error {
         ViewPreferencesError::Publish(error) => format!("publish kind={:?} os={:?}", error.kind(), error.raw_os_error()),
         ViewPreferencesError::Io(error) => format!("io kind={:?} os={:?}", error.kind(), error.raw_os_error()),
@@ -378,4 +378,37 @@ fn report_cell_input_field_view_error(operation: &str, error: ViewPreferencesErr
     };
     // GUI invocations may have no standard error handle. Reporting is best effort.
     let _ = writeln!(io::stderr().lock(), "N016 cell input field view {operation}: {reason}");
+}
+
+fn cell_input_field_publication_result(
+    result: Result<(), ViewPreferencesError>,
+) -> Result<(), ViewPreferencesError> {
+    match result {
+        // A newer snapshot owns the selection; the older modal has nothing to write.
+        Ok(()) | Err(ViewPreferencesError::Conflict) => Ok(()),
+        Err(error) => {
+            report_cell_input_field_view_error("save", &error);
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod cell_input_field_publication_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_or_stale_selection_stays_silent_but_failed_publication_is_reportable() {
+        assert!(cell_input_field_publication_result(Ok(())).is_ok());
+        assert!(cell_input_field_publication_result(Err(ViewPreferencesError::Conflict)).is_ok());
+        let denied = io::Error::from_raw_os_error(5);
+        assert!(matches!(
+            cell_input_field_publication_result(Err(ViewPreferencesError::Publish(denied))),
+            Err(ViewPreferencesError::Publish(error)) if error.raw_os_error() == Some(5)
+        ));
+        assert!(matches!(
+            cell_input_field_publication_result(Err(ViewPreferencesError::Busy)),
+            Err(ViewPreferencesError::Busy)
+        ));
+    }
 }

@@ -26,3 +26,11 @@ llvm-readobj --file-headers --coff-imports "$bin/jueony-editor-native.exe" "$bin
 ```
 
 별도 경로에 있던 준비 캐시 두 곳을 대조해 소스 ID `51a97fdb577378f1`, 패치 254개, 파일 2,117개를 확인했다. 기준 엔진을 새로 구성하는 검증은 이번에 실행하지 않았다. 통제 검사 8건에서 정상 대조, 패치 이름·개수·SHA·입력 ID 불일치, 매니페스트 유지 상태에서 소스 수정·삭제·추가의 각 결과를 확인했다. 로그는 `build/g004`의 `prepared.json`, `controlled.log`, `checkpoint-*.log`, `*-metadata.json`, `*-imports.txt`, `gui.log`, `cli-inspect.json`에 있다.
+
+## Windows 준비 소스와 오프라인 키트 재검증
+
+2026-11-26에 `ae782c0c842dfd6a7430da40e1c1f9b1180b74e2`의 앱·래퍼·엔진 패치·빌드 스크립트를 `git diff --exit-code HEAD -- <경로>`로 대조했다. Git의 줄바꿈 정규화가 적용된 비교에서 차이는 0건이었다. 현재 앱과 래퍼 트리 지문은 각각 `9321ea2aa324c965c6e0da8329692ece8f4b4409`, `ec43784339a6f347c200e048cbc5cd7fd5305844`다.
+
+현재 작업 트리의 준비 엔진을 `c13a65cc5` 휴대용 키트 빌드가 사용한 별도 준비 트리와 대조했다. `Test-NativePreparedEngine.ps1`로 저장소의 실제 패치 이름·순서·바이트 해시 및 입력 ID를 두 트리와 대조하고, 매니페스트와 빌드 부산물을 제외한 구성 파일 **2,117개**의 상대 경로와 SHA-256이 일치함을 확인했다. 결과는 엔진 ID `2d33cc40da36477e`, 패치 **256개**, 종료 코드 `0`이었다.
+
+`c13a65cc5a08d46ed35f73114405cd134faf329b` 키트의 빌드 스크립트는 링크 전에 해당 커밋과 제품 소스의 Git 정규화 비교를 통과해야 영수증을 쓴다. 해당 앱과 래퍼 트리 지문은 각각 `3fad3974a1db5dceffa4f9279420af93849d6c26`, `849ea4ad6ca9829e3a7d307be542e73138dd112d`다. `Package-NativeEditor.ps1 -VerifyDirectory`에 키트의 기대 매니페스트 SHA-256 `4dcc870a59c9162f2efddf6a139ff67ba3be47b7dc66be51be8d51a58c1aa0af`를 지정해 바이너리와 고지 파일의 크기·SHA-256을 다시 검사했고 종료 코드는 `0`이었다. [키트 빌드와 자산별 지문](nr-25-c13a65cc5-windows-kit.md)

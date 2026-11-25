@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 63.4%** · 기능별 실행 작업 완료 156/246 · 부분 82
+**전체 구현 완료율 63.8%** · 기능별 실행 작업 완료 157/246 · 부분 81
 
-검증 80/246 · 부분 157 · Agent 63/121 · 부분 21
+검증 81/246 · 부분 156 · Agent 63/121 · 부분 21
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 8 | 11/21 · 부분 9 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 4/25 · 부분 21 | 3/25 · 부분 21 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 5/25 · 부분 20 | 4/25 · 부분 20 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -628,7 +628,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [G001](<features/16-architecture-and-validation.md#g001>) rhwp 고정 소스·Rust/WASM 검수 빌드 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
-| [G004](<features/16-architecture-and-validation.md#g004>) 앱/엔진 소스와 검수 자산 해시 대조 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) |
+| [G004](<features/16-architecture-and-validation.md#g004>) 앱/엔진 소스와 검수 자산 해시 대조 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) · [256패치 준비 소스 2,117개와 키트 자산 SHA-256 대조](evidence/native-rust/r13-g004-native-runtime-boundary.md#windows-준비-소스와-오프라인-키트-재검증) |
 | [R00](<features/16-architecture-and-validation.md#r00>) 현재 동작과 데이터 기준 고정 | [NR-01](#nr-01) · [NR-09](#nr-09) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [R13](<features/16-architecture-and-validation.md#r13>) iframe와 빌드 패치 의존을 adapter로 격리 | [NR-01](#nr-01) · [NR-16](#nr-16) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [런타임·준비 엔진](evidence/native-rust/r13-g004-native-runtime-boundary.md) · [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md) |

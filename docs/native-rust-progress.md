@@ -114,7 +114,7 @@
 
 **새 문서 한글 2024 비교**
 
-Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기.
+Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기. 26b3b61d 정규 GUI의 HWP·HWPX 표 문서에서 PDF 내보내기 취소 뒤 탭·원본·작업 사본을 보존했다. 수락 경로 탐색에서 HWP PDF 미생성을 관찰했고 독립 한글 2024는 실행하지 못했다. [정규 PDF 내보내기 취소 검증](evidence/native-rust/nr-08-26b3b61d-installed-pdf-export-cancel.md)
 
 [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md)
 

@@ -1,3 +1,6 @@
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_a003_wire_test.rs"]
+mod window_agent_a003_wire_test;
 use super::*;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "n032_model_replan_test.rs"]

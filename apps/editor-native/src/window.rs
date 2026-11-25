@@ -197,6 +197,8 @@ mod cell_find_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_comparison_test.rs"]
 mod comparison_test;
+#[path = "window_history_comparison.rs"]
+mod history_comparison;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -3151,18 +3153,7 @@ impl WindowState {
             invalidate(hwnd);
             return;
         }
-        // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
-        if self.file_prompt.replace(true) {
-            return;
-        }
-        self.cancel_text_drag(hwnd);
-        if !self.close_find_dialog() {
-            self.file_prompt.set(false);
-            self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
-            return;
-        }
-        if !self.drain_tsf(hwnd, true) {
-            self.file_prompt.set(false);
+        if !self.begin_file_prompt(hwnd) {
             return;
         }
         match command {
@@ -3239,6 +3230,28 @@ impl WindowState {
             }
             FileCommand::Close => {}
         }
+        self.end_file_prompt(hwnd);
+    }
+
+    fn begin_file_prompt(&self, hwnd: HWND) -> bool {
+        // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
+        if self.file_prompt.replace(true) {
+            return false;
+        }
+        self.cancel_text_drag(hwnd);
+        if !self.close_find_dialog() {
+            self.file_prompt.set(false);
+            self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+            return false;
+        }
+        if !self.drain_tsf(hwnd, true) {
+            self.file_prompt.set(false);
+            return false;
+        }
+        true
+    }
+
+    fn end_file_prompt(&self, hwnd: HWND) {
         self.file_prompt.set(false);
         if unsafe { IsWindow(Some(hwnd)).as_bool() } {
             self.tsf_update(hwnd);
@@ -3316,7 +3329,15 @@ impl WindowState {
             Ok(version) => version,
             Err(error) => return self.set_notice(hwnd, file_error_message(error)),
         };
-        let compared = self.preview.borrow().compare_body(&other, version);
+        self.show_open_document_comparison(hwnd, tab, &other, version, || true);
+    }
+
+    fn show_open_document_comparison(
+        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
+        other: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
+        scope_is_current: impl FnOnce() -> bool,
+    ) {
+        let compared = self.preview.borrow().compare_body(other, version);
         let compared = match compared {
             Ok(compared) => compared,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -3330,12 +3351,12 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         if self.active_document_tab() != tab || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
-            || self.active_document_tab() != tab
+            || self.active_document_tab() != tab || !scope_is_current()
         {
             return self.set_notice(hwnd, "비교를 시작한 문서의 위치를 확인할 수 없습니다.");
         }
         let Some(&(selection, _)) = targets.get(index) else { return };
-        let rect = self.preview.borrow_mut().follow_comparison(&compared, &other, selection);
+        let rect = self.preview.borrow_mut().follow_comparison(&compared, other, selection);
         let Some(rect) = rect else {
             return self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
         };

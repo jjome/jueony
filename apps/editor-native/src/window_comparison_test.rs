@@ -117,3 +117,120 @@ fn exercise_comparison(format: DocumentFormat, extension: &str) {
     assert_eq!(std::fs::read(before).unwrap(), original_bytes);
     assert_eq!(std::fs::read(after).unwrap(), revised);
 }
+
+thread_local! {
+    // The first popup chooses the Git row. The second chooses the current-document destination.
+    static HISTORY_DRIVE: Cell<Option<(bool, usize, Instant)>> = const { Cell::new(None) };
+    static HISTORY_REVIEW: Cell<Option<isize>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn drive_history_comparison(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some((in_comparison, target, deadline)) = HISTORY_DRIVE.get() else { return };
+    let list = if in_comparison { 110 } else { 100 };
+    let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP).ok() }
+        .filter(|popup| *popup != owner && unsafe { GetDlgItem(Some(*popup), list) }.is_ok());
+    let Some(popup) = popup else {
+        if Instant::now() >= deadline {
+            HISTORY_DRIVE.set(None);
+            unsafe { PostQuitMessage(1) };
+        }
+        return;
+    };
+    let count = unsafe { SendDlgItemMessageW(popup, list, LB_GETCOUNT, WPARAM(0), LPARAM(0)) }.0;
+    let index = if in_comparison { target } else { 0 };
+    if in_comparison {
+        HISTORY_REVIEW.set(Some(count));
+        HISTORY_DRIVE.set(None);
+    } else {
+        HISTORY_DRIVE.set(Some((true, target, deadline)));
+    }
+    let command = if count > index as isize {
+        unsafe { SendDlgItemMessageW(popup, list, LB_SETCURSEL, WPARAM(index), LPARAM(0)) };
+        IDOK
+    } else { IDCANCEL };
+    unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
+}
+
+#[test]
+fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
+    use jueony_editor_native::{
+        workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+        ReplaceText, TextRange,
+    };
+
+    window_tabs_test::on_worker_desktop("workspace_history_comparison_jumps_without_editing_or_consuming_undo", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace {
+            name: "비교 업무",
+        }).unwrap() else { panic!("workspace") };
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for extension in ["hwp", "hwpx"] {
+            let format = if extension == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
+            let path = root.join("source").with_extension(extension);
+            let blank = editor.create_document().unwrap();
+            let original = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "original",
+            }).unwrap();
+            let original = editor.insert_table(original, TextPosition { paragraph, byte: 8 }, 2, 2).unwrap();
+            let table = [paragraph, Paragraph { index: 1, ..paragraph }].into_iter()
+                .find_map(|anchor| editor.tables(original, anchor).ok()?.first().copied())
+                .expect("one table after the body text");
+            let cell = CellParagraph { table, row: 1, column: 0, paragraph: 0 };
+            editor.save_new_file(original, path.clone()).unwrap();
+            editor.save_workspace_document(original, &mut store, workspace, "test-doc", "earlier").unwrap().history.unwrap();
+            let historic = std::fs::read(&path).unwrap();
+            let revised = editor.replace_cell_text(ReplaceCellText {
+                version: original, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "new cell",
+            }).unwrap().version;
+            editor.save_document(revised).unwrap();
+            let source = std::fs::read(&path).unwrap();
+            assert_ne!(historic, source);
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab().unwrap();
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                let current = preview.text_snapshot().unwrap();
+                (current.version, current.paragraph, current.text.to_owned())
+            };
+            let initial = snapshot();
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+            let edited = snapshot();
+            assert_ne!(edited.0, initial.0);
+            for (index, expected) in [(1, DocumentSourceLocation::Cell(cell)), (0, DocumentSourceLocation::Body(paragraph))] {
+                HISTORY_DRIVE.set(Some((false, index, Instant::now() + Duration::from_secs(12))));
+                HISTORY_REVIEW.set(None);
+                let timer = unsafe { SetTimer(Some(hwnd), 0x432, 20, Some(drive_history_comparison)) };
+                assert_ne!(timer, 0);
+                state.compare_workspace_version(hwnd, &mut store, tab, workspace, "test-doc", format);
+                unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+                assert_eq!(HISTORY_REVIEW.take(), Some(2), "{extension}: {:?}", state.preview.borrow().notice());
+                assert_eq!(snapshot().0, edited.0);
+                assert_eq!(snapshot().1, expected);
+                assert_eq!(state.active_document_tab(), Some(tab));
+                assert!(state.preview.borrow().has_unsaved_changes());
+                assert!(!state.file_prompt.get());
+            }
+            state.preview.borrow_mut().restore_history(false);
+            assert_eq!(snapshot().2, initial.2);
+            state.preview.borrow_mut().restore_history(true);
+            assert_eq!(snapshot().2, edited.2);
+            assert_eq!(std::fs::read(&path).unwrap(), source);
+            let history = jueony_editor_native::document_history::WorkspaceHistory::open_existing(&mut store, workspace)
+                .unwrap().unwrap();
+            assert_eq!(history.read("test-doc", format, "earlier").unwrap().unwrap(), historic);
+        }
+    });
+}

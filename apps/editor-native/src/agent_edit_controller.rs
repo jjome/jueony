@@ -7,6 +7,10 @@ use crate::agent_review::{
 use crate::model_session::{ModelSession, PendingDocumentEdit};
 use crate::preview::Preview;
 
+#[cfg(test)]
+#[path = "agent_edit_controller_paragraph_tabs_test.rs"]
+mod paragraph_tabs_tests;
+
 pub(crate) enum ReviewDecision {
     Ignored,
     Queue,

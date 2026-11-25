@@ -5,6 +5,27 @@ use jueony_editor_native::{TablePageBreak, TablePagination};
 mod dialog;
 
 impl WindowState {
+    pub(super) fn prepare_model_table_page_break(&self, hwnd: HWND)
+        -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String>
+    {
+        let tab = self.active_document_tab().ok_or("설정할 문서 탭이 없습니다.")?.get();
+        let (scope, options) = {
+            let preview = self.preview.borrow();
+            let scope = preview.agent_page_break_context(tab).map_err(|error| error.to_string())?;
+            let (_, options) = preview.table_pagination_target().ok_or("설정할 본문 표의 셀을 선택하세요.")?;
+            (scope, options)
+        };
+        let Some(mode) = dialog::choose_break(hwnd, options).map_err(|error| error.to_string())? else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if self.active_document_tab().map(|id| id.get()) != Some(tab)
+            || preview.agent_page_break_context(tab).ok() != Some(scope)
+        {
+            return Err("확인한 표의 문서, 쪽 또는 선택이 바뀌었습니다.".into());
+        }
+        let (review, text) = preview.prepare_agent_table_page_break(tab, mode).map_err(|error| error.to_string())?;
+        Ok(Some(crate::model_job::OpenAiEditRequest::TablePageBreak(tab, review, text)))
+    }
+
     pub(super) fn run_table_pagination(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;

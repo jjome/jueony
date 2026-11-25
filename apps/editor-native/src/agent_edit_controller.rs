@@ -118,6 +118,16 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_table_page_break(
+        &self, preview: &Preview, tab: u64, review: crate::agent_review::agent_table_page_break::PageBreakReview,
+        text: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_table_page_break(tab, &review).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::TablePageBreak(tab, review), text))
+        })
+    }
+
     pub(crate) fn prepare_subdivision(
         &self, preview: &Preview, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,
@@ -396,6 +406,14 @@ impl ModelSession {
                     Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
                 } else {
                     preview.apply_agent_repeat_titles(captured, review.approve())
+                        .map(|()| true).map_err(|error| error.to_string())
+                }
+            }
+            PendingDocumentEdit::TablePageBreak(captured, review) => {
+                if tab != Some(captured) {
+                    Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_table_page_break(captured, review.respond(true).unwrap())
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }

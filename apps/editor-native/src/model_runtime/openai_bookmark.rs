@@ -170,6 +170,18 @@ impl OpenAiResponses {
 
     pub const REPEAT_TITLES_PROMPT: &'static str = "로컬에서 확인한 제목행 반복 변경을 제안하세요.";
 
+    pub const TABLE_PAGE_BREAK_PROMPT: &'static str = "로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.";
+
+    pub fn generate_table_page_break(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::TABLE_PAGE_BREAK_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "change_table_page_break",
+            "Propose the locally verified table page-break mode change at slot 0.")
+    }
+
     pub fn generate_repeat_titles(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

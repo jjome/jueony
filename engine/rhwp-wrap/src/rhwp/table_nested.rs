@@ -95,6 +95,11 @@ impl EngineDocument {
         let end = end_column.or_else(|| column.checked_add(primary.col_span)?.checked_sub(1))
             .filter(|last| column < *last && *last < table.col_count)
             .ok_or(UnsupportedContent)?;
+        // The native nested reshape only merges independent cells. The generic
+        // table model also accepts fully contained spans, including repeat merges.
+        if end_column.is_some() && !(column..=end).all(|col| unmerged_cell(table, row, col).is_ok()) {
+            return Err(UnsupportedContent);
+        }
         let mut expected_table = table.clone();
         match end_column {
             Some(last) => expected_table.merge_cells(row, column, row, last),

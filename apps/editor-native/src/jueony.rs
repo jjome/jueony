@@ -1612,6 +1612,12 @@ impl Jueony {
         self.host.set_cell_bold(version, cell, bold)
     }
 
+    pub(crate) fn set_cell_bold_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph, bold: bool, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_cell_bold_with_recording(version, cell, bold, publish)
+    }
+
     pub fn cell_centered(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
         self.host.cell_centered(version, cell)
     }

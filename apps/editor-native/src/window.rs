@@ -5223,6 +5223,43 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "빈 행 편집을 업무에 기록했습니다." } else { "빈 행 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::CellBoldRecording(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    let tab = self.active_document_tab();
+                    let (version, cell) = self.preview.borrow().current_table_row_break_macro()
+                        .map_err(|_| "편집할 표의 셀 첫 문단에 커서를 두세요.")?;
+                    let format = self.preview.borrow().preferred_format();
+                    let proposal = self.preview.borrow().preview_cell_bold_macro(version, cell, saved.as_ref())
+                        .map_err(|_| "지원하는 2×2 표의 셀과 굵기 기록을 확인하세요.")?;
+                    let (before, mut after) = proposal.review_text(cell);
+                    if saved.is_none() {
+                        after.push_str(&format!("\n\n업무 기록 저장 이름: {}", definition.name()));
+                    }
+                    if !crate::model_dialog::confirm_cell_bold_macro(hwnd, &before, &after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("셀이나 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = saved.is_none().then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_cell_bold_macro(version, cell, proposal.approve(), publish)
+                        .map_err(|_| "선택한 셀이 변경됐거나 굵기를 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 굵기 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("승인한 셀 굵기를 적용했습니다."))
+                }
                 MacroLibraryAction::RecordHeadingRepeat(index) | MacroLibraryAction::RunHeadingRepeat(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

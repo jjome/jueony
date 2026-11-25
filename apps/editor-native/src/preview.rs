@@ -4036,6 +4036,40 @@ impl Preview {
         Ok(Ok(()))
     }
 
+    pub(crate) fn preview_cell_bold_macro(
+        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::CellBoldProposal, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedCellBold);
+        }
+        let format = self.preferred_format();
+        match saved {
+            Some(recipe) => recipe.preview_recorded_cell_bold(&self.editor, version, cell, format),
+            None => jueony_editor_native::macro_replay::CellBoldProposal::preview(&self.editor, version, cell, format),
+        }
+    }
+
+    pub(crate) fn apply_cell_bold_macro(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        approval: jueony_editor_native::macro_replay::ApprovedCellBold,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedCellBold);
+        }
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellBold)?.caret;
+        let updated = match publish {
+            Some(publish) => match approval.record(&mut self.editor, version, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approval.apply(&mut self.editor, version)?,
+        };
+        self.cancel_pending_input();
+        self.publish_cell_caret(updated, caret);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn preview_heading_repeat_macro(
         &self, version: DocumentVersion, cell: CellParagraph, recording: Option<&DocumentMacro>,
     ) -> Result<jueony_editor_native::macro_replay::TableHeadingRepeatProposal, ReplayError> {

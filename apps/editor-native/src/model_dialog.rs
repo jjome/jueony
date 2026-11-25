@@ -332,6 +332,10 @@ pub(crate) fn confirm_simple_row_macro(owner: HWND, before: &str, after: &str) -
     confirm_text_change(owner, "표 빈 행 삽입 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_cell_bold_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "셀 굵기 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "제목 행 반복 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }

@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[path = "cell_bold_recording.rs"]
+mod cell_bold_recording;
+pub use cell_bold_recording::{ApprovedCellBold, CellBoldProposal};
+use cell_bold_recording::CellBoldChange;
 #[path = "rectangle_resize_recording.rs"]
 mod rectangle_resize_recording;
 pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizeProposal};
@@ -39,6 +43,7 @@ pub enum ReplayError {
     InvalidTableSize,
     ChangedTableTarget,
     ChangedCellText,
+    ChangedCellBold,
     MissingCellGeometry,
     ChangedCellGeometry,
     ChangedTableRowBreak,
@@ -74,6 +79,7 @@ enum Command {
     SetParagraphStyle(ParagraphStyleChange),
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
+    SetCellBold(CellBoldChange),
     SetTableRowBreak(TableRowBreakChange),
     EnableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
@@ -1216,6 +1222,7 @@ impl DocumentMacro {
             Command::InsertSimpleTableColumn(_) => 16,
             Command::DeleteEmptyTableColumn(_) => 17,
             Command::DeleteEmptyTableRow(_) => 18,
+            Command::SetCellBold(_) => 19,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::AlignParagraph { .. } => 15,
@@ -1320,6 +1327,7 @@ impl DocumentMacro {
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
+                Command::SetCellBold(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
             })
     }
 
@@ -1399,6 +1407,7 @@ impl DocumentMacro {
                 Command::AlignParagraph { .. } => return Err(ReplayError::ChangedAlignmentTarget),
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
+                Command::SetCellBold(_) => return Err(ReplayError::ChangedCellBold),
             };
         }
         Ok((editor, version))

@@ -67,6 +67,7 @@ enum Step {
     DeleteEmptyRow { slot: u8 },
     DeleteEmptyColumn { slot: u8 },
     ReplaceCell { slot: u8 },
+    SetCellBold { slot: u8 },
     SetTableRowBreak { slot: u8 },
     EnableTableHeadingRepeat { slot: u8 },
     ResizeInlinePng { slot: u8 },
@@ -99,7 +100,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -113,6 +114,7 @@ impl PreparedManualRequest {
             [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
+            [Command::SetCellBold(_)] => Step::SetCellBold { slot },
             [Command::SetTableRowBreak(_)] => Step::SetTableRowBreak { slot },
             [Command::EnableTableHeadingRepeat(_)] => Step::EnableTableHeadingRepeat { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
@@ -196,6 +198,9 @@ impl PreparedManualRequest {
                 }
                 Ok(())
             }
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::SetCellBold { .. }) => self.recipe
+                .preview_recorded_cell_bold(editor, current.version, *cell, current.format)
+                .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Table(cell) => {
                 self.table_review(editor, current, *cell)?;
                 Ok(())
@@ -298,6 +303,10 @@ impl ManualReplayReview {
             return Ok((format!("{label}\n{}", change.before), format!("{label}\n{}", change.after)));
         }
         if let ManualTarget::Table(cell) = self.0.context.target {
+            if matches!(self.0.plan.steps[0], Step::SetCellBold { .. }) {
+                return self.0.recipe.preview_recorded_cell_bold(editor, self.0.context.version, cell, self.0.context.format)
+                    .map(|proposal| proposal.review_text(cell)).map_err(ManualModelError::Replay);
+            }
             if matches!(self.0.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) {
                 let [before, after] = self.0.recipe.preview_recorded_table_heading_repeat(editor, self.0.context.version, cell)
                     .map_err(ManualModelError::Replay)?.review();
@@ -381,6 +390,8 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().record(editor, version, publish)),
             Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
+            Step::SetCellBold { .. } => self.0.recipe.preview_recorded_cell_bold(editor, version, cell, current.format)
+                .and_then(|review| review.approve().record(editor, version, publish)),
             Step::ReplaceCell { .. } => {
                 let request = cell_request(&self.0.recipe, version)?;
                 editor.replace_cell_text_with_recording(request, || publish(&self.0.recipe))
@@ -413,6 +424,8 @@ impl ApprovedManualReplay {
                 Step::EnableTableHeadingRepeat { .. } => self.0.recipe.preview_recorded_table_heading_repeat(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, *cell)
+                    .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
+                Step::SetCellBold { .. } => self.0.recipe.preview_recorded_cell_bold(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::ReplaceCell { .. } => {
                     let request = cell_request(&self.0.recipe, version)?;

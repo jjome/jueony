@@ -1192,6 +1192,13 @@ impl Host {
         self.editing.set_cell_bold(document, version, cell, bold)
     }
 
+    pub(crate) fn set_cell_bold_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph, bold: bool, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_bold_with_recording(document, version, cell, bold, publish)
+    }
+
     pub(crate) fn cell_centered(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
         self.editing.cell_centered(self.current_document(version)?, cell)
     }

@@ -19,7 +19,7 @@ pub mod manual_exchange;
 mod diagnostic;
 
 const SCHEMA: u32 = 1;
-const LATEST_RECORDING_SCHEMA: u32 = 18;
+const LATEST_RECORDING_SCHEMA: u32 = 19;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -313,7 +313,7 @@ impl MacroStore {
         self.save_recording_entry(workspace, name, recipe, false)
     }
 
-    pub(crate) fn insert_recording_for_reviewed_definition(
+    pub fn insert_recording_for_reviewed_definition(
         &self, destination: &MacroDefinition, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
         let workspace = destination.workspace();

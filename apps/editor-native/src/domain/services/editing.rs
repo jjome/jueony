@@ -1449,6 +1449,13 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_cell_bold_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, bold: bool,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| engine.set_cell_bold(doc, cell, bold), publish)
+    }
+
     pub(crate) fn cell_centered(
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<bool, DocumentError> {

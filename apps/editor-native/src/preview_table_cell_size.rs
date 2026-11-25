@@ -684,7 +684,13 @@ impl Preview {
     pub(crate) fn apply_equal_columns(
         &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_columns(version, cell.table, rows, columns))
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            match editor.view_source(version) {
+                Ok(_) | Err(FileError::NoFileBinding) => {}
+                Err(_) => return Err(DocumentError::StaleVersion),
+            }
+            editor.equalize_columns(version, cell.table, rows, columns)
+        })
     }
 
     pub(crate) fn apply_equal_rows(

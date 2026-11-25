@@ -207,12 +207,12 @@ impl EngineDocument {
 }
 
 #[derive(PartialEq)]
-struct LayoutEvidence {
+pub(super) struct LayoutEvidence {
     bounds: Vec<Rect>,
     text: Vec<(Rect, f64, String, Option<u32>, Option<u16>)>,
 }
 
-fn hwp_layout(core: &DocumentCore, address: TableAddress, table: &Table, include_reflow: bool) -> Result<LayoutEvidence, EditDocumentError> {
+pub(super) fn hwp_layout(core: &DocumentCore, address: TableAddress, table: &Table, include_reflow: bool) -> Result<LayoutEvidence, EditDocumentError> {
     use EditDocumentError::{EditFailed, UnsupportedContent};
     if core.page_count() != 1 {
         return Err(UnsupportedContent);

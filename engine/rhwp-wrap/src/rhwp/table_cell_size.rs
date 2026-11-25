@@ -113,7 +113,36 @@ impl EngineDocument {
         &mut self, address: TableAddress, rows: u16, first: u16, last: u16,
     ) -> Result<(), EditDocumentError> {
         let widths = self.equal_column_plan(address, rows, first, last)?;
-        self.apply_equal_sizes(address, |cell| (widths[usize::from(cell.col)], cell.height), |_| Ok(()))
+        let hwp = self.opened_format == Some(DocumentFormat::Hwp);
+        let original = hwp.then(|| super::cell_bold::cell_grid_bounds(&self.core, address)).transpose()?;
+        self.apply_equal_sizes(address, |cell| (widths[usize::from(cell.col)], cell.height), |core| {
+            let Some(original) = original else { return Ok(()) };
+            use EditDocumentError::{EditFailed, UnsupportedContent};
+            let changed = super::cell_bold::cell_grid_bounds(core, address)?;
+            // Column changes may move the interior vertical border but must
+            // preserve the outside box and both rendered row tracks.
+            if changed.first() != original.first()
+                || !changed.iter().map(|rect| (rect.y, rect.height)).eq(original.iter().map(|rect| (rect.y, rect.height)))
+            {
+                return Err(UnsupportedContent);
+            }
+            verify_hwp_column_text_fits(core, address)?;
+            let encoded = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+            if !encoded.content_loss().is_empty() {
+                return Err(UnsupportedContent);
+            }
+            let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
+            let current = body_table(core, address).ok_or(EditFailed)?;
+            let restored = reopened.equalizable_table(address)?;
+            if restored.get_column_widths() != widths
+                || restored.get_raw_row_heights() != current.get_raw_row_heights()
+                || super::table_cell_padding::hwp_layout(core, address, current, true)?
+                    != super::table_cell_padding::hwp_layout(&reopened.core, address, restored, true)?
+            {
+                return Err(UnsupportedContent);
+            }
+            Ok(())
+        })
     }
 
     fn apply_equal_sizes(
@@ -227,4 +256,35 @@ impl EngineDocument {
             Ok(())
         })
     }
+}
+
+fn verify_hwp_column_text_fits(core: &super::DocumentCore, address: TableAddress) -> Result<(), EditDocumentError> {
+    use super::{RenderNode, RenderNodeType, page_rect};
+    use EditDocumentError::{EditFailed, UnsupportedContent};
+
+    fn fits(node: &RenderNode, bounds: crate::Rect) -> bool {
+        if !node.visible || node.editor_only {
+            return true;
+        }
+        if matches!(&node.node_type, RenderNodeType::TextRun(run) if !run.text.is_empty()) {
+            let run = page_rect(node.bbox);
+            const ROUNDING: f64 = 0.02; // One HWPUNIT at 96 DPI, rounded up.
+            if run.x < bounds.x - ROUNDING || run.x + run.width > bounds.x + bounds.width + ROUNDING
+                || run.y < bounds.y - ROUNDING || run.y + run.height > bounds.y + bounds.height + ROUNDING
+            {
+                return false;
+            }
+        }
+        node.children.iter().all(|child| fits(child, bounds))
+    }
+
+    let tree = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
+    let table = super::table_rows::complete_table_fragment(&tree.root, address, 2, 2)
+        .map_err(|_| UnsupportedContent)?.ok_or(UnsupportedContent)?;
+    if table.children.iter().any(|node| matches!(node.node_type, RenderNodeType::TableCell(_))
+        && !fits(node, page_rect(node.bbox)))
+    {
+        return Err(UnsupportedContent);
+    }
+    Ok(())
 }

@@ -1254,7 +1254,12 @@ mod tests {
                     assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 4);
                 };
                 let mut after_rows = None;
-                for menu in [MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns] {
+                let axes: &[MenuCommand] = if format == DocumentFormat::Hwp {
+                    &[MenuCommand::EqualTableRows]
+                } else {
+                    &[MenuCommand::EqualTableRows, MenuCommand::EqualTableColumns]
+                };
+                for &menu in axes {
                     select();
                     assert!(edit_menu_enabled(hwnd, menu), "{format:?}");
                     command(hwnd, menu);
@@ -1265,13 +1270,17 @@ mod tests {
                 }
                 let after = bounds();
                 assert_ne!(before, after);
-                command(hwnd, MenuCommand::Undo);
-                assert_eq!(Some(bounds()), after_rows);
+                if format == DocumentFormat::Hwpx {
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(Some(bounds()), after_rows);
+                }
                 command(hwnd, MenuCommand::Undo);
                 assert_eq!(bounds(), before);
                 command(hwnd, MenuCommand::Redo);
                 assert_eq!(Some(bounds()), after_rows);
-                command(hwnd, MenuCommand::Redo);
+                if format == DocumentFormat::Hwpx {
+                    command(hwnd, MenuCommand::Redo);
+                }
                 assert_eq!(bounds(), after);
                 let output = scratch.path().join(format!("equal.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -1281,7 +1290,7 @@ mod tests {
                     for column in 0..2 {
                         let expected = |total, index| PageLength(total / 2 + u32::from(index == 0) * (total % 2));
                         assert_eq!(editor.table_cell_size(reopened, cell(row, column)),
-                            Ok((expected(width, column), expected(height, row))));
+                            Ok((if format == DocumentFormat::Hwp { initial[usize::from(column)].0 } else { expected(width, column) }, expected(height, row))));
                     }
                 }
                 assert_eq!(editor.cell_paragraph(reopened, cell(1, 1)), Ok("보존🙂"));
@@ -1290,7 +1299,105 @@ mod tests {
                 state.open_document_path(hwnd, output);
                 assert_eq!(bounds(), after);
                 assert!(std::fs::read(input).unwrap() == bytes);
-                println!("{format:?}: both axes, Undo/Redo and same-format reopen passed");
+                println!("{format:?}: supported axes, Undo/Redo and same-format reopen passed");
+            }
+        });
+    }
+
+    #[test]
+    fn native_g042_columns_only_preserve_row_tracks_in_both_formats() {
+        on_test_desktop("G042ColumnsOnly", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph: anchor, byte: 0 };
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let following = editor.paste_body(blank, at, at, "\nFollowing").unwrap().version;
+            let created = editor.insert_table_with_width(following, at, 2, 2, PageLength(12001)).unwrap();
+            let table = created.table;
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let seed = editor.set_table_cell_size(created.version, cell(1, 1), (PageLength(8000), PageLength(6000))).unwrap();
+            let seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell(1, 1), bytes: 0..0 }, replacement: "보존🙂",
+            }).unwrap().version;
+            let dims = [cell(0, 0), cell(1, 1)].map(|cell| editor.table_cell_size(seed, cell).unwrap());
+            let width = dims.iter().map(|size| size.0.0).sum::<u32>();
+            let height = dims.iter().map(|size| size.1.0).sum();
+            let hwpx = match_table_height_to_rows(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), height);
+            for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let seed = editor.open_document(&hwpx).unwrap();
+                let original = editor.encode_document(seed, format).unwrap();
+                let input = scratch.path().join(format!("columns.{extension}"));
+                std::fs::write(&input, &original).unwrap();
+                let initial = editor.open_file(input.clone()).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let layout = || state.preview.borrow().page().unwrap().clone();
+                let before = layout();
+                let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+                let select = || {
+                    click_table_cell(&window, 0, 0, false);
+                    for key in [VK_F5, VK_RIGHT, VK_DOWN] {
+                        shortcut(state, hwnd, key.0, false, false);
+                    }
+                };
+                select();
+                let stale = state.preview.borrow().equal_columns_target().unwrap();
+                let second = scratch.path().join(format!("another.{extension}"));
+                std::fs::write(&second, &original).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(second)));
+                assert_eq!(state.preview.borrow_mut().apply_equal_columns(stale), Err(DocumentError::StaleVersion));
+                state.open_document_path(hwnd, input.clone());
+                select();
+                let stale = state.preview.borrow().equal_columns_target().unwrap();
+                let original_path = scratch.path().join(format!("original-moved.{extension}"));
+                std::fs::rename(&input, &original_path).unwrap();
+                std::fs::write(&input, &original).unwrap();
+                let unchanged = stamp();
+                assert_eq!(state.preview.borrow_mut().apply_equal_columns(stale), Err(DocumentError::StaleVersion));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(stamp(), unchanged);
+                assert_eq!(layout(), before);
+                std::fs::rename(&input, scratch.path().join(format!("replacement.{extension}"))).unwrap();
+                std::fs::rename(original_path, &input).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let old = stamp();
+                select();
+                assert!(edit_menu_enabled(hwnd, MenuCommand::EqualTableColumns));
+                command(hwnd, MenuCommand::EqualTableColumns);
+                assert_eq!(stamp().revision, old.revision + 1, "{:?}", state.preview.borrow().notice());
+                let after = layout();
+                assert_eq!(after.tables, before.tables);
+                assert_eq!(after.table_cells.iter().map(|region| (region.bounds.y, region.bounds.height)).collect::<Vec<_>>(),
+                    before.table_cells.iter().map(|region| (region.bounds.y, region.bounds.height)).collect::<Vec<_>>());
+                let stable = |page: &jueony_editor_native::DocumentPage| page.text.iter().find(|run| run.text == "Following").unwrap().clone();
+                assert_eq!(stable(&before), stable(&after));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(layout(), before);
+                let undone = stamp();
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(stamp(), undone);
+                command(hwnd, MenuCommand::Redo);
+                assert_eq!(layout(), after);
+                let copy = scratch.path().join(format!("columns-copy.{extension}"));
+                state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                let saved = editor.open_file(copy).unwrap();
+                assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], after);
+                for row in 0..2 {
+                    for column in 0..2 {
+                        let target = cell(row, column);
+                        assert_eq!(editor.table_cell_size(saved, target),
+                            Ok((PageLength(width / 2 + u32::from(column == 0) * (width % 2)), dims[usize::from(row)].1)));
+                        assert_eq!(editor.cell_paragraph(saved, target), editor.cell_paragraph(initial, target));
+                    }
+                }
+                assert_eq!(editor.cell_alignment(saved, cell(1, 1)), editor.cell_alignment(initial, cell(1, 1)));
+                assert_eq!(std::fs::read(input).unwrap(), original);
             }
         });
     }

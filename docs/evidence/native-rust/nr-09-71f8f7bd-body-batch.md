@@ -113,3 +113,35 @@ HWP/HWPX에서 합성 입력의 SHA-256이 모드 간 일치했다. 치환·Undo
 [마우스 휠](../../../apps/editor-native/src/window.rs#L1826)은 현재 용지의 뷰를 스크롤하거나 확대한다. 다른 문서 쪽으로 이동하는 [navigate_document_page](../../../apps/editor-native/src/window.rs#L2271)는 표시 쪽을 바꾸기 전에 `cancel_text_drag`로 앵커가 담긴 드래그를 해제한다. 따라서 마우스를 누른 채 일반 페이지 이동을 거쳐 둘째 쪽에서 드래그를 연장하는 기존 경로에는 두 쪽의 끝점 증거가 함께 남지 않는다. 새 클릭은 새 앵커를 만들며 마우스 캡처가 바뀌어도 드래그가 폐기된다. 단일 쪽 hit-test의 입력 쪽을 따로 보관하는 것만으로는 이 교차 쪽 사례가 성립하지 않는다.
 
 제품 후보는 제출하지 않았다. 키보드·IME·stale 및 지원 밖 경로도 변경하지 않았다. 이 기준에서 새 Win32 실행이나 호출 계측은 하지 않았다. 재현 검토는 위 메시지 분기에서 `begin_text_drag`, `extend_text_drag`, `body_hit`, `set_body_selection`를 읽고 `wheel` 및 `navigate_document_page`의 쪽 이동·캡처 처리를 대조하는 순서다. 기존 격리 8스칼라 프로브의 정합성과 호출 횟수는 위 dd2b6e79 결과에만 해당한다.
+
+## 47baa048 같은 표시 쪽의 8스칼라 Win32 표적
+
+기준 `47baa048922e73b448acf3af8d35a5b032a16133`. [준비 스크립트](nr-09-47baa048-same-page-probe.ps1)는 공식 엔진 `14adbbf83c779371`의 255개 패치 해시를 확인하고, 무시 경로에만 기존 Win32 선택·WM_CHAR 실행기와 실험 분기를 연결한다. 쪽 경계의 앞에서 끝나는 8스칼라 선택을 만들고 양 끝이 같은 표시 쪽에 있는지 확인한다. 정상 Shift 선택과 WM_CHAR를 사용하며, 실험 분기의 지원 범위에는 제어 개체가 없는 일반 본문, 전체 문단에 글자 모양 레코드 하나, 삭제 8스칼라와 삽입 1스칼라만 포함한다. 그 외에는 편집 전에 기준 경로를 고른다. 지역 편집에 진입한 뒤 실패하면 기존 원자 편집이 원복하며 다른 편집 경로를 재시도하지 않는다.
+
+정상 동작의 검증 조건은 다음과 같다. 오프라인 Windows GNU Rust 1.93.1 도구와 검증한 의존 캐시를 사용한다.
+
+```powershell
+$scratch = Join-Path (Get-Location) 'build/rhwp-wrap/nr09-47baa048-replay'
+$source = ./docs/evidence/native-rust/nr-09-47baa048-same-page-probe.ps1 -Scratch $scratch
+cargo test --offline --locked --no-run --jobs 1 --manifest-path "$source/apps/editor-native/Cargo.toml" --target-dir $isolatedCargoTarget --target x86_64-pc-windows-gnu --features native-window-performance,native-isolated-desktop-tests --bin jueony-editor-native native_large_document_baseline
+```
+
+기존 [격리 실행기](nr-09-1fd5fe4f-edit-run.ps1)의 실행 목록을 `'long'` 하나로 제한한다. `JUEONY_NR09_LOCAL_REPLACE` 미설정·설정에서 같은 바이너리를 실행한다. `nr09_snapshot` 행의 형식·경로별 치환/Undo/Redo 파일 해시·전체 재열기 조판 해시·캐럿을 일치시킨다. 부모의 합성 원본 해시 보존도 확인한다. `nr09_begin cross`~`nr09_end cross`는 기존 하니스의 로그 이름을 재사용한 같은 쪽 선택 구간이다. 그 사이의 리플로·재조판·페이지 나누기·캐럿을 세고, local 경로가 선택되었는지 두 경로의 카운트를 대조한다. 동일 글자 모양 레코드 여부는 실험 분기에서 확인한다. 표시 쪽은 하니스의 fixture 검증 조건이며 이 스크립트의 실험 분기를 일반 제품의 자격 판정으로 사용할 수 없다.
+
+가용 물리 메모리가 2,964,984 KiB에서 1,014,016 KiB까지 줄었고 다른 Cargo 2개 및 rustc 6개가 관측돼 빌드와 실행은 보류했다. 새 제품 경로나 시간 개선률을 제출하지 않았다.
+
+### 같은 쪽 Win32 프로브 재개 점검
+
+준비 커밋은 `dc2cf996ea91f752548861fc016d4783104d94c2`, 제품 기준은 `47baa048922e73b448acf3af8d35a5b032a16133`이다. 기존 무시 경로 `build/rhwp-wrap/nr09-47baa048-verify/source`의 준비 엔진 ID `14adbbf83c779371`과 255개 패치 매니페스트를 확인했다. 같은 경로의 `build.ps1`에 기존 캐시, 오프라인 잠금, `--jobs 1`의 표적 빌드 명령을 준비했다.
+
+전용 작업을 시작할 때 가용 메모리는 1,969,912 KiB였다. 대기 중 1,215,356 → 642,032 → 2,149,844 → 546,004 KiB를 관측했다. 잠시 2 GiB를 넘은 시점에도 Cargo 5개·rustc 4개가 실행 중이었고, 마지막에는 각각 7개·6개였다. 새 링크는 시작하지 않았다. 기존 바이너리 중 이 계측 소스와 일치한다고 검증된 것은 확인되지 않아 실행에 사용하지 않았다. 치환·Undo/Redo의 파일 바이트, 전체 조판, 캐럿 및 리플로 횟수는 미측정이며 제품 적용은 보류한다.
+
+### 같은 쪽 Win32 실행 결과
+
+기존 준비 커밋 `151941b8c0b367cb97a1d1427140e11ffc9d69b6`에서 가용 메모리 6,398,656 KiB로 오프라인 단일 잡 표적을 시작했다. 엔진 컴파일 중 1,306,688 KiB까지 내려갔고 최종 앱 링크 전 점검에서는 6,152,520 KiB였다. 한 번 빌드해 두 모드를 순차 실행했다. 바이너리 SHA-256은 `d88def055d129fefefa6ecf2f8c730926b1d94364e9f02b0750372af2f75ccaf`다. 격리 사본의 자식 시간 제한만 180초에서 420초로 늘렸다. 일반 제품 경로는 변경하지 않았다.
+
+합성 HWP·HWPX의 같은 37쪽에서 8스칼라를 선택하고 `WM_CHAR`로 바꿨다. 실제로 수집한 모든 치환·Undo·Redo의 저장 바이트 SHA-256, 저장 후 재열기 전체 조판 SHA-256 및 캐럿 좌표가 두 모드에서 일치했다. 단계별 기록은 기준 11개, local 12개다. 기준 HWPX의 둘째 Redo는 자식 제한 시간으로 로그에 남지 않았다. 기준 전체는 종료 코드 101, local 전체는 0이다. 원본 바이트 불변 단언은 두 모드의 HWP 및 local HWPX에서 완료됐고 기준 HWPX에서는 실행되지 않았다.
+
+완료된 `WM_CHAR` 교체 구간은 모드마다 형식별 2개다. 양형식에서 기준 리플로·재조판·페이지 나누기는 각각 2회, local은 각각 1회였다. 캐럿 조회는 양쪽 모두 1회였다. 제품 자격 판단의 일반화와 시간 개선률은 검증하지 않아 적용을 보류한다.
+
+무시 경로 `build/rhwp-wrap/nr09-47baa048-verify`의 `build.log`, `baseline-launch.log`, `local-launch.log`, `compare-win32.log`에 명령과 판정 결과가 있다. 원시 로그의 SHA-256은 기준 `7ad60e6eec1e6600d6600f6e6aed40b74babc9ffae7b1d21cb7690f51ae7a9f9`, local `67ad5fe03579cf9a9e0797677a7c47a6abd51fbbc62a08a0497810d06435649f`다.

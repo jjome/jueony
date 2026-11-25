@@ -32,7 +32,9 @@ zeroize = "=1.9.0"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows = { version = "0.62.2", features = [
     "Data_Pdf",
+    "Globalization",
     "Graphics_Imaging",
+    "Media_Ocr",
     "Storage_Streams",
     "UI",
     "Win32_Foundation",

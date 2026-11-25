@@ -1,8 +1,15 @@
 use super::{WindowState, workspace_session_fixture};
-use crate::{document_tabs::DocumentTabId, workspace_dialog::document_history::choose_workspace_version};
+use crate::{
+    comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::show_saved_document_comparison,
+    workspace_dialog::document_history::{HistoryComparison, choose_workspace_comparison},
+};
 use crate::workspace_session::WorkspaceSession;
 use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore}};
 use windows::Win32::Foundation::HWND;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_history_pair_test.rs"]
+mod tests;
 
 impl WindowState {
     pub(super) fn open_current_document_history(&self, hwnd: HWND) {
@@ -71,10 +78,20 @@ impl WindowState {
         if !same_document() {
             return;
         }
-        let bytes = match choose_workspace_version(hwnd, store, workspace, document, format, same_document) {
-            Ok(Some(bytes)) => bytes,
+        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, same_document) {
+            Ok(Some(selection)) => selection,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let bytes = match selection {
+            HistoryComparison::Current(bytes) => bytes,
+            HistoryComparison::Saved { before, after, comparison } => {
+                let (left, right) = comparison_text(comparison.report());
+                if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
+                    self.set_notice(hwnd, error.to_string());
+                }
+                return;
+            }
         };
         let mut other = jueony_editor_native::open();
         let version = match other.open_document(&bytes) {

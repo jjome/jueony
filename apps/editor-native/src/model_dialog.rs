@@ -297,17 +297,47 @@ fn confirm_text_change(
 pub(crate) fn show_document_comparison(
     owner: HWND, before: &str, after: &str, targets: &[&str],
 ) -> Result<Option<usize>, ModelDialogError> {
+    show_comparison(owner, before, after, targets, false)
+}
+
+pub(crate) fn show_saved_document_comparison(
+    owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
+) -> Result<(), ModelDialogError> {
+    let heading = |name: &str, text: &str| {
+        let name: String = name.chars().map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                '\u{fffd}'
+            } else {
+                ch
+            }
+        }).collect();
+        format!("{name}\r\n\r\n{text}")
+    };
+    show_comparison(owner, &heading(before_name, before), &heading(after_name, after), &[], true).map(|_| ())
+}
+
+fn show_comparison(
+    owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool,
+) -> Result<Option<usize>, ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
     let state = DialogState::new(Stage::Comparison { before, after, targets });
     let mut controls = COMPARISON_CONTROLS.to_vec();
+    let title = if saved {
+        controls[1].id = 111;
+        controls[1].text = "기준 저장본 · 이 저장본의 위치";
+        controls[3].id = 112;
+        controls[3].text = "비교 저장본 · 이 저장본의 위치";
+        "두 저장본 비교"
+    } else {
+        "문서 본문·일반 표 비교"
+    };
     if !targets.is_empty() {
         controls[0].geometry[1] = 330;
         controls.extend(COMPARISON_TARGET_CONTROLS);
     }
-    run_dialog(owner, &state, "문서 본문·일반 표 비교",
-        if targets.is_empty() { 272 } else { 354 }, &controls)?;
+    run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
     Ok(state.comparison_target.get())
 }
 

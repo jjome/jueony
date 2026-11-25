@@ -3,7 +3,8 @@ use super::{BUTTON, BUTTON_STYLE, ControlSpec, DIALOG_STATE, LIST, LIST_STYLE, S
 use std::{cell::Cell, fmt};
 use jueony_editor_native::{
     DocumentFormat,
-    document_history::{HistoryError, WorkspaceHistory},
+    document_history::{HistoryError, HistoryVersionCompareError, HistoryVersionComparison, VersionId,
+        WorkspaceHistory, compare_workspace_versions},
     workspaces::{WorkspaceId, WorkspaceStore},
 };
 use windows::{
@@ -23,11 +24,19 @@ const STATUS: u16 = 101;
 const CHOOSE: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
+const PAIR: u16 = 102;
 const CONTROLS: [ControlSpec; 4] = [
     (ROWS, LIST, [12, 12, 368, 113], LIST_STYLE, ""),
     (STATUS, STATIC, [12, 130, 368, 16], 0, ""),
     (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "버전 선택"),
     (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE, "취소"),
+];
+const COMPARE_CONTROLS: [ControlSpec; 5] = [
+    CONTROLS[0],
+    CONTROLS[1],
+    (CHOOSE, BUTTON, [82, 151, 99, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "현재본과 비교"),
+    (PAIR, BUTTON, [187, 151, 115, 16], BUTTON_STYLE, "두 저장본 비교"),
+    CONTROLS[3],
 ];
 
 pub(crate) struct VersionRow<Id> {
@@ -56,6 +65,7 @@ impl<E: fmt::Display> fmt::Display for ChooseError<E> {
 
 /// Browses the caller's current document. The callback rechecks the tab's document ID and
 /// format after the modal closes. The store independently rechecks the active workspace.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) fn choose_workspace_version(
     owner: HWND,
     store: &mut WorkspaceStore,
@@ -97,20 +107,81 @@ pub(crate) fn choose_version<Id, T, E>(
     rows: &[VersionRow<Id>],
     read_current: impl FnOnce(&Id) -> Result<Option<T>, E>,
 ) -> Result<Option<T>, ChooseError<E>> {
+    let Some(choice) = choose_rows(owner, rows, "현재 문서의 버전 이력", false)? else { return Ok(None) };
+    read_selection(rows, Some(choice.index), read_current).map(Some)
+}
+
+pub(crate) enum HistoryComparison {
+    Current(Vec<u8>),
+    Saved { before: String, after: String, comparison: Box<HistoryVersionComparison> },
+}
+
+pub(crate) fn choose_workspace_comparison(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, document: &str,
+    format: DocumentFormat, document_is_current: impl Fn() -> bool,
+) -> Result<Option<HistoryComparison>, ChooseError<HistoryVersionCompareError>> {
+    let history_error = |error| ChooseError::Read(HistoryVersionCompareError::History(error));
+    let history = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?;
+    if store.state().active_workspace() != Some(workspace) {
+        return Err(ChooseError::Stale);
+    }
+    let generation = store.state().revision();
+    let mut rows: Vec<_> = history.as_ref().map(|history| history.versions(document, format))
+        .transpose().map_err(history_error)?.unwrap_or_default()
+        .into_iter().map(|version| VersionRow {
+            id: version.id, name: version.name, saved_at_ms: version.saved_at_ms,
+        }).collect();
+    let current = |store: &mut WorkspaceStore| {
+        document_is_current() && store.refresh().is_ok() && store.state().revision() == generation
+            && store.state().active_workspace() == Some(workspace)
+    };
+    let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", true)? else { return Ok(None) };
+    if !current(store) {
+        return Err(ChooseError::Stale);
+    }
+    let before: VersionRow<VersionId> = rows.remove(choice.index);
+    if !choice.pair {
+        let history = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?
+            .ok_or(ChooseError::Stale)?;
+        if !current(store) {
+            return Err(ChooseError::Stale);
+        }
+        let bytes = history.read_version(document, format, &before.id)
+            .map_err(history_error)?.ok_or(ChooseError::Stale)?;
+        return Ok(Some(HistoryComparison::Current(bytes)));
+    }
+    let Some(choice) = choose_rows(owner, &rows, "비교 저장본 선택", false)? else { return Ok(None) };
+    if !current(store) {
+        return Err(ChooseError::Stale);
+    }
+    let after = rows.remove(choice.index);
+    let comparison = compare_workspace_versions(store, workspace, document, format, &before.id, &after.id)
+        .map_err(ChooseError::Read)?;
+    if !current(store) {
+        return Err(ChooseError::Stale);
+    }
+    Ok(Some(HistoryComparison::Saved { before: before.name, after: after.name, comparison: Box::new(comparison) }))
+}
+
+#[derive(Clone, Copy)]
+struct Selection { index: usize, pair: bool }
+
+fn choose_rows<Id, E>(
+    owner: HWND, rows: &[VersionRow<Id>], title: &str, comparison: bool,
+) -> Result<Option<Selection>, ChooseError<E>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     if unsafe { GetWindowThreadProcessId(owner, None) } != unsafe { GetCurrentThreadId() } {
         return Err(ChooseError::Windows(Error::new(E_FAIL, "이력 창 소유자가 올바르지 않습니다.")));
     }
     let labels: Vec<_> = rows.iter().map(|row| row_label(&row.name, row.saved_at_ms)).collect();
-    let state = Dialog { labels: &labels, selected: Cell::new(None) };
-    let template = native_template("현재 문서의 버전 이력", 179, &CONTROLS);
+    let state = Dialog { labels: &labels, selected: Cell::new(None), comparison };
+    let controls: &[ControlSpec] = if comparison { &COMPARE_CONTROLS } else { &CONTROLS };
+    let template = native_template(title, 179, controls);
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
         .map_err(ChooseError::Windows)?;
     match result {
         result if result == CANCEL as isize => Ok(None),
-        result if result == CHOOSE as isize => {
-            read_selection(rows, state.selected.get(), read_current).map(Some)
-        }
+        result if result == CHOOSE as isize || result == PAIR as isize => state.selected.get().map(Some).ok_or(ChooseError::Stale),
         -1 => Err(ChooseError::Windows(Error::from_thread())),
         _ => Err(ChooseError::Windows(Error::new(E_FAIL, "이력 행을 표시하지 못했습니다."))),
     }
@@ -126,7 +197,8 @@ fn read_selection<Id, T, E>(
 
 struct Dialog<'a> {
     labels: &'a [Vec<u16>],
-    selected: Cell<Option<usize>>,
+    selected: Cell<Option<Selection>>,
+    comparison: bool,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -142,18 +214,22 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message != WM_COMMAND || word.0 != CHOOSE as usize {
+    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR) || word.0 >> 16 != 0 {
         return 0;
     }
     let state = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) };
     let Some(state) = (unsafe { (state as *const Dialog<'_>).as_ref() }) else { return 0 };
+    let pair = word.0 == PAIR as usize;
+    if pair && (!state.comparison || state.labels.len() < 2) {
+        return 1;
+    }
     let index = control(window, ROWS).ok().and_then(|list| {
         let result = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) };
         usize::try_from(result.0).ok().filter(|index| *index < state.labels.len())
     });
     if let Some(index) = index {
-        state.selected.set(Some(index));
-        let _ = unsafe { EndDialog(window, CHOOSE as isize) };
+        state.selected.set(Some(Selection { index, pair }));
+        let _ = unsafe { EndDialog(window, word.0 as isize) };
     } else if !state.labels.is_empty() {
         let _ = unsafe { SetDlgItemTextW(window, STATUS as i32, windows::core::w!("버전을 선택하세요.")) };
     }
@@ -170,6 +246,13 @@ fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
     }
     if state.labels.is_empty() {
         unsafe { SetDlgItemTextW(window, STATUS as i32, windows::core::w!("저장된 버전이 없습니다."))? };
+    } else if state.comparison {
+        unsafe { SetDlgItemTextW(window, STATUS as i32,
+            windows::core::w!("두 저장본을 비교하려면 먼저 기준 저장본을 선택하세요."))? };
+    }
+    if state.comparison && state.labels.len() < 2 {
+        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        let _ = unsafe { EnableWindow(control(window, PAIR)?, false) };
     }
     Ok(())
 }

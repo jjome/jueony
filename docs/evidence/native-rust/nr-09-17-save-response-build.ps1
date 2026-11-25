@@ -75,12 +75,6 @@ $ext = if ($MetadataOnly) { 'rmeta' } else { 'rlib' }
 $gix = Join-Path $stage "libjueony_document_history_gix.$ext"
 $editor = Join-Path $stage "libjueony_editor_native.$ext"
 $probe = Join-Path $stage $(if ($MetadataOnly) { 'probe.rmeta' } else { 'probe.exe' })
-if (!$MetadataOnly) {
-    $busy = @(Get-Process cargo,rustc,lld,ld.lld -ErrorAction SilentlyContinue)
-    if ($busy.Count) { $busy | Select-Object Id,ProcessName | Out-Host; throw 'Another build is active.' }
-    $freeBytes = [uint64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
-    if ($freeBytes -lt 2GB) { throw "Less than 2GiB free: $freeBytes bytes." }
-}
 $opt = @('-C', 'opt-level=2', '-C', 'codegen-units=8')
 Run-Rustc ($common + $native + $opt + $gixArgs + @('--crate-type=rlib', '--crate-name=jueony_document_history_gix',
     "--emit=$mode", '-o', $gix, (Join-Path $repo 'apps/editor-native/document-history-gix/src/lib.rs')))

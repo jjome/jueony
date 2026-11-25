@@ -414,6 +414,54 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn post_publish_sharing_failure_requires_reopening_both_native_formats() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let fixtures: [(&str, &[u8], &[u8]); 2] = [
+            ("hwp",
+                include_bytes!("../../../editor-native/tests/fixtures/g071-following-two.hwp"),
+                include_bytes!("../../../editor-native/tests/fixtures/g071-following-long.hwp")),
+            ("hwpx",
+                include_bytes!("../../../editor-native/tests/fixtures/basic-rectangle.hwpx"),
+                include_bytes!("../../../editor-native/tests/fixtures/basic-rectangle-overlap.hwpx")),
+        ];
+        for (extension, before, published) in fixtures {
+            assert_ne!(before, published);
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join(format!("합성.{extension}"));
+            fs::write(&path, before).unwrap();
+            let mut original = DocumentFile::open(path.clone()).unwrap();
+            let previous = original.fingerprint;
+            let (staged, identity) = stage_write(&path, published, Write::write_all).unwrap();
+            staged.persist(&path).unwrap();
+
+            let writer = fs::OpenOptions::new().write(true).share_mode(7).open(&path).unwrap();
+            let observed = read_committed(&path);
+            assert_eq!(observed.as_ref().err().and_then(io::Error::raw_os_error), Some(32));
+            let unknown = original.verify_committed_write(identity, published, observed).unwrap_err();
+            assert!(unknown.get_ref().is_some_and(|cause| cause.is::<UnverifiedDocumentCommit>()));
+            assert!(original.fingerprint == previous);
+            drop(writer);
+
+            assert_eq!(fs::read(&path).unwrap(), published);
+            for error in [original.read_bound().unwrap_err(), original.write(before).unwrap_err()] {
+                assert!(matches!(
+                    error.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
+                    Some(BoundDocumentSourceConflict::Changed)
+                ));
+            }
+            assert_eq!(fs::read(&path).unwrap(), published);
+            let mut reopened = DocumentFile::open(path.clone()).unwrap();
+            assert_eq!(reopened.read_bound().unwrap(), published);
+            reopened.write(before).unwrap();
+            assert_eq!(reopened.read_bound().unwrap(), before);
+            assert_eq!(fs::read(path).unwrap(), before);
+            println!("{extension}: Win32 32 after publication; stale binding rejected; explicit reopen and save verified");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn committed_readback_refuses_a_live_writer_and_a_same_byte_replacement() {
         use std::os::windows::fs::OpenOptionsExt;
 

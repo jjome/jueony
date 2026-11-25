@@ -4231,6 +4231,51 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub(crate) fn select_simple_cell_text_for_test(&mut self, caret: CellTextPosition, anchor: usize) {
+        assert_eq!(self.set_cell_selection(caret, anchor), Some(true));
+    }
+
+    fn simple_cell_text_selection(&self) -> Result<(u32, CellTextRange), AgentEditError> {
+        let focus = self.cell_focus.ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        let paragraph = focus.caret.paragraph;
+        let text = self.editor.cell_paragraph(self.version, paragraph).map_err(crate::agent_review::document_error)?;
+        let span = text_span(focus.caret.byte, focus.anchor, text)
+            .map_err(|_| AgentEditError::InvalidRange)?.ok_or(AgentEditError::InvalidRange)?;
+        Ok((page, CellTextRange { paragraph, bytes: span }))
+    }
+
+    pub(crate) fn capture_simple_cell_text(
+        &self, tab: u64,
+    ) -> Result<(crate::agent_review::SimpleCellTextTarget, String), AgentEditError> {
+        let (page, range) = self.simple_cell_text_selection()?;
+        let format = self.preferred_format();
+        let target = crate::agent_review::SimpleCellTextTarget::capture(
+            &self.editor, self.version, page, tab, range.clone(), format,
+        )?;
+        let excerpt = target.excerpt(&self.editor, self.version, page, tab, &range, format)?.to_owned();
+        Ok((target, excerpt))
+    }
+
+    pub(crate) fn check_simple_cell_text(
+        &self, tab: u64, target: &crate::agent_review::SimpleCellTextTarget,
+    ) -> Result<(), AgentEditError> {
+        let (page, range) = self.simple_cell_text_selection()?;
+        target.excerpt(&self.editor, self.version, page, tab, &range, self.preferred_format()).map(|_| ())
+    }
+
+    pub(crate) fn apply_simple_cell_text(
+        &mut self, tab: u64, review: crate::agent_review::SimpleCellTextReview,
+    ) -> Result<(), AgentEditError> {
+        let (page, range) = self.simple_cell_text_selection()?;
+        let format = self.preferred_format();
+        let byte = range.bytes.start + review.replacement_len();
+        let updated = review.apply_after_confirmation(true, &mut self.editor, self.version, page, tab, &range, format)?;
+        self.publish_cell_caret(updated, CellTextPosition { paragraph: range.paragraph, byte });
+        Ok(())
+    }
+
     pub(crate) fn capture_agent_replace_primary(
         &self, paragraph: usize, range: std::ops::Range<usize>,
     ) -> Result<crate::agent_review::ReplacePrimaryTarget, AgentEditError> {

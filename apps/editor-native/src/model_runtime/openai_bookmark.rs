@@ -101,17 +101,23 @@ impl OpenAiResponses {
     pub fn generate_replace_primary(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false)
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false, false)
     }
 
     pub fn generate_replace_primary_char(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        self.generate_replace_primary_bounded(request, key, cancellation, timeout, true)
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, true, false)
+    }
+
+    pub fn generate_simple_cell_text(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false, true)
     }
 
     fn generate_replace_primary_bounded(
-        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration, single: bool,
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration, single: bool, simple_cell: bool,
     ) -> Result<String, ModelFailure> {
         let limit = if single { 1 } else { 4000 };
         #[derive(Deserialize)]
@@ -123,8 +129,10 @@ impl OpenAiResponses {
         let mut value = json!({"type":"string","maxLength":limit});
         if single { value["minLength"] = json!(1); }
         let arguments = self.send_strict_tool(
-            request, key, cancellation, timeout, "replace_primary_cell_range",
-            "Propose replacement text for the locally captured merged primary cell range.",
+            request, key, cancellation, timeout,
+            if simple_cell { "replace_simple_cell_text" } else { "replace_primary_cell_range" },
+            if simple_cell { "Propose plain replacement text for the locally selected table cell excerpt." }
+            else { "Propose replacement text for the locally captured merged primary cell range." },
             json!({
                 "type":"object",
                 "properties":{"slot":{"type":"integer","enum":[0]},"replacement":value},

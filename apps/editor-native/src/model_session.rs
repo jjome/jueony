@@ -35,6 +35,7 @@ pub(crate) enum PendingDocumentEdit {
     Bookmark(BookmarkReview),
     DeleteBookmark(DeleteBookmarkReview),
     SplitPrimary(SplitPrimaryReview),
+    SimpleCellText(crate::agent_review::SimpleCellTextReview),
     ReplacePrimary(ReplacePrimaryReview),
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesReview),
@@ -175,7 +176,7 @@ impl ModelSession {
         let result = match &mut pending.review {
             PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
-            | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
+            | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_) | PendingDocumentEdit::SimpleCellText(_)
             | PendingDocumentEdit::RectangleMerge(..)
             | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)

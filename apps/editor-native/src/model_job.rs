@@ -46,6 +46,7 @@ pub(crate) enum ModelOutput {
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiNumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
+    OpenAiSimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
     OpenAiBodyDraft(BodyDraftGeneration, String),
@@ -93,6 +94,7 @@ pub(crate) enum OpenAiEditRequest {
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
     NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
+    SimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     ReplacePrimaryChar(crate::agent_review::ReplacePrimaryTarget, String),
 }
 
@@ -131,7 +133,7 @@ impl OpenAiEditRequest {
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
-            Self::ReplacePrimaryChar(_, prompt) => prompt,
+            Self::SimpleCellText(_, prompt) | Self::ReplacePrimaryChar(_, prompt) => prompt,
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
     }
@@ -316,6 +318,11 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNumberingClone(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
+                OpenAiEditRequest::SimpleCellText(target, expected) => {
+                    if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
+                    provider.generate_simple_cell_text(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|replacement| ModelOutput::OpenAiSimpleCellText(target, replacement))
+                }
                 OpenAiEditRequest::ReplacePrimaryChar(target, expected) => {
                     if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
                     provider.generate_replace_primary_char(request, &key, cancellation, REQUEST_TIMEOUT)

@@ -90,6 +90,17 @@ pub(crate) fn confirm_model_request(
     stored_key_available: bool,
     initial_prompt: Option<&str>,
 ) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
+    confirm_scoped_model_request(owner, provider, preferred_model, stored_key_available, initial_prompt, None)
+}
+
+pub(crate) fn confirm_scoped_model_request(
+    owner: HWND,
+    provider: ProviderId,
+    preferred_model: Option<&str>,
+    stored_key_available: bool,
+    initial_prompt: Option<&str>,
+    local_scope: Option<&str>,
+) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
     if initial_prompt.is_some_and(|prompt| {
         prompt.len() > MAX_PROMPT_BYTES || prompt.encode_utf16().count() > MAX_PROMPT_UNITS
             || prompt.as_bytes().contains(&0)
@@ -110,7 +121,7 @@ pub(crate) fn confirm_model_request(
         return Ok(None);
     }
     let draft = input.request.into_inner().ok_or(ModelDialogError::TextUnavailable)?;
-    let review = DialogState::new(Stage::Review(&draft));
+    let review = DialogState::new(Stage::Review { draft: &draft, local_scope });
     if !run_dialog(owner, &review, &format!("{label} 외부 전송 확인"), 246, &REVIEW_CONTROLS)? {
         return Ok(None);
     }
@@ -386,7 +397,7 @@ enum Stage<'a> {
         stored_key_available: bool,
         initial_prompt: Option<&'a str>,
     },
-    Review(&'a Draft),
+    Review { draft: &'a Draft, local_scope: Option<&'a str> },
     AgentEdit { before: &'a str, after: &'a str },
     Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
     Response { model: &'a str, text: &'a str },
@@ -483,7 +494,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         },
-        Stage::Review(draft) => {
+        Stage::Review { draft, local_scope: _ } => {
             if let Err(error) = verify_review(window, draft) {
                 fail_dialog(window, state, error);
                 return 1;
@@ -587,7 +598,8 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             };
             set_text(window, KEY_HINT, hint)?;
         }
-        Stage::Review(draft) => {
+        Stage::Review { draft, local_scope } => {
+            if let Some(scope) = local_scope { set_text(window, REVIEW_LOCAL_SCOPE, scope)?; }
             let destination = draft.selection.destination();
             limit(window, REVIEW_DESTINATION, destination.len());
             set_text(window, REVIEW_DESTINATION, &destination)?;
@@ -803,7 +815,10 @@ const INPUT_CONTROLS: [Control; 10] = [
     control(ACTION, BUTTON, [222, 203, 70, 15], WS_TABSTOP.0, "계속"),
 ];
 
-const REVIEW_CONTROLS: [Control; 8] = [
+const REVIEW_LOCAL_SCOPE: u16 = 451;
+
+const REVIEW_CONTROLS: [Control; 9] = [
+    control(REVIEW_LOCAL_SCOPE, STATIC, [12, 204, 354, 13], 0, ""),
     control(CANCEL, BUTTON, [296, 223, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 12, 354, 11], 0, "외부 전송 주소"),
     control(REVIEW_DESTINATION, EDIT, [12, 25, 354, 13], WS_TABSTOP.0 | WS_BORDER.0

@@ -17,7 +17,7 @@ pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall
 #[path = "agent_split_primary.rs"]
 mod agent_split_primary;
 pub(crate) use agent_split_primary::{ApprovedSplitPrimaryReview, SplitPrimaryCall, SplitPrimaryReview, SplitPrimaryTarget};
-pub(crate) use agent_split_primary::{ApprovedReplacePrimaryReview, ReplacePrimaryCall, ReplacePrimaryReview, ReplacePrimaryTarget};
+pub(crate) use agent_split_primary::{SimpleCellTextTarget, SimpleCellTextReview, ApprovedReplacePrimaryReview, ReplacePrimaryCall, ReplacePrimaryReview, ReplacePrimaryTarget};
 #[path = "agent_rectangle_merge.rs"]
 mod agent_rectangle_merge;
 pub(crate) use agent_rectangle_merge::{ApprovedRectangleMerge, RectangleMergeContext, RectangleMergeReview, RectangleMergeTarget};

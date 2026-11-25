@@ -39,6 +39,147 @@ pub(crate) struct ReplacePrimaryTarget {
 pub(crate) struct ReplacePrimaryReview(ReplacePrimaryTarget, String);
 pub(crate) struct ApprovedReplacePrimaryReview(ReplacePrimaryReview);
 
+/// App-owned range. The wire proposal carries only slot 0 and replacement text.
+pub(crate) struct SimpleCellTextTarget {
+    context: SplitPrimaryTarget,
+    tab: u64,
+    range: jueony_editor_native::CellTextRange,
+    original: String,
+}
+
+pub(crate) struct SimpleCellTextReview(SimpleCellTextTarget, String);
+
+impl SimpleCellTextTarget {
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, page: u32, tab: u64,
+        range: jueony_editor_native::CellTextRange, format: DocumentFormat,
+    ) -> Result<Self, AgentEditError> {
+        use jueony_editor_native::{CellTextPosition, ReplaceCellText};
+
+        if tab == 0 || range.bytes.is_empty() {
+            return Err(AgentEditError::InvalidRange);
+        }
+        let cell = range.paragraph;
+        let original = editor.cell_paragraph(version, cell).map_err(document_error)?.to_owned();
+        let selected = original.get(range.bytes.clone()).ok_or(AgentEditError::InvalidRange)?;
+        if original.chars().count() > 4000 || !plain_cell_text(&original) {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        for byte in [range.bytes.start, range.bytes.end] {
+            let caret = CellTextPosition { paragraph: cell, byte };
+            if editor.cell_caret_rect(version, caret).map_err(document_error)?.page_index != page {
+                return Err(AgentEditError::ChangedContext);
+            }
+        }
+        let context = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
+        // Check the existing edit port on a disposable copy before exposing the excerpt.
+        let bytes = editor.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
+        let mut copy = jueony_editor_native::open();
+        let copied = copy.open_document(&bytes).map_err(document_error)?;
+        if copy.cell_paragraph(copied, cell).map_err(document_error)? != original {
+            return Err(AgentEditError::PreflightReadback);
+        }
+        copy.replace_cell_text(ReplaceCellText {
+            version: copied, range: range.clone(), replacement: selected,
+        }).map_err(document_error)?;
+        Ok(Self { context, tab, range, original })
+    }
+
+    pub(crate) fn tab(&self) -> u64 { self.tab }
+
+    pub(crate) fn consent_scope(&self) -> String {
+        let name = self.context.source.as_ref()
+            .and_then(|(path, _)| path.file_name())
+            .map_or_else(|| "새 문서".into(), |name| name.to_string_lossy().chars().take(60).collect::<String>());
+        format!("{name} · {}쪽 {}행 {}열 · 리비전 {}",
+            u64::from(self.context.page) + 1, u32::from(self.range.paragraph.row) + 1,
+            u32::from(self.range.paragraph.column) + 1, self.context.version.revision)
+    }
+
+    pub(crate) fn excerpt(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, tab: u64,
+        current: &jueony_editor_native::CellTextRange, format: DocumentFormat,
+    ) -> Result<&str, AgentEditError> {
+        if tab != self.tab || current != &self.range {
+            return Err(AgentEditError::ChangedContext);
+        }
+        self.context.verify(editor, version, page, Some(current.paragraph), format)?;
+        Ok(&self.original[self.range.bytes.clone()])
+    }
+
+    pub(crate) fn propose(
+        self, calls: &[ReplacePrimaryCall],
+    ) -> Result<(SimpleCellTextReview, AgentReviewText), AgentEditError> {
+        let [ReplacePrimaryCall { slot: 0, replacement }] = calls else {
+            return Err(AgentEditError::InvalidRange);
+        };
+        if replacement.len() > 16000 || replacement.chars().count() > 4000 || !plain_cell_text(replacement) {
+            return Err(AgentEditError::InvalidReplacement);
+        }
+        let selected = &self.original[self.range.bytes.clone()];
+        let remaining = self.original.chars().count() - selected.chars().count();
+        if remaining + replacement.chars().count() > 4000 || selected == replacement {
+            return Err(AgentEditError::InvalidReplacement);
+        }
+        let context = format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단",
+            u64::from(self.context.page) + 1, u32::from(self.range.paragraph.row) + 1,
+            u32::from(self.range.paragraph.column) + 1, self.range.paragraph.paragraph + 1);
+        let text = AgentReviewText {
+            before: format!("{context}\r\n{}", comparison_fragment(selected)),
+            after: format!("{context}\r\n{}", comparison_fragment(replacement)),
+            changed: 1,
+        };
+        Ok((SimpleCellTextReview(self, replacement.clone()), text))
+    }
+}
+
+fn plain_cell_text(text: &str) -> bool {
+    !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}'))
+}
+
+impl SimpleCellTextReview {
+    pub(crate) fn replacement_len(&self) -> usize { self.1.len() }
+
+    pub(crate) fn apply_after_confirmation(
+        self, confirmed: bool, editor: &mut Jueony, version: DocumentVersion, page: u32, tab: u64,
+        current: &jueony_editor_native::CellTextRange, format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        use jueony_editor_native::ReplaceCellText;
+
+        if !confirmed {
+            return Ok(version);
+        }
+        let Self(target, replacement) = self;
+        target.excerpt(editor, version, page, tab, current, format)?;
+        let mut expected = target.original.clone();
+        expected.replace_range(target.range.bytes.clone(), &replacement);
+        let edit = |editor: &mut Jueony, version| {
+            editor.replace_cell_text(ReplaceCellText {
+                version, range: target.range.clone(), replacement: &replacement,
+            }).map(|receipt| receipt.version).map_err(document_error)
+        };
+        preflight_document(editor, version, format, |copy, version| {
+            let edited = edit(copy, version)?;
+            if copy.cell_paragraph(edited, target.range.paragraph).map_err(document_error)? != expected {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(edited)
+        }, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, |copy, edited, reopened, saved| {
+            verify_copy(copy, edited, reopened, saved)?;
+            let cell = target.range.paragraph;
+            if reopened.cell_paragraph(saved, cell).map_err(document_error)?
+                != copy.cell_paragraph(edited, cell).map_err(document_error)?
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(())
+        })?;
+        edit(editor, version)
+    }
+}
+
 impl SplitPrimaryTarget {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
@@ -393,5 +534,92 @@ mod tests {
             assert_eq!(editor.encode_document(version, format).unwrap(), before);
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a032_simple_cell_local_review_round_trip() {
+    use jueony_editor_native::{CellTextRange, DocumentError, Paragraph, open};
+
+    let mut seed = open();
+    let version = seed.open_document(include_bytes!("../tests/fixtures/a032-styled-cell.hwpx")).unwrap();
+    let table = seed.tables(version, Paragraph { section: 0, index: 0 }).unwrap()[0];
+    let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    let neighbor = CellParagraph { column: 1, ..cell };
+    let font_sizes = |editor: &Jueony, version, glyphs: &str| {
+        editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+            .filter(|run| run.text.chars().any(|ch| glyphs.contains(ch)))
+            .map(|run| run.font_size).collect::<Vec<_>>()
+    };
+    let selection = CellTextRange { paragraph: cell, bytes: "앞".len().."앞🙂".len() };
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        let bytes = seed.encode_document(version, format).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(source.clone()).unwrap();
+        let selected_sizes = font_sizes(&editor, version, "앞🙂뒤");
+        let neighbor_sizes = font_sizes(&editor, version, "이웃");
+        let size = selected_sizes[0];
+        assert!(selected_sizes.iter().all(|&value| value == size));
+        assert!(!neighbor_sizes.is_empty() && neighbor_sizes.iter().all(|&value| value < size));
+        let capture = |editor: &Jueony| SimpleCellTextTarget::capture(editor, version, 0, 1, selection.clone(), format);
+        let target = capture(&editor).unwrap();
+        assert_eq!(target.excerpt(&editor, version, 0, 1, &selection, format).unwrap(), "🙂");
+        assert!(target.excerpt(&editor, version, 0, 2, &selection, format).is_err());
+        assert!(target.excerpt(&editor, version, 1, 1, &selection, format).is_err());
+        assert!(capture(&editor).unwrap().propose(&[ReplacePrimaryCall { slot: 1, replacement: "X".into() }]).is_err());
+        assert!(capture(&editor).unwrap().propose(&[ReplacePrimaryCall { slot: 0, replacement: "X\nY".into() }]).is_err());
+        let calls = [ReplacePrimaryCall { slot: 0, replacement: "새".into() }];
+        let (cancelled, _) = capture(&editor).unwrap().propose(&calls).unwrap();
+        assert_eq!(cancelled.apply_after_confirmation(false, &mut editor, version, 0, 1, &selection, format).unwrap(), version);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        let (approved, _) = capture(&editor).unwrap().propose(&calls).unwrap();
+        let updated = approved.apply_after_confirmation(true, &mut editor, version, 0, 1, &selection, format).unwrap();
+        assert_eq!(updated.revision, version.revision + 1);
+        let copy = scratch.path().join(format!("copy.{ext}"));
+        editor.save_new_file(updated, copy.clone()).unwrap();
+        let mut reopened = open();
+        let saved = reopened.open_file(copy).unwrap();
+        assert_eq!(reopened.cell_paragraph(saved, cell), Ok("앞새뒤"));
+        assert_eq!(reopened.cell_paragraph(saved, neighbor), Ok("이웃"));
+        let reopened_sizes = font_sizes(&reopened, saved, "앞새뒤");
+        assert!(!reopened_sizes.is_empty() && reopened_sizes.iter().all(|&value| value == size));
+        assert_eq!(font_sizes(&reopened, saved, "이웃"), neighbor_sizes);
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.cell_paragraph(undone, cell), Ok("앞🙂뒤"));
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+        use jueony_editor_native::workspaces::{
+            FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore,
+        };
+        let mut editor = open();
+        let version = editor.open_file(source.clone()).unwrap();
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "A032" }).unwrap() else { panic!() };
+        store.set_work_root(workspace, Some(scratch.path())).unwrap();
+        let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(root, &profile, workspace).unwrap();
+        let relative = FolderRelativePath::parse(std::path::Path::new(source.file_name().unwrap())).unwrap();
+        editor.bind_workspace_edit_policy(version, Some(profile.clone()), source.clone());
+        let (locked, _) = capture(&editor).unwrap().propose(&calls).unwrap();
+        policy.protect_file(&relative, true).unwrap();
+        assert!(locked.apply_after_confirmation(true, &mut editor, version, 0, 1, &selection, format).is_err());
+        policy.protect_file(&relative, false).unwrap();
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+        let (replaced, _) = capture(&editor).unwrap().propose(&calls).unwrap();
+        let old = scratch.path().join(format!("old.{ext}"));
+        std::fs::rename(&source, &old).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        assert!(replaced.apply_after_confirmation(true, &mut editor, version, 0, 1, &selection, format).is_err());
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
     }
 }

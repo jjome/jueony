@@ -62,6 +62,11 @@ impl WindowState {
         }
     }
 
+    pub(super) fn active_document_allows_cell_edit(&self) -> bool {
+        document_protection(&self.tab_protection_store(), self.preview.borrow().file_path())
+            == TabProtection::Unprotected
+    }
+
     fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {
         use std::io;
         let profile = match super::workspace_session_fixture() {

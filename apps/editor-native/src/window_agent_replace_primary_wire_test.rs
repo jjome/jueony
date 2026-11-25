@@ -388,3 +388,122 @@ fn native_openai_replace_primary_loopback() {
         FIXTURE.take();
     });
 }
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a032_simple_cell_menu() {
+    on_test_desktop("OpenAiA032", |_| {
+        use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+        use jueony_editor_native::{CellTextPosition, CellTextRange, PageLength, ReplaceCellText};
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        let policy = scratch.path().join("policy.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let table = seed.insert_table_with_width(blank, at, 2, 2, PageLength(24000)).unwrap();
+        let cell = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        let mut version = table.version;
+        for (paragraph, replacement) in [(cell, "앞🙂뒤"), (neighbor, "별도 이웃")] {
+            version = seed.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = seed.encode_document(version, format).unwrap();
+            for scenario in ["deny-send", "extra", "decline", "apply"] {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                state.preview.borrow_mut().select_simple_cell_text_for_test(
+                    CellTextPosition { paragraph: cell, byte: "앞🙂".len() }, "앞".len(),
+                );
+                if scenario == "deny-send" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, MenuCommand::ModelSimpleCellText));
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(listener.accept().is_err());
+                    continue;
+                }
+                let args = if scenario == "extra" {
+                    json!({"slot":0,"replacement":"새","row":1})
+                } else {
+                    json!({"slot":0,"replacement":"새"})
+                };
+                let tool = "replace_simple_cell_text";
+                let reply = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"a032","name":tool,
+                    "arguments":args.to_string()
+                }]}).to_string();
+                let (port, wire, server) = openai_server(reply.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_release_request)) };
+                assert_ne!(timer, 0);
+                menu(owner, MenuCommand::ModelSimpleCellText);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(state.model_session.has_request());
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                let input = payload["input"].as_str().unwrap();
+                assert!(input.ends_with("\"🙂\""));
+                assert!(!input.contains('앞') && !input.contains('뒤') && !input.contains("별도 이웃"));
+                assert_eq!(payload["tool_choice"], json!({"type":"function","name":tool}));
+                server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                if scenario == "extra" {
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    assert!(!state.model_session.has_review());
+                    continue;
+                }
+                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                let review = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
+                assert!(REVIEW_ACTION.take().is_none());
+                assert!(OBSERVED.take().unwrap()[1].ends_with("🙂"));
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, scenario == "apply");
+                if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    let mut reopened = jueony_editor_native::open();
+                    for (phase, expected) in [("changed", "앞새뒤"), ("undo", "앞🙂뒤")] {
+                        if phase == "undo" { menu(owner, MenuCommand::Undo); }
+                        let output = scratch.path().join(format!("{phase}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let version = reopened.open_file(output).unwrap();
+                        assert_eq!(reopened.cell_paragraph(version, cell), Ok(expected));
+                        assert_eq!(reopened.cell_paragraph(version, neighbor), Ok("별도 이웃"));
+                    }
+                    let undone = state.preview.borrow().page_with_version().unwrap().0;
+                    menu(owner, MenuCommand::Undo);
+                    assert!(state.preview.borrow().is_current_version(undone));
+                }
+                assert_eq!(std::fs::read(path).unwrap(), original);
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}

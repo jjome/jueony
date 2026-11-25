@@ -100,6 +100,17 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_simple_cell_text(
+        &self, preview: &Preview, tab: u64, target: crate::agent_review::SimpleCellTextTarget, replacement: String,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_simple_cell_text(tab, &target).map_err(|error| error.to_string())?;
+            let (review, text) = target.propose(&[ReplacePrimaryCall { slot: 0, replacement }])
+                .map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::SimpleCellText(review), text))
+        })
+    }
+
     pub(crate) fn prepare_replace_primary(
         &self, preview: &Preview, target: ReplacePrimaryTarget, calls: &[ReplacePrimaryCall],
     ) -> Result<(usize, AgentReviewText), String> {
@@ -638,6 +649,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::SimpleCellText(review) => tab.ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
+                .and_then(|tab| preview.apply_simple_cell_text(tab, review).map_err(|error| error.to_string()))
+                .map(|()| true),
             PendingDocumentEdit::ReplacePrimary(review) => preview.apply_agent_replace_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
         };

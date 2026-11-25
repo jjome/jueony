@@ -13,6 +13,7 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) type BodyDraftGeneration = (jueony_editor_native::workspaces::WorkspaceId, jueony_editor_native::workspaces::ThreadId, u64);
+pub(crate) type BodyDraftContext = (BodyDraftGeneration, Option<crate::document_tabs::DocumentTabId>, jueony_editor_native::DocumentVersion);
 
 pub(crate) enum ModelOutput {
     OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
@@ -45,7 +46,7 @@ pub(crate) enum ModelOutput {
     OpenAiHeaderFooterText(crate::preview::HeaderFooterTextReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     OpenAiBlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
-    OpenAiBodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
+    OpenAiBodyParagraphInsert(crate::agent_review::next_paragraph_style::NextStyleScope, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     OpenAiApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
@@ -56,7 +57,7 @@ pub(crate) enum ModelOutput {
     OpenAiSimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
-    OpenAiBodyDraft(BodyDraftGeneration, String),
+    OpenAiBodyDraft(BodyDraftContext, String),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
@@ -100,7 +101,7 @@ pub(crate) enum OpenAiEditRequest {
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     BlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
-    BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
+    BodyParagraphInsert(crate::agent_review::next_paragraph_style::NextStyleScope, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
@@ -427,7 +428,7 @@ impl ModelJob {
     }
 
     pub(crate) fn spawn_openai_body_draft(
-        generation: BodyDraftGeneration,
+        generation: BodyDraftContext,
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]

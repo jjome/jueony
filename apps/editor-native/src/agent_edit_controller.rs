@@ -398,15 +398,15 @@ impl ModelSession {
     }
 
     pub(crate) fn prepare_body_paragraph_insert(
-        &self, preview: &Preview, tab: Option<u64>, captured_tab: u64, target: crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview,
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope, captured_scope: crate::agent_review::next_paragraph_style::NextStyleScope, target: crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview,
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
-            if tab != Some(captured_tab) {
-                return Err("확인한 문서 탭이 바뀌었습니다.".into());
+            if scope != captured_scope {
+                return Err("확인한 업무나 문서 탭이 바뀌었습니다.".into());
             }
             preview.check_agent_body_insert(&target).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
-            Ok((PendingDocumentEdit::BodyParagraphInsert(captured_tab, target), comparison))
+            Ok((PendingDocumentEdit::BodyParagraphInsert(captured_scope, target), comparison))
         })
     }
 
@@ -679,13 +679,13 @@ impl ModelSession {
                     preview.apply_agent_blank_table(target).map_err(|error| error.to_string())
                 }
             }
-            PendingDocumentEdit::BodyParagraphInsert(captured_tab, target) => {
-                if tab != Some(captured_tab) {
-                    Err("확인한 문서 탭이 바뀌었습니다.".into())
-                } else {
+            PendingDocumentEdit::BodyParagraphInsert(captured_scope, target) => next_style_scope()
+                .and_then(|scope| {
+                    if scope != captured_scope {
+                        return Err("확인한 업무나 문서 탭이 바뀌었습니다.".into());
+                    }
                     preview.apply_agent_body_insert(target).map_err(|error| error.to_string())
-                }
-            }
+                }),
             PendingDocumentEdit::StyleCreate(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_style_creation(tab, target).map_err(|error| error.to_string()))

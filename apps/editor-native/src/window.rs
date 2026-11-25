@@ -1190,7 +1190,7 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let draft = if command == ModelCommand::BodyDraft {
-            let Some(generation) = self.body_draft_generation() else {
+            let Some(generation) = self.body_draft_context() else {
                 return self.set_notice(hwnd, "새 본문 초안을 열 업무와 채팅을 선택하세요.");
             };
             Some(generation)
@@ -1721,8 +1721,8 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 스타일이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if let Some(OpenAiEditRequest::BodyParagraphInsert(tab, target)) = &openai_edit {
-            if self.active_document_tab().map(|tab| tab.get()) != Some(*tab)
+        if let Some(OpenAiEditRequest::BodyParagraphInsert(scope, target)) = &openai_edit {
+            if self.next_style_scope().ok() != Some(*scope)
                 || self.preview.borrow().check_agent_body_insert(target).is_err()
                 || prompt != jueony_editor_native::model_runtime::OpenAiResponses::BODY_PARAGRAPH_INSERT_PROMPT
             {
@@ -1998,7 +1998,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 구역 경계나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if draft.is_some_and(|generation| self.body_draft_generation() != Some(generation)) {
+        if draft.is_some_and(|context| self.body_draft_context() != Some(context)) {
             return self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 요청하지 않았습니다.");
         }
         let started = self.model_session.start(edit, recording, |id| {
@@ -2189,9 +2189,9 @@ impl WindowState {
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiBasicListCreate(target))) => self.review_agent_basic_list_create(hwnd, target),
-            Ok(Ok(ModelOutput::OpenAiBodyParagraphInsert(captured_tab, target))) => {
-                let tab = self.active_document_tab().map(|tab| tab.get());
-                let staged = self.model_session.prepare_body_paragraph_insert(&self.preview.borrow(), tab, captured_tab, target);
+            Ok(Ok(ModelOutput::OpenAiBodyParagraphInsert(captured_scope, target))) => {
+                let staged = self.next_style_scope().and_then(|scope|
+                    self.model_session.prepare_body_paragraph_insert(&self.preview.borrow(), scope, captured_scope, target));
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiStyleCreate(target, comparison))) => {

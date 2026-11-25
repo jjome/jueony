@@ -59,7 +59,7 @@ pub(crate) enum PendingDocumentEdit {
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview),
     BlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
-    BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
+    BodyParagraphInsert(crate::agent_review::next_paragraph_style::NextStyleScope, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),

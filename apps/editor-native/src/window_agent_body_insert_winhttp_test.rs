@@ -41,12 +41,23 @@ fn at(index: usize, byte: usize) -> TextPosition {
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a002_body_paragraph_insert_menu() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    on_test_desktop("OpenAiA002BodyParagraphInsert", |_| {
+    on_test_desktop("OpenAiA002BodyParagraphInsert", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 본문 삽입" }).unwrap()
+        else { panic!("workspace") };
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         let window = Window::create().unwrap();
         let state = &window.state;
+        state.load_view_profile(profile);
         let owner = window.hwnd;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
@@ -79,7 +90,8 @@ fn native_openai_a002_body_paragraph_insert_menu() {
 
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = seed.encode_document(styled, format).unwrap();
-            for scenario in ["input-cancel", "send-cancel", "apply-cancel", "wrong-slot", "stale-tab", "stale-revision", "apply-two", "apply"] {
+            for scenario in ["input-cancel", "send-cancel", "apply-cancel", "wrong-slot", "stale-tab", "stale-revision",
+                "stale-workspace", "composition", "apply-two", "apply"] {
                 let source = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&source, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(source.clone())));
@@ -145,7 +157,7 @@ fn native_openai_a002_body_paragraph_insert_menu() {
                 if scenario == "stale-tab" {
                     assert!(state.create_document_tab(owner, None));
                 }
-                let review = matches!(scenario, "apply-cancel" | "stale-revision" | "apply-two" | "apply");
+                let review = matches!(scenario, "apply-cancel" | "stale-revision" | "stale-workspace" | "composition" | "apply-two" | "apply");
                 REVIEW_ACTION.set(Some((scenario != "apply-cancel" && review, Instant::now() + Duration::from_secs(5))));
                 let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(review_timer, 0);
@@ -161,8 +173,22 @@ fn native_openai_a002_body_paragraph_insert_menu() {
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, matches!(scenario, "apply-two" | "apply" | "stale-revision"));
-                if scenario == "stale-revision" {
+                assert_eq!(queued, matches!(scenario, "apply-two" | "apply" | "stale-revision" | "stale-workspace" | "composition"));
+                if scenario == "stale-workspace" {
+                    let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+                    store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: &format!("다른 세대 {ext}") }).unwrap();
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(version(), before);
+                } else if scenario == "composition" {
+                    state.attach_tsf(owner);
+                    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                    assert!(service.start().unwrap());
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(version(), before);
+                    assert!(state.tsf_is_composing());
+                    service.end().unwrap();
+                    assert_eq!(version(), before);
+                } else if scenario == "stale-revision" {
                     assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
                     let changed = version();
                     unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }

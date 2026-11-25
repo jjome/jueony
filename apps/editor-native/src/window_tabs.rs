@@ -138,22 +138,36 @@ impl WindowState {
             .ok().flatten().and_then(|session| session.active_generation())
     }
 
+    pub(super) fn body_draft_context(&self) -> Option<crate::model_job::BodyDraftContext> {
+        Some((self.body_draft_generation()?, self.active_document_tab(), self.preview.borrow().document_version()))
+    }
+
+    fn body_draft_input_ready(&self) -> bool {
+        self.tsf.try_borrow().is_ok_and(|tsf| {
+            tsf.as_ref().is_none_or(|tsf| !tsf.lock_is_active() && tsf.document_change_ready())
+        })
+    }
+
     #[cfg(test)]
     /// Opens an untitled document only after the shown body and active work are approved.
     pub(super) fn review_new_body_draft(&self, hwnd: HWND, text: &str) -> bool {
-        let Some(generation) = self.body_draft_generation() else { return false };
-        self.review_current_body_draft(hwnd, generation, text)
+        let Some(context) = self.body_draft_context() else { return false };
+        self.review_current_body_draft(hwnd, context, text)
     }
 
     pub(super) fn review_current_body_draft(
-        &self, hwnd: HWND, generation: crate::model_job::BodyDraftGeneration, text: &str,
+        &self, hwnd: HWND, context: crate::model_job::BodyDraftContext, text: &str,
     ) -> bool {
         if !jueony_editor_native::model_runtime::valid_body_draft(text) {
             self.set_notice(hwnd, "1~1,024자의 일반 본문 한 문단을 준비하세요.");
             return false;
         }
-        if self.body_draft_generation() != Some(generation) {
-            self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 열지 않았습니다.");
+        if self.body_draft_context() != Some(context) {
+            self.set_notice(hwnd, "업무, 채팅 또는 문서가 바뀌어 새 본문 초안을 열지 않았습니다.");
+            return false;
+        }
+        if !self.body_draft_input_ready() {
+            self.set_notice(hwnd, "현재 입력을 마친 뒤 새 본문 초안을 여세요.");
             return false;
         }
         if self.file_prompt.replace(true) { return false; }
@@ -163,10 +177,7 @@ impl WindowState {
             w!("새 본문 초안 승인"), MB_OKCANCEL | MB_DEFBUTTON2) } == IDOK;
         self.file_prompt.set(false);
         if !accepted || !unsafe { IsWindow(Some(hwnd)) }.as_bool() { return false; }
-        let ready = self.tsf.try_borrow().is_ok_and(|tsf| {
-            tsf.as_ref().is_none_or(|tsf| !tsf.lock_is_active() && tsf.document_change_ready())
-        });
-        if !ready {
+        if !self.body_draft_input_ready() {
             self.set_notice(hwnd, "현재 입력을 마친 뒤 새 본문 초안을 여세요.");
             return false;
         }
@@ -175,8 +186,8 @@ impl WindowState {
             self.set_notice(hwnd, "새 본문 초안을 준비할 수 없습니다.");
             return false;
         };
-        if self.body_draft_generation() != Some(generation) {
-            self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 열지 않았습니다.");
+        if self.body_draft_context() != Some(context) {
+            self.set_notice(hwnd, "업무, 채팅 또는 문서가 바뀌어 새 본문 초안을 열지 않았습니다.");
             return false;
         }
         self.publish_document_tab(hwnd, preview)

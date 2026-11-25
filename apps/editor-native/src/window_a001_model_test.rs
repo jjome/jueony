@@ -75,10 +75,11 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
             std::fs::write(&input, &bytes).unwrap();
             assert!(state.create_document_tab(owner, Some(input.clone())));
             let old_tab = state.active_document_tab();
-            let old_version = state.preview.borrow().text_snapshot().unwrap().version;
             let launch = || menu(owner, MenuCommand::ModelBodyDraft);
-            for case in ["deny-consent", "deny-policy", "line", "schema", "cancel-worker", "stale", "decline-edit", "apply"] {
+            for case in ["deny-consent", "deny-policy", "line", "schema", "cancel-worker", "stale",
+                "stale-tab", "stale-revision", "composition", "decline-edit", "apply"] {
                 let before_scope = state.body_draft_generation().unwrap();
+                let old_version = state.preview.borrow().document_version();
                 set_institutional_policy_fixture(Some(if case == "deny-policy" { &denied } else { &allowed }
                     .clone().into_os_string()));
                 EDIT_REVIEW.set(Some(case == "apply"));
@@ -124,8 +125,34 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                     release.send(()).unwrap();
                     server.join().unwrap();
                     wait_for_worker(state);
+                    if case == "stale-tab" {
+                        assert!(state.create_document_tab(owner, None));
+                    } else if case == "stale-revision" {
+                        assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+                    }
+                    let composition = (case == "composition").then(|| {
+                        state.attach_tsf(owner);
+                        let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                        assert!(service.start().unwrap());
+                        service
+                    });
                     let id = state.model_session.test_worker().unwrap().id;
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                    if let Some(service) = composition {
+                        assert!(state.tsf_is_composing());
+                        assert!(state.model_session.has_request());
+                        assert_eq!(EDIT_REVIEWS.get(), 0);
+                        service.set_text(0, 0, "합성 입력").unwrap();
+                        service.end().unwrap();
+                        assert!(state.drain_tsf(owner, false));
+                        assert_ne!(state.preview.borrow().document_version(), old_version);
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                    }
+                    if case == "stale-tab" {
+                        state.cycle_document_tab(owner, true);
+                    } else if matches!(case, "stale-revision" | "composition") {
+                        menu(owner, MenuCommand::Undo);
+                    }
                 }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert!(!state.model_session.has_request(), "{ext}/{case}");
@@ -142,10 +169,16 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                     let mut opened = jueony_editor_native::open();
                     let saved = opened.open_file(output).unwrap();
                     assert_eq!(opened.paragraph(saved, paragraph), Ok(DRAFT));
+                    drop(preview);
+                    menu(owner, MenuCommand::Undo);
+                    let blank = state.preview.borrow().document_version();
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().document_version(), blank);
                 } else {
                     assert_eq!(state.active_document_tab(), old_tab);
                     let preview = state.preview.borrow();
-                    assert!(preview.is_current_version(old_version));
+                    if !matches!(case, "stale-revision" | "composition") { assert!(preview.is_current_version(old_version)); }
                     assert_eq!(preview.text_snapshot().unwrap().text, original);
                 }
                 println!("a001/{ext}/{case}: verified");

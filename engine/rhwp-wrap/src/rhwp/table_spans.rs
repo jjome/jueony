@@ -7,9 +7,10 @@ use ::rhwp::model::{
 use ::rhwp::DocumentCore;
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::cell_geometry::{caret_in_region, parse_cell_caret};
 use super::table_rows::{complete_grid_page, simple_table_anchor, supports_simple_table, take_table};
 use super::{body_table, EngineDocument};
-use crate::{CellParagraph, EditDocumentError, TableAddress, TableStructureError};
+use crate::{CaretRect, CellParagraph, DocumentFormat, EditDocumentError, TableAddress, TableStructureError};
 
 impl EngineDocument {
     fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
@@ -30,6 +31,7 @@ impl EngineDocument {
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
         if !valid_merged_paragraph_text(&source.text)
+            || !source.tab_extended.is_empty()
             || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
             || super::has_unmapped_annotations(paragraph))
             || source.char_shapes.is_empty()
@@ -73,6 +75,8 @@ impl EngineDocument {
         if !replacement.is_empty() {
             paragraph.insert_text_at(0, replacement);
         }
+        let siblings = tab_sibling_evidence(&self.core, target, index, original_page)?;
+        let format = self.opened_format;
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
             if count != 0 {
@@ -86,6 +90,27 @@ impl EngineDocument {
             let table = body_table(core, address).ok_or(EditFailed)?;
             if grid_page(core, address, table)? != Some(original_page) {
                 return Err(EditFailed);
+            }
+            if !siblings.is_empty() {
+                if tab_sibling_evidence(core, target, index, original_page)? != siblings {
+                    return Err(EditFailed);
+                }
+                let encoded = match format {
+                    Some(DocumentFormat::Hwp) => core.export_hwp_with_adapter_snapshot_with_report(),
+                    Some(DocumentFormat::Hwpx) => core.export_hwpx_native_with_report(),
+                    _ => return Err(EditDocumentError::UnsupportedContent),
+                }.map_err(|_| EditFailed)?;
+                if !encoded.content_loss().is_empty() {
+                    return Err(EditFailed);
+                }
+                let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
+                let table = body_table(&reopened.core, address).ok_or(EditFailed)?;
+                let reopened_index = table.cell_index_at(target.row, target.column).ok_or(EditFailed)?;
+                if grid_page(&reopened.core, address, table)? != Some(original_page)
+                    || tab_sibling_evidence(&reopened.core, target, reopened_index, original_page)? != siblings
+                {
+                    return Err(EditFailed);
+                }
             }
             Ok(())
         })
@@ -202,6 +227,67 @@ impl EngineDocument {
     }
 }
 
+#[derive(PartialEq)]
+struct TabSiblingEvidence {
+    paragraph: usize,
+    text: String,
+    tab_extensions: Vec<[u16; 7]>,
+    definition: ::rhwp::model::style::TabDef,
+    carets: Vec<CaretRect>,
+}
+
+fn tab_sibling_evidence(
+    core: &DocumentCore, target: CellParagraph, index: usize, page: u32,
+) -> Result<Vec<TabSiblingEvidence>, EditDocumentError> {
+    use EditDocumentError::{EditFailed, UnsupportedContent};
+    let address = target.table;
+    let table = body_table(core, address).ok_or(EditFailed)?;
+    let cell = table.cells.get(index).ok_or(EditFailed)?;
+    if !cell.paragraphs.iter().any(|paragraph| paragraph.text.contains('\t')) {
+        return Ok(Vec::new());
+    }
+    use ::rhwp::renderer::render_tree::RenderNodeType;
+    let tree = core.build_page_render_tree(page).map_err(|_| EditFailed)?;
+    let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+    let mut root = None;
+    super::table_rows::inspect_table_layout(&tree.root, address, super::page_rect(tree.root.bbox),
+        table.row_count, table.col_count, &coordinates, &mut root).map_err(|_| UnsupportedContent)?;
+    let bounds = root.ok_or(UnsupportedContent)?.children.iter().find_map(|node| match &node.node_type {
+        RenderNodeType::TableCell(cell) if cell.row == target.row && cell.col == target.column =>
+            Some(super::page_rect(node.bbox)),
+        _ => None,
+    }).ok_or(UnsupportedContent)?;
+    let mut evidence = Vec::new();
+    for (paragraph_index, paragraph) in cell.paragraphs.iter().enumerate() {
+        if paragraph_index == target.paragraph || !paragraph.text.contains('\t') {
+            continue;
+        }
+        let document = core.document();
+        let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id)).ok_or(UnsupportedContent)?;
+        let definition = document.doc_info.tab_defs.get(usize::from(shape.tab_def_id)).ok_or(UnsupportedContent)?;
+        let count = paragraph.text.chars().count();
+        if count > 512 || paragraph.text.chars().any(|ch| ch != '\t' && ch.is_control())
+            || paragraph.tab_extended.len() != paragraph.text.matches('\t').count()
+            || definition.tabs.iter().any(|tab| tab.tab_type != 0)
+        {
+            return Err(UnsupportedContent);
+        }
+        let carets = (0..=count).map(|offset| {
+            let encoded = core.get_cursor_rect_in_cell_native(
+                address.anchor.section, address.anchor.paragraph, address.control, index, paragraph_index, offset,
+            ).map_err(|_| UnsupportedContent)?;
+            parse_cell_caret(&encoded)
+                .filter(|caret| caret.page_index == page && caret_in_region(*caret, bounds))
+                .ok_or(UnsupportedContent)
+        }).collect::<Result<_, _>>()?;
+        evidence.push(TabSiblingEvidence {
+            paragraph: paragraph_index, text: paragraph.text.clone(),
+            tab_extensions: paragraph.tab_extended.clone(), definition: definition.clone(), carets,
+        });
+    }
+    Ok(evidence)
+}
+
 fn preserves_split_axis(
     table: &Table, sizes: &[u32], start: u16, original: u32,
     axis: impl Fn(&::rhwp::model::table::Cell) -> (u16, u16, u32),
@@ -254,6 +340,54 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_preserves_read_only_tab_sibling_in_both_formats() {
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx");
+        let mut seed = crate::open_document(fixture).unwrap();
+        let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        seed.merge_table_cells(address, (0, 0), (0, 1)).unwrap();
+        let mut model = seed.inner.core.document().clone();
+        let defs = &mut model.doc_info.tab_defs;
+        let tab_id = defs.len() as u16;
+        defs.push(::rhwp::model::style::TabDef {
+            tabs: vec![::rhwp::model::style::TabItem { position: 7200, tab_type: 0, fill_type: 0 }],
+            ..Default::default()
+        });
+        let Control::Table(table) = &mut model.sections[0].paragraphs[0].controls[address.control] else {
+            panic!("expected table");
+        };
+        let tab = &mut table.cells[0].paragraphs[0];
+        tab.delete_text_at(0, tab.text.chars().count());
+        tab.insert_text_at(0, "A\tB");
+        tab.tab_extended = vec![[0; 7]];
+        let shapes = &mut model.doc_info.para_shapes;
+        let mut shape = shapes[usize::from(tab.para_shape_id)].clone();
+        shape.tab_def_id = tab_id;
+        shape.raw_data = None;
+        tab.para_shape_id = shapes.len() as u16;
+        shapes.push(shape);
+        seed.inner.core.set_document(model);
+        let plain = CellParagraph { table: address, row: 0, column: 0, paragraph: 1 };
+        let tab = CellParagraph { paragraph: 0, ..plain };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let original = document.encode(format).unwrap();
+            let before = tab_sibling_evidence(&document.inner.core, plain, 0, 0).unwrap();
+            assert_eq!(before[0].text, "A\tB");
+            assert_eq!(before[0].definition.tabs[0].position, 7200);
+            assert_eq!(before[0].carets.len(), 4);
+            assert_eq!(document.replace_merged_primary_paragraph(tab, "A\tB", "X"), Err(EditDocumentError::UnsupportedContent));
+            let checkpoint = document.inner.checkpoint().unwrap();
+            document.replace_merged_primary_paragraph(plain, "상단", "변경")
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.merged_primary_paragraph(plain), Ok("변경"));
+            assert!(tab_sibling_evidence(&reopened.inner.core, plain, 0, 0).unwrap() == before);
+            document.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
 
     #[test]
     fn n003_split_preserves_unequal_witnesses_after_hwpx_reopen() {

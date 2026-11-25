@@ -14,6 +14,7 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
         Some((610, match timer {
             138 => w!("2:둘째"),
             140 => w!("2:"),
+            141 => w!("2:상단"),
             _ => w!("2:둘"),
         }))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
@@ -66,21 +67,37 @@ fn native_openai_replace_primary_release_menu() {
             "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
         }]}).to_string()).unwrap();
         let (mut source, merged, primary) = split_primary_fixture();
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let tabs = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-tab.hwpx")).unwrap();
+        let tab_owner = source.page_layout(tabs, 0..1).unwrap().pages[0].merged_cells[0].table;
+        let tab_owner = CellParagraph { table: tab_owner, ..primary };
+        for (format, ext, with_tabs, merged, primary) in [
+            (DocumentFormat::Hwp, "hwp", false, merged, primary),
+            (DocumentFormat::Hwpx, "hwpx", false, merged, primary),
+            (DocumentFormat::Hwp, "hwp", true, tabs, tab_owner),
+            (DocumentFormat::Hwpx, "hwpx", true, tabs, tab_owner),
+        ] {
+            let original_text = if with_tabs { "상단" } else { "둘째" };
             let original = source.encode_document(merged, format).unwrap();
             let readback = source.open_document(&original).unwrap();
             let original_layout = source.page_layout(readback, 0..1).unwrap();
             let target = CellParagraph { paragraph: 1, ..primary };
             let original_shapes = source.merged_primary_paragraph_shape_ids(readback, target).unwrap();
             let blank = source.open_document(&original).unwrap();
-            let blank = source.replace_merged_primary_paragraph(blank, target, "둘째", "").unwrap();
-            let blank_bytes = source.encode_document(blank, format).unwrap();
-            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty",
-                "blank-nonempty", "reentry-address", "reentry-decline", "reentry-decline-again", "reentry-stale", "reentry"] {
+            let blank_bytes = if with_tabs { Vec::new() } else {
+                let blank = source.replace_merged_primary_paragraph(blank, target, original_text, "").unwrap();
+                source.encode_document(blank, format).unwrap()
+            };
+            let scenarios: &[&str] = if with_tabs {
+                &["slot", "decline", "stale-selection", "late-lock", "stale-source", "apply"]
+            } else {
+                &["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty",
+                    "blank-nonempty", "reentry-address", "reentry-decline", "reentry-decline-again", "reentry-stale", "reentry"]
+            };
+            for &scenario in scenarios {
                 let reentry = scenario.starts_with("reentry");
                 let input_bytes = if reentry { &blank_bytes } else { &original };
                 let case = if scenario == "reentry-decline-again" { "reentry-decline" } else { scenario };
-                let filename = format!("{case}.{ext}");
+                let filename = format!("{case}-{with_tabs}.{ext}");
                 let path = work.join(&filename);
                 if scenario != "reentry-decline-again" {
                     std::fs::write(&path, input_bytes).unwrap();
@@ -88,7 +105,7 @@ fn native_openai_replace_primary_release_menu() {
                 }
                 click_table_cell(&window, 0, 0, true);
                 let before = state.preview.borrow().document_version();
-                let timer_id = if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
+                let timer_id = if with_tabs { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
                 let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
                 if matches!(scenario, "policy" | "blank-nonempty") {
@@ -120,6 +137,7 @@ fn native_openai_replace_primary_release_menu() {
                 };
                 let mut arguments = json!({"slot":0,"replacement":replacement});
                 if matches!(scenario, "address" | "reentry-address") { arguments["paragraph"] = json!(0); }
+                if scenario == "slot" { arguments["slot"] = json!(1); }
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"call_replace_release","name":TOOL,
                     "arguments":arguments.to_string()
@@ -135,7 +153,7 @@ fn native_openai_replace_primary_release_menu() {
                 server.join().unwrap();
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
-                if matches!(scenario, "address" | "reentry-address") {
+                if matches!(scenario, "address" | "reentry-address" | "slot") {
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                     assert!(!state.model_session.has_review());
@@ -152,7 +170,7 @@ fn native_openai_replace_primary_release_menu() {
                 let [_, old, new] = OBSERVED.take().unwrap();
                 let end = if reentry { 0 } else { 6 };
                 let location = format!("1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–{end}");
-                let before_text = if reentry { "(빈 문자열)" } else { "둘째" };
+                let before_text = if reentry { "(빈 문자열)" } else { original_text };
                 assert_eq!(old, format!("{location}\r\n{before_text}"));
                 let expected = match scenario {
                     "decline" => "첫\\u{202E}ABC🙂",
@@ -175,24 +193,35 @@ fn native_openai_replace_primary_release_menu() {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version(), before);
                     mutations.protect_file(&relative, false).unwrap();
+                } else if scenario == "stale-source" {
+                    let parked = path.with_extension("parked");
+                    std::fs::rename(&path, &parked).unwrap();
+                    std::fs::copy(&parked, &path).unwrap();
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().document_version(), before);
                 } else if queued {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
                     let mut reopened = jueony_editor_native::open();
-                    let undone = if reentry { "" } else { "둘째" };
+                    let undone = if reentry { "" } else { original_text };
                     for (phase, expected) in [("changed", replacement), ("undo", undone)] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
-                        let output = scratch.path().join(format!("{scenario}-{phase}.{ext}"));
+                        let output = scratch.path().join(format!("{scenario}-{phase}-{with_tabs}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
                         assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(expected));
                         assert_eq!(reopened.merged_primary_paragraph_shape_ids(version, target), Ok(original_shapes));
-                        assert_eq!(reopened.merged_primary_paragraph(version, primary), Ok("주 셀"));
-                        assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                        if with_tabs {
+                            assert!(reopened.merged_primary_paragraph(version, primary).is_err());
+                            assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("뒤🦀"));
+                        } else {
+                            assert_eq!(reopened.merged_primary_paragraph(version, primary), Ok("주 셀"));
+                            assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                        }
                         let mut layout = reopened.page_layout(version, 0..1).unwrap();
                         let mut baseline = original_layout.clone();
                         let original_runs = &mut baseline.pages[0].text;
-                        let run_index = original_runs.iter().position(|run| run.text == "둘째").unwrap();
+                        let run_index = original_runs.iter().position(|run| run.text == original_text).unwrap();
                         if expected.is_empty() {
                             original_runs.remove(run_index);
                         } else {
@@ -206,6 +235,13 @@ fn native_openai_replace_primary_release_menu() {
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(undone));
+                    if with_tabs {
+                        menu(owner, MenuCommand::Redo);
+                        let output = scratch.path().join(format!("tabs-redo.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let version = reopened.open_file(output).unwrap();
+                        assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(replacement));
+                    }
                 } else {
                     assert_eq!(state.preview.borrow().document_version(), before);
                 }

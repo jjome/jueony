@@ -118,14 +118,14 @@ fn contains_point(bounds: Rect, x: f64, y: f64) -> bool {
     x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
 }
 
-fn caret_in_region(caret: CaretRect, bounds: Rect) -> bool {
+pub(super) fn caret_in_region(caret: CaretRect, bounds: Rect) -> bool {
     // The native response rounds each coordinate independently to 0.1 DIP.
     let tolerance = 0.11;
     caret.x >= bounds.x - tolerance && caret.x <= bounds.x + bounds.width + tolerance
         && caret.y >= bounds.y - tolerance && caret.y + caret.height <= bounds.y + bounds.height + tolerance
 }
 
-fn parse_cell_caret(encoded: &str) -> Option<CaretRect> {
+pub(super) fn parse_cell_caret(encoded: &str) -> Option<CaretRect> {
     // The cell query may attach its native clamp bounds to the four caret
     // fields. Expose only the caret and fail on a native overflow signal.
     let Some((caret, tail)) = encoded.trim().split_once(",\"cellBounds\":{") else {

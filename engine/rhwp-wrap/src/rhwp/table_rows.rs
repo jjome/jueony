@@ -945,7 +945,7 @@ pub(super) fn complete_table_fragment(
     Ok(found)
 }
 
-fn inspect_table_layout<'a>(
+pub(super) fn inspect_table_layout<'a>(
     node: &'a RenderNode, address: TableAddress, mut clip: Rect, rows: u16, columns: u16,
     coordinates: &[(u16, u16)],
     found: &mut Option<&'a RenderNode>,

@@ -18,6 +18,7 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = jueony_editor_native::open();
         let source = editor.open_document(include_bytes!("../tests/fixtures/g132-nested-span.hwpx")).unwrap();
+        let captioned_source = editor.open_document(include_bytes!("../tests/fixtures/g132-nested-span-parent-caption.hwpx")).unwrap();
         let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
         let version = || state.preview.borrow().page_with_version().unwrap().0;
         let width = |resolver: &jueony_editor_native::view_preferences::EngineCellViewResolver<'_>, path: &CellTablePath, cell| {
@@ -25,10 +26,15 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
         };
         let left = CellCoordinate { row: 0, column: 0 };
         let right = CellCoordinate { row: 0, column: 1 };
-        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let input = scratch.path().join(format!("input.{extension}"));
-            let merged_file = scratch.path().join(format!("merged.{extension}"));
-            let split_file = scratch.path().join(format!("split.{extension}"));
+        for (format, extension, captioned, source) in [
+            (DocumentFormat::Hwp, "hwp", false, source),
+            (DocumentFormat::Hwpx, "hwpx", false, source),
+            (DocumentFormat::Hwp, "hwp", true, captioned_source),
+            (DocumentFormat::Hwpx, "hwpx", true, captioned_source),
+        ] {
+            let input = scratch.path().join(format!("input-{captioned}.{extension}"));
+            let merged_file = scratch.path().join(format!("merged-{captioned}.{extension}"));
+            let split_file = scratch.path().join(format!("split-{captioned}.{extension}"));
             let bytes = editor.encode_document(source, format).unwrap();
             std::fs::write(&input, &bytes).unwrap();
             let original = editor.open_document(&bytes).unwrap();
@@ -51,9 +57,41 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
                 cell.width
             };
             let neighbor_width = neighbor(page);
+            let caption = |page: &DocumentPage| {
+                page.text.iter().find(|run| run.text == "부모표캡션")
+                    .map(|run| (run.font_family.clone(), run.font_size, run.font_weight))
+            };
+            let original_caption = caption(page);
+            assert_eq!(original_caption.is_some(), captioned);
+            let neighbor_run = page.text.iter().find(|run| run.text == "별도이웃표").unwrap().bounds;
+            let (neighbor_owner, neighbor_location, _) = original_resolver.hit(
+                0, neighbor_run.x + neighbor_run.width / 2.0,
+                neighbor_run.y + neighbor_run.height / 2.0,
+            ).unwrap();
+            assert!(matches!(neighbor_location, CellViewLocation::Caret { cell, .. } if cell == left));
+            assert_ne!(neighbor_owner.root(), path.root());
+            assert!(neighbor_owner.owners().is_empty());
+            let parent = CellTablePath::new(path.root(), &[]).unwrap();
+            let owners = |editor: &jueony_editor_native::Jueony, version| {
+                let view = editor.cell_view_resolver(version).unwrap();
+                [
+                    view.cell_paragraph(&parent, left, 0).unwrap().to_owned(),
+                    view.cell_paragraph(&parent, right, 0).unwrap().to_owned(),
+                    view.cell_paragraph(&neighbor_owner, left, 0).unwrap().to_owned(),
+                ]
+            };
+            let original_owners = owners(&editor, original);
 
             state.open_document_path(hwnd, input.clone());
             let before = version();
+            if captioned {
+                let _ = click_run(&mut state.preview.borrow_mut(), "부모표캡션");
+                assert!(!state.preview.borrow().can_edit_table_span(false));
+                assert!(!state.preview.borrow().can_edit_table_span(true));
+                command(MenuCommand::MergeTableCells);
+                command(MenuCommand::SplitTableCell);
+                assert_eq!(version(), before);
+            }
             assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
             shortcut(state, hwnd, VK_F5.0, false, false);
             shortcut(state, hwnd, VK_DOWN.0, false, false);
@@ -73,6 +111,7 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             command(MenuCommand::Undo);
             assert_eq!(version(), undone);
             command(MenuCommand::Redo);
+            let live_merged = state.preview.borrow().page().unwrap().clone();
             state.preview.borrow_mut().save_new_file(merged_file.clone()).unwrap();
 
             let merged = editor.open_document(&std::fs::read(&merged_file).unwrap()).unwrap();
@@ -82,9 +121,32 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             let layout = editor.page_layout(merged, 0..1).unwrap();
             assert!(layout.pages[0].text.iter().any(|run| run.text == "왼쪽"));
             assert_eq!(style(&layout.pages[0]), original_style);
+            assert_eq!(caption(&layout.pages[0]), original_caption);
 
-            state.open_document_path(hwnd, merged_file);
+            assert_eq!(owners(&editor, merged), original_owners);
+            let positions = |page: &DocumentPage| ["왼쪽", "오른쪽", "다음본문", "별도이웃표"].map(|marker| {
+                let run = page.text.iter().find(|run| run.text == marker).unwrap().bounds;
+                (run.x, run.y)
+            });
+            eprintln!("{format:?} caption={captioned} merged live {:?}; reopened {:?}", positions(&live_merged), positions(&layout.pages[0]));
+
+            state.open_document_path(hwnd, merged_file.clone());
             let before = version();
+            let saved_merged = std::fs::read(&merged_file).unwrap();
+            assert!(click_run(&mut state.preview.borrow_mut(), "별도이웃표"));
+            assert!(!state.preview.borrow().can_edit_table_span(true));
+            command(MenuCommand::SplitTableCell);
+            assert_eq!(version(), before);
+            assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert!(!state.preview.borrow().can_edit_table_span(false));
+            let before_repeat = state.preview.borrow().page().unwrap().clone();
+            command(MenuCommand::MergeTableCells);
+            command(MenuCommand::Undo);
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().page().unwrap(), &before_repeat);
+            assert_eq!(std::fs::read(&merged_file).unwrap(), saved_merged);
             assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
             assert!(state.preview.borrow().can_edit_table_span(true));
             command(MenuCommand::SplitTableCell);
@@ -103,7 +165,9 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             assert_eq!(resolver.cell_paragraph(&path, right, 0), Some(""));
             let layout = editor.page_layout(split, 0..1).unwrap();
             assert_eq!(style(&layout.pages[0]), original_style);
+            assert_eq!(caption(&layout.pages[0]), original_caption);
             assert_eq!(neighbor(&layout.pages[0]), neighbor_width);
+            assert_eq!(owners(&editor, split), original_owners);
             for text in ["바깥본문", "이웃셀", "다음본문", "폭기준", "나머지"] {
                 assert!(layout.pages[0].text.iter().any(|run| run.text == text));
             }

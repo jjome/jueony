@@ -26,6 +26,7 @@ fn g132_repeat_nested_merge_is_rejected_before_edit_in_both_formats() {
         let merged = editor.edit_nested_table_span(base, &path, merge).unwrap();
         assert_eq!(merged.revision, base.revision + 1);
         let merged_cells = cell_snapshot(&editor, merged, &path);
+        let live_merged = editor.page_layout(merged, 0..1).unwrap();
         let saved = scratch.path().join(format!("merged.{extension}"));
         editor.save_new_file(merged, saved.clone()).unwrap();
         let merged_bytes = fs::read(&saved).unwrap();
@@ -36,6 +37,13 @@ fn g132_repeat_nested_merge_is_rejected_before_edit_in_both_formats() {
         let reopened = editor.open_file(saved.clone()).unwrap();
         assert_eq!(cell_snapshot(&editor, reopened, &path), merged_cells);
         let reopened_layout = editor.page_layout(reopened, 0..1).unwrap();
+        let positions = |layout: &jueony_editor_native::PageLayout| {
+            ["왼쪽", "오른쪽", "다음본문", "별도이웃표"].map(|marker| {
+                let run = layout.pages[0].text.iter().find(|run| run.text == marker).unwrap().bounds;
+                (run.x, run.y)
+            })
+        };
+        eprintln!("{format:?} merge live={:?} reopen={:?}", positions(&live_merged), positions(&reopened_layout));
         assert!(!editor.can_edit_nested_table_span(reopened, &path, merge), "{format:?}: repeat merge must be rejected at preflight");
         assert_eq!(editor.edit_nested_table_span(reopened, &path, merge), Err(DocumentError::Unsupported));
         assert_eq!(editor.undo(reopened), Err(DocumentError::HistoryUnavailable));
@@ -47,6 +55,7 @@ fn g132_repeat_nested_merge_is_rejected_before_edit_in_both_formats() {
         assert_eq!(split_version.revision, reopened.revision + 1);
         assert!(editor.can_edit_nested_table_span(split_version, &path, merge));
         let split_cells = cell_snapshot(&editor, split_version, &path);
+        let live_split = editor.page_layout(split_version, 0..1).unwrap();
         let copy = scratch.path().join(format!("split.{extension}"));
         editor.save_new_file(split_version, copy.clone()).unwrap();
         let undone = editor.undo(split_version).unwrap();
@@ -54,6 +63,8 @@ fn g132_repeat_nested_merge_is_rejected_before_edit_in_both_formats() {
         assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
         let disk = editor.open_file(copy).unwrap();
         assert_eq!(cell_snapshot(&editor, disk, &path), split_cells);
+        let disk_layout = editor.page_layout(disk, 0..1).unwrap();
+        eprintln!("{format:?} split live={:?} reopen={:?}", positions(&live_split), positions(&disk_layout));
         assert_eq!(fs::read(source).unwrap(), bytes);
         eprintln!("{format:?}: merge, repeat refusal, split, reopens and Undo verified");
     }

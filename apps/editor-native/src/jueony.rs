@@ -115,6 +115,15 @@ impl PngBodyPageAppendPreview {
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
+/// Read-only approval evidence for one adjacent body section boundary.
+#[derive(Debug)]
+pub struct SectionMergePreview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    right: usize,
+    before: [u8; 32],
+}
+
 /// Read-only approval evidence for a specific body section and caret.
 #[derive(Debug)]
 pub struct SectionBreakPreview {
@@ -715,6 +724,27 @@ impl Jueony {
     /// The receipt points to the join in the preceding section.
     pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
         self.host.merge_section_boundary(version, right_section)
+    }
+
+    /// Review the adjacent body sections and original boundary without editing.
+    pub fn preview_section_merge(
+        &self, version: DocumentVersion, right: usize,
+    ) -> Result<SectionMergePreview, DocumentError> {
+        let before = self.host.section_merge_fingerprint(version, right)?;
+        Ok(SectionMergePreview { owner: self.host_identity(), version, right, before })
+    }
+
+    /// Consume approval for the same document revision and boundary.
+    pub fn apply_section_merge(
+        &mut self, approval: SectionMergePreview, version: DocumentVersion, right: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approval.owner, &self.identity) || approval.version != version || approval.right != right {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.host.section_merge_fingerprint(version, right)? != approval.before {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.merge_section_boundary(version, right)
     }
 
     pub fn insert_table(

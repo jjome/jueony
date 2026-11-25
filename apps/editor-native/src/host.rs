@@ -551,6 +551,18 @@ impl Host {
         self.editing.remove_empty_section(doc, version, at)
     }
 
+    pub(crate) fn section_merge_fingerprint(
+        &self, version: DocumentVersion, right: usize,
+    ) -> Result<[u8; 32], DocumentError> {
+        self.current_document(version)?.engine_document().section_merge_fingerprint(right)
+            .map_err(|error| match error {
+                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
+                    DocumentError::InvalidRange,
+                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+                _ => DocumentError::EngineFailure,
+            })
+    }
+
     pub(crate) fn merge_section_boundary(
         &mut self, version: DocumentVersion, right_section: usize,
     ) -> Result<EditReceipt, DocumentError> {

@@ -1,4 +1,4 @@
-use ::rhwp::model::{control::Control, paragraph::ColumnBreakType};
+use ::rhwp::model::{control::Control, document::Section, paragraph::ColumnBreakType, raw_provenance::record_digest};
 
 use super::page_setup::matches_updated_section;
 use super::preservation::{
@@ -9,14 +9,33 @@ use super::{EngineDocument, supports_plain_body_edit};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
-    pub(crate) fn merge_section_boundary(&mut self, right: usize) -> Result<AppliedEdit, EditDocumentError> {
+    pub(crate) fn section_merge_fingerprint(&self, right: usize) -> Result<[u8; 32], EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let failed = EditDocumentError::EditFailed;
+        let (left_model, right_model) = self.section_merge_pair(right)?;
+        let index = left_model.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
+        let byte = left_model.paragraphs[index].text.len();
+        if byte == 0 || right_model.paragraphs.first().is_none_or(|p| p.text.is_empty()) {
+            return Err(unsupported);
+        }
+        let left = TextPosition { paragraph: BodyParagraph { section: right - 1, paragraph: index }, byte };
+        let next = TextPosition { paragraph: BodyParagraph { section: right, paragraph: 0 }, byte: 0 };
+        let left_page = self.caret_rect(left).map_err(|_| unsupported)?.page_index;
+        let right_page = self.caret_rect(next).map_err(|_| unsupported)?.page_index;
+        if left_page.checked_add(1) != Some(right_page) {
+            return Err(unsupported);
+        }
+        Ok(record_digest(&(right, index, byte, left_page, right_page,
+            ::rhwp::model::raw_provenance::section_model_digest(&left_model),
+            ::rhwp::model::raw_provenance::section_model_digest(&right_model))))
+    }
+
+    fn section_merge_pair(&self, right: usize) -> Result<(Section, Section), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
         let left = right.checked_sub(1).ok_or(EditDocumentError::InvalidRange)?;
         let document = self.core.document();
         let right_model = document.sections.get(right).ok_or(EditDocumentError::InvalidRange)?;
         let left_model = &document.sections[left];
-        let mut expected = copy_section_model(left_model);
+        let expected = copy_section_model(left_model);
         let right_copy = copy_section_model(right_model);
         if [left_model, right_model].into_iter().any(|section| {
             let definition = &section.section_def;
@@ -32,6 +51,15 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
+        Ok((expected, right_copy))
+    }
+
+    pub(crate) fn merge_section_boundary(&mut self, right: usize) -> Result<AppliedEdit, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let (mut expected, right_copy) = self.section_merge_pair(right)?;
+        let left = right - 1;
+        let document = self.core.document();
         let paragraph = expected.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
         let prefix = &mut expected.paragraphs[paragraph];
         let mut suffix = right_copy.paragraphs.first().cloned().ok_or(unsupported)?;

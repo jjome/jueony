@@ -64,7 +64,7 @@ pub use file_storage::pdf_file::write_new_pdf;
 pub use rhwp_wrap::PageHideFlags;
 #[cfg(windows)]
 pub use jueony::{final_two_line_approval, user_style_shortcuts};
-pub use jueony::{PageHidePreview, SectionBreakPreview, PngBodyPageAppendPreview, PngBodyPageTransferPreview};
+pub use jueony::{PageHidePreview, SectionBreakPreview, SectionMergePreview, PngBodyPageAppendPreview, PngBodyPageTransferPreview};
 
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};

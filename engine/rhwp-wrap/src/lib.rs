@@ -2087,6 +2087,11 @@ impl Document {
         self.inner.remove_empty_section(caret)
     }
 
+    /// Fingerprint the original adjacent sections and their physical body boundary.
+    pub fn section_merge_fingerprint(&self, right: usize) -> Result<[u8; 32], EditDocumentError> {
+        self.inner.section_merge_fingerprint(right)
+    }
+
     /// Merges an eligible body section into its preceding section.
     /// The preceding section's settings are kept and the caret is at the join.
     pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {

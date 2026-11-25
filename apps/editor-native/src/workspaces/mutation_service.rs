@@ -372,3 +372,7 @@ mod tests {
 #[path = "item_protection.rs"]
 mod item_protection;
 pub use item_protection::{SelectedWorkTreeItem, WorkTreeItemKind, WorkTreeProtection};
+
+#[path = "document_rename.rs"]
+mod document_rename;
+pub use document_rename::PreparedDocumentRename;

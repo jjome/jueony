@@ -17,6 +17,33 @@ pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
     pub(super) fn review_local_numbering_creation(&self, hwnd: HWND) {
+        use crate::agent_review::basic_list_create::BasicListCreation;
+        self.review_local_list_creation(hwnd, || {
+            if self.preview.borrow().basic_numbering_target().is_none() {
+                return Err("목록이 없는 일반 본문 문단에 캐럿을 놓으세요.");
+            }
+            super::window_paragraph_tabs::choose_basic_numbering(hwnd)
+                .map(|choice| choice.map(BasicListCreation::Numbering))
+        });
+    }
+
+    pub(super) fn review_local_bullet_creation(&self, hwnd: HWND) {
+        use crate::agent_review::basic_list_create::BasicListCreation;
+        self.review_local_list_creation(hwnd, || {
+            let (_, choices) = self.preview.borrow().basic_bullet_target()
+                .map_err(|_| "목록이 없는 일반 본문 문단과 글머리표 정의를 확인하세요.")?;
+            if choices.is_empty() {
+                return Err("기본 문자가 이미 저장되어 있습니다. 문단 글머리표 메뉴를 사용하세요.");
+            }
+            super::window_paragraph_tabs::choose_basic_bullet(hwnd, &choices)
+                .map(|choice| choice.map(BasicListCreation::Bullet))
+        });
+    }
+
+    fn review_local_list_creation(
+        &self, hwnd: HWND,
+        choose: impl FnOnce() -> Result<Option<crate::agent_review::basic_list_create::BasicListCreation>, &'static str>,
+    ) {
         if self.file_prompt.replace(true) {
             return;
         }
@@ -30,20 +57,17 @@ impl WindowState {
             }
             let scope = self.next_style_scope()?;
             let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
-            {
-                let preview = self.preview.borrow();
-                if preview.basic_numbering_target().is_none() || preview.agent_body_insert_position().is_err() {
-                    return Err("목록이 없는 일반 본문 문단에 캐럿을 놓으세요.".into());
-                }
+            if self.preview.borrow().agent_body_insert_position().is_err() {
+                return Err("목록이 없는 일반 본문 문단에 캐럿을 놓으세요.".into());
             }
-            let Some(numbering) = super::window_paragraph_tabs::choose_basic_numbering(hwnd)? else {
+            let Some(list) = choose()? else {
                 return Ok(None);
             };
             let preview = self.preview.borrow();
             if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
                 return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
             }
-            self.model_session.prepare_numbering_create(&preview, scope, numbering).map(Some)
+            self.model_session.prepare_basic_list_create(&preview, scope, list).map(Some)
         })();
         match staged {
             Ok(Some(review)) => self.confirm_staged_agent_review(hwnd, Ok(review)),

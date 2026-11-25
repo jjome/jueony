@@ -948,6 +948,7 @@ impl WindowState {
             MenuCommand::ModelStyleCreate => self.run_model_command(hwnd, ModelCommand::StyleCreate, None),
             MenuCommand::ModelParagraphOutline => self.run_model_command(hwnd, ModelCommand::ParagraphOutline, None),
             MenuCommand::AgentCreateBasicNumbering => self.review_local_numbering_creation(hwnd),
+            MenuCommand::AgentCreateBasicBullet => self.review_local_bullet_creation(hwnd),
             MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
             MenuCommand::ModelSectionTabs => self.run_model_command(hwnd, ModelCommand::SectionTabs, None),

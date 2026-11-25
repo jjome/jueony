@@ -308,18 +308,18 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn prepare_numbering_create_review(
+    pub(crate) fn prepare_basic_list_create_review(
         &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
-        numbering: jueony_editor_native::BasicNumbering,
-    ) -> Result<crate::agent_review::numbering_create::NumberingCreateReview, crate::agent_review::AgentEditError> {
+        list: crate::agent_review::basic_list_create::BasicListCreation,
+    ) -> Result<crate::agent_review::basic_list_create::BasicListCreateReview, crate::agent_review::AgentEditError> {
         let (version, caret) = self.agent_body_insert_position()?;
-        crate::agent_review::numbering_create::NumberingCreateReview::prepare(
-            &self.editor, version, caret, scope, numbering, self.preferred_format(),
+        crate::agent_review::basic_list_create::BasicListCreateReview::prepare(
+            &self.editor, version, caret, scope, list, self.preferred_format(),
         )
     }
 
-    pub(crate) fn apply_numbering_create_review(
-        &mut self, target: crate::agent_review::numbering_create::NumberingCreateReview,
+    pub(crate) fn apply_basic_list_create_review(
+        &mut self, target: crate::agent_review::basic_list_create::BasicListCreateReview,
         scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     ) -> Result<(), crate::agent_review::AgentEditError> {
         let (version, caret) = self.agent_body_insert_position()?;

@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
+use jueony_editor_native::ParagraphAlignment;
 use jueony_editor_native::macro_store::{MacroDefinition, final_two_line::FinalTwoLineRecording};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
+    BS_DEFPUSHBUTTON, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EndDialog, GetDlgItem,
     GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL,
     IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_ERR, LB_GETCURSEL,
@@ -41,6 +42,14 @@ const RUN_BLANK_TABLE: u16 = 633;
 const RUN_RECORDED_CELL: u16 = 634;
 const RECORD_CENTER: u16 = 635;
 const RUN_CENTER: u16 = 636;
+const ALIGNMENT_TARGET: u16 = 655;
+const ALIGNMENT_CHOICES: [(ParagraphAlignment, &str); 5] = [
+    (ParagraphAlignment::Center, "가운데"),
+    (ParagraphAlignment::Left, "왼쪽"),
+    (ParagraphAlignment::Right, "오른쪽"),
+    (ParagraphAlignment::Justify, "양쪽"),
+    (ParagraphAlignment::Distribute, "배분"),
+];
 const RECORD_MASTER_POSITION: u16 = 637;
 const RUN_MASTER_POSITION: u16 = 638;
 const RECORD_TABLE_ROW_BREAK: u16 = 639;
@@ -76,7 +85,7 @@ pub(crate) enum MacroLibraryAction {
     Run(usize),
     RunCell(usize),
     RunRecordedCell(usize),
-    RecordCenter(usize),
+    RecordCenter(usize, ParagraphAlignment),
     RunCenter(usize),
     RecordMasterPosition(usize),
     RunMasterPosition(usize),
@@ -236,6 +245,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 fn initialize(window: HWND, state: &Catalog<'_>) -> Result<HWND, MacroLibraryDialogError> {
     set_exact_text(window, WORKSPACE, state.workspace_name)?;
+    let alignment = unsafe { GetDlgItem(Some(window), ALIGNMENT_TARGET.into())? };
+    for (index, (_, label)) in ALIGNMENT_CHOICES.iter().enumerate() {
+        let label = terminated(label);
+        let row = unsafe { SendMessageW(alignment, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
+        if usize::try_from(row.0).ok() != Some(index) {
+            return Err(MacroLibraryDialogError::DisplayUnavailable);
+        }
+    }
+    unsafe { SendMessageW(alignment, CB_SETCURSEL, Some(WPARAM(0)), None) };
     let list = unsafe { GetDlgItem(Some(window), DEFINITIONS.into())? };
     for (index, definition) in state.definitions.iter().enumerate() {
         let label = terminated(definition.name());
@@ -335,7 +353,13 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN => MacroLibraryAction::Run(index),
         RUN_CELL => MacroLibraryAction::RunCell(index),
         RUN_RECORDED_CELL => MacroLibraryAction::RunRecordedCell(index),
-        RECORD_CENTER => MacroLibraryAction::RecordCenter(index),
+        RECORD_CENTER => {
+            let combo = unsafe { GetDlgItem(Some(window), ALIGNMENT_TARGET.into())? };
+            let row = unsafe { SendMessageW(combo, CB_GETCURSEL, None, None) };
+            let (target, _) = usize::try_from(row.0).ok().and_then(|row| ALIGNMENT_CHOICES.get(row))
+                .ok_or(MacroLibraryDialogError::DisplayUnavailable)?;
+            MacroLibraryAction::RecordCenter(index, *target)
+        },
         RUN_CENTER => MacroLibraryAction::RunCenter(index),
         RECORD_MASTER_POSITION => MacroLibraryAction::RecordMasterPosition(index),
         RUN_MASTER_POSITION => MacroLibraryAction::RunMasterPosition(index),
@@ -433,7 +457,8 @@ fn native_template() -> Vec<u32> {
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
         (SAVE_BLANK_TABLE, BUTTON, [12, 371, 124, 18], TAB, "빈 표 레시피 저장"),
-        (RECORD_CENTER, BUTTON, [12, 394, 124, 18], TAB, "문단 가운데 정렬 기록"),
+        (RECORD_CENTER, BUTTON, [12, 394, 124, 18], TAB, "문단 정렬 기록"),
+        (ALIGNMENT_TARGET, 0x0085, [278, 394, 92, 82], TAB | CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0, ""),
         (RUN_CENTER, BUTTON, [145, 394, 124, 18], TAB, "문단 정렬 기록 실행"),
         (RECORD_MASTER_POSITION, BUTTON, [12, 417, 124, 18], TAB, "바탕쪽 위치 기록"),
         (RUN_MASTER_POSITION, BUTTON, [145, 417, 124, 18], TAB, "바탕쪽 위치 기록 실행"),

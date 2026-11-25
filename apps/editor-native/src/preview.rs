@@ -2093,9 +2093,9 @@ impl Preview {
         Ok(Ok(()))
     }
 
-    pub(crate) fn capture_center_paragraph(&self) -> Result<DocumentMacro, ReplayError> {
+    pub(crate) fn capture_center_paragraph(&self, target: ParagraphAlignment) -> Result<DocumentMacro, ReplayError> {
         let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
-        DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)
+        DocumentMacro::align_paragraph(&self.editor, version, at.paragraph, target)
     }
 
     pub(crate) fn preview_paragraph_style_macro(

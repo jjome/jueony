@@ -20,6 +20,7 @@ thread_local! {
     static TWO_LINE_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static MACRO_ALIGNMENT_TARGET: Cell<Option<usize>> = const { Cell::new(None) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -56,6 +57,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         unsafe {
             if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
+                if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
+                    let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
+                    assert_eq!(selected.0, target as isize);
+                }
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
@@ -624,7 +629,7 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
         let run = |button, accept: Option<bool>| {
             let mut steps = VecDeque::from([("저장된 반복 치환", button)]);
             if let Some(accept) = accept {
-                steps.push_back(("문단 가운데 정렬 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+                steps.push_back(("문단 정렬 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
             }
             run_macro_steps(&window, steps, Some((scratch.path().join("unexpected.hwpx"), true)), false);
         };
@@ -713,6 +718,48 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
             assert!(window.state.preview.borrow().preview_center_paragraph(&record).is_ok());
             assert_eq!(std::fs::read(source).unwrap(), baseline);
             assert_eq!(std::fs::read(path).unwrap(), stored);
+            for (choice, target) in [
+                (1, ParagraphAlignment::Left), (2, ParagraphAlignment::Right),
+                (3, ParagraphAlignment::Justify), (4, ParagraphAlignment::Distribute),
+            ] {
+                let name = format!("정렬 정의 {choice}");
+                macros.save(workspace, &name, "전", "후").unwrap();
+                let definitions = macros.list(workspace).unwrap();
+                MACRO_INDEX.set(definitions.iter().position(|entry| entry.name() == name).unwrap());
+                let pending = editor.create_document().unwrap();
+                let seeded = editor.replace_text(ReplaceText {
+                    version: pending, range: TextRange { paragraph, bytes: 0..0 }, replacement: "추가 정렬 대상",
+                }).unwrap();
+                let seeded = editor.set_paragraph_alignment(seeded, paragraph, ParagraphAlignment::Center).unwrap();
+                let input = scratch.path().join(format!("alignment-{choice}.{ext}"));
+                editor.save_new_file(seeded, input.clone()).unwrap();
+                let bytes = std::fs::read(&input).unwrap();
+                window.state.open_document_path(window.hwnd, input.clone());
+                let initial = version();
+                MACRO_ALIGNMENT_TARGET.set(Some(choice));
+                run(635, Some(false));
+                assert!(macros.load_recording(workspace, &name).unwrap().is_none());
+                assert_eq!(version(), initial);
+                run(635, Some(true));
+                MACRO_ALIGNMENT_TARGET.set(None);
+                let recipe = macros.load_recording(workspace, &name).unwrap().unwrap();
+                assert_eq!(window.state.preview.borrow().preview_center_paragraph(&recipe).unwrap().target(), target);
+                run(636, Some(false));
+                assert_eq!(version(), initial);
+                run(636, Some(true));
+                assert_eq!(version().revision, initial.revision + 1);
+                let target_file = scratch.path().join(format!("aligned-{choice}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(target_file.clone()).unwrap();
+                let saved = editor.open_file(target_file).unwrap();
+                assert_eq!(editor.paragraph_alignment(saved, paragraph), Ok(target));
+                command(MenuCommand::Undo);
+                assert!(window.state.preview.borrow().preview_center_paragraph(&recipe).is_ok());
+                let undone = version();
+                command(MenuCommand::Undo);
+                assert_eq!(version(), undone);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                MACRO_INDEX.set(0);
+            }
         }
     });
 }

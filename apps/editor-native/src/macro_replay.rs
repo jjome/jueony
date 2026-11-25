@@ -65,6 +65,7 @@ enum Command {
     SetSectionBackground(SectionBackgroundChange),
     SetMasterPosition(MasterPositionChange),
     CenterParagraph(CenterParagraphRecipe),
+    AlignParagraph { source: CenterParagraphRecipe, target: crate::ParagraphAlignment },
     SetParagraphStyle(ParagraphStyleChange),
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
@@ -809,10 +810,15 @@ struct CenterParagraphRecipe {
     before_alignment: crate::ParagraphAlignment,
 }
 
+fn supported_extra_alignment(target: crate::ParagraphAlignment) -> bool {
+    use crate::ParagraphAlignment::{Distribute, Justify, Left, Right};
+    matches!(target, Left | Right | Justify | Distribute)
+}
+
 impl CenterParagraphRecipe {
-    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+    fn check(&self, editor: &Jueony, version: DocumentVersion, target: crate::ParagraphAlignment) -> Result<(), ReplayError> {
         let failure = |error| ReplayError::Recipe(document_error(error));
-        if self.before_alignment == crate::ParagraphAlignment::Center || self.before_text.is_empty()
+        if self.before_alignment == target || self.before_text.is_empty()
             || editor.paragraph(version, self.paragraph).map_err(failure)? != self.before_text
             || editor.paragraph_alignment(version, self.paragraph).map_err(failure)? != self.before_alignment
             || !editor.tables(version, self.paragraph).map_err(failure)?.is_empty()
@@ -822,9 +828,9 @@ impl CenterParagraphRecipe {
         Ok(())
     }
 
-    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
-        self.check(editor, version)?;
-        editor.set_paragraph_alignment(version, self.paragraph, crate::ParagraphAlignment::Center)
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion, target: crate::ParagraphAlignment) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version, target)?;
+        editor.set_paragraph_alignment(version, self.paragraph, target)
             .map_err(document_error).map_err(ReplayError::Recipe)
     }
 }
@@ -833,12 +839,15 @@ pub struct CenterParagraphProposal {
     owner: Arc<()>,
     version: DocumentVersion,
     recipe: CenterParagraphRecipe,
+    target: crate::ParagraphAlignment,
 }
 
 impl CenterParagraphProposal {
     pub fn review(&self) -> (Paragraph, &str, crate::ParagraphAlignment) {
         (self.recipe.paragraph, &self.recipe.before_text, self.recipe.before_alignment)
     }
+
+    pub fn target(&self) -> crate::ParagraphAlignment { self.target }
 
     pub fn approve(self) -> ApprovedCenterParagraph {
         ApprovedCenterParagraph(self)
@@ -856,7 +865,7 @@ impl ApprovedCenterParagraph {
         }
         #[cfg(windows)]
         crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
-        proposal.recipe.apply(editor, version)
+        proposal.recipe.apply(editor, version, proposal.target)
     }
 }
 
@@ -972,27 +981,41 @@ impl DocumentMacro {
     pub fn center_paragraph(
         editor: &Jueony, version: DocumentVersion, paragraph: Paragraph,
     ) -> Result<Self, ReplayError> {
+        Self::align_paragraph(editor, version, paragraph, crate::ParagraphAlignment::Center)
+    }
+
+    pub fn align_paragraph(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, target: crate::ParagraphAlignment) -> Result<Self, ReplayError> {
+        if target == crate::ParagraphAlignment::Split {
+            return Err(ReplayError::ChangedAlignmentTarget);
+        }
         let failure = |error| ReplayError::Recipe(document_error(error));
         let recipe = CenterParagraphRecipe {
             paragraph,
             before_text: editor.paragraph(version, paragraph).map_err(failure)?.into(),
             before_alignment: editor.paragraph_alignment(version, paragraph).map_err(failure)?,
         };
-        recipe.check(editor, version)?;
-        Ok(Self { variables: BTreeMap::new(), commands: vec![Command::CenterParagraph(recipe)] })
+        recipe.check(editor, version, target)?;
+        let command = if target == crate::ParagraphAlignment::Center {
+            Command::CenterParagraph(recipe)
+        } else {
+            Command::AlignParagraph { source: recipe, target }
+        };
+        Ok(Self { variables: BTreeMap::new(), commands: vec![command] })
     }
 
     pub fn preview_center_paragraph(
         &self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph,
     ) -> Result<CenterParagraphProposal, ReplayError> {
-        let [Command::CenterParagraph(recipe)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedAlignmentTarget);
+        let (recipe, target) = match self.commands.as_slice() {
+            [Command::CenterParagraph(recipe)] => (recipe, crate::ParagraphAlignment::Center),
+            [Command::AlignParagraph { source, target }] if supported_extra_alignment(*target) => (source, *target),
+            _ => return Err(ReplayError::ChangedAlignmentTarget),
         };
         if !self.variables.is_empty() || recipe.paragraph != paragraph {
             return Err(ReplayError::ChangedAlignmentTarget);
         }
-        recipe.check(editor, version)?;
-        Ok(CenterParagraphProposal { owner: editor.host_identity(), version, recipe: recipe.clone() })
+        recipe.check(editor, version, target)?;
+        Ok(CenterParagraphProposal { owner: editor.host_identity(), version, recipe: recipe.clone(), target })
     }
     pub fn preview_recorded_cell(
         &self, editor: &Jueony, version: DocumentVersion, target: CellParagraph,
@@ -1170,6 +1193,7 @@ impl DocumentMacro {
             Command::InsertSimpleTableRow(_) => 14,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
+            Command::AlignParagraph { .. } => 15,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
         }).max().unwrap_or(1)
@@ -1239,6 +1263,7 @@ impl DocumentMacro {
                 Command::ResizeRectangleAxis(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::InsertSimpleTableRow(_) => self.commands.len() == 1 && self.variables.is_empty(),
                 Command::SetParagraphStyle(change) => self.variables.is_empty() && change.valid(),
+                Command::AlignParagraph { source, target } => supported_extra_alignment(*target) && !source.before_text.is_empty() && source.before_alignment != *target,
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
@@ -1316,7 +1341,9 @@ impl DocumentMacro {
                 Command::ResizeRectangleAxis(_) => return Err(ReplayError::ChangedRectangle),
                 Command::InsertSimpleTableRow(_) => return Err(ReplayError::ChangedTableTarget),
                 Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,
-                Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
+                Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version, crate::ParagraphAlignment::Center)?,
+                Command::AlignParagraph { source, target } if supported_extra_alignment(*target) => source.apply(&mut editor, version, *target)?,
+                Command::AlignParagraph { .. } => return Err(ReplayError::ChangedAlignmentTarget),
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
             };

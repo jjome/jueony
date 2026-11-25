@@ -231,7 +231,7 @@ pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bo
 }
 
 pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "문단 가운데 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
+    confirm_text_change(owner, "문단 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
 #[allow(dead_code)] // Used by the internal Agent review until its caller is registered.

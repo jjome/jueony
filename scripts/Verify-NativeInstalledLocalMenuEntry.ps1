@@ -224,10 +224,10 @@ foreach ($source in $(if ($MixedAutoRefresh) { $inputs[0] } else { $inputs })) {
         }
         [JueonyPortableQa.Menu]::Invoke($owner,'참고 자료와 AI 요청')
         $browser = Wait-EditorWindow $editor '연결된 참고 문서 선택'
-        $listed = if ($MixedAutoRefresh) { [InstalledLocalMenu]::SelectPair($browser,103,-1) }
-            else { [InstalledLocalMenu]::SelectOnlyRow($browser,103,$true) }
-        if ([JueonyPortableQa.Menu]::Owner($browser) -ne $owner -or !$listed) {
-            throw 'Linked source browser is missing its one synthetic file or has the wrong owner.'
+        if ([JueonyPortableQa.Menu]::Owner($browser) -ne $owner -or
+            !$(if ($MixedAutoRefresh) { [InstalledLocalMenu]::SelectPair($browser,103,-1) }
+                else { [InstalledLocalMenu]::SelectOnlyRow($browser,103,$true) })) {
+            throw 'Linked source browser has the wrong owner or could not select the expected synthetic files.'
         }
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         while (![InstalledLocalMenu]::ClickButton($browser,1)) {
@@ -309,6 +309,10 @@ foreach ($source in $(if ($MixedAutoRefresh) { $inputs[0] } else { $inputs })) {
         foreach ($revision in $revisions) {
             if ((Get-FileHash -LiteralPath $revision.Path).Hash -cne $revision.Hash) { throw 'A revision fixture changed.' }
         }
-        'PASS editor exited 0 and protected input, revision, linked file, and profile hashes matched.'
+        if ($MixedAutoRefresh) {
+            'PASS editor exited 0 and protected input, revision, linked file, and profile hashes matched.'
+        } else {
+            'PASS editor exited 0 and original, editor copy, both revision fixtures, latest linked file, and profile hashes matched.'
+        }
     }
 }

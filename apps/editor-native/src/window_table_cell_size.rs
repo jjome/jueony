@@ -692,7 +692,10 @@ mod tests {
 
     #[test]
     fn native_g098_vertical_rows_dispatch_and_round_trip() {
-        on_test_desktop("G098VerticalRows", |_| {
+        on_test_desktop("G098VerticalRows", |desktop| {
+            use windows::Win32::Foundation::HANDLE;
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
@@ -704,8 +707,30 @@ mod tests {
             let hwpx = include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").as_slice();
             let version = || state.preview.borrow().page_with_version().unwrap().0;
             let page = || state.preview.borrow().page().unwrap().clone();
+            let units = |height: f64| (height * 75.0).round() as u32;
             let delete = MenuCommand::DeleteTableRow;
             let insert = MenuCommand::InsertRowAbove;
+            let mismatched_hwpx = match_table_height_to_rows(hwpx, 4900);
+            let mut reader = jueony_editor_native::open();
+            let mismatched = reader.open_document(&mismatched_hwpx).unwrap();
+            let mismatched_hwp = reader.encode_document(mismatched, DocumentFormat::Hwp).unwrap();
+            for (ext, bytes) in [("hwp", mismatched_hwp), ("hwpx", mismatched_hwpx)] {
+                let input = scratch.path().join(format!("unknown-height.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                click_table_cell(&window, 1, 1, false);
+                let before = version();
+                let original = page();
+                assert_eq!(original.merged_cells.len(), 1);
+                assert!(!edit_menu_enabled(hwnd, delete));
+                command(hwnd, delete);
+                command(hwnd, insert);
+                assert_eq!(version(), before);
+                assert_eq!(page(), original);
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(version(), before);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+            }
             for (ext, original, inserting) in [("hwp", hwp, false), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
                 let input = scratch.path().join(format!("input-{inserting}.{ext}"));
                 std::fs::write(&input, original).unwrap();
@@ -714,6 +739,7 @@ mod tests {
                 let before = version();
                 let old_page = page();
                 assert_eq!(old_page.merged_cells.len(), 1);
+                assert_eq!(units(old_page.merged_cells[0].bounds.height), 4800);
                 assert!(!edit_menu_enabled(hwnd, delete));
                 command(hwnd, delete);
                 command(hwnd, insert);
@@ -733,8 +759,16 @@ mod tests {
                 assert_eq!(edited.table_cells.len(), if inserting { 3 } else { 2 });
                 let (old, new) = (old_page.tables[0], edited.tables[0]);
                 assert_eq!((old.x, old.y, old.width), (new.x, new.y, new.width));
-                let units = if inserting { 7600.0 } else { 2000.0 };
-                assert!((new.height - units * 96.0 / 7200.0).abs() < 0.02);
+                assert_eq!(units(new.height), if inserting { 7600 } else { 2000 });
+                let row_heights = edited.table_cells.iter().filter(|cell| cell.column == 1)
+                    .map(|cell| units(cell.bounds.height)).collect::<Vec<_>>();
+                if inserting {
+                    assert_eq!(row_heights, [2000, 2800, 2800]);
+                    assert_eq!(units(edited.merged_cells[0].bounds.height), row_heights.iter().sum::<u32>());
+                } else {
+                    assert_eq!(row_heights, [2000]);
+                    assert!(edited.table_cells.iter().all(|cell| units(cell.bounds.height) == 2000));
+                }
 
                 shortcut(state, hwnd, VK_Z.0, true, false);
                 assert_eq!(page().table_cells, old_page.table_cells);
@@ -744,6 +778,7 @@ mod tests {
                 assert_eq!(version(), undone);
                 shortcut(state, hwnd, VK_Y.0, true, false);
                 assert_eq!(page().table_cells, edited.table_cells);
+                assert_eq!(page().merged_cells, edited.merged_cells);
 
                 let output = scratch.path().join(format!("output-{inserting}.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -758,7 +793,12 @@ mod tests {
                 } else {
                     assert_eq!(reader.cell_paragraph(saved, cell(0, 0)), Ok("병합🙂"));
                 }
-                assert_eq!(reader.page_layout(saved, 0..1).unwrap().pages[0].tables, edited.tables);
+                let saved_layout = reader.page_layout(saved, 0..1).unwrap();
+                assert_eq!(saved_layout.total_pages, 1);
+                let saved_page = &saved_layout.pages[0];
+                assert_eq!(saved_page.tables, edited.tables);
+                assert_eq!(saved_page.table_cells, edited.table_cells);
+                assert_eq!(saved_page.merged_cells, edited.merged_cells);
                 assert_eq!(std::fs::read(input).unwrap(), original);
             }
         });

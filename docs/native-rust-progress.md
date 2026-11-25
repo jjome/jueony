@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 64.6%** · 기능별 실행 작업 완료 159/246 · 부분 79
+**전체 구현 완료율 65.0%** · 기능별 실행 작업 완료 160/246 · 부분 78
 
 검증 81/246 · 부분 156 · Agent 64/121 · 부분 20
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 27/43 · 부분 16 | 11/43 · 부분 32 | 18/35 · 부분 3 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 28/43 · 부분 15 | 11/43 · 부분 32 | 18/35 · 부분 3 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -490,7 +490,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G095](<features/08-tables.md#g095>) 속성창 변경값만 적용해 원본 정밀도 유지 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [양형식 표 속성 정밀도와 미변경 보존](evidence/native-rust/nr-12-g095-table-property-precision.md) |
 | [G098](<features/08-tables.md#g098>) 병합 행 경계 추가·삭제 시 검증된 셀 높이 동기화 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | — | [세로 병합의 행 높이 합과 재열기](evidence/native-rust/g098-vertical-win32-0c823211.md) |
 | [G121](<features/08-tables.md#g121>) 날짜 자동 채우기의 실행 거절·실패 보존 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-12-g121-date-fill-preservation.md) |
-| [G122](<features/08-tables.md#g122>) 표 계산 결과 자릿수·실제 셀 주소·원자적 적용 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | — | [Windows 수동 계산·승인·Undo](evidence/native-rust/nr-12-table-calculation-modal.md) |
+| [G122](<features/08-tables.md#g122>) 표 계산 결과 자릿수·실제 셀 주소·원자적 적용 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | — | [Windows 수동 계산·승인·Undo](evidence/native-rust/nr-12-table-calculation-modal.md) · [두 형식 수동 표 계산 여섯 조합·늦은 변경 거절·Undo](evidence/native-rust/nr-12-g122-manual-calculation-source-guard.md) |
 | [G123](<features/08-tables.md#g123>) 표·셀 크기 대화상자의 오래된 대상 거절 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | — | [모달 도중 원본 교체 거절](evidence/native-rust/nr-12-g123-modal-source-change.md) · [기존 셀 크기 검증](evidence/native-rust/nr-12-g123-table-cell-size.md) · [표·셀 크기의 양형식 Windows 늦은 파일/잠금 거절](evidence/native-rust/nr-12-g123-g044-b03e1ca7.md) |
 | [G125](<features/08-tables.md#g125>) 쪽 배치와 표 셀 넘침 검사 | [NR-12](#nr-12) · [NR-19](#nr-19) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [정규 설치의 쪽별 감사·이동](evidence/native-rust/nr-12-g125-audit-entry-d593cdde.md) · [1660 승인형 읽기](evidence/native-rust/g125-agent-overflow-menu.md) |
 | [G132](<features/08-tables.md#g132>) 중첩 표의 단일 행 셀 병합과 분할 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [중첩 표 재병합 경계](evidence/native-rust/nr-12-g132-repeat-merge-boundary.md) · [Windows 메뉴와 표적](evidence/native-rust/nr-12-g132-nested-span-menu.md) |

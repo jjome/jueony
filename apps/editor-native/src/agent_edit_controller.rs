@@ -171,6 +171,36 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_header_footer_alignment(
+        &self, preview: &Preview, tab: Option<u64>, original_tab: Option<u64>,
+        target: crate::preview::HeaderFooterAlignmentReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            if tab != original_tab || preview.check_header_footer_alignment_review(&target).is_err() {
+                return Err("확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.".into());
+            }
+            use jueony_editor_native::{HeaderFooterKind, ParagraphAlignment};
+            let (section, kind) = target.scope();
+            let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+            let label = |alignment| match alignment {
+                ParagraphAlignment::Justify => "양쪽 정렬",
+                ParagraphAlignment::Left => "왼쪽 정렬",
+                ParagraphAlignment::Right => "오른쪽 정렬",
+                ParagraphAlignment::Center => "가운데 정렬",
+                ParagraphAlignment::Distribute => "배분 정렬",
+                ParagraphAlignment::Split => "나눔 정렬",
+            };
+            let section = section + 1;
+            let (before, after) = target.comparison();
+            let comparison = AgentReviewText {
+                before: format!("구역 {section} · 전체 쪽 {kind} · {}", label(before)),
+                after: format!("구역 {section} · 전체 쪽 {kind} · {}", label(after)),
+                changed: 1,
+            };
+            Ok((PendingDocumentEdit::HeaderFooterAlignment(original_tab, target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -229,6 +259,14 @@ impl ModelSession {
                 } else {
                     preview.apply_agent_solid_background(target.respond(true).unwrap())
                         .map(|()| true).map_err(|error| format!("{error:?}"))
+                }
+            }
+            PendingDocumentEdit::HeaderFooterAlignment(original_tab, target) => {
+                if tab != original_tab {
+                    Err("확인한 머리말·꼬리말 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_header_footer_alignment_review(target.respond(true).unwrap())
+                        .map_err(|error| format!("{error:?}"))
                 }
             }
             PendingDocumentEdit::MasterLine(original_tab, target) => {

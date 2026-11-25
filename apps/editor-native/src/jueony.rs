@@ -1003,6 +1003,12 @@ impl Jueony {
         self.host.delete_header_footer(version, address)
     }
 
+    pub fn header_footer_alignment(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<crate::ParagraphAlignment, DocumentError> {
+        self.host.header_footer_alignment(version, address)
+    }
+
     pub fn center_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

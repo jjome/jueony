@@ -823,6 +823,12 @@ impl Host {
         self.editing.delete_header_footer(document, version, address)
     }
 
+    pub(crate) fn header_footer_alignment(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<crate::ParagraphAlignment, DocumentError> {
+        self.editing.header_footer_alignment(self.current_document(version)?, address)
+    }
+
     pub(crate) fn center_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

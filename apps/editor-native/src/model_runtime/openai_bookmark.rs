@@ -272,6 +272,18 @@ impl OpenAiResponses {
             "Propose deleting the locally selected master page line at slot 0.")
     }
 
+    pub const HEADER_FOOTER_ALIGNMENT_PROMPT: &str = "로컬에서 선택한 머리말 또는 꼬리말의 가운데 정렬 도구를 제안하세요.";
+
+    pub fn generate_header_footer_alignment(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::HEADER_FOOTER_ALIGNMENT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "center_header_footer_paragraph",
+            "Propose centering the locally selected header or footer paragraph at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

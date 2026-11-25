@@ -109,15 +109,18 @@ impl EngineDocument {
 
 impl EngineDocument {
     pub(crate) fn cell_input_field(&self, address: CellInputFieldAddress) -> Option<CellInputField<'_>> {
-        let target = address.paragraph;
+        let field = self.cell_input_field_in(address.paragraph)?;
+        (field.address == address).then_some(field)
+    }
+
+    pub(super) fn cell_input_field_in(&self, target: crate::CellParagraph) -> Option<CellInputField<'_>> {
         let table = super::body_table(&self.core, target.table)?;
         let (_, cell) = super::unmerged_cell(table, target.row, target.column).ok()?;
         let paragraph = cell.paragraphs.get(target.paragraph)?;
         let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
         let [range] = paragraph.field_ranges.as_slice() else { return None };
-        if address.control != 0 || range.control_idx != address.control
-            || field.field_type != FieldType::ClickHere || address.field_id == 0
-            || field.field_id != address.field_id || field.ctrl_id == 0
+        if range.control_idx != 0 || field.field_type != FieldType::ClickHere
+            || field.field_id == 0 || field.ctrl_id == 0
             || range.inner_slot_count != 0
         {
             return None;
@@ -127,6 +130,7 @@ impl EngineDocument {
         if value.is_empty() || value.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
             return None;
         }
+        let address = CellInputFieldAddress { paragraph: target, control: 0, field_id: field.field_id };
         Some(CellInputField { address, bytes, value })
     }
 

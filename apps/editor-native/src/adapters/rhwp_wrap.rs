@@ -224,7 +224,7 @@ fn app_cell_region(cell: rhwp_wrap::TableCellRegion) -> TableCellRegion {
     }
 }
 
-fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
+pub(crate) fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
     CellParagraph { table: app_table(cell.table), row: cell.row, column: cell.column, paragraph: cell.paragraph }
 }
 

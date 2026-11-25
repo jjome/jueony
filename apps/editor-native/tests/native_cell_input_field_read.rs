@@ -171,3 +171,49 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
         assert!(matches!(saved.restore(changed, &resolver), Err(ViewPreferencesError::DocumentChanged)));
     }
 }
+
+#[test]
+fn root_cell_input_field_hit_resolves_exact_layout_owner() {
+    use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath};
+
+    let mut writer = open();
+    let source = writer.open_document(&fixture()).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = writer.encode_document(source, format).unwrap();
+        let mut editor = open();
+        let version = editor.open_document(&bytes).unwrap();
+        let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        let path = CellTablePath::new(table, &[]).unwrap();
+        let resolver = editor.cell_view_resolver(version).unwrap();
+        for column in [0, 1] {
+            let cell = CellCoordinate { row: 0, column };
+            let (page, regions) = resolver.block(&path, cell, cell).unwrap();
+            let [bounds] = regions.as_slice() else { panic!("expected one cell frame") };
+            let found = (1..bounds.height.ceil() as u32).find_map(|dy| {
+                (1..160.min(bounds.width.ceil() as u32)).find_map(|dx| {
+                    let x = bounds.x + f64::from(dx);
+                    let y = bounds.y + f64::from(dy);
+                    resolver.input_field_hit(page, x, y).filter(|(_, byte)| *byte == 3)
+                })
+            });
+            let (field, byte) = found.unwrap_or_else(|| panic!("missing layout hit for {format:?} cell {column}"));
+            let address = CellInputFieldAddress {
+                paragraph: CellParagraph { table, row: 0, column, paragraph: 0 },
+                control: 0, field_id: u32::from(column) + 10,
+            };
+            assert_eq!((field.address, field.bytes, field.value, byte), (address, 3..13, "가😀나", 3));
+            let neighbor = CellParagraph { column: 1 - column, ..address.paragraph };
+            assert!(editor.cell_input_field(version, CellInputFieldAddress { paragraph: neighbor, ..address }).is_err());
+            assert!(resolver.input_field_hit(page, bounds.x - 1.0, bounds.y - 1.0).is_none());
+            assert!(resolver.input_field_hit(page, bounds.x + bounds.width - 1.0, bounds.y + 1.0).is_none());
+        }
+        assert!(resolver.input_field_hit(u32::MAX, 0.0, 0.0).is_none());
+        let updated = editor.replace_text(jueony_editor_native::ReplaceText {
+            version,
+            range: jueony_editor_native::TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "수정",
+        }).unwrap();
+        assert_ne!(updated, version);
+        assert!(matches!(editor.cell_view_resolver(version), Err(DocumentError::StaleVersion)));
+    }
+}

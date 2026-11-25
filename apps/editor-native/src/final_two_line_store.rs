@@ -1,11 +1,12 @@
 use super::{
     MAX_DEFINITIONS, MAX_SNAPSHOT_BYTES, MacroStore, MacroStoreError, Snapshot, SnapshotHeader,
-    lock_writers, snapshot_bytes, valid_name,
+    lock_writers, read_bounded, snapshot_bytes, valid_name, verify_regular,
+    BACKUP_SEMANTICS, OPEN_REPARSE_POINT, SHARE_DELETE, SHARE_READ,
 };
-use crate::workspaces::{CheckedDirectory, WorkspaceId};
+use crate::workspaces::{CheckedDirectory, LinkedFileIdentity, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path};
+use std::{fs::{File, OpenOptions}, io::Write, os::windows::fs::OpenOptionsExt, path::Path};
 use tempfile::NamedTempFile;
 
 const LEGACY_SCHEMA: u32 = 1;
@@ -151,6 +152,7 @@ struct Exchange {
 enum ExchangeKind { FinalTwoLineRecording }
 
 pub struct FinalTwoLineImport {
+    identity: LinkedFileIdentity,
     digest: [u8; 32],
     exchange: Exchange,
 }
@@ -197,11 +199,16 @@ impl MacroStore {
     pub fn preview_final_two_line_import(
         source: &Path, workspace: WorkspaceId,
     ) -> Result<FinalTwoLineImport, MacroStoreError> {
-        exchange_path(source)?;
+        let file = open_exchange_source(source, SHARE_READ | SHARE_DELETE)?;
+        Self::read_final_two_line_import(&file, workspace)
+    }
+
+    fn read_final_two_line_import(file: &File, workspace: WorkspaceId) -> Result<FinalTwoLineImport, MacroStoreError> {
         if workspace.get() == 0 {
             return Err(MacroStoreError::InvalidWorkspace);
         }
-        let bytes = snapshot_bytes(source)?.ok_or(MacroStoreError::InvalidEntry)?;
+        let identity = LinkedFileIdentity::read(file)?;
+        let bytes = read_bounded(file)?;
         let exchange: Exchange = serde_json::from_slice(&bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
         if exchange.schema != SCHEMA {
             return Err(MacroStoreError::UnsupportedSchema(exchange.schema));
@@ -213,7 +220,7 @@ impl MacroStore {
         if !valid_name(name) || !recipe.valid() || recipe.resolved_format.is_none() {
             return Err(MacroStoreError::InvalidRecording);
         }
-        Ok(FinalTwoLineImport { digest: Sha256::digest(&bytes).into(), exchange })
+        Ok(FinalTwoLineImport { identity, digest: Sha256::digest(&bytes).into(), exchange })
     }
 
     pub fn import_final_two_line_recording(
@@ -222,12 +229,22 @@ impl MacroStore {
         if approved.exchange.workspace != workspace {
             return Err(MacroStoreError::WrongWorkspace);
         }
-        let current = Self::preview_final_two_line_import(source, workspace)?;
-        if current.digest != approved.digest {
+        // Keep this exact file open without write or delete sharing through publication.
+        let file = open_exchange_source(source, SHARE_READ)?;
+        let current = Self::read_final_two_line_import(&file, workspace)?;
+        if current.identity != approved.identity || current.digest != approved.digest {
             return Err(MacroStoreError::ChangedSnapshot);
         }
         self.save_final_two_line_entry(workspace, current.name(), current.recipe(), true)
     }
+}
+
+fn open_exchange_source(path: &Path, share_mode: u32) -> Result<File, MacroStoreError> {
+    exchange_path(path)?;
+    let file = OpenOptions::new().read(true).share_mode(share_mode)
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)?;
+    verify_regular(&file)?;
+    Ok(file)
 }
 
 fn exchange_path(path: &Path) -> Result<(), MacroStoreError> {

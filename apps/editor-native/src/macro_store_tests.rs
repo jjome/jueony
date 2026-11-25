@@ -1084,6 +1084,17 @@ fn final_two_line_exchange_is_reviewed_scoped_and_never_replaces_targets() {
         assert!(MacroStore::preview_definition_export(&output, workspace).is_err());
         let reviewed = MacroStore::preview_final_two_line_import(&output, workspace).unwrap();
         assert_eq!((reviewed.name(), reviewed.recipe()), (name, &recipe));
+        let moved = output.with_extension("original");
+        fs::rename(&output, &moved).unwrap();
+        fs::copy(&moved, &output).unwrap();
+        let records = receiver.workspace_path(workspace, "final-two-line-recordings.json").unwrap();
+        let before = snapshot_bytes(&records).unwrap();
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::ChangedSnapshot)));
+        assert_eq!(snapshot_bytes(&records).unwrap(), before);
+        assert_eq!(fs::read(&output).unwrap(), bytes);
+        fs::remove_file(&output).unwrap();
+        fs::rename(moved, &output).unwrap();
         let mut package: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         package["recording"]["recipe"]["lines"][1] = json!("바뀐 줄");
         fs::write(&output, serde_json::to_vec(&package).unwrap()).unwrap();

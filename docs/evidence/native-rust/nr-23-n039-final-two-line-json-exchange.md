@@ -16,3 +16,18 @@ $out = 'build/rhwp-wrap/nr23-n039-exchange'
 공식 엔진 `2d33cc40da36477e` 256패치의 검증된 캐시 `librhwp.rlib` SHA-256 `4e551c6ae8ba8805064a74eab8f8f3729eb3e00d999d15b7e5d794857b2cf406`을 재사용했다. 이전 시도에서 매니페스트는 맞지만 Rectangle API가 없는 오래된 바이너리를 발견해 제외했다. 공식 바이너리로 래퍼 컴파일을 완료했다. 가용 메모리가 2GiB 미만인 동안 앱 시험 링크를 대기했다. 링크·실행 로그는 위 디렉터리에서 확인할 수 있다.
 
 저장 표적과 실제 Win32 교환은 미실행이다. 마지막 대기 측정은 370,948 KiB였다. Git 공백 검사는 통과했다.
+
+## 0c823211 통합 표적
+
+기준 `0c823211`에서 `8f3dee89`의 교환 변경을 적용했다. 두 기준에 함께 바뀐 제품 파일은 파일 대화상자와 Window 등록이며 Git이 두 파일을 충돌 없이 병합했다. 별도 전역 메뉴 ID는 없다.
+
+~~~powershell
+$out = 'build/rhwp-wrap/nr23-n039-exchange-0c823211'
+& "$out/rlib.ps1"
+& "$out/build.ps1"
+& "$out/editor.exe" native_final_two_line_json_exchange_uses_review_and_protects_files --include-ignored --test-threads=1
+~~~
+
+공식 256패치 엔진의 검증된 GNU 바이너리로 최신 래퍼를 컴파일하고 폐기용 프로필의 Win32 표적 하나를 빌드했다. 이 표적은 같은 업무에서 HWP·HWPX 유형의 합성 v2 레코드에 대해 실제 파일 대화상자와 가져오기 확인을 구동한다. 내보내기·가져오기 취소, 새 파일·유효 가져오기, 기존 출력 파일, 기존 이름, 승인 직후 유효한 다른 JSON 바이트로 바뀐 원본을 대조한다. 문서 내용은 이 교환 시험에서 실행하지 않는다. 동일 바이트로 바뀐 JSON 파일의 물리 ID는 별도 검증 범위다.
+
+파일 대화상자 오류의 변환을 기존 Window 방식으로 고친 뒤 Win32 교환 1건 및 동일 바이너리의 기존 v1 취소·승인·재열기 1건이 통과했다. 별도 앱 라이브러리의 `macro_store::tests`는 16건 통과, Windows junction 권한이 필요한 1건 제외다. 이 회귀에서 다른 업무와 손상, 기존 정의·기록 이름, Windows 파일 교체 방해에 의한 게시 실패와 이전 바이트 보존도 확인했다. 실행 로그는 `run.log`, `v1.log`, `store.log`이며 최저 링크 전 가용 메모리는 2,307,500 KiB였다. 전체 빌드나 배포 패키지는 만들지 않았다.

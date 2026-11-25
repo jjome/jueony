@@ -3496,7 +3496,7 @@ impl WindowState {
             match action {
                 MacroLibraryAction::ExportFinalTwoLine(index) => {
                     let (name, recipe) = recordings.get(index).ok_or("내보낼 두 줄 기록을 다시 선택하세요.")?;
-                    let Some(target) = file_dialog::final_two_line_exchange_path(hwnd, true)? else { return Ok(None) };
+                    let Some(target) = file_dialog::final_two_line_exchange_path(hwnd, true).map_err(|error| error.to_string())? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     let store = store.as_ref().ok_or("이 업무의 기록 저장소를 찾을 수 없습니다.")?;
                     store.export_final_two_line_recording(workspace, name, recipe, &target)?;
@@ -3504,7 +3504,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::ImportFinalTwoLine => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
-                    let Some(source) = file_dialog::final_two_line_exchange_path(hwnd, false)? else { return Ok(None) };
+                    let Some(source) = file_dialog::final_two_line_exchange_path(hwnd, false).map_err(|error| error.to_string())? else { return Ok(None) };
                     let approved = MacroStore::preview_final_two_line_import(&source, workspace)?;
                     let format = match approved.recipe().format {
                         jueony_editor_native::macro_store::final_two_line::FinalTwoLineFormat::Hwp => "HWP",

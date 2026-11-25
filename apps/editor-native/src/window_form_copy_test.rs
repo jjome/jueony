@@ -21,6 +21,7 @@ thread_local! {
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+    static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
@@ -47,8 +48,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         }
     });
     if let Some((popup, command)) = item {
+        if command == IDOK.0 as usize {
+            if let Some((path, bytes)) = REPLACE_EXCHANGE.take() {
+                std::fs::write(path, bytes).unwrap();
+            }
+        }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1745,6 +1751,88 @@ fn native_final_two_line_macro_library_records_atomically() {
             assert_eq!(fs::read(&sidecar).unwrap(), recorded_bytes);
             MACRO_INDEX.set(0);
             assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_final_two_line_json_exchange_uses_review_and_protects_files() {
+    use crate::file_dialog::VIEW_BACKUP_REQUEST;
+    use jueony_editor_native::macro_store::final_two_line::{
+        FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording,
+    };
+    use std::fs;
+
+    on_test_desktop("TwoLineExchange", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "교환 업무" },
+        ).unwrap() else { panic!("workspace") };
+        let local = MacroStore::open(&directory).unwrap();
+        let external_dir = scratch.path().join("sender");
+        fs::create_dir(&external_dir).unwrap();
+        let external = MacroStore::open(&external_dir).unwrap();
+        let window = Window::create().unwrap();
+
+        let drive = |command, index, path: &Path, cancel, approval: Option<bool>| {
+            MACRO_INDEX.set(index);
+            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if let Some(approved) = approval {
+                steps.push_back(("두 줄 기록 가져오기 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        for (index, format) in [FinalTwoLineFormat::Hwp, FinalTwoLineFormat::Hwpx].into_iter().enumerate() {
+            let recipe = FinalTwoLineRecording {
+                format, source: "원문🙂".into(), lines: ["첫 줄".into(), "둘째 줄".into()],
+                local_style: "본문".into(), english_style: "Body".into(),
+                direction: FinalTwoLineDirection::Ltr, resolved_format: Some([42; 32]),
+            };
+            let name = format!("export-{index}");
+            local.save_final_two_line_recording(workspace, &name, &recipe).unwrap();
+            let output = scratch.path().join(format!("output-{index}.json"));
+            let selected = local.list_final_two_line_recordings(workspace).unwrap().iter()
+                .position(|(recording_name, _)| recording_name == &name).unwrap();
+            drive(649, selected, &output, true, None);
+            assert!(!output.exists());
+            drive(649, selected, &output, false, None);
+            let exported = fs::read(&output).unwrap();
+            assert_eq!(MacroStore::preview_final_two_line_import(&output, workspace).unwrap().recipe(), &recipe);
+            fs::write(&output, b"existing bytes").unwrap();
+            drive(649, selected, &output, false, None);
+            assert_eq!(fs::read(&output).unwrap(), b"existing bytes");
+            fs::write(&output, &exported).unwrap();
+
+            let incoming = format!("import-{index}");
+            external.save_final_two_line_recording(workspace, &incoming, &recipe).unwrap();
+            let source = scratch.path().join(format!("input-{index}.json"));
+            external.export_final_two_line_recording(workspace, &incoming, &recipe, &source).unwrap();
+            let original = fs::read(&source).unwrap();
+            drive(650, 0, &source, false, Some(false));
+            assert!(local.load_final_two_line_recording(workspace, &incoming).unwrap().is_none());
+            let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            changed["recording"]["recipe"]["lines"][1] = serde_json::json!("다른 줄");
+            let changed = serde_json::to_vec(&changed).unwrap();
+            REPLACE_EXCHANGE.set(Some((source.clone(), changed.clone())));
+            drive(650, 0, &source, false, Some(true));
+            assert!(local.load_final_two_line_recording(workspace, &incoming).unwrap().is_none());
+            assert_eq!(fs::read(&source).unwrap(), changed);
+            fs::write(&source, &original).unwrap();
+
+            drive(650, 0, &source, false, Some(true));
+            assert_eq!(local.load_final_two_line_recording(workspace, &incoming).unwrap(), Some(recipe));
+            let before = fs::read(directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", workspace.get()))).unwrap();
+            drive(650, 0, &source, false, Some(true));
+            assert_eq!(fs::read(directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", workspace.get()))).unwrap(), before);
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&output).unwrap(), exported);
         }
     });
 }

@@ -8,11 +8,10 @@
 
 ## 실제 Windows 검증
 
-WinRT의 `AvailableRecognizerLanguages`에서 `ko` 한 개를 확인했다. 이전 G129 검수의 고정 CLI와 합성 스캔·빈 PDF를 재사용했다. CLI SHA-256은 `4b099acfa1521e1d9390b5566de613520f917910df543cad85014fab8fbc7472`다. `2606f15d`에서 새 빌드나 설치 UI 실행은 하지 않았다.
+WinRT의 `AvailableRecognizerLanguages`에서 `ko` 한 개를 확인했다. 이전 G129 검수의 고정 CLI와 합성 스캔·빈 PDF를 재사용했다. CLI SHA-256은 `4b099acfa1521e1d9390b5566de613520f917910df543cad85014fab8fbc7472`다. 아래 재현에서 `$cli`에 해당 바이너리의 절대 경로를 지정한다. `2606f15d`에서 새 빌드나 설치 UI 실행은 하지 않았다.
 
 ```powershell
 $d = 'build/nr22-g126-ocr-2606'
-$cli = 'C:/Users/jjome/.codex/worktrees/bd6e/jueony/build/rhwp-wrap/nr17-g129-ocr/jueony-doc.exe'
 $review = & $cli review-pdf-ocr "$d/scan.pdf" 1 ko | ConvertFrom-Json
 & $cli review-pdf-ocr "$d/scan.pdf" 1 zz-ZZ
 & $cli review-pdf-ocr "$d/scan.pdf" 2 ko

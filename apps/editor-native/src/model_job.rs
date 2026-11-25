@@ -28,6 +28,7 @@ pub(crate) enum ModelOutput {
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     OpenAiHeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
+    OpenAiHeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
@@ -59,6 +60,7 @@ pub(crate) enum OpenAiEditRequest {
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
+    HeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
@@ -83,6 +85,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
+            Self::HeaderFooterBold(_) => OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
@@ -221,6 +224,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSolidBackground(tab, target)),
                 OpenAiEditRequest::HeaderFooterAlignment(tab, target) => provider.generate_header_footer_alignment(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiHeaderFooterAlignment(tab, target)),
+                OpenAiEditRequest::HeaderFooterBold(target) => provider.generate_header_footer_bold(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiHeaderFooterBold(target)),
                 OpenAiEditRequest::MasterLine(tab, target) => {
                     let result = if target.is_deletion() {
                         provider.generate_delete_master_line(request, &key, cancellation, REQUEST_TIMEOUT)

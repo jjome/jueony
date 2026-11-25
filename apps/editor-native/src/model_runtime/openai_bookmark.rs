@@ -343,6 +343,18 @@ impl OpenAiResponses {
         )
     }
 
+    pub const HEADER_FOOTER_BOLD_PROMPT: &str = "로컬에서 선택한 머리말 또는 꼬리말을 굵게 하는 도구를 제안하세요.";
+
+    pub fn generate_header_footer_bold(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::HEADER_FOOTER_BOLD_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "bold_header_footer_line",
+            "Propose bolding the locally selected header or footer line at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

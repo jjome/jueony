@@ -1,6 +1,6 @@
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
-pub(crate) use agent_header_footer::HeaderFooterAlignmentReview;
+pub(crate) use agent_header_footer::{HeaderFooterAlignmentReview, HeaderFooterBoldReview};
 
 #[path = "preview_agent_master_line.rs"]
 mod agent_master_line;

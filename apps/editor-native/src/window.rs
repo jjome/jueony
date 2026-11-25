@@ -323,6 +323,7 @@ enum ModelCommand {
     SolidBackground,
     MasterLine { delete: bool },
     HeaderFooterAlignment,
+    HeaderFooterBold,
     StyleRename,
     NextStyle,
     Subdivision { rows: u16, columns: u16 },
@@ -905,6 +906,7 @@ impl WindowState {
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
+            MenuCommand::ModelHeaderFooterBold => self.run_model_command(hwnd, ModelCommand::HeaderFooterBold, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelHeaderFooterAlignment => self.run_model_command(hwnd, ModelCommand::HeaderFooterAlignment, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: false }, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: true }, Some(ProviderId::OpenAiResponses)),
@@ -1022,7 +1024,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1053,6 +1055,7 @@ impl WindowState {
         let split = command == ModelCommand::SplitPrimary;
         let page_hide = command == ModelCommand::PageHide;
         let line_numbers = command == ModelCommand::LineNumbers;
+        let header_footer_bold = command == ModelCommand::HeaderFooterBold;
         let header_footer_alignment = command == ModelCommand::HeaderFooterAlignment;
         let master_line = matches!(command, ModelCommand::MasterLine { .. });
         let solid_background = command == ModelCommand::SolidBackground;
@@ -1068,10 +1071,11 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::PageHide | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                    else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI 모델을 선택하세요." }
                     else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI 모델을 선택하세요." }
                     else if master_line { "바탕쪽 제안에는 OpenAI 모델을 선택하세요." }
                     else if solid_background { "단색 배경 제안에는 OpenAI 모델을 선택하세요." }
@@ -1095,6 +1099,12 @@ impl WindowState {
                     Ok(Some((target, old))) if replace_char => Ok(OpenAiEditRequest::ReplacePrimaryChar(target,
                         format!("다음 글자를 자연스러운 다른 한 글자로 바꾸어 제안하세요.\n선택 글자: {old}"))),
                     Ok(Some((target, _))) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if header_footer_bold {
+                match self.capture_header_footer_bold_request(hwnd) {
+                    Ok(Some(target)) => Ok(target),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1172,6 +1182,7 @@ impl WindowState {
             None
         };
         let unsupported_openai_model = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if master_line { "바탕쪽 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if solid_background { "단색 배경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1289,6 +1300,11 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
+        if let Some(OpenAiEditRequest::HeaderFooterBold(target)) = &openai_edit {
+            if self.preview.borrow().check_header_footer_bold_review(self.active_document_tab(), target).is_err() {
+                return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
         if let Some(OpenAiEditRequest::HeaderFooterAlignment(tab, target)) = &openai_edit {
             if *tab != self.active_document_tab().map(|id| id.get()) || self.preview.borrow().check_header_footer_alignment_review(target).is_err() {
                 return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
@@ -1324,7 +1340,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || style_rename || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if (page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || style_rename || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
@@ -1470,6 +1486,10 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiJoinTables(target))) => {
                 let staged = self.model_session.prepare_join_tables(&self.preview.borrow(), target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiHeaderFooterBold(target))) => {
+                let staged = self.model_session.prepare_header_footer_bold(&self.preview.borrow(), self.active_document_tab(), target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiHeaderFooterAlignment(original_tab, target))) => {
@@ -4260,22 +4280,44 @@ impl WindowState {
             (preview.review_header_footer_alignment(HeaderFooterKind::Header),
                 preview.review_header_footer_alignment(HeaderFooterKind::Footer))
         };
-        let target = match (header, footer) {
-            (Ok(header), Ok(footer)) => match unsafe {
-                MessageBoxW(Some(hwnd), w!("머리말은 ‘예’, 꼬리말은 ‘아니요’를 선택하세요."), w!("AI 가운데 정렬 대상"),
-                    MB_YESNOCANCEL | MB_DEFBUTTON3)
-            } {
-                IDYES => header,
-                IDNO => footer,
-                _ => return Ok(None),
-            },
-            (Ok(target), Err(_)) | (Err(_), Ok(target)) => target,
-            (Err(_), Err(_)) => return Err("현재 구역에 가운데 정렬할 수 있는 기본 머리말·꼬리말이 없습니다.".into()),
-        };
+        let Some(target) = self.select_header_footer_review(hwnd, header, footer, w!("AI 가운데 정렬 대상"),
+            "현재 구역에 가운데 정렬할 수 있는 기본 머리말·꼬리말이 없습니다.")? else { return Ok(None) };
         if self.active_document_tab().map(|id| id.get()) != tab || self.preview.borrow().check_header_footer_alignment_review(&target).is_err() {
             return Err("확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.".into());
         }
         Ok(Some(crate::model_job::OpenAiEditRequest::HeaderFooterAlignment(tab, target)))
+    }
+
+    fn capture_header_footer_bold_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        let (header, footer) = {
+            let preview = self.preview.borrow();
+            (preview.review_header_footer_bold(tab, HeaderFooterKind::Header),
+                preview.review_header_footer_bold(tab, HeaderFooterKind::Footer))
+        };
+        let Some(target) = self.select_header_footer_review(hwnd, header, footer, w!("AI 굵게 적용 대상"),
+            "현재 구역에 굵게 바꿀 수 있는 한 줄 머리말·꼬리말이 없습니다.")? else { return Ok(None) };
+        self.preview.borrow().check_header_footer_bold_review(self.active_document_tab(), &target)
+            .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
+        Ok(Some(crate::model_job::OpenAiEditRequest::HeaderFooterBold(target)))
+    }
+
+    fn select_header_footer_review<T>(
+        &self, hwnd: HWND, header: std::result::Result<T, DocumentError>, footer: std::result::Result<T, DocumentError>,
+        title: windows::core::PCWSTR, unavailable: &str,
+    ) -> std::result::Result<Option<T>, String> {
+        match (header, footer) {
+            (Ok(header), Ok(footer)) => Ok(match unsafe {
+                MessageBoxW(Some(hwnd), w!("머리말은 ‘예’, 꼬리말은 ‘아니요’를 선택하세요."), title,
+                    MB_YESNOCANCEL | MB_DEFBUTTON3)
+            } {
+                IDYES => Some(header),
+                IDNO => Some(footer),
+                _ => None,
+            }),
+            (Ok(target), Err(_)) | (Err(_), Ok(target)) => Ok(Some(target)),
+            (Err(_), Err(_)) => Err(unavailable.into()),
+        }
     }
 
     fn capture_agent_master_line_request(&self, hwnd: HWND, delete: bool) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {

@@ -1344,6 +1344,11 @@ impl Document {
         self.inner.center_header_footer(address)
     }
 
+    /// Reads bold from the stored character shape of a supported single-run declaration.
+    pub fn header_footer_bold(&self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        self.inner.header_footer_bold(address)
+    }
+
     /// Make the exact single-line, single-run declaration bold.
     pub fn bold_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
         self.inner.bold_header_footer(address)

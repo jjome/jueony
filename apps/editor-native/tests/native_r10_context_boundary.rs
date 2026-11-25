@@ -24,6 +24,7 @@ mod preview {
     // Imported model variants carry this type, but R10 never constructs an A044 review.
     pub(crate) enum SolidBackgroundAgentReview {}
     pub(crate) enum HeaderFooterAlignmentReview {}
+    pub(crate) enum HeaderFooterBoldReview {}
     pub(crate) enum MasterLineAgentReview {}
     impl MasterLineAgentReview {
         pub(crate) fn is_deletion(&self) -> bool {

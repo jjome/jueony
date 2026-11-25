@@ -246,11 +246,25 @@ fn claude_approved_document_edit_text_stays_in_reference_string() {
     assert_approved_reference_wire(model, DocumentFormat::Hwpx);
 }
 
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn openai_reference_tool_text_is_not_an_apply_candidate() {
+    assert_reference_binding_cannot_open_connection();
+    assert_reference_wire(selected("openai-synthetic"), DocumentFormat::Hwpx, true);
+}
+
 fn assert_approved_reference_wire(model: ModelSelection, format: DocumentFormat) {
+    assert_reference_wire(model, format, false);
+}
+
+fn assert_reference_wire(model: ModelSelection, format: DocumentFormat, reject_tool_reply: bool) {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     const PROMPT: &str = "승인한 \"질문\"\n둘째 줄";
     let provider = model.provider();
     let response = match provider {
+        ProviderId::OpenAiResponses if reject_tool_reply => completion(json!([{
+            "type":"function_call", "name":"edit_document", "arguments":"{}",
+        }])),
         ProviderId::OpenAiResponses => completion(json!([{
             "type":"message", "role":"assistant", "status":"completed",
             "content":[{"type":"output_text","text":"합성 결과"}],
@@ -306,13 +320,21 @@ fn assert_approved_reference_wire(model: ModelSelection, format: DocumentFormat)
     let runtime = test_provider(provider, port);
     let result = runtime.generate_with_references(request, references, &key(), &Cancellation::default(), TIMEOUT);
     server.join().unwrap();
-    assert_eq!(result.unwrap().text, "합성 결과");
+    if reject_tool_reply {
+        assert_eq!(result.unwrap_err(), ModelFailure::InvalidResponse);
+    } else {
+        assert_eq!(result.unwrap().text, "합성 결과");
+    }
     assert_released();
 }
 
 #[test]
 #[ignore = "requires Windows loopback access"]
 fn a_reference_payload_for_another_model_or_provider_cannot_open_a_connection() {
+    assert_reference_binding_cannot_open_connection();
+}
+
+fn assert_reference_binding_cannot_open_connection() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let listener = listener();
     listener.set_nonblocking(true).unwrap();

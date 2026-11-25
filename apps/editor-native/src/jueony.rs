@@ -73,6 +73,22 @@ impl BodyPageRemovalPreview {
 
 /// Read-only proof of one complete body paragraph and the exact paste destination.
 #[derive(Debug)]
+pub struct BodyPagePaperPastePreview {
+    owner: Arc<()>,
+    source: DocumentVersion,
+    source_page: u32,
+    target: DocumentVersion,
+    plan: rhwp_wrap::BodyPagePaperPaste,
+}
+
+impl BodyPagePaperPastePreview {
+    pub fn source(&self) -> (DocumentVersion, u32) { (self.source, self.source_page) }
+    pub fn target(&self) -> (DocumentVersion, u32) { (self.target, self.plan.target_page()) }
+    pub fn source_text(&self) -> &str { self.plan.source_text() }
+}
+
+/// Read-only proof of one complete body paragraph and the exact paste destination.
+#[derive(Debug)]
 pub struct BodyPageTextCopyPreview {
     owner: Arc<()>,
     source: DocumentVersion,
@@ -612,6 +628,27 @@ impl Jueony {
             return Err(DocumentError::InvalidRange);
         }
         self.host.remove_body_page(version, page, &approved.plan)
+    }
+
+    /// Review insertion of a complete page with its original paper.
+    pub fn preview_body_page_paper_paste(
+        &self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
+    ) -> Result<BodyPagePaperPastePreview, DocumentError> {
+        if source.document == target.document {
+            return Err(DocumentError::InvalidRange);
+        }
+        let plan = self.host.preview_body_page_paper_paste(source, source_page, target, target_page)?;
+        Ok(BodyPagePaperPastePreview { owner: self.host_identity(), source, source_page, target, plan })
+    }
+
+    /// Consume approval for the exact source and target revisions.
+    pub fn apply_body_page_paper_paste(
+        &mut self, approved: BodyPagePaperPastePreview,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.apply_body_page_paper_paste(approved.source, approved.source_page, approved.target, &approved.plan)
     }
 
     /// Review a plain-text copy from one fully owned interior page to a different

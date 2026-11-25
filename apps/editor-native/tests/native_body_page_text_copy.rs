@@ -550,3 +550,72 @@ fn two_paragraph_png_page_composition_probe() {
             appended.text.iter().map(|run| (run.bounds.y, run.bounds.height, run.baseline_y)).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn different_paper_body_page_is_a_separate_section_in_one_history_entry() {
+    use jueony_editor_native::{PageLength, PageOrientation};
+
+    let scratch = tempfile::tempdir().unwrap();
+    for (wire, format, ext) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let mut editor = open();
+        let mut target_doc = fixture("처음가운데마지막", &["처음".len(), "가운데".len()]);
+        let mut target_paper = target_doc.section_page_setup(0).unwrap();
+        target_paper.orientation = rhwp_wrap::PageOrientation::Landscape;
+        target_paper.paper_height = rhwp_wrap::PageLength(target_paper.paper_height.0 + 8000);
+        target_doc.set_section_page_setup(0, target_paper).unwrap();
+        let source_bytes = fixture("앞붙일 문단뒤", &["앞".len(), "붙일 문단".len()]).encode(wire).unwrap();
+        let source_path = scratch.path().join(format!("source.{ext}"));
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let target = editor.open_document(&target_doc.encode(wire).unwrap()).unwrap();
+        let target_before = editor.encode_document(target, format).unwrap();
+        let source_before = editor.encode_document(source, format).unwrap();
+        assert!(matches!(editor.preview_body_page_paper_paste(source, 1, target, 2), Err(DocumentError::Unsupported)));
+        assert!(matches!(editor.preview_body_page_paper_paste(source, 1, source, 1), Err(DocumentError::InvalidRange)));
+
+        let cancelled = editor.preview_body_page_paper_paste(source, 1, target, 1).unwrap();
+        assert_eq!(cancelled.source_text(), "붙일 문단");
+        drop(cancelled);
+        assert_eq!(editor.encode_document(target, format).unwrap(), target_before);
+        assert_eq!(editor.undo(target), Err(DocumentError::HistoryUnavailable));
+
+        let approval = editor.preview_body_page_paper_paste(source, 1, target, 1).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        let changed_source = editor.paste_body(source, at, at, "수정").unwrap().version;
+        assert_eq!(editor.apply_body_page_paper_paste(approval), Err(DocumentError::StaleVersion));
+        let restored_source = editor.undo(changed_source).unwrap();
+        let approval = editor.preview_body_page_paper_paste(restored_source, 1, target, 1).unwrap();
+        let changed_target = editor.paste_body(target, at, at, "수정").unwrap().version;
+        assert_eq!(editor.apply_body_page_paper_paste(approval), Err(DocumentError::StaleVersion));
+        let target = editor.undo(changed_target).unwrap();
+        assert_eq!(editor.encode_document(target, format).unwrap(), target_before);
+
+        let approval = editor.preview_body_page_paper_paste(restored_source, 1, target, 1).unwrap();
+        let applied = editor.apply_body_page_paper_paste(approval).unwrap();
+        assert_eq!(applied.version.revision, target.revision + 1);
+        assert_eq!(applied.caret, TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 });
+        let output = scratch.path().join(format!("pasted.{ext}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let paper = editor.section_page_setup(reopened, 0).unwrap();
+        assert_eq!(paper.orientation, PageOrientation::Landscape);
+        assert_eq!(paper.paper_height, PageLength(target_paper.paper_height.0));
+        assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(restored_source, 0));
+        assert_eq!(editor.section_page_setup(reopened, 2), Ok(paper));
+        assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+        for (section, index, text) in [(0, 0, "처음"), (0, 1, "가운데"), (1, 0, "붙일 문단"), (2, 0, "마지막")] {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index }).unwrap(), text);
+        }
+        let saved_layout = editor.page_layout(reopened, 0..4).unwrap();
+        let undone = editor.undo(applied.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), target_before);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.page_layout(redone, 0..4).unwrap(), saved_layout);
+        assert_eq!(editor.encode_document(restored_source, format).unwrap(), source_before);
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+    }
+}

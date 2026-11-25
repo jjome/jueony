@@ -303,17 +303,18 @@ pub(crate) fn show_document_comparison(
 pub(crate) fn show_saved_document_comparison(
     owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
 ) -> Result<(), ModelDialogError> {
-    let heading = |name: &str, text: &str| {
-        let name: String = name.chars().map(|ch| {
-            if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
-                '\u{fffd}'
-            } else {
-                ch
-            }
-        }).collect();
-        format!("{name}\r\n\r\n{text}")
-    };
-    show_comparison(owner, &heading(before_name, before), &heading(after_name, after), &[], true).map(|_| ())
+    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true).map(|_| ())
+}
+
+pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
+    let name: String = name.chars().map(|ch| {
+        if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            '\u{fffd}'
+        } else {
+            ch
+        }
+    }).collect();
+    format!("{name}\r\n\r\n{text}")
 }
 
 fn show_comparison(

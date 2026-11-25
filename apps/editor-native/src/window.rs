@@ -3329,12 +3329,13 @@ impl WindowState {
             Ok(version) => version,
             Err(error) => return self.set_notice(hwnd, file_error_message(error)),
         };
-        self.show_open_document_comparison(hwnd, tab, &other, version, || true);
+        self.show_open_document_comparison(hwnd, tab, &other, version, None, || true);
     }
 
     fn show_open_document_comparison(
         &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
         other: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
+        other_name: Option<&str>,
         scope_is_current: impl FnOnce() -> bool,
     ) {
         let compared = self.preview.borrow().compare_body(other, version);
@@ -3342,7 +3343,10 @@ impl WindowState {
             Ok(compared) => compared,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let (before, after) = comparison_text(&compared);
+        let (before, mut after) = comparison_text(&compared);
+        if let Some(name) = other_name {
+            after = crate::model_dialog::comparison_heading(name, &after);
+        }
         let targets = comparison_targets(&compared);
         let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
         let index = match show_document_comparison(hwnd, &before, &after, &labels) {

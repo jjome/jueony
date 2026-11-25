@@ -78,13 +78,18 @@ impl WindowState {
         if !same_document() {
             return;
         }
-        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, same_document) {
+        let binding_is_current = |store: &mut WorkspaceStore| {
+            let preview = self.preview.borrow();
+            preview.preferred_format() == format
+                && preview.workspace_history_document_id(store, workspace).is_ok_and(|id| id.as_deref() == Some(document))
+        };
+        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, same_document, binding_is_current) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let bytes = match selection {
-            HistoryComparison::Current(bytes) => bytes,
+        let (name, bytes) = match selection {
+            HistoryComparison::Current { name, bytes } => (name, bytes),
             HistoryComparison::Saved { before, after, comparison } => {
                 let (left, right) = comparison_text(comparison.report());
                 if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
@@ -98,7 +103,7 @@ impl WindowState {
             Ok(version) => version,
             Err(_) => return self.set_notice(hwnd, "이력 문서를 열 수 없습니다."),
         };
-        self.show_open_document_comparison(hwnd, Some(tab), &other, version, || {
+        self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), || {
             same_document() && store.refresh().is_ok() && store.state().active_workspace() == Some(workspace)
         });
     }

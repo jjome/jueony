@@ -4,7 +4,7 @@ use super::super::{
 use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
 use jueony_editor_native::{
     CellParagraph, CellTextPosition, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange,
-    document_history::WorkspaceHistory,
+    document_history::{VersionId, WorkspaceHistory},
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceId, WorkspaceStore},
 };
 use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf, time::{Duration, Instant}};
@@ -14,7 +14,7 @@ use windows::Win32::{
         BM_CLICK, GW_ENABLEDPOPUP, GWLP_USERDATA, GetDlgItem, GetDlgItemTextW, GetWindow,
         GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDOK, IsWindowVisible, KillTimer,
         LB_GETCOUNT, LB_GETTEXT, LB_SETCURSEL, PostQuitMessage, SW_SHOWNOACTIVATE,
-        SendDlgItemMessageW, SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
+        SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetTimer, ShowWindow, WM_COMMAND,
     },
 };
 
@@ -22,9 +22,18 @@ enum Step {
     First(Option<String>),
     Second(Option<String>, Option<Switch>),
     Result(String, String),
+    Label(String, Option<&'static str>),
+    Name(Option<&'static str>, Option<Switch>),
+    Current(String),
+    CurrentResult(&'static str),
+    ListNotice(&'static str),
 }
 
-enum Switch { Workspace(PathBuf, WorkspaceId), Tab }
+enum Switch {
+    Workspace(PathBuf, WorkspaceId),
+    Tab,
+    LabelRace(PathBuf, WorkspaceId, String, DocumentFormat, VersionId),
+}
 
 struct Drive {
     steps: VecDeque<Step>,
@@ -46,6 +55,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 Step::First(_) => "현재 문서의 버전 이력",
                 Step::Second(..) => "비교 저장본 선택",
                 Step::Result(..) => "두 저장본 비교",
+                Step::Label(..) | Step::Current(_) | Step::ListNotice(_) => "현재 문서의 버전 이력",
+                Step::Name(..) => "저장 버전에 이름 붙이기",
+                Step::CurrentResult(_) => "문서 본문·일반 표 비교",
             };
             if String::from_utf16_lossy(&title[..count]) == expected {
                 return drive.steps.pop_front().map(|step| (popup, step));
@@ -72,22 +84,33 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 && list(LB_SETCURSEL, WPARAM(row), LPARAM(0)) == row as isize
         })
     };
+    let change = |action| match action {
+        None => true,
+        Some(Switch::Workspace(path, workspace)) => WorkspaceStore::open(&path).is_ok_and(|mut store| {
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).is_ok()
+        }),
+        Some(Switch::Tab) => {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+            if let Some(state) = state { state.change_tab_during_test_prompt(owner); }
+            state.is_some()
+        }
+        Some(Switch::LabelRace(path, workspace, document, format, id)) => WorkspaceStore::open(&path).ok()
+            .and_then(|mut store| WorkspaceHistory::open_existing(&mut store, workspace).ok().flatten())
+            .is_some_and(|history| history.label_version(&document, format, &id, "동시 이름").is_ok()),
+    };
     let (command, verified) = match step {
         Step::First(Some(name)) => (102, select(&name, 2)),
-        Step::Second(Some(name), action) => {
-            let changed = match action {
-                None => true,
-                Some(Switch::Workspace(path, workspace)) => WorkspaceStore::open(&path).is_ok_and(|mut store| {
-                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).is_ok()
-                }),
-                Some(Switch::Tab) => {
-                    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
-                    if let Some(state) = state { state.change_tab_during_test_prompt(owner); }
-                    state.is_some()
-                }
-            };
-            (IDOK.0 as usize, changed && select(&name, 1))
+        Step::Second(Some(name), action) => (IDOK.0 as usize, change(action) && select(&name, 1)),
+        Step::Label(name, status) => (103, status.is_none_or(|status| text(101).contains(status)) && select(&name, 2)),
+        Step::Name(Some(name), action) => {
+            let units: Vec<_> = name.encode_utf16().chain([0]).collect();
+            let entered = unsafe { SetDlgItemTextW(popup, 105, windows::core::PCWSTR(units.as_ptr())) }.is_ok();
+            (IDOK.0 as usize, entered && change(action))
         }
+        Step::Name(None, _) => (IDCANCEL.0 as usize, true),
+        Step::Current(name) => (IDOK.0 as usize, select(&name, 2)),
+        Step::CurrentResult(name) => (IDCANCEL.0 as usize, text(109).starts_with(name)),
+        Step::ListNotice(notice) => (IDCANCEL.0 as usize, text(101).contains(notice)),
         Step::Result(before, after) => {
             let baseline = text(108);
             let candidate = text(109);
@@ -195,15 +218,58 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
             run([Step::First(Some(before.clone())), Step::Second(Some(after.clone()), None),
                 Step::Result(before.clone(), after.clone())].into());
             assert_eq!(snapshot(), original);
-            run([Step::First(Some(before.clone())), Step::Second(Some(after.clone()),
+            let label = "결재 제출본";
+            run([Step::Label(before.clone(), None), Step::Name(None, None), Step::First(None)].into());
+            assert!(history.labeled_versions(&document, format).unwrap().is_empty());
+            run([Step::Label(before.clone(), None),
+                Step::Name(Some(label), Some(Switch::Workspace(workspace_dir.clone(), neighbor)))].into());
+            assert!(history.labeled_versions(&document, format).unwrap().is_empty());
+            assert!(state.preview.borrow().notice().unwrap_or_default().contains("변경"));
+            store.refresh().unwrap();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: active }).unwrap();
+            run([Step::Label(before.clone(), None), Step::Name(Some(label), None),
+                Step::Label(after.clone(), Some("이름을 붙였습니다")), Step::Name(Some(label), None),
+                Step::Label(label.into(), Some("이미 사용하는 이름")), Step::Name(None, None),
+                Step::First(Some(label.into())), Step::Second(Some(after.clone()), None),
+                Step::Result(label.into(), after.clone())].into());
+            assert_eq!(snapshot(), original);
+            let labeled = history.labeled_versions(&document, format).unwrap();
+            assert_eq!(labeled.len(), 1);
+            assert_eq!(labeled[0].label, label);
+            assert_eq!(labeled[0].version, *versions.iter().find(|row| row.name == before).unwrap());
+            run([Step::Label(label.into(), None), Step::Name(Some(label), None),
+                Step::First(None)].into());
+            assert_eq!(history.labeled_versions(&document, format).unwrap().len(), 1);
+            run([Step::Current(label.into()), Step::CurrentResult(label)].into());
+            assert_eq!(snapshot(), original);
+            run([Step::First(Some(label.into())), Step::Second(Some(after.clone()),
                 Some(Switch::Workspace(workspace_dir.clone(), neighbor)))].into());
             assert!(state.preview.borrow().notice().unwrap_or_default().contains("변경"));
             assert_eq!(snapshot(), original);
             store.refresh().unwrap();
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: active }).unwrap();
-            run([Step::First(Some(before)), Step::Second(Some(after), Some(Switch::Tab))].into());
+            {
+                let mut preview = state.preview.borrow_mut();
+                preview.restore_history(false);
+                let undone = preview.document_version();
+                assert_ne!(undone, original.0);
+                preview.restore_history(true);
+                assert_ne!(preview.document_version(), undone);
+            }
+            run([Step::First(Some(label.into())), Step::Second(Some(after.clone()), Some(Switch::Tab))].into());
             assert_ne!(state.active_document_tab(), tab);
             assert!(state.preview.borrow().notice().unwrap_or_default().contains("변경"));
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), tab);
+            let older = versions.iter().find(|row| row.name == before).unwrap();
+            run([Step::Label(after.clone(), None), Step::Name(Some("동시 이름"), Some(Switch::LabelRace(
+                workspace_dir.clone(), active, document.clone(), format, older.id.clone(),
+            ))), Step::ListNotice("이미 사용하는 이름")].into());
+            assert_eq!(&history.version_by_label(&document, format, "동시 이름").unwrap().unwrap(), older);
+            run([Step::Label(after, None), Step::Name(Some("탭 변경"), Some(Switch::Tab))].into());
+            assert_ne!(state.active_document_tab(), tab);
+            assert!(state.preview.borrow().notice().unwrap_or_default().contains("변경"));
+            assert!(history.version_by_label(&document, format, "탭 변경").unwrap().is_none());
             assert_eq!(fs::read(&path).unwrap(), saved_after);
             assert_eq!(history.versions(&document, format).unwrap(), versions);
         }

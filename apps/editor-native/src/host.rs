@@ -669,6 +669,14 @@ impl Host {
         self.editing.resize_rectangle_axis(document, selection, axis, extent)
     }
 
+    pub(crate) fn resize_rectangle_axis_with_recording<P>(
+        &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&selection.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_rectangle_axis_with_recording(document, selection, axis, extent, publish)
+    }
+
     pub(crate) fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

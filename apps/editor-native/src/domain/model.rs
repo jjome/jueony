@@ -454,6 +454,7 @@ pub struct DocumentPage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum RectangleAxis { Width, Height }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

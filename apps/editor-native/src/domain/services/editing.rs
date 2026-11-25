@@ -767,6 +767,14 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &mut EngineDocument<E>, selection: crate::RectangleSelection,
         axis: crate::RectangleAxis, extent: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.resize_rectangle_axis_with_recording(document, selection, axis, extent, || Ok::<(), std::convert::Infallible>(()))
+            .map(|result| result.unwrap_or_else(|never| match never {}))
+    }
+
+    pub(crate) fn resize_rectangle_axis_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, selection: crate::RectangleSelection,
+        axis: crate::RectangleAxis, extent: PageLength, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(document, selection.version, |engine, document| {
             if !engine.resize_rectangle_axis(document, selection, axis, extent)? {
                 return Ok(false);
@@ -779,8 +787,7 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(DocumentError::Unsupported);
             }
             Ok(true)
-        }, || Ok::<(), std::convert::Infallible>(()))
-            .map(|result| result.unwrap_or_else(|never| match never {}))
+        }, publish)
     }
 
     pub(crate) fn resize_inline_png(

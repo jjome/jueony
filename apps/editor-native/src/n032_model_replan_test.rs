@@ -7,6 +7,139 @@ use jueony_editor_native::{
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+thread_local! {
+    static READ_DIALOGS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    static DECLINE_REPLAN: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "system" fn answer_n032_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+    let Some(dialog) = owned_popup(owner) else { return };
+    let mut title = [0u16; 128];
+    let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+    let mut seen = READ_DIALOGS.get();
+    let action = match String::from_utf16_lossy(&title[..len]).as_str() {
+        "문서 읽기 승인" => { seen.0 += 1; IDOK }
+        "본문 읽기 제안 재계획" => { seen.1 += 1; if DECLINE_REPLAN.get() { IDCANCEL } else { IDOK } }
+        "OpenAI 응답" => { seen.2 += 1; IDCANCEL }
+        _ => return,
+    };
+    READ_DIALOGS.set(seen);
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(action.0 as usize)), None); }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n032_regular_menu_reads_and_replans_without_document_edits() {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    on_test_desktop("N032ReadSuggestion", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("allow.json");
+        let denied = scratch.path().join("prompt-only.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"]
+        }]}).to_string()).unwrap();
+        std::fs::write(&denied, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let filled = seed.replace_text(ReplaceText { version: blank, range: TextRange { paragraph, bytes: 0..0 },
+            replacement: "zABCDq" }).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = seed.encode_document(filled, format).unwrap();
+            for case in ["success", "second-503", "decline", "policy-replan", "cancel", "stale"] {
+                let file = scratch.path().join(format!("menu-{case}.{ext}"));
+                std::fs::write(&file, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(file.clone())));
+                {
+                    use crate::selection::Direction::{Left, Right};
+                    let mut preview = state.preview.borrow_mut();
+                    for _ in 0..8 { preview.move_horizontal(Left, false); }
+                    preview.move_horizontal(Right, false);
+                    for _ in 0..4 { preview.move_horizontal(Right, true); }
+                }
+                READ_DIALOGS.set((0, 0, 0));
+                DECLINE_REPLAN.set(case == "decline");
+                let timer = unsafe { SetTimer(Some(owner), 772, 20, Some(answer_n032_dialog)) };
+                assert_ne!(timer, 0);
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                let (release, gate) = mpsc::channel();
+                let (port, wire, server) = openai_server_with_statuses(vec![("503 Service Unavailable", Vec::new())], false, Some(gate));
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelReadSuggestion));
+                let first = wire.recv_timeout(Duration::from_secs(3)).unwrap();
+                let payload: Value = serde_json::from_slice(&first).unwrap();
+                assert!(payload["input"].as_str().unwrap().ends_with("\n\nABCD"));
+                assert!(payload.get("tools").is_none());
+                if case == "cancel" { assert!(state.model_session.cancel_request()); }
+                if case == "stale" {
+                    state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+                }
+                release.send(()).unwrap();
+                server.join().unwrap();
+                wait_for_worker(state);
+                let poll = || {
+                    let id = state.model_session.test_worker().unwrap().id;
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                };
+                if matches!(case, "success" | "second-503") {
+                    let response = if case == "success" {
+                        ("200 OK", json!({"status":"completed","output":[{
+                            "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"합성 읽기 의견"}]
+                        }]}).to_string().into_bytes())
+                    } else { ("503 Service Unavailable", Vec::new()) };
+                    let (port, wire, server) = openai_server_with_statuses(vec![response], false, None);
+                    OPENAI_WIRE.set(Some(port));
+                    with_review_driver(owner, provider, Some(model), None, None, poll);
+                    assert_eq!(wire.recv_timeout(Duration::from_secs(3)).unwrap(), first);
+                    server.join().unwrap();
+                    wait_for_worker(state);
+                    poll();
+                } else if case == "policy-replan" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    set_institutional_policy_fixture(Some(denied.clone().into_os_string()));
+                    with_review_driver(owner, provider, Some(model), None, None, poll);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert_eq!(state.preview.borrow().notice(), Some("기관 정책에서 이 자료 유형의 전송을 허용하지 않습니다."));
+                } else {
+                    poll();
+                }
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                set_institutional_policy_fixture(None);
+                let replans = usize::from(matches!(case, "success" | "second-503" | "decline" | "policy-replan"));
+                assert_eq!(READ_DIALOGS.get(), (1, replans, usize::from(case == "success")));
+                assert!(!state.model_session.has_request());
+                assert!(!state.model_session.has_review());
+                let snapshot = state.preview.borrow().text_snapshot().unwrap().version;
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
+                menu(owner, MenuCommand::Undo);
+                assert!(state.preview.borrow().is_current_version(snapshot));
+                assert_eq!(std::fs::read(file).unwrap(), original);
+                println!("{ext}/{case}: verified");
+            }
+        }
+    });
+}
+
 struct PendingReadJob {
     job: Option<ModelJob>,
     approval: ModelPlanApproval,

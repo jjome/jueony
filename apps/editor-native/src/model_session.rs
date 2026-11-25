@@ -124,7 +124,7 @@ impl ModelSession {
     pub(crate) fn stop_candidate_for_workspace_change(&self) {
         self.last_candidate_summary.replace(None);
         if let Some(request) = self.request.borrow().as_ref() {
-            if request.worker.candidate_summary().is_some() { request.worker.cancel(); }
+            if request.worker.has_bound_selection() { request.worker.cancel(); }
         }
     }
 

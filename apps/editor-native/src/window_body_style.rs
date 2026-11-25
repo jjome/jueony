@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, fs::File, io::Read, path::Path};
+use std::{fmt::Write as _, fs::File, io::Read, path::{Path, PathBuf}};
 
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
@@ -452,9 +452,12 @@ impl WindowState {
         let result = choose_style_import(hwnd);
         self.file_prompt.set(false);
         match result {
-            Ok(Some((bytes, id, name))) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(choice)) => self.run_edit_key(hwnd, |preview| {
                 use jueony_editor_native::DocumentError;
-                match preview.import_body_style(version, &bytes, id, &name) {
+                if let Err(message) = choice.check_source() {
+                    return preview.show_notice(message);
+                }
+                match preview.import_body_style(version, &choice.bytes, choice.id, &choice.name) {
                     Ok(()) => preview.show_notice("문단 스타일을 가져왔습니다."),
                     Err(DocumentError::InvalidRange) => preview.show_notice("스타일 이름과 중복 여부를 확인하세요."),
                     Err(DocumentError::StaleVersion) => preview.show_notice("대상 문서가 변경되었습니다."),
@@ -672,12 +675,32 @@ fn choose_style_export(
     Ok(path.map(|path| (path, id, name)))
 }
 
-fn choose_style_import(hwnd: HWND) -> Result<Option<(Vec<u8>, u8, String)>, &'static str> {
+struct StyleImportChoice {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    fingerprint: DocumentContentFingerprint,
+    id: u8,
+    name: String,
+}
+
+impl StyleImportChoice {
+    fn check_source(&self) -> Result<(), &'static str> {
+        let current = read_style_source(&self.path)
+            .map_err(|_| "선택한 원본 파일을 다시 읽을 수 없습니다.")?;
+        if DocumentContentFingerprint::of(&current) != self.fingerprint {
+            return Err("선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.");
+        }
+        Ok(())
+    }
+}
+
+fn choose_style_import(hwnd: HWND) -> Result<Option<StyleImportChoice>, &'static str> {
     let Some(path) = crate::story_dialog::edit_single_line(
         hwnd, IMPORT_PATH_TITLE, "HWP 또는 HWPX 원본 파일의 전체 경로", "",
     ).map_err(|_| "원본 경로 입력 창을 열 수 없습니다.")? else { return Ok(None) };
-    let path = Path::new(&path);
-    let bytes = read_style_source(path)?;
+    let path = PathBuf::from(path);
+    let bytes = read_style_source(&path)?;
+    let fingerprint = DocumentContentFingerprint::of(&bytes);
     let mut source = jueony_editor_native::open();
     let version = source.open_document(&bytes).map_err(|_| "원본 한글 문서를 읽을 수 없습니다.")?;
     let declarations = source.paragraph_style_declarations(version)
@@ -695,7 +718,7 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<(Vec<u8>, u8, String)>, &'st
     let name = crate::story_dialog::edit_single_line(
         hwnd, IMPORT_NAME_TITLE, "대상 문서에서 사용할 고유한 이름", original_name,
     ).map_err(|_| "스타일 이름 입력 창을 열 수 없습니다.")?;
-    Ok(name.map(|name| (bytes, id, name)))
+    Ok(name.map(|name| StyleImportChoice { path, bytes, fingerprint, id, name }))
 }
 
 fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
@@ -722,7 +745,7 @@ mod tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/style_gallery_profile.rs"));
     }
 
-    use std::{cell::RefCell, path::Path};
+    use std::{cell::RefCell, path::{Path, PathBuf}};
 
     use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, ParagraphAlignment, ReplaceText, TextPosition, TextRange};
     use windows::Win32::{
@@ -1686,6 +1709,7 @@ mod tests {
         static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
+        static IMPORT_SOURCE_CHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
         static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
 
@@ -1732,6 +1756,13 @@ mod tests {
             Some((dialog, value))
         });
         let Some((window, value)) = action else { return };
+        if STYLE_DIALOG_ANSWERS.with(|answers| answers.borrow().as_ref().is_some_and(|answer| {
+            answer.step == 3 && answer.name_title == IMPORT_NAME_TITLE
+        })) {
+            if let Some((path, bytes)) = IMPORT_SOURCE_CHANGE.take() {
+                std::fs::write(path, bytes).expect("replace synthetic source during style name confirmation");
+            }
+        }
         let mut initial = [0u16; 256];
         let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(window, 610, &mut initial) };
         STYLE_DIALOG_INITIAL.replace(String::from_utf16_lossy(&initial[..len as usize]));
@@ -2340,6 +2371,20 @@ mod tests {
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("원본 파일"));
                 const NAME: &str = "외부 스타일";
+                // The replacement is a valid, compatible document with different bytes.
+                let replacement = editor.encode_document(source_version, source_format).unwrap();
+                assert_ne!(replacement, bytes);
+                IMPORT_SOURCE_CHANGE.replace(Some((source.clone(), replacement.clone())));
+                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                assert!(IMPORT_SOURCE_CHANGE.take().is_none());
+                assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
+                assert!(state.preview.borrow().notice().unwrap().contains("원본 파일이 변경"));
+                assert_eq!(std::fs::read(&source).unwrap(), replacement);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before, "stale source must not add an Undo entry");
+                std::fs::write(&source, &bytes).unwrap();
+                println!("{source_ext} → {extension}: changed source rejected before import");
                 import_via_menu(hwnd, Some(&absent), Some(NAME), 3);
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));

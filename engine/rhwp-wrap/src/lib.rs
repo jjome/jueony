@@ -2758,3 +2758,5 @@ impl FinalTwoLinePasteEvidence {
         )
     }
 }
+
+pub use rhwp::table_fragment::PlainTableFragment;

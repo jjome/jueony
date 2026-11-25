@@ -1,0 +1,315 @@
+use super::{body_table, table_rows::{simple_table_anchor, supports_simple_table}};
+use crate::{
+    BodyParagraph, CellParagraph, CellTextRange, CellVerticalAlignment, Document, EditDocumentError,
+    DocumentFormat, NewDocument, PageLength, PageRange, ParagraphAlignment, TableAddress,
+    TextPosition, new_document, open_document,
+};
+use serde_json::Value;
+
+const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+const START: TextPosition = TextPosition { paragraph: FIRST, byte: 0 };
+const SLOTS: [(u16, u16); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+const V1: u8 = 1;
+
+/// A bounded, same-format editable table fragment. Only verified extraction constructs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlainTableFragment {
+    format: DocumentFormat,
+    seal: [u8; 32],
+    grid: Grid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Grid {
+    version: u8,
+    width: PageLength,
+    cells: [PlainCell; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlainCell {
+    text: String,
+    size: (PageLength, PageLength),
+    alignment: ParagraphAlignment,
+    vertical: CellVerticalAlignment,
+    bold: bool,
+    fill: Option<[u8; 3]>,
+}
+
+fn cell(table: TableAddress, (row, column): (u16, u16)) -> CellParagraph {
+    CellParagraph { table, row, column, paragraph: 0 }
+}
+
+fn extract(source: &Document, address: TableAddress) -> Result<Grid, EditDocumentError> {
+    let core = &source.inner.core;
+    let table = body_table(core, address).ok_or(EditDocumentError::InvalidRange)?;
+    if !simple_table_anchor(core, address) || !supports_simple_table(table)
+        || source.flat_source_table_size(address, 4) != Some((2, 2))
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let mut cells = Vec::with_capacity(4);
+    for slot in SLOTS {
+        let target = cell(address, slot);
+        cells.push(PlainCell {
+            text: source.cell_paragraph_text(target).map_err(unsupported)?.into(),
+            size: source.table_cell_size(address, slot).map_err(unsupported)?,
+            alignment: source.cell_alignment(target).map_err(unsupported)?,
+            vertical: source.cell_vertical_alignment(target).map_err(unsupported)?,
+            bold: source.cell_bold(target)?,
+            fill: source.cell_fill(target)?,
+        });
+    }
+    let fragment = Grid { version: V1, width: PageLength(table.common.width), cells: cells.try_into().unwrap() };
+    fragment.validate()?;
+    Ok(fragment)
+}
+
+impl Grid {
+    fn validate(&self) -> Result<(), EditDocumentError> {
+        if self.version != V1 || !(2500..=32_000).contains(&self.width.0)
+            || self.cells.iter().any(|cell| cell.text.is_empty() || cell.text.len() > 256
+                || cell.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
+                || !(1021..=32_000).contains(&cell.size.0.0) || !(100..=10_000).contains(&cell.size.1.0))
+            || self.cells[0].size.0 != self.cells[2].size.0 || self.cells[1].size.0 != self.cells[3].size.0
+            || self.cells[0].size.1 != self.cells[1].size.1 || self.cells[2].size.1 != self.cells[3].size.1
+            || self.cells[0].size.0.0 + self.cells[1].size.0.0 != self.width.0
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        Ok(())
+    }
+}
+
+fn restore_on_copy(destination: &Document, at: TextPosition, format: DocumentFormat, fragment: &Grid)
+    -> Result<(Document, TableAddress), EditDocumentError>
+{
+    fragment.validate()?;
+    if at.byte != 0 || !destination.paragraph_text(at.paragraph).map_err(unsupported)?.is_empty()
+        || !destination.tables_in_paragraph(at.paragraph).map_err(unsupported)?.is_empty()
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let mut copy = canonical_blank(format)?;
+    copy.inner.core.set_document(destination.inner.core.document().clone());
+    let table = copy.insert_table_with_width(at, 2, 2, fragment.width).map_err(unsupported)?.table;
+    for (slot, value) in SLOTS.into_iter().zip(&fragment.cells) {
+        let paragraph = cell(table, slot);
+        copy.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, &value.text).map_err(unsupported)?;
+        if copy.table_cell_size(table, slot).map_err(unsupported)? != value.size {
+            copy.set_table_cell_size(table, slot, value.size).map_err(unsupported)?;
+        }
+        if copy.cell_alignment(paragraph).map_err(unsupported)? != value.alignment {
+            copy.set_cell_alignment(paragraph, value.alignment).map_err(unsupported)?;
+        }
+        copy.set_cell_vertical_alignment(paragraph, value.vertical).map_err(unsupported)?;
+        copy.set_cell_bold(paragraph, value.bold)?;
+        copy.set_cell_fill(paragraph, value.fill)?;
+    }
+    if extract(&copy, table)? != *fragment {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((copy, table))
+}
+
+fn unsupported<E>(_: E) -> EditDocumentError { EditDocumentError::UnsupportedContent }
+
+fn canonical_blank(format: DocumentFormat) -> Result<Document, EditDocumentError> {
+    let blank = new_document(NewDocument::default()).map_err(unsupported)?;
+    open_document(&blank.encode(format).map_err(unsupported)?).map_err(unsupported)
+}
+
+// Read-only comparison of the entire modeled table, independent of the four
+// fields in the transport schema. Runtime ownership and physical record bytes
+// are intentionally excluded; this probe never writes any raw record.
+fn table_model(document: &Document, address: TableAddress) -> Result<Value, EditDocumentError> {
+    fn normalize(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.retain(|key, _| key != "instance_id" && (!key.starts_with("raw_")
+                    || matches!(key.as_str(), "raw_table_record_extra" | "raw_list_extra" | "raw_extra")));
+                fields.values_mut().for_each(normalize);
+            }
+            Value::Array(values) => values.iter_mut().for_each(normalize),
+            _ => {}
+        }
+    }
+    let core = &document.inner.core;
+    let resources = &core.document().doc_info;
+    let mut value = serde_json::json!({
+        "table": body_table(core, address).ok_or(EditDocumentError::InvalidRange)?,
+        "fonts": resources.font_faces,
+        "characters": resources.char_shapes,
+        "paragraphs": resources.para_shapes,
+        "borders": resources.border_fills,
+        "styles": resources.styles,
+    });
+    normalize(&mut value);
+    Ok(value)
+}
+
+fn seal(document: &Document, address: TableAddress) -> Result<[u8; 32], EditDocumentError> {
+    Ok(::rhwp::model::raw_provenance::record_digest(&table_model(document, address)?))
+}
+
+fn verify_saved(document: &Document, address: TableAddress, fragment: &PlainTableFragment) -> Result<(), EditDocumentError> {
+    let saved = document.encode(fragment.format).map_err(unsupported)?;
+    let reopened = open_document(&saved).map_err(unsupported)?;
+    if extract(&reopened, address)? != fragment.grid || seal(&reopened, address)? != fragment.seal {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let before = document.layout(PageRange(0..1)).map_err(unsupported)?;
+    let after = reopened.layout(PageRange(0..1)).map_err(unsupported)?;
+    if before.total_pages != 1 || after.total_pages != 1
+        || before.pages.first().map(|page| (&page.table_cells, &page.cell_backgrounds))
+            != after.pages.first().map(|page| (&page.table_cells, &page.cell_backgrounds))
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(())
+}
+
+impl Document {
+    /// Extracts a simple 2×2 body table after proving that its modeled contents
+    /// and resources round-trip through the canonical same-format template.
+    pub fn extract_plain_table_fragment(&self, address: TableAddress) -> Result<PlainTableFragment, EditDocumentError> {
+        let format = self.inner.opened_format.ok_or(EditDocumentError::UnsupportedContent)?;
+        let grid = extract(self, address)?;
+        let fragment = PlainTableFragment { format, seal: seal(self, address)?, grid };
+        let blank = canonical_blank(format)?;
+        let (copy, address) = restore_on_copy(&blank, START, format, &fragment.grid)?;
+        verify_saved(&copy, address, &fragment)?;
+        Ok(fragment)
+    }
+
+    /// Inserts a verified fragment into an empty body paragraph of a compatible
+    /// document. Validation runs on a scratch model before the live commit.
+    pub fn insert_plain_table_fragment(&mut self, at: TextPosition, fragment: &PlainTableFragment)
+        -> Result<TableAddress, EditDocumentError>
+    {
+        if self.inner.opened_format != Some(fragment.format) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let (copy, address) = restore_on_copy(self, at, fragment.format, &fragment.grid)?;
+        verify_saved(&copy, address, fragment)?;
+        // Publish only the already verified staged model. Existing checkpoint
+        // handles stay owned by the live core, as in portable PNG insertion.
+        self.inner.atomic_edit(|core| {
+            core.set_document(copy.inner.core.document().clone());
+            Ok(address)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CellCharacterFormat, DocumentEdit, TablePageBreak, TextRange};
+    const WIDTH: PageLength = PageLength(21_500);
+    #[test]
+    fn g114_typed_table_fragment_rebuilds_into_a_separate_blank_paragraph() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let blank = new_document(NewDocument::default()).unwrap();
+            let mut source = open_document(&blank.encode(format).unwrap()).unwrap();
+            let table = source.insert_table_with_width(START, 2, 2, WIDTH).unwrap().table;
+            for (slot, text) in SLOTS.into_iter().zip(["한🙂", "둘", "셋", "넷"]) {
+                source.replace_cell_text(CellTextRange { paragraph: cell(table, slot), bytes: 0..0 }, text).unwrap();
+            }
+            let (width, height) = source.table_cell_size(table, (0, 0)).unwrap();
+            source.set_table_cell_size(table, (0, 0), (width, PageLength(height.0 + 300))).unwrap();
+            source.set_cell_alignment(cell(table, (0, 0)), ParagraphAlignment::Center).unwrap();
+            source.set_cell_vertical_alignment(cell(table, (0, 0)), CellVerticalAlignment::Bottom).unwrap();
+            source.set_cell_bold(cell(table, (0, 0)), true).unwrap();
+            source.set_cell_fill(cell(table, (1, 1)), Some([31, 76, 122])).unwrap();
+            let source_bytes = source.encode(format).unwrap();
+            let source = open_document(&source_bytes).unwrap();
+            let fragment = source.extract_plain_table_fragment(table).unwrap();
+
+            let mut destination = new_document(NewDocument::default()).unwrap();
+            destination.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: "이웃 원문",
+            }).unwrap();
+            let at = destination.apply(DocumentEdit::SplitParagraph {
+                at: TextPosition { paragraph: FIRST, byte: "이웃 원문".len() },
+            }).unwrap().insertion_end.unwrap();
+            let baseline = destination.encode(format).unwrap();
+            let mut destination = open_document(&baseline).unwrap();
+            let baseline = destination.encode(format).unwrap();
+            let identity = destination.inner.page_hide_identity.clone();
+            let checkpoint = destination.checkpoint().unwrap();
+            let address = destination.insert_plain_table_fragment(at, &fragment).unwrap();
+            let added = destination.encode(format).unwrap();
+            let reopened = open_document(&added).unwrap();
+            assert_eq!(extract(&reopened, address), Ok(fragment.grid.clone()));
+            destination.restore_checkpoint(&checkpoint).unwrap();
+            assert!(destination.encode(format).unwrap() == baseline, "{format:?}: destination bytes changed");
+            assert_eq!(reopened.paragraph_text(FIRST), Ok("이웃 원문"));
+            assert_eq!(reopened.cell_fill(cell(address, (1, 1))), Ok(Some([31, 76, 122])));
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages[0].cell_backgrounds.len(), 1);
+            let dimensions = |document: &Document, address| {
+                document.layout(PageRange(0..1)).unwrap().pages[0].table_cells.iter()
+                    .filter(|cell| cell.table == address)
+                    .map(|cell| (cell.row, cell.column, cell.bounds.width, cell.bounds.height)).collect::<Vec<_>>()
+            };
+            assert_eq!(dimensions(&source, table), dimensions(&reopened, address));
+            println!("{format:?}: matching typed cells, complete modeled table, resource definitions and four projected cell bounds.");
+
+            let mut invalid = fragment.grid.clone();
+            invalid.version = V1 + 1;
+            assert!(restore_on_copy(&destination, at, format, &invalid).is_err());
+            invalid.version = V1;
+            invalid.cells[0].text = "가".repeat(256);
+            assert!(restore_on_copy(&destination, at, format, &invalid).is_err());
+            assert!(destination.insert_plain_table_fragment(START, &fragment).is_err());
+            assert!(destination.encode(format).unwrap() == baseline, "{format:?}: destination bytes changed");
+            assert_eq!(extract(&source, table), Ok(fragment.grid.clone()));
+            let mut merged = open_document(&source_bytes).unwrap();
+            merged.merge_table_cells(table, (1, 0), (1, 1)).unwrap();
+            assert!(extract(&merged, table).is_err());
+            let mut guarded = open_document(&source_bytes).unwrap();
+            let mut model = guarded.inner.core.document().clone();
+            let ::rhwp::model::control::Control::Table(held) =
+                &mut model.sections[table.anchor.section].paragraphs[table.anchor.paragraph].controls[table.control]
+            else { panic!("table fixture") };
+            held.common.locked = true;
+            guarded.inner.core.set_document(model);
+            assert!(matches!(guarded.extract_plain_table_fragment(table), Err(EditDocumentError::UnsupportedContent)));
+            let mut mixed = open_document(&source_bytes).unwrap();
+            let mut model = mixed.inner.core.document().clone();
+            let ::rhwp::model::control::Control::Table(held) =
+                &mut model.sections[table.anchor.section].paragraphs[table.anchor.paragraph].controls[table.control]
+            else { panic!("table fixture") };
+            let alternative = held.cells[1].paragraphs[0].char_shapes[0].char_shape_id;
+            let mut change = held.cells[0].paragraphs[0].char_shapes[0].clone();
+            assert_ne!(change.char_shape_id, alternative);
+            change.start_pos = 1;
+            change.char_shape_id = alternative;
+            held.cells[0].paragraphs[0].char_shapes.push(change);
+            mixed.inner.core.set_document(model);
+            assert!(matches!(mixed.extract_plain_table_fragment(table), Err(EditDocumentError::UnsupportedContent)));
+            let mut pagination = open_document(&source_bytes).unwrap();
+            pagination.set_table_page_break(table, TablePageBreak::Row).unwrap();
+            assert!(extract(&pagination, table).is_err());
+            let mut unsupported = open_document(&source_bytes).unwrap();
+            unsupported.set_cell_character_format(cell(table, (0, 1)), CellCharacterFormat::TextColor([22, 45, 79])).unwrap();
+            let unsupported = open_document(&unsupported.encode(format).unwrap()).unwrap();
+            assert!(matches!(unsupported.extract_plain_table_fragment(table), Err(EditDocumentError::UnsupportedContent)));
+            assert!(destination.encode(format).unwrap() == baseline, "{format:?}: destination bytes changed");
+            assert_eq!(source.encode(format).unwrap(), open_document(&source_bytes).unwrap().encode(format).unwrap());
+            let mut incompatible = open_document(&baseline).unwrap();
+            incompatible.set_body_font_size(TextRange { paragraph: FIRST, bytes: 0.."이웃".len() }, 1700).unwrap();
+            let incompatible_bytes = incompatible.encode(format).unwrap();
+            assert!(incompatible.insert_plain_table_fragment(at, &fragment).is_err());
+            assert!(incompatible.encode(format).unwrap() == incompatible_bytes);
+            assert!(destination.insert_plain_table_fragment(TextPosition {
+                paragraph: BodyParagraph { paragraph: 200, ..FIRST }, byte: 0,
+            }, &fragment).is_err());
+            assert!(destination.encode(format).unwrap() == baseline);
+            assert!(std::sync::Arc::ptr_eq(&identity, &destination.inner.page_hide_identity));
+            destination.restore_checkpoint(&checkpoint).unwrap();
+            assert!(destination.encode(format).unwrap() == baseline);
+            println!("{format:?}: malformed/occupied/merged/locked/mixed/paginated/unknown style and incompatible resources rejected; checkpoint preserved.");
+        }
+    }
+
+}

@@ -1881,5 +1881,4 @@ mod tests {
 #[cfg(test)]
 mod page_delete_probe;
 
-#[cfg(test)]
-mod table_fragment_probe;
+pub(crate) mod table_fragment;

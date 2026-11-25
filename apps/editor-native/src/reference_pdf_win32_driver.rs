@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{
@@ -7,7 +8,7 @@ use windows::{
             CallNextHookEx, GW_OWNER, GetDlgItem, GetWindow,
             GetWindowTextLengthW, GetWindowTextW, HCBT_ACTIVATE, IDCANCEL, IDOK, LBN_SELCHANGE,
             LB_GETCOUNT, LB_GETTEXT, LB_SETCURSEL, LB_SETSEL, MSG, PostMessageW, SendMessageW,
-            SetDlgItemTextW, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT, WH_GETMESSAGE,
+            KillTimer, SetDlgItemTextW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT, WH_GETMESSAGE,
             WM_APP, WM_CLOSE, WM_COMMAND,
         },
     },
@@ -85,6 +86,14 @@ pub fn with_question<T>(question: &'static str, invoke: impl FnOnce() -> T) -> T
     result
 }
 
+pub fn with_background_search<T>(invoke: impl FnOnce() -> T) -> T {
+    BACKGROUND_SEARCH.set(true);
+    let result = invoke();
+    BACKGROUND_SEARCH.set(false);
+    SEARCH_DEADLINE.set(None);
+    result
+}
+
 pub fn with_file_input<T>(input: impl FnOnce(HWND) + 'static, invoke: impl FnOnce() -> T) -> T {
     FILE_INPUT.set(Some(Box::new(input)));
     let result = invoke();
@@ -100,11 +109,14 @@ pub fn drive_close_search<T>(owner: HWND, scenario: Scenario, invoke: impl FnOnc
 }
 
 const CHECK: u32 = WM_APP + 91;
+const SEARCH_POLL: usize = 0x4a45;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
     static FIRST_LINKED_FILE: Cell<bool> = const { Cell::new(false) };
     static QUESTION: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static BACKGROUND_SEARCH: Cell<bool> = const { Cell::new(false) };
+    static SEARCH_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static FILE_INPUT: Cell<Option<Box<dyn FnOnce(HWND)>>> = const { Cell::new(None) };
     static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
@@ -145,7 +157,21 @@ fn put_query(dialog: HWND, value: &str) -> bool {
     unsafe { SetDlgItemTextW(dialog, 107, PCWSTR(query.as_ptr())) }.is_ok()
 }
 
-fn exercise(dialog: HWND) -> bool {
+unsafe extern "system" fn poll_search(dialog: HWND, _: u32, timer: usize, _: u32) {
+    let rows = unsafe { SendMessageW(control(dialog, 109), LB_GETCOUNT, None, None) }.0;
+    let timed_out = SEARCH_DEADLINE.get().is_none_or(|deadline| Instant::now() >= deadline);
+    if rows == 0 && !timed_out {
+        return;
+    }
+    unsafe { let _ = KillTimer(Some(dialog), timer); }
+    SEARCH_DEADLINE.set(None);
+    if timed_out || !exercise(dialog, true) {
+        eprintln!("reference search did not publish expected rows: count={rows}, status={}", text(control(dialog, 100)));
+        let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+fn exercise(dialog: HWND, search_already_started: bool) -> bool {
     let title = text(dialog);
     let scenario = DRIVE.with_borrow(|driver| driver.as_ref().unwrap().0);
     if title == "연결된 참고 문서 선택" {
@@ -166,10 +192,19 @@ fn exercise(dialog: HWND) -> bool {
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(row))) };
         command(dialog, 103, LBN_SELCHANGE);
     } else if title == "참고 자료 인용문 선택" {
-        if !put_query(dialog, QUESTION.get().unwrap_or(scenario.needle)) {
-            return false;
+        if !search_already_started {
+            if !put_query(dialog, QUESTION.get().unwrap_or(scenario.needle)) {
+                return false;
+            }
+            command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
+            if BACKGROUND_SEARCH.get() {
+                if unsafe { SetTimer(Some(dialog), SEARCH_POLL, 25, Some(poll_search)) } == 0 {
+                    return false;
+                }
+                SEARCH_DEADLINE.set(Some(Instant::now() + Duration::from_secs(5)));
+                return true;
+            }
         }
-        command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
         let matches = control(dialog, 109);
         if scenario.verify_stale_query {
             use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -285,7 +320,7 @@ unsafe extern "system" fn activate(code: i32, word: WPARAM, data: LPARAM) -> LRE
 unsafe extern "system" fn message(code: i32, word: WPARAM, data: LPARAM) -> LRESULT {
     if code >= 0 {
         if let Some(message) = unsafe { (data.0 as *const MSG).as_ref() } {
-            if message.message == CHECK && !exercise(message.hwnd) {
+            if message.message == CHECK && !exercise(message.hwnd, false) {
                 let _ = unsafe { PostMessageW(Some(message.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
             }
         }

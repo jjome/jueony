@@ -210,3 +210,155 @@ fn native_linked_reference_refresh_dispatch() {
         println!("Win32 linked source: stale selection refused, new excerpt displayed, cancellation dispatched nothing");
     });
 }
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn native_three_source_auto_refresh_keeps_order_and_recovers_from_budget_stop() {
+    on_test_desktop("ThreeSourceRefresh", |_| {
+        use std::{fs::{self, FileTimes, OpenOptions}, rc::Rc};
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::IsWindowEnabled,
+            WindowsAndMessaging::{GetWindowTextLengthW, LBN_SELCHANGE, LB_GETCOUNT, LB_GETTEXT},
+        };
+        const QUERY: &str = "N035-TOKEN";
+        const BEFORE: &str = "N035-TOKEN BEFORE";
+        const AFTER: &str = "N035-TOKEN AFTER!";
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "세 자료 자동 갱신" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let paths = ["a.hwp", "b.hwpx", "c.xlsx"].map(|name| linked.join(name));
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let doc = editor.paste_body(blank, at, at, QUERY).unwrap().version;
+        let mut old = excel::fixture_with_text("worksheets/current.xml", "이전", "100", BEFORE);
+        let mut new = excel::fixture_with_text("worksheets/current.xml", "이전", "100", AFTER);
+        let size = old.len().max(new.len());
+        old.resize(size, 0);
+        new.resize(size, 0);
+        let mut bytes = [
+            editor.encode_document(doc, DocumentFormat::Hwp).unwrap(),
+            editor.encode_document(doc, DocumentFormat::Hwpx).unwrap(), old,
+        ];
+        for (path, data) in paths.iter().zip(&bytes) { fs::write(path, data).unwrap(); }
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let (sent, received) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let scenario = pdf_driver::Scenario {
+            files: 3, hits: 3, selection: 2, expected_rows: &[], verify_stale_query: false,
+            insufficient_status: None, needle: QUERY, label: "c.xlsx", location: "현행!C1", excluded: &[],
+        };
+        let report = Rc::new(RefCell::new(None));
+        let result = report.clone();
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::with_selected_search(move |dialog| {
+                *result.borrow_mut() = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let item = |id| unsafe { GetDlgItem(Some(dialog), id) }.unwrap();
+                    let text = |id| {
+                        let control = item(id);
+                        let mut buffer = vec![0; unsafe { GetWindowTextLengthW(control) } as usize + 1];
+                        let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(control, &mut buffer) };
+                        String::from_utf16_lossy(&buffer[..n as usize])
+                    };
+                    let command = |id: u16, notification: u32| unsafe {
+                        SendMessageW(dialog, WM_COMMAND,
+                            Some(WPARAM(usize::from(id) | ((notification as usize) << 16))),
+                            Some(LPARAM(item(i32::from(id)).0 as isize)))
+                    };
+                    let tick = |id| unsafe { SendMessageW(dialog, WM_TIMER, Some(WPARAM(id)), None) };
+                    let rows = || {
+                        let list = item(109);
+                        let n = unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 as usize;
+                        (0..n).map(|index| {
+                            let mut buffer = [0u16; 512];
+                            let n = unsafe { SendMessageW(list, LB_GETTEXT, Some(WPARAM(index)), Some(LPARAM(buffer.as_mut_ptr() as isize))) }.0;
+                            String::from_utf16_lossy(&buffer[..n as usize])
+                        }).collect::<Vec<_>>()
+                    };
+                    let select = |index| {
+                        unsafe { SendMessageW(item(109), LB_SETCURSEL, Some(WPARAM(index)), None) };
+                        command(109, LBN_SELCHANGE);
+                    };
+                    let original = |index| { select(index); command(117, 0); text(110) };
+                    let wait_until = |condition: &dyn Fn() -> bool| {
+                        let deadline = Instant::now() + Duration::from_secs(8);
+                        while !condition() {
+                            tick(1);
+                            assert!(Instant::now() < deadline, "search status: {}", text(100));
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    };
+                    let assert_withdrawn = || {
+                        assert!(rows().is_empty());
+                        assert!(text(110).is_empty());
+                        assert!(!unsafe { IsWindowEnabled(item(IDOK.0)) }.as_bool());
+                    };
+                    let start = rows();
+                    assert_eq!(start.len(), 3);
+                    assert!(start[0].starts_with("a.hwp") && start[1].starts_with("b.hwpx") && start[2].starts_with("c.xlsx"), "{start:?}");
+                    assert_eq!(original(2), BEFORE);
+                    let modified = fs::metadata(&paths[2]).unwrap().modified().unwrap();
+                    fs::write(&paths[2], &new).unwrap();
+                    OpenOptions::new().write(true).open(&paths[2]).unwrap()
+                        .set_times(FileTimes::new().set_modified(modified)).unwrap();
+                    assert_eq!(fs::metadata(&paths[2]).unwrap().modified().unwrap(), modified);
+                    assert_eq!(fs::metadata(&paths[2]).unwrap().len(), size as u64);
+                    bytes[2] = new;
+                    let started = Instant::now();
+                    tick(2);
+                    assert!(started.elapsed() < Duration::from_secs(1));
+                    wait_until(&|| rows().is_empty());
+                    assert_withdrawn();
+                    tick(2);
+                    wait_until(&|| rows().len() == 3);
+                    assert_eq!(rows(), start);
+                    assert_eq!(original(2), AFTER);
+                    assert_eq!(fs::read(&paths[0]).unwrap(), bytes[0]);
+                    assert_eq!(fs::read(&paths[1]).unwrap(), bytes[1]);
+
+                    fs::remove_file(&paths[0]).unwrap();
+                    tick(2);
+                    wait_until(&|| rows().is_empty());
+                    tick(2);
+                    wait_until(&|| rows().len() == 2);
+                    assert_eq!(rows(), start[1..]);
+                    fs::write(&paths[0], &bytes[0]).unwrap();
+                    for path in &paths {
+                        OpenOptions::new().write(true).open(path).unwrap().set_len(22 * 1024 * 1024).unwrap();
+                    }
+                    tick(2);
+                    wait_until(&|| text(100).contains("자동 갱신 읽기 한도"));
+                    assert_withdrawn();
+                    assert!(unsafe { IsWindowEnabled(item(116)) }.as_bool());
+                    for (path, data) in paths.iter().zip(&bytes) { fs::write(path, data).unwrap(); }
+                    command(116, 0);
+                    wait_until(&|| rows().len() == 3);
+                    assert_eq!(rows(), start);
+                    assert_eq!(original(2), AFTER);
+
+                    store.detach_folder(workspace, folder).unwrap();
+                    tick(2);
+                    wait_until(&|| rows().is_empty());
+                    assert_withdrawn();
+                    tick(2);
+                    tick(1);
+                    assert_withdrawn();
+                    for (path, data) in paths.iter().zip(&bytes) { assert_eq!(&fs::read(path).unwrap(), data); }
+                })));
+            }, || pdf_driver::drive_reference(owner, scenario, || false,
+                || menu(owner, MenuCommand::ModelWithReference)))
+        });
+        assert_eq!(visited, 2);
+        if let Err(error) = report.borrow_mut().take().unwrap() { std::panic::resume_unwind(error); }
+        assert!(!window.state.model_session.has_request());
+        assert!(received.try_recv().is_err());
+        FIXTURE.take();
+    });
+}

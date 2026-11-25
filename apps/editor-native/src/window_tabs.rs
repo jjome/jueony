@@ -297,7 +297,11 @@ impl WindowState {
     }
 
     fn exchange_tab(&self, document: TabDocument) -> TabDocument {
-        self.preview.borrow_mut().clear_rectangle_focus();
+        {
+            let mut preview = self.preview.borrow_mut();
+            preview.clear_rectangle_focus();
+            preview.clear_cell_input_field_focus();
+        }
         TabDocument {
             preview: self.preview.replace(document.preview),
             view: self.view.replace(document.view),

@@ -610,3 +610,95 @@ fn caption_input_field_boundary_probe() {
         exercise_caption_boundary(&root, true);
     });
 }
+
+#[test]
+fn native_root_cell_input_field_read_dialog_preserves_owner_and_direction() {
+    window_tabs_test::on_worker_desktop("native_root_cell_input_field_read_dialog_preserves_owner_and_direction", || {
+        let root = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(&fixture(VALUE)).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let name = if format == DocumentFormat::Hwp { "read.hwp" } else { "read.hwpx" };
+            let file = root.path().join(name);
+            let bytes = editor.encode_document(source, format).unwrap();
+            let mut layout = jueony_editor_native::open();
+            let laid_out = layout.open_document(&bytes).unwrap();
+            let path = CellTablePath::new(layout.tables(laid_out, TABLE).unwrap()[0], &[]).unwrap();
+            std::fs::write(&file, &bytes).unwrap();
+            state.open_document_path(hwnd, file.clone());
+            let version = state.preview.borrow().page_with_version().unwrap().0;
+            let tab = state.active_document_tab().unwrap();
+            let mut previous = None;
+            for column in [0, 1] {
+                let resolver = layout.cell_view_resolver(laid_out).unwrap();
+                let cell = CellCoordinate { row: 0, column };
+                let (page, bounds) = resolver.block(&path, cell, cell).unwrap();
+                let bounds = bounds[0];
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let client = state.document_client_size(hwnd).unwrap();
+                let (sheet, page_view) = {
+                    let preview = state.preview.borrow();
+                    (preview.sheet(), state.view.get().page(width, height, preview.sheet()))
+                };
+                let pixels = f64::from(dpi(hwnd)) / 96.0;
+                let (left, top) = (f64::from(page_view.left), f64::from(page_view.top));
+                let zoom = f64::from(page_view.zoom);
+                let origin_x = ((left + bounds.x * zoom) * pixels).ceil() as u16;
+                let origin_y = ((top + bounds.y * zoom) * pixels).ceil() as u16 + state.tab_height.get() as u16;
+                let point = (1..(bounds.height * zoom * pixels).ceil() as u16).find_map(|dy| {
+                    (1..100).find_map(|dx| {
+                        let packed = LPARAM((((origin_y + dy) as isize) << 16) | (origin_x + dx) as isize);
+                        let (x, y) = ClientPoint::from_mouse_parameter(packed.0)
+                            .on_page_below((client.width, client.height), dpi(hwnd), state.view.get(), sheet, state.tab_height.get())?;
+                        let (field, _) = resolver.input_field_hit(page, x, y)?;
+                        (field.address.paragraph.column == column).then_some(packed)
+                    })
+                }).unwrap();
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                let (owner, value) = {
+                    let preview = state.preview.borrow();
+                    let (owner, value) = preview.cell_input_field_view().unwrap();
+                    (owner, value.to_owned())
+                };
+                assert_eq!(owner.address.paragraph.column, column);
+                assert_eq!(owner.address.field_id, u32::from(column) + 10);
+                assert_eq!(value, VALUE);
+                if let Some(previous) = previous.as_ref() {
+                    assert!(!state.preview.borrow_mut().capture_cell_input_field_view(previous, VALUE, (7, 0)));
+                }
+                assert_eq!(super::super::window_footnote_test::exercise_story_modal_selection(
+                    &window, MenuCommand::EditBodyInputField, Some((3, 0)), false,
+                ), (3, 0));
+                let captured = state.preview.borrow().cell_input_field_view().unwrap().0;
+                assert_eq!(captured.range, (7, 0));
+                assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&owner, VALUE, (4, 0)));
+                previous = Some(owner);
+            }
+            let last = previous.unwrap();
+            let other = root.path().join(format!("other-{name}"));
+            std::fs::write(&other, &bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(other)));
+            assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&last, VALUE, (7, 0)));
+            for _ in 0..2 {
+                if state.active_document_tab() == Some(tab) { break; }
+                state.change_tab_during_test_prompt(hwnd);
+            }
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert!(state.preview.borrow().cell_input_field_view().is_none());
+            assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&last, VALUE, (7, 0)));
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert_eq!(std::fs::read(file).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    });
+}

@@ -84,7 +84,7 @@ impl Preview {
             .map(|fragment| fragment.bounds).collect();
         self.publish_cell_view(CellViewFocus {
             version: self.version, path, location, text_anchor: Some(anchor), page: caret.page_index,
-            caret: Some(caret), block,
+            caret: Some(caret), block, input_field: None,
         })
     }
 

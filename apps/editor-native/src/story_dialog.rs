@@ -84,12 +84,26 @@ pub(crate) fn edit_tracked_single_line(
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(),
         if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off }, None, false)?;
-    let range = units.and_then(|(anchor, focus)| {
+    Ok((edited, utf16_selection(original, units)))
+}
+
+pub(crate) fn inspect_cell_input_field(
+    owner: HWND, original: &str, selection: (usize, usize),
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    if !valid_text(original) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (_, units) = show_native_text(owner, "표 셀 누름틀 값 보기", "읽기 전용", original, true,
+        Some(selection), SelectionCapture::Original, None, false)?;
+    Ok(utf16_selection(original, units))
+}
+
+fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {
+    units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
         Some((byte(anchor)?, byte(focus)?))
-    });
-    Ok((edited, range))
+    })
 }
 
 pub(crate) fn edit_text_box(
@@ -151,7 +165,8 @@ fn show_native_text(
     if !read_only && !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
-    let template = native_template(title, label, read_only, multiline, style_move.as_ref().map(|action| action.available));
+    let template = native_template(title, label, read_only, multiline, capture != SelectionCapture::Off,
+        style_move.as_ref().map(|action| action.available));
     let state = DialogState {
         style_move, multiline,
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
@@ -423,11 +438,20 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template(title: &str, label: &str, read_only: bool, multiline: bool, moves: Option<[bool; 2]>) -> Vec<u32> {
+fn native_template(
+    title: &str, label: &str, read_only: bool, multiline: bool, tracked: bool, moves: Option<[bool; 2]>,
+) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
-    let (height, mut fields) = if read_only {
+    let (height, mut fields) = if read_only && tracked {
+        (72, vec![
+            (CANCEL, BUTTON, [230, 48, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+            (u16::MAX, STATIC, [10, 10, 282, 12], 0, label),
+            (EDIT, FIELD, [10, 25, 282, 17], WS_TABSTOP.0 | WS_BORDER.0
+                | (ES_READONLY | ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
+        ])
+    } else if read_only {
         (144, vec![
             (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),

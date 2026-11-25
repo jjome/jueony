@@ -83,8 +83,8 @@ impl PendingSearch {
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
     ) -> Result<Self, String> {
         let count = sources.slots.len();
-        if !(1..=2).contains(&count) || (stable.is_some() && count != 1) {
-            return Err("작업 스레드 검색에는 연결된 참고 자료를 두 개까지 선택하세요.".into());
+        if count == 0 || (stable.is_some() && count != 1) {
+            return Err(ReferenceError::UnknownReference.to_string());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -115,7 +115,7 @@ impl PendingSearch {
                     }
                     sources.check_scope(&mut store)?;
                     let source = &sources.slots[position];
-                    if count == 2 && source.reference.is_none() {
+                    if count > 1 && source.reference.is_none() {
                         continue;
                     }
                     let verified = store.read_linked_original_held(sources.workspace, sources.folder, &source.path)

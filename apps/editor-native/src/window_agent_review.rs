@@ -742,6 +742,34 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn capture_agent_body_weight(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::body_weight::BodyWeightReview>, String> {
+        use jueony_editor_native::FontWeight;
+        let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let scope = self.next_style_scope()?;
+        let input = crate::story_dialog::edit_single_line(hwnd, "선택 본문 굵기", "굵게 1 / 일반 굵기 2", "")
+            .map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let weight = match input.trim() {
+            "1" => FontWeight::Bold,
+            "2" => FontWeight::Regular,
+            _ => return Err("굵게 1 또는 일반 굵기 2를 입력하세요.".into()),
+        };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
+            return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
+        }
+        preview.prepare_body_weight_review(scope, weight).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn review_agent_body_weight(&self, hwnd: HWND, target: crate::agent_review::body_weight::BodyWeightReview) {
+        let staged = self.next_style_scope().and_then(|scope| {
+            self.model_session.prepare_body_weight(&self.preview.borrow(), scope, target)
+        });
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn capture_agent_apply_style(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::style_apply::ApplyStyleReview>, String> {

@@ -404,6 +404,7 @@ impl OpenAiResponses {
     }
 
     pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
+    pub const BODY_WEIGHT_PROMPT: &str = "로컬에서 검토한 선택 본문 굵기 변경을 제안하세요.";
     pub const APPLY_STYLE_PROMPT: &str = "로컬 슬롯의 기존 문단 스타일 적용을 제안하세요.";
     pub const STORED_LIST_PROMPT: &str = "로컬 슬롯에서 확인한 저장 문단 목록 변경을 제안하세요.";
     pub const BASIC_LIST_CREATE_PROMPT: &str = "로컬 슬롯에서 확인한 기본 목록 생성을 제안하세요.";
@@ -438,6 +439,16 @@ impl OpenAiResponses {
         }
         self.send_single_slot_tool(request, key, cancellation, timeout, "set_next_paragraph_style",
             "Propose the locally specified next paragraph style at slot 0.")
+    }
+
+    pub fn generate_body_weight(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::BODY_WEIGHT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_body_selection_weight",
+            "Propose the locally configured body selection weight at slot 0.")
     }
 
     pub fn generate_apply_style(

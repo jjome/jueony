@@ -49,6 +49,7 @@ pub(crate) enum ModelOutput {
     OpenAiBodyParagraphInsert(crate::agent_review::next_paragraph_style::NextStyleScope, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    OpenAiBodyWeight(crate::agent_review::body_weight::BodyWeightReview),
     OpenAiApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     OpenAiBasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
@@ -104,6 +105,7 @@ pub(crate) enum OpenAiEditRequest {
     BodyParagraphInsert(crate::agent_review::next_paragraph_style::NextStyleScope, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    BodyWeight(crate::agent_review::body_weight::BodyWeightReview),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     BasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
@@ -150,6 +152,7 @@ impl OpenAiEditRequest {
             Self::BodyParagraphInsert(..) => OpenAiResponses::BODY_PARAGRAPH_INSERT_PROMPT,
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
+            Self::BodyWeight(_) => OpenAiResponses::BODY_WEIGHT_PROMPT,
             Self::ApplyStyle(_) => OpenAiResponses::APPLY_STYLE_PROMPT,
             Self::BasicListCreate(target) if target.is_stored() => OpenAiResponses::STORED_LIST_PROMPT,
             Self::BasicListCreate(_) => OpenAiResponses::BASIC_LIST_CREATE_PROMPT,
@@ -344,6 +347,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiStyleCreate(target, comparison)),
                 OpenAiEditRequest::NextStyle(target) => provider.generate_next_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
+                OpenAiEditRequest::BodyWeight(target) => provider.generate_body_weight(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiBodyWeight(target)),
                 OpenAiEditRequest::ApplyStyle(target) => provider.generate_apply_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiApplyStyle(target)),
                 OpenAiEditRequest::BasicListCreate(target) => provider.generate_basic_list_edit(request, &key, cancellation, REQUEST_TIMEOUT, target.is_stored())

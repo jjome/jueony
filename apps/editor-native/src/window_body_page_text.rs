@@ -52,7 +52,7 @@ impl WindowState {
             return self.set_notice(hwnd, "원본과 대상 문서를 서로 다른 탭에 여세요.");
         };
         if source_tab == target_tab {
-            return self.set_notice(hwnd, "다른 문서의 중간 쪽 뒤에만 원본 용지를 유지해 붙일 수 있습니다.");
+            return self.set_notice(hwnd, "다른 문서의 중간 쪽 또는 마지막 쪽 뒤에 원본 용지를 유지해 붙일 수 있습니다.");
         }
         let review = (|| {
             let tabs = self.tabs.borrow();
@@ -65,10 +65,15 @@ impl WindowState {
             Ok::<_, DocumentError>((label(source_tab)?, label(target_tab)?, target, approval))
         })();
         let Ok((source_label, target_label, target, approval)) = review else {
-            return self.set_notice(hwnd, "원본 복사 상태를 확인하고 같은 형식의 다른 용지 문서에서 중간 쪽의 일반 본문에 캐럿을 놓으세요.");
+            return self.set_notice(hwnd, "원본 복사 상태를 확인하고 같은 형식의 다른 용지 문서에서 중간 또는 마지막 쪽의 일반 본문에 캐럿을 놓으세요.");
+        };
+        let action = if approval.restores_target_paper() {
+            "원본 용지로 새 구역을 만들고 뒤쪽 본문에는 대상 용지를 유지할까요?"
+        } else {
+            "문서 끝에 원본 용지로 새 구역을 하나 추가할까요?"
         };
         let prompt = format!(
-            "원본: {source_label} ({}쪽)\n대상: {target_label} ({}쪽 뒤)\n\n원본 용지로 새 구역을 만들고 뒤쪽 본문에는 대상 용지를 유지할까요?\n\n{}",
+            "원본: {source_label} ({}쪽)\n대상: {target_label} ({}쪽 뒤)\n\n{action}\n\n{}",
             captured.page + 1, approval.target().1 + 1, approval.source_text(),
         );
         let prompt: Vec<_> = prompt.encode_utf16().chain([0]).collect();

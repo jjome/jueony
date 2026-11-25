@@ -9,6 +9,7 @@ pub struct BodyPagePaperPaste {
     page: u32,
     format: DocumentFormat,
     token: String,
+    restores_target_paper: bool,
     source_paper: SectionPageSetup,
     target_paper: SectionPageSetup,
     source_text: String,
@@ -21,6 +22,7 @@ impl BodyPagePaperPaste {
     pub fn target_paper(&self) -> SectionPageSetup { self.target_paper }
     pub fn source_text(&self) -> &str { &self.source_text }
     pub fn target_page(&self) -> u32 { self.page }
+    pub fn restores_target_paper(&self) -> bool { self.restores_target_paper }
 }
 
 impl EngineDocument {
@@ -30,7 +32,9 @@ impl EngineDocument {
         let unsupported = EditDocumentError::UnsupportedContent;
         let format = self.opened_format.filter(|format| Some(*format) == source.opened_format)
             .ok_or(unsupported)?;
-        let target = self.preview_body_page_removal(target_page)?;
+        let target = self.plain_body_page_for_paste(target_page)?;
+        let restores_target_paper = target_page + 1 < self.core.page_count();
+        let sections_added = if restores_target_paper { 2 } else { 1 };
         let source_owner = source.preview_body_page_removal(source_page)?;
         let raw_plan = source.core.get_page_body_deletion_plan_native(source_page).map_err(|_| unsupported)?;
         let raw_plan: Value = serde_json::from_str(&raw_plan).map_err(|_| unsupported)?;
@@ -38,8 +42,8 @@ impl EngineDocument {
         let source_data = source.core.copy_page_body_native(source_page, token).map_err(|_| unsupported)?;
         let plan = self.paper_paste_plan(target_page, &source_data)?;
         if plan["targetSection"] != 0 || plan["sectionIdx"] != 1
-            || plan["insertionParagraph"] != target.paragraph().paragraph + 1
-            || plan["sectionCountBefore"] != 1 || plan["sectionsAdded"] != 2
+            || plan["insertionParagraph"] != target.paragraph + 1
+            || plan["sectionCountBefore"] != 1 || plan["sectionsAdded"] != sections_added
             || plan["paperChanged"] != true || plan["styleChanged"] != false
         {
             return Err(unsupported);
@@ -57,7 +61,7 @@ impl EngineDocument {
         }
         Ok(BodyPagePaperPaste {
             page: target_page, format, token: plan["token"].as_str().ok_or(unsupported)?.to_owned(),
-            source_paper, target_paper, source_text: source_owner.text().to_owned(), expected_pages, source_data,
+            restores_target_paper, source_paper, target_paper, source_text: source_owner.text().to_owned(), expected_pages, source_data,
         })
     }
 
@@ -98,14 +102,18 @@ impl EngineDocument {
         let failed = EditDocumentError::EditFailed;
         let count = self.core.page_count();
         let sections = &self.core.document().sections;
-        let [_, inserted, _] = sections.as_slice() else { return Err(failed) };
+        let expected_sections = if approved.restores_target_paper { 3 } else { 2 };
+        if sections.len() != expected_sections {
+            return Err(failed);
+        }
+        let inserted = &sections[1];
         let [paragraph] = inserted.paragraphs.as_slice() else { return Err(failed) };
         if paragraph.text != approved.source_text
             || self.layout(PageRange(0..count)).map_err(|_| failed)?.pages != approved.expected_pages
         {
             return Err(failed);
         }
-        for (index, expected) in [approved.target_paper, approved.source_paper, approved.target_paper].into_iter().enumerate() {
+        for (index, expected) in [approved.target_paper, approved.source_paper, approved.target_paper].into_iter().take(expected_sections).enumerate() {
             if self.section_page_setup(index).map_err(|_| failed)? != expected {
                 return Err(failed);
             }

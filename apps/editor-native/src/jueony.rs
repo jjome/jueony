@@ -86,6 +86,7 @@ impl BodyPagePaperPastePreview {
     pub fn source(&self) -> (DocumentVersion, u32) { (self.source, self.source_page) }
     pub fn target(&self) -> (DocumentVersion, u32) { (self.target, self.plan.target_page()) }
     pub fn source_text(&self) -> &str { self.plan.source_text() }
+    pub fn restores_target_paper(&self) -> bool { self.plan.restores_target_paper() }
 }
 
 /// Read-only proof of one complete body paragraph and the exact paste destination.

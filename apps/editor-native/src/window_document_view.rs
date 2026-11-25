@@ -233,16 +233,63 @@ impl DocumentFileSession<'_> {
     pub(super) fn save(&self, new_path: Option<PathBuf>) -> std::result::Result<FileSaveOutcome, FileError> {
         if let Some(path) = new_path {
             self.persist_view();
-            self.preview.borrow_mut().save_new_file(path)?;
+            self.with_save_policy(&path, true, |target| self.preview.borrow_mut().save_new_file(target.to_owned()))?;
             self.replace_view(false, None);
         } else if self.preview.borrow().has_unsaved_changes() {
-            self.preview.borrow_mut().save_file()?;
+            let path = self.preview.borrow().file_path().ok_or(FileError::NoFileBinding)?.to_owned();
+            self.with_save_policy(&path, false, |_| self.preview.borrow_mut().save_file())?;
         } else {
             self.persist_view();
             return Ok(FileSaveOutcome::Unchanged);
         }
         self.persist_view();
         Ok(FileSaveOutcome::Written)
+    }
+
+    fn with_save_policy(
+        &self, path: &Path, new_file: bool, save: impl FnOnce(&Path) -> Result<(), FileError>,
+    ) -> Result<(), FileError> {
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+        let denied = |_| FileError::PermissionDenied;
+        let directory = if let Some(directory) = super::workspace_session_fixture() {
+            Some(directory)
+        } else {
+            let profile = self.profile.borrow();
+            #[cfg(test)]
+            if profile.is_none() {
+                return save(path);
+            }
+            let profile = match profile.as_ref() {
+                Some(profile) => profile.with_area(ProfileArea::Workspaces),
+                None => ProfileDirectory::for_current_user(ProfileArea::Workspaces).map_err(denied)?,
+            };
+            profile.existing().map_err(denied)?
+        };
+        let Some(directory) = directory else { return save(path) };
+        let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
+        let Some(workspace) = store.state().active_workspace().and_then(|id| store.state().workspace(id)) else {
+            return save(path);
+        };
+        let Some(root) = workspace.work_root() else { return save(path) };
+        let canonical = if new_file {
+            let parent = path.parent().ok_or(FileError::InvalidTarget)?;
+            let name = path.file_name().ok_or(FileError::InvalidTarget)?;
+            parent.canonicalize().map_err(|_| FileError::InvalidTarget)?.join(name)
+        } else {
+            self.preview.borrow().view_source()?.0
+        };
+        let Ok(relative) = canonical.strip_prefix(root.directory()) else { return save(path) };
+        let relative = FolderRelativePath::parse(relative).map_err(|_| FileError::PermissionDenied)?;
+        let service = WorkspaceMutations::for_workspace(root, &directory, workspace.id())
+            .map_err(|_| FileError::PermissionDenied)?;
+        // Preserve the existing file adapter's error once policy has allowed it.
+        if new_file {
+            let ticket = service.prepare_copy(relative).map_err(|_| FileError::PermissionDenied)?;
+            service.commit_copy(ticket, |target| Ok(save(target))).map_err(|_| FileError::PermissionDenied)?
+        } else {
+            let ticket = service.prepare_edit(relative).map_err(|_| FileError::PermissionDenied)?;
+            service.commit_existing(ticket, || Ok(save(path))).map_err(|_| FileError::PermissionDenied)?
+        }
     }
 
     fn open_view(

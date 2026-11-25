@@ -129,6 +129,10 @@ pub struct OpenedWorkspaceFile {
 }
 
 impl OpenedWorkspaceFile {
+    pub(super) fn release_file(self) -> ResolvedWorkspaceDirectory {
+        self._directory
+    }
+
     pub(super) fn directory(&self) -> &ResolvedWorkspaceDirectory { &self._directory }
 
     pub fn path(&self) -> &Path { &self.path }

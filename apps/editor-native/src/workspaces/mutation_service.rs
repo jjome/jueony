@@ -104,11 +104,33 @@ impl<'a> WorkspaceMutations<'a> {
     }
 
     pub fn publish_copy(&self, prepared: PreparedWorkspaceCopy, bytes: &[u8]) -> io::Result<()> {
+        self.commit_copy(prepared, |path| crate::native_storage::write_new_output(path, bytes))
+    }
+
+    /// The callback must use a no-clobber publisher.
+    pub fn commit_copy<T>(
+        &self, prepared: PreparedWorkspaceCopy, commit: impl FnOnce(&Path) -> io::Result<T>,
+    ) -> io::Result<T> {
         self.check_policy_directory(&prepared.policy_directory)?;
         self.locks.with_policy(|locks| {
             let (_held, path, endpoint) = self.inspect_copy(&prepared.relative, locks)?;
             prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
-            crate::native_storage::write_new_output(&path, bytes)
+            commit(&path)
+        })
+    }
+
+    /// The callback must revalidate its previously bound file (identity and bytes)
+    /// before atomically replacing it. The checked read handle would prevent that
+    /// replacement, so only the validated ancestors and policy guard remain held.
+    pub fn commit_existing<T>(
+        &self, prepared: PreparedWorkspaceEdit, commit: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.check_policy_directory(&prepared.policy_directory)?;
+        self.locks.with_policy(|locks| {
+            let (file, endpoint) = self.inspect_edit(&prepared.relative, locks)?;
+            prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
+            let _held = file.release_file();
+            commit()
         })
     }
 
@@ -163,6 +185,31 @@ fn denied(error: crate::mutation_policy::Denial<Binding, io::Error>) -> io::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_save_replaces_file_only_when_policy_still_allows_it() -> io::Result<()> {
+        let root_dir = tempfile::tempdir()?;
+        let profile = tempfile::tempdir()?;
+        let source = root_dir.path().join("existing.hwpx");
+        std::fs::write(&source, b"synthetic original")?;
+        let (root, _) = WorkspaceRoot::capture(root_dir.path()).map_err(io::Error::other)?;
+        let save = WorkspaceMutations::new(&root, profile.path().to_owned())?;
+        let relative = FolderRelativePath::parse(Path::new("existing.hwpx")).map_err(io::Error::other)?;
+        let mut document = crate::native_storage::DocumentFile::open(source.clone())?;
+        let pending = save.prepare_edit(relative.clone())?;
+        save.protect_directory(&FolderRelativePath::root(), true)?;
+        assert!(save.commit_existing(pending, || document.write(b"blocked")).is_err());
+        assert_eq!(std::fs::read(&source)?, b"synthetic original");
+        save.protect_directory(&FolderRelativePath::root(), false)?;
+        let pending = save.prepare_edit(relative.clone())?;
+        save.apply_edit(save.prepare_edit(relative)?, |_| {
+            assert!(document.write(b"cannot replace held file").is_err());
+            Ok(())
+        })?;
+        save.commit_existing(pending, || document.write(b"allowed atomic replacement"))?;
+        assert_eq!(std::fs::read(&source)?, b"allowed atomic replacement");
+        Ok(())
+    }
 
     #[test]
     fn profile_root_lock_reopens_and_is_isolated_by_workspace() -> io::Result<()> {

@@ -1353,6 +1353,20 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_pagination(&document.document, table)
     }
 
+    pub(crate) fn set_table_page_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, page_break: crate::TablePageBreak,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_pagination(document, table)?.page_break == page_break {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_page_break(document, table, page_break))?;
+        Ok(version)
+    }
+
     pub(crate) fn set_table_pagination(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         table: TableAddress, options: crate::TablePagination,
@@ -2305,6 +2319,10 @@ mod tests {
         }
 
         fn set_table_pagination(&self, _: &mut String, _: TableAddress, _: crate::TablePagination) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_table_page_break(&self, _: &mut String, _: TableAddress, _: crate::TablePageBreak) -> Result<(), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

@@ -1536,6 +1536,14 @@ impl Jueony {
         self.host.set_table_pagination(version, table, options)
     }
 
+    /// Change only the current table's page-break policy as one versioned Undo entry.
+    /// An unchanged policy returns the input version and adds no history.
+    pub fn set_table_page_break(
+        &mut self, version: DocumentVersion, table: TableAddress, page_break: crate::TablePageBreak,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_page_break(version, table, page_break)
+    }
+
     /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,

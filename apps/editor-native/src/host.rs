@@ -1143,6 +1143,11 @@ impl Host {
         self.editing.table_pagination(self.current_document(version)?, table)
     }
 
+    pub(crate) fn set_table_page_break(&mut self, version: DocumentVersion, table: TableAddress, page_break: crate::TablePageBreak) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_page_break(doc, version, table, page_break)
+    }
+
     pub(crate) fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_table_pagination(doc, version, table, options)

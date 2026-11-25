@@ -729,6 +729,7 @@ pub(crate) trait DocumentEngine {
 
     fn table_pagination(&self, document: &Self::Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError>;
     fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
+    fn set_table_page_break(&self, document: &mut Self::Document, table: TableAddress, page_break: crate::TablePageBreak) -> Result<(), DocumentError>;
 
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
     fn can_edit_nested_table_span(&self, document: &Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool;

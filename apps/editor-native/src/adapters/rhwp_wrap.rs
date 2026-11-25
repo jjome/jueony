@@ -910,6 +910,10 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_pagination(engine_table(table), options).map_err(table_structure_error)
     }
 
+    fn set_table_page_break(&self, document: &mut Document, table: TableAddress, page_break: crate::TablePageBreak) -> Result<(), DocumentError> {
+        document.set_table_page_break(engine_table(table), page_break).map_err(table_structure_error)
+    }
+
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
         use crate::model::TableSpanEdit;
 

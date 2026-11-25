@@ -231,6 +231,46 @@ mod tests {
     use ::rhwp::model::control::Control;
 
     #[test]
+    fn a005_rectangle_preserves_four_source_paragraphs_in_both_formats() {
+        let mut fixture = crate::new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = fixture.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 },
+            2, 2, PageLength(24000)).unwrap().table;
+        let entries = ["좌상🙂", "우상", "좌하", "우하🧩"];
+        for (index, text) in entries.into_iter().enumerate() {
+            let cell = CellParagraph { table, row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0 };
+            fixture.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, text).unwrap();
+        }
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let mut document = crate::open_document(&fixture.encode(format).unwrap()).unwrap();
+            let original = document.encode(format).unwrap();
+            let checkpoint = document.inner.checkpoint().unwrap();
+            let model = body_table(&document.inner.core, table).unwrap();
+            let source = (model.common.width, model.common.height);
+            for (from, to) in [((0, 0), (2, 1)), ((1, 1), (0, 0)), ((0, 0), (0, 0))] {
+                assert!(!document.inner.can_edit_table_span(table, from, Some(to)));
+                assert_eq!(document.inner.edit_table_span(table, from, Some(to)), Err(TableStructureError::UnsupportedContent));
+                assert_eq!(document.encode(format).unwrap(), original);
+            }
+            assert!(document.inner.can_edit_table_span(table, (0, 0), Some((1, 1))));
+            document.inner.edit_table_span(table, (0, 0), Some((1, 1))).unwrap();
+            let merged = document.encode(format).unwrap();
+            let reopened = crate::open_document(&merged).unwrap();
+            let model = body_table(&reopened.inner.core, table).unwrap();
+            assert_eq!((model.row_count, model.col_count), (2, 2));
+            assert_eq!((model.common.width, model.common.height), source);
+            let [owner] = model.cells.as_slice() else { panic!("expected one representative owner") };
+            assert_eq!((owner.row, owner.col, owner.row_span, owner.col_span), (0, 0, 2, 2));
+            assert_eq!(owner.paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), entries);
+            assert!(!document.inner.can_edit_table_span(table, (0, 0), Some((1, 1))));
+            assert_eq!(document.inner.edit_table_span(table, (0, 0), Some((1, 1))), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), merged);
+            document.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
+
+    #[test]
     fn rectangle_merge_rolls_back_same_length_text_corruption_in_another_table() {
         let mut fixture = crate::new_document(NewDocument::default()).unwrap();
         let at = |paragraph| TextPosition { paragraph: BodyParagraph { section: 0, paragraph }, byte: 0 };

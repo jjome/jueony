@@ -198,7 +198,11 @@ impl EngineDocument {
         {
             rear_id.copy_from_slice(front_id);
         }
-        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+        let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
+        if (!hwp && self.opened_format != Some(crate::DocumentFormat::Hwpx))
+            || (hwp && [gap, rear_host].iter().any(|paragraph| {
+                paragraph.column_type != ::rhwp::model::paragraph::ColumnBreakType::None || paragraph.raw_break_type != 0
+            }))
             || document.sections.len() != 1 || self.core.page_count() != 1
             || !document.bin_data_content.is_empty() || !document.doc_info.bin_data_list.is_empty()
             || !raw_section_can_rebuild(section, &before) || !simple_table_anchor(&self.core, front)
@@ -234,6 +238,7 @@ impl EngineDocument {
     pub(crate) fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
         use EditDocumentError::EditFailed;
         let height = self.check_table_join(front, rear)?;
+        let verify_hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
         let anchor = front.anchor;
         let first = body_table(&self.core, front).ok_or(EditFailed)?;
         let second = body_table(&self.core, rear).ok_or(EditFailed)?;
@@ -274,6 +279,9 @@ impl EngineDocument {
                 if record_digest(&actual) != record_digest(&original) {
                     return Err(EditFailed);
                 }
+            }
+            if verify_hwp {
+                verify_joined_hwp(core, front, &cells, original_metadata, height)?;
             }
             Ok(())
         })
@@ -661,6 +669,38 @@ fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16
     })
 }
 
+fn verify_joined_hwp(
+    core: &DocumentCore, front: TableAddress, cells: &[::rhwp::model::table::Cell],
+    metadata: [u8; 32], height: u32,
+) -> Result<(), EditDocumentError> {
+    use ::rhwp::parser::{record::Record, tags};
+
+    let failed = EditDocumentError::EditFailed;
+    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| failed)?;
+    if !output.content_loss().is_empty() {
+        return Err(failed);
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed)?;
+    let model = saved.core.document();
+    let section = model.sections.get(front.anchor.section).ok_or(failed)?;
+    let original = &core.document().sections[front.anchor.section];
+    let table = body_table(&saved.core, front).ok_or(failed)?;
+    let raw = section.raw_stream.as_deref().ok_or(failed)?;
+    let records = Record::read_all(raw).map_err(|_| failed)?;
+    if !raw_section_can_rebuild(section, &copy_section_model(section))
+        || records.iter().filter(|record| record.tag_id == tags::HWPTAG_TABLE).count() != 1
+        || (table.row_count, table.col_count, table.common.height) != (2, 2, height)
+        || table_metadata(table) != metadata || record_digest(&table.cells) != record_digest(&cells)
+        || ::rhwp::model::raw_provenance::section_model_digest(section)
+            != ::rhwp::model::raw_provenance::section_model_digest(original)
+        || document_resource_state(model) != document_resource_state(core.document())
+        || saved.core.page_count() != 1 || !complete_table_on_one_page(&saved.core, front, 2, 2)?
+    {
+        return Err(failed);
+    }
+    Ok(())
+}
+
 fn table_metadata(table: &Table) -> [u8; 32] {
     let mut metadata = table.clone();
     metadata.cells.clear();
@@ -801,7 +841,7 @@ mod tests {
 
         let format = DocumentFormat::Hwp;
         let caption = "뒤 표 캡션";
-        for case in ["plain", "rear caption", "different widths", "page break"] {
+        for case in ["plain", "rear caption", "different widths", "page break", "merged", "protected"] {
             let mut source = EngineDocument::open(bytes).unwrap();
             if case != "plain" {
                 let section = &mut source.core.document_mut().sections[0];
@@ -824,11 +864,28 @@ mod tests {
                         table.cells[1].width += 600;
                     }
                     "page break" => host.column_type = ColumnBreakType::Page,
+                    "merged" => table.merge_cells(0, 0, 0, 1).unwrap(),
+                    "protected" => table.cells[0].set_cell_protect(true),
                     _ => unreachable!(),
                 }
             }
             let input = source.encode(format).unwrap();
             let mut pair = EngineDocument::open(&input).unwrap();
+            let raw_section = &pair.core.document().sections[0];
+            let rebuilt = ::rhwp::serializer::body_text::serialize_section(&copy_section_model(raw_section));
+            let original = raw_section.raw_stream.as_deref().unwrap();
+            let original_records = Record::read_all(original).unwrap();
+            let rebuilt_records = Record::read_all(&rebuilt).unwrap();
+            let first_difference = original_records.iter().zip(&rebuilt_records).position(|(left, right)| {
+                left.tag_id != right.tag_id || left.level != right.level || left.data != right.data
+            });
+            println!("{case}: raw body equal={} bytes={}/{} records={}/{} first difference={first_difference:?}",
+                original == rebuilt, original.len(), rebuilt.len(), original_records.len(), rebuilt_records.len());
+            if let Some(index) = first_difference {
+                let (left, right) = (&original_records[index], &rebuilt_records[index]);
+                println!("{case}: first changed record tag={}/{} level={}/{} data={:02x?}/{:02x?}",
+                    left.tag_id, right.tag_id, left.level, right.level, left.data, right.data);
+            }
             let before = pair.encode(format).unwrap();
             let pages = if case == "page break" { 2 } else { 1 };
             let layout = pair.layout(PageRange(0..pages)).unwrap();
@@ -838,11 +895,28 @@ mod tests {
             if case == "rear caption" {
                 assert_eq!(right.caption.as_ref().unwrap().paragraphs[0].text, caption);
             }
-            assert_eq!(left.get_column_widths() != right.get_column_widths(), case == "different widths");
-            assert_eq!(pair.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
+            if case != "merged" {
+                assert_eq!(left.get_column_widths() != right.get_column_widths(), case == "different widths");
+            }
+            let guard = pair.check_table_join(front, rear);
+            let mut guarded = EngineDocument::open(&input).unwrap();
+            let undo = guarded.checkpoint().unwrap();
+            let apply = guarded.join_table_with_next(front, rear);
+            println!("{case}: HWP public guard={guard:?} apply={apply:?}");
+            if case == "plain" {
+                assert!(guard.is_ok());
+                assert_eq!(apply, Ok(()));
+                guarded.restore_checkpoint(&undo).unwrap();
+                assert_eq!(guarded.encode(format).unwrap(), before);
+            } else {
+                assert_eq!(guard, Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(apply, Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(guarded.encode(format).unwrap(), before);
+            }
             assert_eq!(pair.layout(PageRange(0..pages)).unwrap(), layout);
             assert_eq!(pair.encode(format).unwrap(), before);
 
+            if matches!(case, "merged" | "protected") { continue; }
             let native = pair.core.merge_table_with_next_native(0, front.anchor.paragraph, front.control);
             if case == "rear caption" {
                 assert!(native.is_err());
@@ -974,8 +1048,6 @@ mod tests {
                 pair.restore_checkpoint(&pair_undo).unwrap();
                 assert_eq!(pair.encode(format).unwrap(), split_bytes);
             } else {
-                assert_eq!(pair.join_table_with_next(front, rear), Err(EditDocumentError::UnsupportedContent));
-                assert_eq!(pair.encode(format).unwrap(), split_bytes);
                 probe_hwp_join_boundary(&split_bytes, front, rear);
             }
             let redo = document.checkpoint().unwrap();

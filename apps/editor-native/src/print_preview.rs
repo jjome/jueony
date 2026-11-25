@@ -43,6 +43,7 @@ const TWO_UP: u16 = 585;
 const FOUR_UP: u16 = 586;
 const SAVE_COPY: u16 = 587;
 const STOCK_FIRST: u16 = 588;
+const MARGIN_FIRST: u16 = 592;
 const STOCKS: [(u16, OutputSheet); 4] = [
     (STOCK_FIRST, OutputSheet::A4Portrait), (STOCK_FIRST + 1, OutputSheet::A4Landscape),
     (STOCK_FIRST + 2, OutputSheet::LetterPortrait), (STOCK_FIRST + 3, OutputSheet::LetterLandscape),
@@ -65,6 +66,26 @@ enum OutputSheet {
     A4Landscape,
     LetterPortrait,
     LetterLandscape,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OutputMargin {
+    #[default]
+    None,
+    HalfInch,
+    OneInch,
+}
+
+const MARGINS: [(u16, OutputMargin, &str); 3] = [
+    (MARGIN_FIRST, OutputMargin::None, "여백 없음"),
+    (MARGIN_FIRST + 1, OutputMargin::HalfInch, "여백 12.7 mm"),
+    (MARGIN_FIRST + 2, OutputMargin::OneInch, "여백 25.4 mm"),
+];
+
+impl OutputMargin {
+    fn dips(self) -> f64 {
+        match self { Self::None => 0.0, Self::HalfInch => 48.0, Self::OneInch => 96.0 }
+    }
 }
 
 impl OutputSheet {
@@ -156,6 +177,7 @@ pub(crate) fn show_print_preview(
         document_pages,
         mode: Cell::new(NUpMode::One),
         stock: Cell::new(OutputSheet::default()),
+        margin: Cell::new(OutputMargin::default()),
         offset: Cell::new(0),
         job: RefCell::new(None),
         bitmap: RefCell::new(None),
@@ -198,6 +220,7 @@ struct PreviewState {
     document_pages: Vec<u32>,
     mode: Cell<NUpMode>,
     stock: Cell<OutputSheet>,
+    margin: Cell<OutputMargin>,
     offset: Cell<u32>,
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
@@ -275,6 +298,7 @@ impl PreviewState {
             return Ok(());
         }
         let stock = self.stock.get();
+        let margin = self.margin.get();
         let path = match crate::file_dialog::save_new_pdf(window) {
             Ok(Some(path)) => path,
             Ok(None) => return Ok(()),
@@ -286,7 +310,7 @@ impl PreviewState {
         let source = self.pdf.clone();
         let count = self.count();
         let worker = thread::Builder::new().name("n-up-pdf".into())
-            .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, stock, path))
+            .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, stock, margin, path))
             .map_err(PrintPreviewError::Worker)?;
         self.export.replace(Some(worker));
         self.export_notice.replace(None);
@@ -318,6 +342,15 @@ impl PreviewState {
             return Ok(());
         }
         self.stock.set(stock);
+        self.export_notice.replace(None);
+        self.refresh(window).map_err(Into::into)
+    }
+
+    fn change_margin(&self, window: HWND, margin: OutputMargin) -> Result<(), PrintPreviewError> {
+        if self.mode.get() == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+            return Ok(());
+        }
+        self.margin.set(margin);
         self.export_notice.replace(None);
         self.refresh(window).map_err(Into::into)
     }
@@ -354,6 +387,10 @@ impl PreviewState {
                 let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.stock.get() != stock;
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
+            for (id, margin, _) in MARGINS {
+                let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.margin.get() != margin;
+                let _ = EnableWindow(control(window, id)?, selectable);
+            }
             let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting && self.mode.get() != NUpMode::One);
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
@@ -367,7 +404,7 @@ impl PreviewState {
         }
         let bitmap = self.bitmap.borrow();
         if let Some(page) = bitmap.as_ref() {
-            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), self.stock.get(), &page.rasters)?;
+            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), self.stock.get(), self.margin.get(), &page.rasters)?;
             #[cfg(test)]
             self.painted.set(Some(self.offset.get()));
         }
@@ -424,7 +461,7 @@ fn fit_page(viewport: RECT, paper_width: f32, paper_height: f32, dpi: u32) -> Op
 }
 
 fn draw_sheet(
-    dc: HDC, viewport: RECT, dpi: u32, mode: NUpMode, stock: OutputSheet, rasters: &[PrintRasterPage],
+    dc: HDC, viewport: RECT, dpi: u32, mode: NUpMode, stock: OutputSheet, margin: OutputMargin, rasters: &[PrintRasterPage],
 ) -> Result<(), PrintPreviewError> {
     if mode == NUpMode::One {
         let [raster] = rasters else { return Err(PrintPreviewError::InvalidLayout) };
@@ -440,7 +477,7 @@ fn draw_sheet(
         y: f64::from(paper.top),
         width: f64::from(paper.right - paper.left),
         height: f64::from(paper.bottom - paper.top),
-    }, mode, stock)
+    }, mode, stock, margin)
         .map_err(|_| PrintPreviewError::InvalidLayout)?;
     let sources: Vec<_> = rasters.iter().map(|page| NUpPage {
         page_index: page.index,
@@ -460,10 +497,10 @@ fn draw_sheet(
     Ok(())
 }
 
-fn preview_sheet_layout(bounds: PageRect, mode: NUpMode, stock: OutputSheet) -> Result<NUpLayout, crate::n_up::NUpError> {
+fn preview_sheet_layout(bounds: PageRect, mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<NUpLayout, crate::n_up::NUpError> {
     let size = stock.portrait();
-    NUpLayout::new(bounds, NUpSize { width: size.width.into(), height: size.height.into() },
-        stock.orientation(), mode, 16.0)
+    NUpLayout::with_outer_margin(bounds, NUpSize { width: size.width.into(), height: size.height.into() },
+        stock.orientation(), mode, 16.0, margin.dips())
 }
 
 fn raster_rect(rect: PageRect) -> RECT {
@@ -533,6 +570,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         WM_COMMAND if word.0 >> 16 == 0 && (STOCK_FIRST..STOCK_FIRST + STOCKS.len() as u16).contains(&command) => {
             state.change_stock(window, STOCKS[usize::from(command - STOCK_FIRST)].1)
         }
+        WM_COMMAND if word.0 >> 16 == 0 && (MARGIN_FIRST..MARGIN_FIRST + MARGINS.len() as u16).contains(&command) => {
+            state.change_margin(window, MARGINS[usize::from(command - MARGIN_FIRST)].1)
+        }
         WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => {
             if state.export.borrow().is_some() { Ok(()) }
             else { close_dialog(window, CLOSE as isize).map_err(Into::into) }
@@ -567,14 +607,17 @@ fn native_template() -> Vec<u32> {
         (CLOSE, BUTTON, [310, 250, 32, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let count = (controls.len() + STOCKS.len()) as u16;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 300, 0, 0];
+    let count = (controls.len() + STOCKS.len() + MARGINS.len()) as u16;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 323, 0, 0];
     units.extend("인쇄 미리보기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     let stock_controls = STOCKS.into_iter().enumerate().map(|(index, (id, stock))| {
         (id, BUTTON, [10 + 82 * index as u16, 273, 78, 17], WS_TABSTOP.0, stock.label())
     });
-    for (id, class, bounds, style, text) in controls.into_iter().chain(stock_controls) {
+    let margin_controls = MARGINS.into_iter().enumerate().map(|(index, (id, _, label))| {
+        (id, BUTTON, [10 + 110 * index as u16, 296, 104, 17], WS_TABSTOP.0, label)
+    });
+    for (id, class, bounds, style, text) in controls.into_iter().chain(stock_controls).chain(margin_controls) {
         if units.len() % 2 != 0 { units.push(0); }
         let style = style | (WS_CHILD | WS_VISIBLE).0;
         units.extend([style as u16, (style >> 16) as u16, 0, 0]);
@@ -655,7 +698,7 @@ mod tests {
             let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
             let original = SelectObject(dc, HGDIOBJ(bitmap.0));
             assert!(!original.is_invalid());
-            let result = draw_sheet(dc, viewport, BASE_DPI, NUpMode::Four, OutputSheet::default(), group);
+            let result = draw_sheet(dc, viewport, BASE_DPI, NUpMode::Four, OutputSheet::default(), OutputMargin::default(), group);
             let pixels = [(130, 100), (270, 100), (130, 295), (270, 295)]
                 .map(|(x, y)| GetPixel(dc, x, y).0);
             let _ = SelectObject(dc, original);
@@ -845,8 +888,12 @@ mod tests {
         #[cfg(feature = "native-isolated-desktop-tests")]
         if phase == 3 && driver.color_fixture {
             send_command(dialog, STOCK_FIRST + 3);
+            send_command(dialog, MARGIN_FIRST + 1);
             if state.stock.get() != OutputSheet::LetterLandscape || state.job.borrow().is_some() {
                 return Err("paper selection did not update the rendered sheet");
+            }
+            if state.margin.get() != OutputMargin::HalfInch {
+                return Err("margin selection did not update the rendered sheet");
             }
             let scratch = tempfile::tempdir().map_err(|_| "could not create synthetic PDF directory")?;
             let path = scratch.path().join("cancelled.pdf");
@@ -857,6 +904,7 @@ mod tests {
             if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some()
                 || path.exists() || state.export.borrow().is_some()
                 || state.stock.get() != OutputSheet::LetterLandscape
+                || state.margin.get() != OutputMargin::HalfInch
             {
                 return Err("cancelled PDF copy started an export or created a file");
             }

@@ -56,6 +56,7 @@ pub enum NUpError {
     InvalidViewport,
     InvalidStock,
     InvalidGutter,
+    InvalidMargin,
     SheetOutOfRange,
     SlotOutOfRange,
     InvalidPage { page_index: u32 },
@@ -68,6 +69,7 @@ impl fmt::Display for NUpError {
             Self::InvalidViewport => "The preview bounds must have finite, positive dimensions",
             Self::InvalidStock => "The portrait paper stock must have finite, positive dimensions",
             Self::InvalidGutter => "The gutter must leave room for each page slot",
+            Self::InvalidMargin => "The outer margin must leave room for each page slot",
             Self::SheetOutOfRange => "The requested sheet is outside the selected pages",
             Self::SlotOutOfRange => "The requested slot is outside the print sheet",
             Self::InvalidPage { page_index } => {
@@ -97,6 +99,19 @@ impl NUpLayout {
         mode: NUpMode,
         gutter: f64,
     ) -> Result<Self, NUpError> {
+        Self::with_outer_margin(viewport, portrait_stock, orientation, mode, gutter, 0.0)
+    }
+
+    /// Fits the full paper in the viewport, then insets the slots by a margin
+    /// measured in the same physical units as the portrait stock and gutter.
+    pub fn with_outer_margin(
+        viewport: PageRect,
+        portrait_stock: NUpSize,
+        orientation: PageOrientation,
+        mode: NUpMode,
+        gutter: f64,
+        margin: f64,
+    ) -> Result<Self, NUpError> {
         if !valid_rect(viewport) {
             return Err(NUpError::InvalidViewport);
         }
@@ -122,7 +137,27 @@ impl NUpLayout {
         if mode != NUpMode::One && gutter > 0.0 && gap == 0.0 {
             return Err(NUpError::UnrepresentableGeometry);
         }
-        Self::divide(bounds, columns, rows, gap)
+        if margin == 0.0 {
+            return Self::divide(bounds, columns, rows, gap);
+        }
+        let minimum_width = if columns == 2 { gutter } else { 0.0 };
+        let minimum_height = if rows == 2 { gutter } else { 0.0 };
+        if !margin.is_finite() || margin < 0.0
+            || paper.width - 2.0 * margin <= minimum_width || paper.height - 2.0 * margin <= minimum_height
+        {
+            return Err(NUpError::InvalidMargin);
+        }
+        let inset = margin * scale;
+        let content = PageRect {
+            x: bounds.x + inset, y: bounds.y + inset,
+            width: bounds.width - 2.0 * inset, height: bounds.height - 2.0 * inset,
+        };
+        if inset == 0.0 || !valid_rect(content) {
+            return Err(NUpError::UnrepresentableGeometry);
+        }
+        let mut layout = Self::divide(content, columns, rows, gap)?;
+        layout.bounds = bounds;
+        Ok(layout)
     }
 
     /// Divides the device's printable area directly. All coordinates, page sizes,
@@ -378,6 +413,30 @@ mod tests {
         assert!(a.slot.y + a.slot.height <= c.slot.y && b.slot.y + b.slot.height <= d.slot.y);
         for (&source, placement) in pages.iter().zip(sheet.placements) {
             check_fitted(source, placement);
+        }
+    }
+
+    #[test]
+    fn outer_margin_preserves_paper_and_insets_both_grids() {
+        let viewport = rect(10.0, 20.0, 528.0, 408.0);
+        let letter = NUpSize { width: 816.0, height: 1056.0 };
+        for mode in [NUpMode::Two, NUpMode::Four] {
+            let layout = NUpLayout::with_outer_margin(
+                viewport, letter, PageOrientation::Landscape, mode, 16.0, 96.0,
+            ).unwrap();
+            assert_eq!(layout.bounds, viewport);
+            let first = layout.place_page(0, page(4, 1.0, 1.0)).unwrap().slot;
+            assert_eq!(first, rect(58.0, 68.0, 212.0, if mode == NUpMode::Two { 312.0 } else { 152.0 }));
+            let last = layout.place_page(layout.pages_per_sheet() - 1, page(0, 1.0, 1.0)).unwrap().slot;
+            assert_eq!(last.x + last.width, 490.0);
+            assert_eq!(last.y + last.height, 380.0);
+        }
+        for margin in [-1.0, f64::NAN, f64::INFINITY, 400.0, 408.0] {
+            assert_eq!(
+                NUpLayout::with_outer_margin(viewport, letter, PageOrientation::Landscape, NUpMode::Four, 16.0, margin)
+                    .unwrap_err(),
+                NUpError::InvalidMargin,
+            );
         }
     }
 

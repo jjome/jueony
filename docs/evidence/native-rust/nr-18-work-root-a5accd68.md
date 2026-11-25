@@ -53,3 +53,15 @@ Windows GNU의 인증된 로컬 캐시로 `workspace_dialog.rs`, `folder_picker.
 01 연동은 `WorkDocumentTree::create(parent, id)`로 생성하고 `layout(x, y, width, height)`로 배치한다. 업무 전환, 작업 루트 설정·해제 및 명시 새로 고침 완료 뒤 최신 저장소로 `reload(&store)`를 호출한다. 프로필이 없어졌으면 컨트롤을 버린다. 소유자가 자신의 `WM_NOTIFY`에서 `notify(header, &fresh_store)`를 호출한다. `Selected(Some(relative))`는 문서 선택이고 `Selected(None)`은 폴더 또는 선택 해제다. `Open(OpenedWorkspaceFile)`은 검증된 읽기 핸들과 경로이며, 기존 문서 열기 흐름은 이 이벤트에서 호출한다. 열기 전에 이벤트를 지연시키거나 핸들을 먼저 버리면 다시 검증해야 한다. 펼치기 오류는 상태를 표시하고 Win32 알림 결과에 1을 반환한다. `window.rs` 및 `window_chat_pane.rs`는 변경하지 않았다. `main.rs`에는 독립 모듈 등록만 추가했다.
 
 격리 Windows GNU에서 전용 TreeView 하니스 1건 통과. 소유 HWND가 실제 알림을 받아 한글 루트·하위 폴더 펼치기, HWP/HWPX 선택 후 Enter 열기 콜백, 같은 경로의 파일 교체, 업무 전환, 루트 이동 후의 활성화 거절과 목록 비우기를 확인했다. 선택 파일은 읽기 콜백을 검증하는 합성 바이트다. 형식 파싱, 물리 마우스 더블클릭, 공용 패널과 실제 열기·편집 연결은 미검증이다. 첫 하니스에서 이전 래퍼가 기준 앱의 새 표 페이지 나누기 심볼을 제공하지 않아, 기준과 동일한 래퍼 소스의 기존 아티팩트로 교체했다. 전체 앱 링크는 실행하지 않았다. `build/rhwp-wrap/nr18-work-tree-9e4f3203/test.ps1` 및 `test-final.log`에 실제 실행 기록이 있다.
+
+## 작업 문서 트리와 수정 금지 연동
+
+기준 `38e29cd18463488cf463bcd682ee602237bcfb29`. 적용 순서는 좌측 패널 `23d5b631`, TreeView `844686c4`, 생성·배치·갱신·열기 `d824fd87`, Window WM_NOTIFY 배선 `9850c263`, 보호 회귀 `761ef3e3`이다. 트리는 다시 검증한 업무와 파일 핸들을 유지한 채 `open_document_path`로 넘긴다. `DocumentFileSession::open` → `Preview::open_file`의 기존 파일 바인딩이 업무 루트의 수정 금지를 적용한다.
+
+Rust 1.93.1 Windows GNU에서 오프라인 기존 의존성으로 편집기 테스트 대상 메타데이터 검사와 단일 테스트 바이너리 링크를 완료했다. 링크 진입 가용 물리 메모리는 3,404,595,200바이트였다. 샌드박스 실행은 별도 테스트 데스크톱 생성에서 Win32 5가 났다. 같은 바이너리를 별도 데스크톱 생성이 허용된 환경에서 다시 실행해 표적 1건이 통과했다. 업무별로 다른 보호 하위 폴더에서 실제 합성 HWP/HWPX를 TreeView Enter로 열고, Win32 문자 입력 뒤 경고 및 본문·리비전·dirty·원본 바이트 유지와 업무 전환 직후 이전 항목의 열기 거절을 확인했다. 정규 설치본과 전체 회귀는 실행하지 않았다.
+
+`build/rhwp-wrap/nr18-work-tree-lock-38e29cd1`의 `check.ps1`, `test.ps1`, `typecheck.log`, `hwnd-isolated.log`, `memory.log`를 사용했다. 기존 바이너리로 재현할 때 `TEMP`와 `TMP`를 해당 폴더의 `profiles`에 설정하고 별도 테스트 데스크톱을 만들 수 있는 셸에서 다음 표적만 실행한다.
+
+```powershell
+& "$out/window.exe" --exact window::window_chat_pane::work_tree::tests::workspace_work_tree_opens_protected_hwp_hwpx_and_rejects_old_rows --nocapture --test-threads=1
+```

@@ -1,3 +1,4 @@
+pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphTabStop, ParagraphTabs};
 #[path = "adapters/rhwp_wrap.rs"]

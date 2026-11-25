@@ -1574,6 +1574,16 @@ impl Jueony {
         self.host.set_table_default_padding(version, table, padding)
     }
 
+    pub fn cell_character_format(&self, version: DocumentVersion, cell: CellParagraph, property: crate::CellCharacterFormat) -> Result<crate::CellCharacterFormat, DocumentError> {
+        self.host.cell_character_format(version, cell, property)
+    }
+
+    pub fn set_cell_character_format(
+        &mut self, version: DocumentVersion, cell: CellParagraph, value: crate::CellCharacterFormat,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_character_format(version, cell, value)
+    }
+
     pub fn cell_bold(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
         self.host.cell_bold(version, cell)
     }

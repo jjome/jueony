@@ -500,7 +500,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelDeleteEmptyColumn, w!("OpenAI 선택한 빈 열 삭제 제안…")),
         (MenuCommand::ModelInsertSimpleColumn, w!("OpenAI 오른쪽에 빈 열 추가 제안…")),
         (MenuCommand::ModelCellAlignment, w!("OpenAI 셀 문단 가로 정렬 제안…")),
-        (MenuCommand::ModelCellBold, w!("OpenAI 셀 글자 굵기 변경 제안…")),
+        (MenuCommand::ModelCellBold, w!("OpenAI 셀 글자 서식 변경 제안…")),
         (MenuCommand::AgentCellBold, w!("현재 셀 글자 굵기 변경 검토…")),
         (MenuCommand::ModelCellPadding, w!("OpenAI 셀 안 여백 변경 제안…")),
         (MenuCommand::ModelRowHeight, w!("OpenAI 행 높이 변경 제안…")),

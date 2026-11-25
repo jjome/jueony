@@ -1,23 +1,33 @@
-use jueony_editor_native::{DocumentVersion, Jueony};
+use jueony_editor_native::{CellCharacterFormat, DocumentVersion, Jueony};
 
 use super::agent_cell_width::{Selection, sizes};
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 pub(crate) struct CellBoldReview {
     owner: SplitPrimaryTarget,
-    bold: bool,
+    value: CellCharacterFormat,
 }
 
 impl CellBoldReview {
     pub(crate) fn prepare(editor: &Jueony, selection: Selection) -> Result<(Self, AgentReviewText), AgentEditError> {
+        Self::prepare_change(editor, selection, None)
+    }
+
+    pub(crate) fn prepare_change(
+        editor: &Jueony, selection: Selection, requested: Option<CellCharacterFormat>,
+    ) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let original_sizes = sizes(editor, selection)?;
-        let original = editor.cell_bold(version, cell).map_err(document_error)?;
-        let bold = !original;
+        let original = editor.cell_character_format(version, cell, requested.unwrap_or(CellCharacterFormat::Bold(false)))
+            .map_err(document_error)?;
+        let value = requested.unwrap_or_else(|| CellCharacterFormat::Bold(original == CellCharacterFormat::Bold(false)));
+        if original == value {
+            return Err(AgentEditError::InvalidRange);
+        }
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         preflight_document(editor, version, format, |copy, version| {
-            let changed = copy.set_cell_bold(version, cell, bold).map_err(document_error)?;
-            if copy.cell_bold(changed, cell).map_err(document_error)? != bold
+            let changed = copy.set_cell_character_format(version, cell, value).map_err(document_error)?;
+            if copy.cell_character_format(changed, cell, value).map_err(document_error)? != value
                 || sizes(copy, Selection { version: changed, ..selection })? != original_sizes
             {
                 return Err(AgentEditError::PreflightReadback);
@@ -27,21 +37,26 @@ impl CellBoldReview {
             copy.save_new_file(changed, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |before, version, reopened, saved| {
             verify_copy(before, version, reopened, saved)?;
-            if before.cell_bold(version, cell).map_err(document_error)?
-                != reopened.cell_bold(saved, cell).map_err(document_error)?
+            if before.cell_character_format(version, cell, value).map_err(document_error)?
+                != reopened.cell_character_format(saved, cell, value).map_err(document_error)?
             {
                 return Err(AgentEditError::PreflightReadback);
             }
             Ok(())
         })?;
-        let state = |value| if value { "굵게" } else { "보통" };
+        let state = |value| match value {
+            CellCharacterFormat::Bold(true) => "굵게".to_owned(),
+            CellCharacterFormat::Bold(false) => "보통".to_owned(),
+            CellCharacterFormat::FontSize(size) => format!("글자 크기 {:.2} pt", f64::from(size) / 100.0),
+            CellCharacterFormat::TextColor([red, green, blue]) => format!("글자색 #{red:02X}{green:02X}{blue:02X}"),
+        };
         let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, state(value));
-        Ok((Self { owner, bold }, AgentReviewText {
-            before: describe(original), after: describe(bold), changed: 1,
+        Ok((Self { owner, value }, AgentReviewText {
+            before: describe(original), after: describe(value), changed: 1,
         }))
     }
 
-    pub(crate) fn proposed_bold(&self) -> bool { self.bold }
+    pub(crate) fn is_bold_change(&self) -> bool { matches!(self.value, CellCharacterFormat::Bold(_)) }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
         self.owner.verify(editor, selection.version, selection.page, Some(selection.cell), selection.format)
@@ -55,6 +70,6 @@ impl CellBoldReview {
             return Ok(version);
         }
         self.owner.verify(editor, version, page, Some(cell), format)?;
-        editor.set_cell_bold(version, cell, self.bold).map_err(document_error)
+        editor.set_cell_character_format(version, cell, self.value).map_err(document_error)
     }
 }

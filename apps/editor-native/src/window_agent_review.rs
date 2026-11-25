@@ -454,23 +454,19 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return Err("현재 문서의 편집 잠금을 확인하세요.".into());
         }
-        let (target, review, comparison) = self.preview.borrow().prepare_agent_cell_bold()
-            .map_err(|error| error.to_string())?;
-        let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 굵기 제안",
-            "변경할 값으로 굵게 또는 보통을 입력하세요.", "");
+        let (target, _) = self.preview.borrow().table_cell_size_target()
+            .ok_or("일반 본문 표의 셀 하나를 선택하세요.")?;
+        let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 글자 서식 제안",
+            "굵게, 보통, 글자 크기(1–200pt 정수), 또는 글자색(#RRGGBB)을 입력하세요.", "");
         let Some(choice) = choice.map_err(|error| error.to_string())? else { return Ok(None) };
-        let requested = match choice.trim() {
-            "굵게" => true,
-            "보통" => false,
-            _ => return Err("굵게 또는 보통을 입력하세요.".into()),
-        };
-        if requested != review.proposed_bold() {
-            return Err("현재 셀 굵기와 같은 값입니다.".into());
-        }
+        let requested = parse_cell_character_format(choice.trim())?;
         if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
-        self.preview.borrow().verify_agent_cell_bold(&target, &review).map_err(|error| error.to_string())?;
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        let (target, review, comparison) = preview.prepare_agent_cell_bold(Some(requested))
+            .map_err(|error| error.to_string())?;
         Ok(Some((tab, target, review, comparison)))
     }
 
@@ -513,7 +509,7 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 문서의 편집 잠금을 확인하세요.");
         }
         let Some(tab) = self.active_document_tab() else { return };
-        let prepared = self.preview.borrow().prepare_agent_cell_bold();
+        let prepared = self.preview.borrow().prepare_agent_cell_bold(None);
         match prepared {
             Ok((target, review, comparison)) => self.confirm_prepared_cell_bold(hwnd, (tab, target, review, comparison)),
             Err(error) => self.set_notice(hwnd, error.to_string()),
@@ -537,16 +533,17 @@ impl WindowState {
             return;
         }
         restore_review_focus(hwnd, focus);
+        let bold = review.is_bold_change();
         match accepted {
             Ok(true) => {}
-            Ok(false) => return self.set_notice(hwnd, "셀 글자 굵기 변경을 취소했습니다."),
+            Ok(false) => return self.set_notice(hwnd, if bold { "셀 글자 굵기 변경을 취소했습니다." } else { "셀 글자 서식 변경을 취소했습니다." }),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         }
         if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         self.run_edit_key(hwnd, |preview| match preview.apply_agent_cell_bold(target, review) {
-            Ok(true) => preview.show_notice("선택한 셀의 글자 굵기를 변경했습니다."),
+            Ok(true) => preview.show_notice(if bold { "선택한 셀의 글자 굵기를 변경했습니다." } else { "선택한 셀의 글자 서식을 변경했습니다." }),
             _ => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
         });
     }
@@ -1188,4 +1185,25 @@ fn restore_review_focus(owner: HWND, previous: HWND) {
             let _ = SetFocus(Some(previous));
         }
     }
+}
+
+
+fn parse_cell_character_format(value: &str) -> Result<jueony_editor_native::CellCharacterFormat, String> {
+    use jueony_editor_native::CellCharacterFormat;
+    match value {
+        "굵게" => return Ok(CellCharacterFormat::Bold(true)),
+        "보통" => return Ok(CellCharacterFormat::Bold(false)),
+        _ => {}
+    }
+    if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let [_, red, green, blue] = u32::from_str_radix(hex, 16).map_err(|error| error.to_string())?.to_be_bytes();
+            return Ok(CellCharacterFormat::TextColor([red, green, blue]));
+        }
+    } else if let Ok(size) = value.parse::<i32>() {
+        if (1..=200).contains(&size) {
+            return Ok(CellCharacterFormat::FontSize(size * 100));
+        }
+    }
+    Err("굵게, 보통, 1–200 사이의 정수 또는 올바른 #RRGGBB 색을 입력하세요.".into())
 }

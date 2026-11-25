@@ -272,6 +272,18 @@ impl OpenAiResponses {
             "Propose the locally fixed cell weight change at slot 0.")
     }
 
+    pub const CELL_FONT_PROMPT: &'static str = "로컬에서 확정한 셀 글자 서식 변경을 제안하세요.";
+
+    pub fn generate_cell_font(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::CELL_FONT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_simple_cell_font",
+            "Propose the locally fixed cell character formatting at slot 0.")
+    }
+
     pub const CELL_ALIGNMENT_PROMPT: &'static str = "로컬에서 확정한 셀 문단 가로 정렬 변경을 제안하세요.";
 
     pub fn generate_cell_alignment(

@@ -1354,7 +1354,7 @@ impl WindowState {
                     else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::CellBold { "셀 글자 굵기 변경 제안에는 OpenAI 모델을 선택하세요." }
+                    else if command == ModelCommand::CellBold { "셀 글자 서식 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
@@ -1421,7 +1421,8 @@ impl WindowState {
                 }
             } else if command == ModelCommand::CellBold {
                 match self.capture_agent_cell_bold_request(hwnd) {
-                    Ok(Some(target)) => Ok(OpenAiEditRequest::CellBold(target)),
+                    Ok(Some(target)) if target.2.is_bold_change() => Ok(OpenAiEditRequest::CellBold(target)),
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::CellFont(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1631,7 +1632,7 @@ impl WindowState {
             else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::CellBold { "셀 글자 굵기 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if command == ModelCommand::CellBold { "셀 글자 서식 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
@@ -1910,7 +1911,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 표 범위나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if let Some(OpenAiEditRequest::CellBold((tab, target, review, _))) = &openai_edit {
+        if let Some(OpenAiEditRequest::CellBold((tab, target, review, _)) | OpenAiEditRequest::CellFont((tab, target, review, _))) = &openai_edit {
             if self.active_document_tab() != Some(*tab) || !self.active_document_allows_cell_edit()
                 || self.preview.borrow().verify_agent_cell_bold(target, review).is_err()
             {

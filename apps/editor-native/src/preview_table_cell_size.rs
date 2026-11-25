@@ -238,7 +238,7 @@ impl Preview {
         })
     }
 
-    pub(crate) fn prepare_agent_cell_bold(&self) -> Result<
+    pub(crate) fn prepare_agent_cell_bold(&self, value: Option<jueony_editor_native::CellCharacterFormat>) -> Result<
         (TableCellTarget, crate::agent_review::agent_cell_bold::CellBoldReview, crate::agent_review::AgentReviewText),
         crate::agent_review::AgentEditError,
     > {
@@ -247,7 +247,10 @@ impl Preview {
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut comparison) = CellBoldReview::prepare(&self.editor, selection)?;
+        let (review, mut comparison) = match value {
+            Some(value) => CellBoldReview::prepare_change(&self.editor, selection, Some(value)),
+            None => CellBoldReview::prepare(&self.editor, selection),
+        }?;
         comparison.before = format!("{name}\r\n{}", comparison.before);
         comparison.after = format!("{name}\r\n{}", comparison.after);
         Ok((target, review, comparison))

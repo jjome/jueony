@@ -1150,6 +1150,17 @@ impl Host {
         self.editing.set_table_default_padding(doc, version, table, padding)
     }
 
+    pub(crate) fn cell_character_format(&self, version: DocumentVersion, cell: CellParagraph, property: crate::CellCharacterFormat) -> Result<crate::CellCharacterFormat, DocumentError> {
+        self.editing.cell_character_format(self.current_document(version)?, cell, property)
+    }
+
+    pub(crate) fn set_cell_character_format(
+        &mut self, version: DocumentVersion, cell: CellParagraph, value: crate::CellCharacterFormat,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_character_format(document, version, cell, value)
+    }
+
     pub(crate) fn cell_bold(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
         self.editing.cell_bold(self.current_document(version)?, cell)
     }

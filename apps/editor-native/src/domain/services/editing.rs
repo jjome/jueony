@@ -1371,6 +1371,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_padding(&document.document, cell)
     }
 
+    pub(crate) fn cell_character_format(
+        &self, document: &EngineDocument<E>, cell: CellParagraph, property: crate::CellCharacterFormat,
+    ) -> Result<crate::CellCharacterFormat, DocumentError> {
+        self.engine.cell_character_format(&document.document, cell, property)
+    }
+
+    pub(crate) fn set_cell_character_format(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, value: crate::CellCharacterFormat,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_cell_character_format(document, cell, value).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn cell_bold(
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<bool, DocumentError> {

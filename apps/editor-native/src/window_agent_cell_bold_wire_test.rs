@@ -29,7 +29,7 @@ fn native_openai_a033_cell_bold_release_menu() {
             "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
         }]}).to_string()).unwrap();
         let mut editor = jueony_editor_native::open();
-        use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
+        use jueony_editor_native::{CellCharacterFormat, CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
         let anchor = Paragraph { section: 0, index: 0 };
         let blank = editor.create_document().unwrap();
         let table = editor.insert_table_with_width(blank, TextPosition { paragraph: anchor, byte: 0 },
@@ -48,6 +48,12 @@ fn native_openai_a033_cell_bold_release_menu() {
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
             ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
+            ("apply-size", DocumentFormat::Hwpx, "hwpx"), ("apply-size", DocumentFormat::Hwp, "hwp"),
+            ("apply-color", DocumentFormat::Hwpx, "hwpx"), ("apply-color", DocumentFormat::Hwp, "hwp"),
+            ("reject-size", DocumentFormat::Hwpx, "hwpx"), ("reject-color", DocumentFormat::Hwp, "hwp"),
+            ("invalid-size", DocumentFormat::Hwpx, "hwpx"), ("invalid-color", DocumentFormat::Hwp, "hwp"),
+            ("decline-size", DocumentFormat::Hwpx, "hwpx"), ("decline-size", DocumentFormat::Hwp, "hwp"),
+            ("decline-color", DocumentFormat::Hwpx, "hwpx"), ("decline-color", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
             let path = scratch.path().join(format!("{case}.{ext}"));
@@ -55,9 +61,25 @@ fn native_openai_a033_cell_bold_release_menu() {
             assert!(state.create_document_tab(owner, Some(path.clone())));
             window_tabs_test::click_table_cell(&window, 0, 0, false);
             let command = MenuCommand::ModelCellBold;
-            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 셀 굵기 제안", Some("굵게"), None);
+            let (input, property, suffix) = match case {
+                "apply-size" | "reject-size" | "decline-size" | "stale" => ("9", CellCharacterFormat::FontSize(900), "9.00 pt"),
+                "apply-color" | "reject-color" | "decline-color" | "tab" => ("#1274B1", CellCharacterFormat::TextColor([18, 116, 177]), "#1274B1"),
+                "invalid-size" => ("201", CellCharacterFormat::FontSize(20100), ""),
+                "invalid-color" => ("#12345G", CellCharacterFormat::TextColor([0; 3]), ""),
+                _ => ("굵게", CellCharacterFormat::Bold(true), "굵게"),
+            };
+            let (tool, prompt) = if matches!(property, CellCharacterFormat::Bold(_)) { (TOOL, PROMPT) }
+                else { ("set_simple_cell_font", "로컬에서 확정한 셀 글자 서식 변경을 제안하세요.") };
+            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 셀 글자 서식 제안", Some(input), None);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
+            if case.starts_with("invalid-") {
+                invoke();
+                assert!(!state.model_session.has_request());
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(path).unwrap(), original);
+                continue;
+            }
             if case == "deny" {
                 decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
                 assert!(!state.model_session.has_request());
@@ -79,8 +101,8 @@ fn native_openai_a033_cell_bold_release_menu() {
                 assert_eq!(stamp(), before);
                 continue;
             }
-            let args = match case { "coordinates" => json!({"slot":0,"row":1}), "color" => json!({"slot":0,"color":"red"}), "bold" => json!({"slot":0,"bold":false}), "missing" => json!({}), _ => json!({"slot":0}) };
-            let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
+            let args = match case { "reject-size" => json!({"slot":0,"fontSize":1200}), "reject-color" => json!({"slot":0,"textColor":"#000000"}), "coordinates" => json!({"slot":0,"row":1}), "color" => json!({"slot":0,"color":"red"}), "bold" => json!({"slot":0,"bold":false}), "missing" => json!({}), _ => json!({"slot":0}) };
+            let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":tool,"arguments":args.to_string()});
             let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
             let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (release, gate) = mpsc::channel();
@@ -104,20 +126,23 @@ fn native_openai_a033_cell_bold_release_menu() {
             server.join().unwrap();
             wait_for_worker(state);
             let worker = state.model_session.test_worker().unwrap().id;
-            assert_eq!(sent["input"], PROMPT);
+            assert_eq!(sent["input"], prompt);
             assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
-            assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
+            assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
             assert_eq!(sent["tools"][0]["parameters"], json!({
                 "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
                 "required":["slot"],"additionalProperties":false
             }));
-            if matches!(case, "duplicate" | "coordinates" | "color" | "bold" | "missing") {
+            if matches!(case, "duplicate" | "coordinates" | "color" | "bold" | "missing" | "reject-size" | "reject-color") {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                 assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 assert_eq!(stamp(), before);
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(path).unwrap(), original);
                 continue;
             }
-            let apply = case == "apply";
+            let apply = case.starts_with("apply");
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
@@ -129,7 +154,7 @@ fn native_openai_a033_cell_bold_release_menu() {
                 let [_, old, proposed] = OBSERVED.take().unwrap();
 
                 assert!(old.contains(&format!("{case}.{ext}")));
-                assert!(proposed.ends_with("굵게"));
+                assert!(proposed.ends_with(suffix));
             }
             if apply {
                 assert_eq!(stamp().revision, before.revision + 1);
@@ -145,11 +170,13 @@ fn native_openai_a033_cell_bold_release_menu() {
                     for row in 0..2 {
                         for column in 0..2 {
                             let target = jueony_editor_native::CellParagraph { row, column, ..cell };
-                            if row == 0 && column == 0 {
-                                assert_eq!(editor.cell_bold(version, target), Ok(phase == "changed"));
-                            } else {
-                                assert_eq!(editor.cell_bold(version, target), editor.cell_bold(initial, target));
+                            for probe in [CellCharacterFormat::Bold(false), CellCharacterFormat::FontSize(0), CellCharacterFormat::TextColor([0; 3])] {
+                                let edited = row == 0 && column == 0 && phase == "changed"
+                                    && std::mem::discriminant(&probe) == std::mem::discriminant(&property);
+                                let expected = if edited { Ok(property) } else { editor.cell_character_format(initial, target, probe) };
+                                assert_eq!(editor.cell_character_format(version, target, probe), expected);
                             }
+                            assert_eq!(editor.table_cell_padding(version, target), editor.table_cell_padding(initial, target));
                             assert_eq!(editor.table_cell_size(version, target), editor.table_cell_size(initial, target));
                             assert_eq!(editor.cell_paragraph(version, target), editor.cell_paragraph(initial, target));
                         }
@@ -159,6 +186,8 @@ fn native_openai_a033_cell_bold_release_menu() {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), undone);
             } else {
+                assert_eq!(stamp(), active);
+                menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
             }
             assert!(std::fs::read(path).unwrap() == original);

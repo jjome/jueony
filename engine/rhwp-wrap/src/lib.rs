@@ -408,6 +408,13 @@ pub struct BodyPngPicture {
 }
 
 /// A paragraph inside an unmerged cell of a top-level table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellCharacterFormat {
+    Bold(bool),
+    FontSize(i32),
+    TextColor([u8; 3]),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellParagraph {
     pub table: TableAddress,
@@ -2095,6 +2102,14 @@ impl Document {
 
     pub fn center_cell_paragraph(&mut self, target: CellParagraph) -> Result<bool, EditDocumentError> {
         self.inner.center_cell_paragraph(target)
+    }
+
+    pub fn cell_character_format(&self, target: CellParagraph, property: CellCharacterFormat) -> Result<CellCharacterFormat, EditDocumentError> {
+        self.inner.cell_character_format(target, property)
+    }
+
+    pub fn set_cell_character_format(&mut self, target: CellParagraph, value: CellCharacterFormat) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_character_format(target, value)
     }
 
     pub fn cell_bold(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {

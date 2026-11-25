@@ -46,6 +46,13 @@ pub enum DocumentError {
     RevisionExhausted,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellCharacterFormat {
+    Bold(bool),
+    FontSize(i32),
+    TextColor([u8; 3]),
+}
+
 pub(crate) trait DocumentEngine {
     type Document;
     type Checkpoint;
@@ -698,6 +705,14 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_table_default_padding(&self, _document: &mut Self::Document, _table: TableAddress, _padding: [i16; 4]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn cell_character_format(&self, _document: &Self::Document, _cell: CellParagraph, _property: CellCharacterFormat) -> Result<CellCharacterFormat, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_character_format(&self, _document: &mut Self::Document, _cell: CellParagraph, _value: CellCharacterFormat) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

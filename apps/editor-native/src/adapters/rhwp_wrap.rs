@@ -880,6 +880,28 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_default_padding(engine_table(table), padding).map_err(edit_error)
     }
 
+    fn cell_character_format(&self, document: &Document, cell: CellParagraph, property: crate::CellCharacterFormat) -> Result<crate::CellCharacterFormat, DocumentError> {
+        let value = match property {
+            crate::CellCharacterFormat::Bold(value) => rhwp_wrap::CellCharacterFormat::Bold(value),
+            crate::CellCharacterFormat::FontSize(value) => rhwp_wrap::CellCharacterFormat::FontSize(value),
+            crate::CellCharacterFormat::TextColor(value) => rhwp_wrap::CellCharacterFormat::TextColor(value),
+        };
+        document.cell_character_format(engine_cell(cell), value).map(|value| match value {
+            rhwp_wrap::CellCharacterFormat::Bold(value) => crate::CellCharacterFormat::Bold(value),
+            rhwp_wrap::CellCharacterFormat::FontSize(value) => crate::CellCharacterFormat::FontSize(value),
+            rhwp_wrap::CellCharacterFormat::TextColor(value) => crate::CellCharacterFormat::TextColor(value),
+        }).map_err(edit_error)
+    }
+
+    fn set_cell_character_format(&self, document: &mut Document, cell: CellParagraph, value: crate::CellCharacterFormat) -> Result<bool, DocumentError> {
+        let value = match value {
+            crate::CellCharacterFormat::Bold(value) => rhwp_wrap::CellCharacterFormat::Bold(value),
+            crate::CellCharacterFormat::FontSize(value) => rhwp_wrap::CellCharacterFormat::FontSize(value),
+            crate::CellCharacterFormat::TextColor(value) => rhwp_wrap::CellCharacterFormat::TextColor(value),
+        };
+        document.set_cell_character_format(engine_cell(cell), value).map_err(edit_error)
+    }
+
     fn cell_bold(&self, document: &Document, cell: CellParagraph) -> Result<bool, DocumentError> {
         document.cell_bold(engine_cell(cell)).map_err(edit_error)
     }

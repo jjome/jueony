@@ -10,7 +10,7 @@ cargo metadata --manifest-path apps/editor-native/Cargo.toml --offline --locked 
 
 초기 호스트 조회에서 컴파일 관련 프로세스 10개와 가용 메모리 759,896 KiB가 관측됐다. 컴파일러를 시작할 수 있는 단일 조건부 호스트 명령은 자동 승인 검토에서 2GiB 조건의 단위가 불명확하다고 판단해 거절됐다. 이후 컴파일 명령 없이 메모리에 단위 변환을 명시한 별도 호스트 조회를 실행했다. 약 1분간 8개 표본에서 컴파일 프로세스 9–10개, 가용 물리 메모리 1,731,416,064–3,841,536,000바이트였다. 두 조건이 함께 만족한 표본은 없어서 후보의 신규 컴파일·링크와 정규 시험을 미실행으로 남겼다.
 
-재개 범위는 다음 명령 한 건이다. 전용 `CARGO_HOME`, `CARGO_TARGET_DIR`, 폐기 프로필 및 기존 GNU 링크 가드를 사용한다. 호스트 컴파일 0개와 가용 물리 메모리 2GiB 이상을 확인한 뒤 진행한다.
+대조할 표적은 아래 명령으로 실행한다. 실제 재실행에서는 전용 `CARGO_HOME`, `CARGO_TARGET_DIR`, 폐기 프로필 및 LLVM MinGW를 사용했다.
 
 ```powershell
 cargo test --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib --offline --locked -j 1 automatic_history::tests::native_workspace_automatic_history -- --exact --nocapture --test-threads=1

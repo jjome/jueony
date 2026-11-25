@@ -127,7 +127,7 @@ impl WindowState {
         let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
         let field = preview.selected_cell_input_field(focus)?;
         let snapshot = binding.store.load_cell_input_field_view()
-            .map_err(|error| report_cell_input_field_view_error("load", &error)).ok()?;
+            .map_err(|error| report_view_preferences_error("N016 cell input field view", "load", &error)).ok()?;
         let range = snapshot.value().and_then(|saved| saved.restore(fingerprint, &field));
         Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
     }
@@ -275,6 +275,10 @@ impl DocumentFileSession<'_> {
                 (snapshot.rectangle_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_rectangle_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.rectangle_pair(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_rectangle_pair_view(fingerprint, selection);
             }
             if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
@@ -322,7 +326,11 @@ impl DocumentFileSession<'_> {
         let view = self.view.get();
         let rectangle = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_view(fingerprint));
-        if rectangle.is_some() || binding.snapshot.rectangle_selection().is_some() {
+        let pair = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_rectangle_pair_view(fingerprint));
+        if rectangle.is_some() || pair.is_some() || binding.snapshot.rectangle_selection().is_some()
+            || binding.snapshot.rectangle_pair().is_some()
+        {
             let active = self.profile.borrow().as_ref()
                 .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
                 .and_then(|directory| WorkspaceStore::open(&directory).ok())
@@ -331,11 +339,21 @@ impl DocumentFileSession<'_> {
                 return;
             }
         }
+        if let Some(pair) = pair {
+            match binding.store.save_document_rectangle_pair(
+                &binding.snapshot, view.preference(), view.saved_scroll(), pair,
+            ) {
+                Ok(committed) => binding.snapshot = committed,
+                Err(error) => report_view_preferences_error("N015 rectangle pair view", "save", &error),
+            }
+            return;
+        }
         if let Some(rectangle) = rectangle {
-            if let Ok(committed) = binding.store.save_document_rectangle_state(
+            match binding.store.save_document_rectangle_state(
                 &binding.snapshot, view.preference(), view.saved_scroll(), rectangle,
             ) {
-                binding.snapshot = committed;
+                Ok(committed) => binding.snapshot = committed,
+                Err(error) => report_view_preferences_error("N015 rectangle view", "save", &error),
             }
             return;
         }
@@ -371,6 +389,7 @@ impl DocumentFileSession<'_> {
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()
             && binding.snapshot.rectangle_selection().is_none()
+            && binding.snapshot.rectangle_pair().is_none()
         {
             return;
         }
@@ -394,14 +413,14 @@ impl DocumentViewBinding {
     }
 }
 
-fn report_cell_input_field_view_error(operation: &str, error: &ViewPreferencesError) {
+fn report_view_preferences_error(scope: &str, operation: &str, error: &ViewPreferencesError) {
     let reason = match error {
         ViewPreferencesError::Publish(error) => format!("publish kind={:?} os={:?}", error.kind(), error.raw_os_error()),
         ViewPreferencesError::Io(error) => format!("io kind={:?} os={:?}", error.kind(), error.raw_os_error()),
         other => format!("{other:?}"),
     };
     // GUI invocations may have no standard error handle. Reporting is best effort.
-    let _ = writeln!(io::stderr().lock(), "N016 cell input field view {operation}: {reason}");
+    let _ = writeln!(io::stderr().lock(), "{scope} {operation}: {reason}");
 }
 
 fn cell_input_field_publication_result(
@@ -411,7 +430,7 @@ fn cell_input_field_publication_result(
         // A newer snapshot owns the selection; the older modal has nothing to write.
         Ok(()) | Err(ViewPreferencesError::Conflict) => Ok(()),
         Err(error) => {
-            report_cell_input_field_view_error("save", &error);
+            report_view_preferences_error("N016 cell input field view", "save", &error);
             Err(error)
         }
     }

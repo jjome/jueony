@@ -599,6 +599,7 @@ pub struct Page {
     pub text_boxes: Vec<PageTextBox>,
     /// Paint data for one verified, unobscured body rectangle on this page.
     pub basic_rectangle: Option<PageBasicRectangle>,
+    pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

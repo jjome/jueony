@@ -63,6 +63,67 @@ impl StoredRectangleSelection {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRectanglePair {
+    fingerprint: CellDocumentFingerprint,
+    page: u32,
+    order: [[u32; 3]; 2],
+}
+
+impl StoredRectanglePair {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, page: u32,
+        owners: [BodyObjectAddress; 2],
+    ) -> Option<Self> {
+        let address = |owner: BodyObjectAddress| -> Option<[u32; 3]> {
+            Some([owner.anchor.section.try_into().ok()?, owner.anchor.index.try_into().ok()?,
+                owner.control.try_into().ok()?])
+        };
+        let order = [address(owners[0])?, address(owners[1])?];
+        (order[0] != order[1]).then_some(Self { fingerprint, page, order })
+    }
+
+    pub fn page(self) -> u32 { self.page }
+
+    pub(super) fn scope(self) -> [u8; 32] { self.fingerprint.scope }
+
+    pub(super) fn has_distinct_owners(self) -> bool { self.order[0] != self.order[1] }
+
+    /// Return the click-order indices in a current, eligibility-checked pair.
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, page: u32,
+        owners: [BodyObjectAddress; 2],
+    ) -> Option<[usize; 2]> {
+        let current = Self::capture(fingerprint, page, owners)?;
+        if current == self {
+            Some([0, 1])
+        } else if current.order == [self.order[1], self.order[0]]
+            && current.fingerprint == self.fingerprint && current.page == self.page
+        {
+            Some([1, 0])
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(super) enum StoredRectangleView {
+    Single(StoredRectangleSelection),
+    Pair(StoredRectanglePair),
+}
+
+impl StoredRectangleView {
+    pub(super) fn scope(self) -> [u8; 32] {
+        match self {
+            Self::Single(selection) => selection.scope(),
+            Self::Pair(selection) => selection.scope(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,7 +172,10 @@ mod tests {
             let locked = || fs::OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
             let old_bytes = fs::read(&store.target).unwrap();
             let handle = locked();
-            assert!(store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored).is_err());
+            assert!(matches!(
+                store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored),
+                Err(ViewPreferencesError::Publish(error)) if matches!(error.raw_os_error(), Some(5 | 32))
+            ));
             assert_eq!(fs::read(&store.target).unwrap(), old_bytes);
             assert_eq!(store.load().unwrap().document_state(), Some(old_state));
             drop(handle);
@@ -150,6 +214,57 @@ mod tests {
             assert!(matches!(saved.restore(new_fingerprint, &reopened, stale), Err(ViewPreferencesError::DocumentChanged)));
             assert_eq!(read.load().unwrap().rectangle_selection(), Some(saved));
             assert_eq!(fs::read(path).unwrap(), replacement);
+        }
+    }
+
+    #[test]
+    fn rectangle_pair_atomically_restores_order_for_both_formats() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "쌍 소유" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        let other = workspaces.state().active_workspace().unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/direct-body-rectangle-pair.hwpx")).unwrap();
+        for (format, name) in [(DocumentFormat::Hwp, "pair.hwp"), (DocumentFormat::Hwpx, "pair.hwpx")] {
+            let bytes = editor.encode_document(seed, format).unwrap();
+            let source = scratch.path().join(name);
+            fs::write(&source, &bytes).unwrap();
+            let store = ViewPreferencesStore::open_document(scratch.path(), workspace, &source).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+            let version = editor.open_document(&fs::read(&source).unwrap()).unwrap();
+            let layout = editor.page_layout(version, 0..1).unwrap();
+            let owners = layout.pages[0].basic_rectangle_pair.unwrap().map(|shape| shape.owner);
+            assert!(StoredRectanglePair::capture(fingerprint, 0, [owners[0]; 2]).is_none());
+            let pair = StoredRectanglePair::capture(fingerprint, 0, [owners[1], owners[0]]).unwrap();
+            let empty = store.load().unwrap();
+            let committed = store.save_document_rectangle_pair(&empty, ViewPreferences::FitWidth, None, pair).unwrap();
+            let reread = ViewPreferencesStore::open_document(scratch.path(), workspace, &source).unwrap().load().unwrap();
+            assert_eq!(reread.rectangle_pair(), Some(pair));
+            assert_eq!(reread.rectangle_selection(), None);
+            assert_eq!(pair.restore(fingerprint, 0, owners), Some([1, 0]));
+            assert_eq!(pair.restore(fingerprint, 1, owners), None);
+            assert_eq!(pair.restore(store.cell_document_fingerprint(b"changed").unwrap(), 0, owners), None);
+            let foreign = ViewPreferencesStore::open_document(scratch.path(), other, &source).unwrap();
+            let foreign_empty = foreign.load().unwrap();
+            assert!(matches!(foreign.save_document_rectangle_pair(&foreign_empty, ViewPreferences::FitWidth, None, pair), Err(ViewPreferencesError::Conflict)));
+            assert!(matches!(store.save_document_rectangle_pair(&empty, ViewPreferences::FitWidth, None, pair), Err(ViewPreferencesError::Conflict)));
+
+            let published = fs::read(&store.target).unwrap();
+            let handle = fs::OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
+            let plain = DocumentViewState { view: ViewPreferences::ActualSize, scroll: None, selection: None };
+            assert!(matches!(
+                store.save_document_rectangle_pair(&committed, ViewPreferences::ActualSize, None, pair),
+                Err(ViewPreferencesError::Publish(error)) if matches!(error.raw_os_error(), Some(5 | 32))
+            ));
+            assert!(store.save_document_state(&committed, plain).is_err());
+            assert_eq!(fs::read(&store.target).unwrap(), published);
+            assert_eq!(store.load().unwrap().rectangle_pair(), Some(pair));
+            drop(handle);
+            store.save_document_state(&committed, plain).unwrap();
+            assert_eq!(store.load().unwrap().rectangle_pair(), None);
+            assert_eq!(fs::read(source).unwrap(), bytes);
         }
     }
 }

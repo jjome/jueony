@@ -28,6 +28,7 @@ const CELL_STATE_SCHEMA: u32 = 3;
 const PICTURE_STATE_SCHEMA: u32 = 4;
 const STORY_STATE_SCHEMA: u32 = 5;
 const RECTANGLE_STATE_SCHEMA: u32 = 6;
+const RECTANGLE_PAIR_STATE_SCHEMA: u32 = 7;
 
 /// A direct body paragraph and the index of its inline picture control.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -311,7 +312,17 @@ impl VersionedViewPreferences {
     }
 
     pub fn rectangle_selection(&self) -> Option<rectangle_view::StoredRectangleSelection> {
-        self.current.as_ref()?.rectangle_selection
+        match self.current.as_ref()?.rectangle_selection? {
+            rectangle_view::StoredRectangleView::Single(selection) => Some(selection),
+            rectangle_view::StoredRectangleView::Pair(_) => None,
+        }
+    }
+
+    pub fn rectangle_pair(&self) -> Option<rectangle_view::StoredRectanglePair> {
+        match self.current.as_ref()?.rectangle_selection? {
+            rectangle_view::StoredRectangleView::Pair(selection) => Some(selection),
+            rectangle_view::StoredRectangleView::Single(_) => None,
+        }
     }
 
     pub fn picture_selection(&self) -> Option<StoredPictureSelection> {
@@ -408,7 +419,7 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     story_selection: Option<StoredHeaderFooterSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    rectangle_selection: Option<rectangle_view::StoredRectangleSelection>,
+    rectangle_selection: Option<rectangle_view::StoredRectangleView>,
 }
 
 pub struct ViewPreferencesStore {
@@ -580,7 +591,7 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
-        self.save_state(expected, state, expected.cell_selection().cloned(), expected.picture_selection(), expected.story_selection(), expected.rectangle_selection())
+        self.save_state(expected, state, expected.cell_selection().cloned(), expected.picture_selection(), expected.story_selection(), expected.current.as_ref().and_then(|saved| saved.rectangle_selection))
     }
 
     /// Saves zoom, scroll and selection together using the revision from this document store.
@@ -664,7 +675,21 @@ impl ViewPreferencesStore {
         if selection.scope() != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
-        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, None, None, Some(selection))
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, None, None, Some(rectangle_view::StoredRectangleView::Single(selection)))
+    }
+
+    pub fn save_document_rectangle_pair(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: rectangle_view::StoredRectanglePair,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document || !selection.has_distinct_owners() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if selection.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, None, None,
+            Some(rectangle_view::StoredRectangleView::Pair(selection)))
     }
 
     fn save_state(
@@ -674,7 +699,7 @@ impl ViewPreferencesStore {
         cell_selection: Option<StoredCellSelection>,
         picture_selection: Option<StoredPictureSelection>,
         story_selection: Option<StoredHeaderFooterSelection>,
-        rectangle_selection: Option<rectangle_view::StoredRectangleSelection>,
+        rectangle_selection: Option<rectangle_view::StoredRectangleView>,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
@@ -687,7 +712,7 @@ impl ViewPreferencesStore {
         }
         if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref()
             && observed.picture_selection() == picture_selection && observed.story_selection() == story_selection
-            && observed.rectangle_selection() == rectangle_selection
+            && observed.current.as_ref().and_then(|saved| saved.rectangle_selection) == rectangle_selection
         {
             return Ok(observed);
         }
@@ -696,7 +721,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if rectangle_selection.is_some() {
+        let schema = if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Pair(_))) {
+            RECTANGLE_PAIR_STATE_SCHEMA
+        } else if rectangle_selection.is_some() {
             RECTANGLE_STATE_SCHEMA
         } else if story_selection.is_some() {
             STORY_STATE_SCHEMA
@@ -735,13 +762,20 @@ impl ViewPreferencesStore {
         if snapshot_bytes(target, max_bytes)? != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
+        let publication_error = |error| {
+            if rectangle_selection.is_some() {
+                ViewPreferencesError::Publish(error)
+            } else {
+                ViewPreferencesError::from(error)
+            }
+        };
         if observed.bytes.is_some() {
-            stage.persist(target).map_err(|error| error.error)?;
+            stage.persist(target).map_err(|error| publication_error(error.error))?;
         } else {
             stage.persist_noclobber(target).map_err(|error| {
                 match error.error.kind() {
                     io::ErrorKind::AlreadyExists => ViewPreferencesError::Conflict,
-                    _ => error.error.into(),
+                    _ => publication_error(error.error),
                 }
             })?;
         }
@@ -862,7 +896,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 picture_selection: None, story_selection: None, rectangle_selection: None,
             })
         }
-        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | STORY_STATE_SCHEMA | RECTANGLE_STATE_SCHEMA if document => {
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | STORY_STATE_SCHEMA | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
@@ -872,7 +906,10 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, Some(_), None, None, PICTURE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, DOCUMENT_STATE_SCHEMA) => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
-                (None, None, None, Some(_), RECTANGLE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() => {},
+                (None, None, None, Some(rectangle_view::StoredRectangleView::Pair(selection)), RECTANGLE_PAIR_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() && selection.has_distinct_owners() => {},
                 _ => return Err(ViewPreferencesError::CorruptSnapshot),
             }
             if snapshot.state.selection.is_some_and(|selection| {

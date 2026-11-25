@@ -887,7 +887,7 @@ impl Jueony {
         let [page] = layout.pages.as_slice() else { return Err(DocumentError::InvalidPageRange) };
         if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
             || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
-            || page.basic_rectangle.is_some()
+            || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some()
         {
             return Err(DocumentError::Unsupported);
         }

@@ -225,7 +225,7 @@ mod tests {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
             caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],
             selected_equation: None,
-            selected_rectangle: None,
+            selected_rectangle: None, selected_rectangle_pair: [None; 2],
         };
         for index in 0..8 {
             let dpi = if index < 4 { 96 } else { 144 };
@@ -284,7 +284,7 @@ mod tests {
             }
         }).collect();
         DocumentPage {
-            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None,
+            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None,
             paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },

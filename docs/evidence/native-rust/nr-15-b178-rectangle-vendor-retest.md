@@ -16,3 +16,11 @@ cargo test --locked --offline --jobs 1 --manifest-path engine/rhwp-wrap/Cargo.to
   --lib direct_rectangle_axis_preserves_owner_and_checkpoint_in_both_formats `
   -- --test-threads=1 --nocapture
 ```
+
+## Windows 후속 실행
+
+후보 `525aba748c1350694bb4040597130718be15549b`의 `cargo check --locked --offline --jobs 1 --tests`가 통과했다. 래퍼가 읽은 준비 매니페스트 SHA-256은 `ca6654888fff9d65314e87eddf42142c606d0b4a19554b7027b9d87d5822833a`다. 메모리 가드가 첫 표적 링크를 중단했다. 가용 메모리 약 4.08GiB에서 같은 산출물로 재시도해 링크와 시험 실행이 완료됐다.
+
+표적 1개 실행, 0개 통과. 첫 HWP 사례의 동일 크기 요청이 `Ok(false)` 대신 `Err(UnsupportedContent)`를 반환했다. 별도 진단 재실행에서 구역 raw 재구축 검사는 통과했고, 실제 Rectangle은 `flip=0x00080000`인 동시에 수평·수직 반전과 회전이 모두 꺼져 있었으며 배치 변환은 항등이었다. 현재 patch의 `flip != 0` 조건이 원시 상위 비트까지 반전으로 간주한다. 수정 후보에서는 실제 반전 비트와 파싱된 회전·반전 상태를 검사하고 원시 상위 비트를 보존해야 한다. 이 보고의 재현 입력과 정확한 256패치 후보는 유지했다.
+
+후속 HWP 실제 변경·재열기·복원 및 HWPX 사례는 첫 실패 이후 실행되지 않았다. 로그는 `build/b178-vendor/wrapper-check-resume.log`와 `build/b178-vendor/wrapper-target-resume.log`다.

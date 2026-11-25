@@ -7,6 +7,92 @@ use serde_json::{Value, json};
 const TOOL: &str = "delete_empty_table_column";
 const PROMPT: &str = "로컬에서 지정한 빈 열 삭제를 제안하세요.";
 
+thread_local! {
+    static REPLAY: Cell<Option<usize>> = const { Cell::new(None) };
+    static CONFIRM_SURVIVED: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "system" fn replay_then_cancel(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(dialog) = owned_popup(owner) else { return };
+    let Some(old_worker) = REPLAY.take() else { return };
+    let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+    let before = state.preview.borrow().page_with_version().map(|(version, _)| version);
+    let confirming = state.file_prompt.get();
+    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(old_worker)), None); }
+    let after = state.preview.borrow().page_with_version().map(|(version, _)| version);
+    CONFIRM_SURVIVED.set(confirming && state.file_prompt.get() && owned_popup(owner) == Some(dialog) && before == after);
+    unsafe { drive_bookmark_dialog(owner, WM_TIMER, timer, 0); }
+}
+
+fn verify_cross_request_cancellation(window: &Window, scratch: &std::path::Path, policy: &std::path::Path) {
+    use jueony_editor_native::{PageLength, TextPosition};
+    let owner = window.hwnd;
+    let state = &window.state;
+    let mut editor = jueony_editor_native::open();
+    let blank = editor.create_document().unwrap();
+    let table = editor.insert_table_with_width(blank, TextPosition { paragraph: fixture::BODY, byte: 0 },
+        3, 3, PageLength(18000)).unwrap();
+    let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+    for (format, ext, row_first) in [(DocumentFormat::Hwp, "hwp", true), (DocumentFormat::Hwpx, "hwpx", false)] {
+        let bytes = editor.encode_document(table.version, format).unwrap();
+        let pairs = [
+            (MenuCommand::ModelDeleteEmptyRow, "delete_empty_table_row", "AI 빈 행 삭제 확인"),
+            (MenuCommand::ModelDeleteEmptyColumn, TOOL, "AI 빈 열 삭제 확인"),
+        ];
+        let mut old_worker = None;
+        for index in [usize::from(!row_first), usize::from(row_first)] {
+            let (command, tool, title) = pairs[index];
+            let path = scratch.join(format!("cross-{index}.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            window_tabs_test::click_table_cell(window, 1, 1, false);
+            let before = stamp();
+            let call = json!({"type":"function_call","status":"completed","call_id":"replay_guard","name":tool,"arguments":"{\"slot\":0}"});
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
+            let (release, gate) = mpsc::channel();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.as_os_str().to_owned()));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+            set_institutional_policy_fixture(None);
+            let _ = wire.recv_timeout(Duration::from_secs(3)).unwrap();
+            let worker = state.model_session.test_worker().unwrap().id;
+            if let Some(old) = old_worker {
+                assert_ne!(worker, old);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(old)), None); }
+                assert_eq!(state.model_session.test_worker().unwrap().id, worker);
+                assert_eq!(stamp(), before);
+            }
+            release.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_worker(state);
+            REPLAY.set(old_worker);
+            CONFIRM_SURVIVED.set(false);
+            REVIEW_ACTION.set(Some((false, Instant::now() + Duration::from_secs(5))));
+            let callback = if old_worker.is_some() { replay_then_cancel } else { drive_bookmark_dialog };
+            assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(callback)) }, 0);
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(owner), 127); }
+            assert!(REVIEW_ACTION.take().is_none());
+            let [observed, file, _] = OBSERVED.take().unwrap();
+            assert_eq!(observed, title);
+            assert!(file.contains(&format!("cross-{index}.{ext}")));
+            if let Some(old) = old_worker {
+                assert!(REPLAY.take().is_none() && CONFIRM_SURVIVED.get());
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(old)), None); }
+            }
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            assert!(owned_popup(owner).is_none());
+            assert!(!state.model_session.has_request() && !state.model_session.has_review());
+            assert_eq!(stamp(), before);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            old_worker = Some(worker);
+        }
+    }
+}
+
 #[test]
 fn native_openai_a038_empty_column_delete_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a038_empty_column_delete_menu", || {
@@ -205,6 +291,7 @@ fn native_openai_a038_empty_column_delete_menu() {
             }
             assert!(std::fs::read(path).unwrap() == original);
         }
+        verify_cross_request_cancellation(&window, scratch.path(), &policy);
         FIXTURE.take();
     });
 }

@@ -259,11 +259,44 @@ impl EngineDocument {
             properties.push(format!("\"italic\":{}", slant == FontSlant::Italic));
         }
         let properties = (!properties.is_empty()).then(|| format!("{{{}}}", properties.join(",")));
-        self.apply_body_format(range, properties.as_deref(), |shape| {
+        self.apply_body_format(range, properties.as_deref(), None, |shape| {
             let current = character_format_from_flags(shape.bold, shape.italic);
             Ok(format.weight.is_none_or(|weight| current.weight == weight)
                 && format.slant.is_none_or(|slant| current.slant == slant))
         })
+    }
+
+    pub(super) fn set_body_strike(&mut self, range: TextRange, enabled: bool)
+        -> Result<AppliedEdit, EditDocumentError>
+    {
+        let properties = if enabled { r#"{"strikethrough":true}"# } else { r#"{"strikethrough":false}"# };
+        let mods = ::rhwp::model::style::CharShapeMods { strikethrough: Some(enabled), ..Default::default() };
+        self.apply_body_format(range, Some(properties), Some(mods), |shape| {
+            simple_strike(shape).map(|current| current == enabled).ok_or(EditDocumentError::UnsupportedContent)
+        })
+    }
+
+    pub(super) fn body_strike_at(&self, at: TextPosition) -> Result<Option<bool>, CharacterFormatQueryError> {
+        self.body_character_shape_at(at).map(simple_strike)
+    }
+
+    pub(super) fn set_body_text_color(&mut self, range: TextRange, rgb: [u8; 3])
+        -> Result<AppliedEdit, EditDocumentError>
+    {
+        let [red, green, blue] = rgb;
+        let expected = u32::from_le_bytes([red, green, blue, 0]);
+        let properties = serde_json::json!({ "textColor": format!("#{red:02X}{green:02X}{blue:02X}") }).to_string();
+        let mods = ::rhwp::model::style::CharShapeMods { text_color: Some(expected), ..Default::default() };
+        self.apply_body_format(range, Some(&properties), Some(mods), |shape| {
+            if shape.text_color >> 24 != 0 || simple_strike(shape).is_none() {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            Ok(shape.text_color == expected)
+        })
+    }
+
+    pub(super) fn body_text_color_at(&self, at: TextPosition) -> Result<[u8; 4], CharacterFormatQueryError> {
+        Ok(self.body_character_shape_at(at)?.text_color.to_le_bytes())
     }
 
     pub(super) fn set_body_font_size(
@@ -273,7 +306,7 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         }
         let properties = serde_json::json!({ "fontSize": size }).to_string();
-        self.apply_body_format(range, Some(&properties), |shape| Ok(shape.base_size == size))
+        self.apply_body_format(range, Some(&properties), None, |shape| Ok(shape.base_size == size))
     }
 
     pub(super) fn body_font_size_at(&self, at: TextPosition) -> Result<i32, CharacterFormatQueryError> {
@@ -290,7 +323,7 @@ impl EngineDocument {
         } else {
             (BodyUnderline::Off, r#"{"underlineType":"None"}"#)
         };
-        self.apply_body_format(range, Some(properties), |shape| match shape_underline(shape) {
+        self.apply_body_format(range, Some(properties), None, |shape| match shape_underline(shape) {
             BodyUnderline::Other => Err(EditDocumentError::UnsupportedContent),
             current => Ok(current == expected),
         })
@@ -300,6 +333,7 @@ impl EngineDocument {
         &mut self,
         range: TextRange,
         properties: Option<&str>,
+        exact_mods: Option<::rhwp::model::style::CharShapeMods>,
         matches: impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
@@ -317,6 +351,16 @@ impl EngineDocument {
         }
 
         let expected_text = paragraph.text.clone();
+        let expected_shapes = exact_mods.map(|mods| {
+            let ids: Vec<_> = (0..paragraph.text.chars().count())
+                .map(|index| paragraph.char_shape_id_at(index).unwrap_or(0)).collect();
+            let mut selected_shapes = std::collections::HashMap::new();
+            for &id in &ids[start..end] {
+                let source = character_shape(&self.core, id).ok_or(EditDocumentError::UnsupportedContent)?;
+                selected_shapes.entry(id).or_insert_with(|| mods.apply_to(source));
+            }
+            Ok::<_, EditDocumentError>((ids, selected_shapes))
+        }).transpose()?;
         self.atomic_edit(|core| {
             core.apply_char_format_native(target.section, target.paragraph, start, end, properties)
                 .map_err(|_| EditDocumentError::EditFailed)?;
@@ -326,6 +370,19 @@ impl EngineDocument {
                     .map_err(|_| EditDocumentError::EditFailed)?
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some((ids, selected_shapes)) = &expected_shapes {
+                for (index, &old) in ids.iter().enumerate() {
+                    let current = paragraph.char_shape_id_at(index).unwrap_or(0);
+                    let preserved = if (start..end).contains(&index) {
+                        character_shape(core, current) == selected_shapes.get(&old)
+                    } else {
+                        current == old
+                    };
+                    if !preserved {
+                        return Err(EditDocumentError::EditFailed);
+                    }
+                }
             }
             Ok(())
         })?;
@@ -1297,6 +1354,17 @@ fn character_shape_ids_match(
 
 fn character_shape(core: &DocumentCore, shape_id: u32) -> Option<&CharShape> {
     core.document().doc_info.char_shapes.get(shape_id as usize)
+}
+
+fn simple_strike(shape: &CharShape) -> Option<bool> {
+    let hwp_style = (shape.attr >> 18) & 0b111;
+    // Preserve noncanonical or complex line declarations instead of normalizing them.
+    if shape.strike_shape != 0 || shape.strike_color != 0
+        || (shape.raw_data.is_some() && hwp_style != if shape.strikethrough { 2 } else { 0 })
+    {
+        return None;
+    }
+    Some(shape.strikethrough)
 }
 
 fn shape_underline(shape: &CharShape) -> BodyUnderline {

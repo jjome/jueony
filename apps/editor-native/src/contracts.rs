@@ -948,6 +948,22 @@ pub(crate) trait DocumentEngine {
         enabled: bool,
     ) -> Result<bool, DocumentError>;
 
+    fn body_strike_at(&self, _: &Self::Document, _: TextPosition) -> Result<Option<bool>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_strike(&self, _: &mut Self::Document, _: TextRange, _: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_text_color_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u8; 4], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_text_color(&self, _: &mut Self::Document, _: TextRange, _: [u8; 3]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_font_size_at(&self, _: &Self::Document, _: TextPosition) -> Result<i32, DocumentError> {
         Err(DocumentError::Unsupported)
     }

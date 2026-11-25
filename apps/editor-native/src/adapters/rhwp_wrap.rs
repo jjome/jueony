@@ -1841,6 +1841,24 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_underline(range, enabled).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_strike_at(&self, document: &Document, at: TextPosition) -> Result<Option<bool>, DocumentError> {
+        document.body_strike_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_strike(&self, document: &mut Document, range: TextRange, enabled: bool) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_strike(range, enabled).map(|result| result.changed).map_err(edit_error)
+    }
+
+    fn body_text_color_at(&self, document: &Document, at: TextPosition) -> Result<[u8; 4], DocumentError> {
+        document.body_text_color_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_text_color(&self, document: &mut Document, range: TextRange, rgb: [u8; 3]) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_text_color(range, rgb).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn body_font_size_at(&self, document: &Document, at: TextPosition) -> Result<i32, DocumentError> {
         document.body_font_size_at(engine_position(at)).map_err(character_query_error)
     }

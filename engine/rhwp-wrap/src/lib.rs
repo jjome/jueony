@@ -2338,6 +2338,24 @@ impl Document {
         self.inner.body_underline_at(position)
     }
 
+    /// Read a plain strike state; None denotes a complex or noncanonical line.
+    pub fn body_strike_at(&self, at: TextPosition) -> Result<Option<bool>, CharacterFormatQueryError> {
+        self.inner.body_strike_at(at)
+    }
+
+    pub fn set_body_strike(&mut self, range: TextRange, enabled: bool) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_strike(range, enabled)
+    }
+
+    /// Read RGB plus the reserved high byte of the stored color.
+    pub fn body_text_color_at(&self, at: TextPosition) -> Result<[u8; 4], CharacterFormatQueryError> {
+        self.inner.body_text_color_at(at)
+    }
+
+    pub fn set_body_text_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_text_color(range, rgb)
+    }
+
     /// Read the effective base font size in hundredths of a point.
     pub fn body_font_size_at(&self, at: TextPosition) -> Result<i32, CharacterFormatQueryError> {
         self.inner.body_font_size_at(at)

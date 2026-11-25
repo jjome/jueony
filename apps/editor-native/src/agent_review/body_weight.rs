@@ -25,6 +25,8 @@ pub(crate) enum BodyFormatChoice {
     Slant(FontSlant),
     Underline(bool),
     Size(i32),
+    Strike(bool),
+    Color([u8; 3]),
     Font { language: usize, id: u16 },
 }
 
@@ -34,6 +36,8 @@ struct CharacterReadback {
     fonts: [u16; 7],
     underline: BodyUnderline,
     size: i32,
+    strike: Option<bool>,
+    color: [u8; 4],
 }
 
 impl CharacterReadback {
@@ -43,6 +47,8 @@ impl CharacterReadback {
             fonts: editor.body_font_ids_at(version, at).map_err(document_error)?,
             underline: editor.body_underline_at(version, at).map_err(document_error)?,
             size: editor.body_font_size_at(version, at).map_err(document_error)?,
+            strike: editor.body_strike_at(version, at).map_err(document_error)?,
+            color: editor.body_text_color_at(version, at).map_err(document_error)?,
         })
     }
 }
@@ -54,6 +60,8 @@ impl BodyFormatChoice {
             Self::Slant(slant) => state.format.slant = slant,
             Self::Underline(enabled) => state.underline = if enabled { BodyUnderline::Single } else { BodyUnderline::Off },
             Self::Size(size) => state.size = size,
+            Self::Strike(enabled) => state.strike = Some(enabled),
+            Self::Color([red, green, blue]) => state.color = [red, green, blue, 0],
             Self::Font { language, id } => state.fonts[language] = id,
         }
         state
@@ -74,6 +82,18 @@ impl BodyFormatChoice {
                 BodyUnderline::Single => "단일 밑줄".into(),
                 BodyUnderline::Other => return Err(AgentEditError::OutsideScope),
             },
+            Self::Strike(_) => match state.strike {
+                Some(true) => "단일 취소선".into(),
+                Some(false) => "취소선 없음".into(),
+                None => return Err(AgentEditError::OutsideScope),
+            },
+            Self::Color(_) => {
+                let [red, green, blue, reserved] = state.color;
+                if reserved != 0 || state.strike.is_none() {
+                    return Err(AgentEditError::OutsideScope);
+                }
+                format!("#{red:02X}{green:02X}{blue:02X}")
+            }
             Self::Size(_) => format!("{}.{:02} pt", state.size / 100, state.size % 100),
             Self::Font { language, .. } => {
                 let name = editor.font_declarations(version, language).map_err(document_error)?
@@ -179,6 +199,12 @@ impl BodyWeightReview {
                 BodyFormatChoice::Slant(slant) => CharacterFormat { weight: None, slant: Some(slant) },
                 BodyFormatChoice::Underline(enabled) => {
                     return copy.set_body_underline(version, range.clone(), enabled).map_err(document_error);
+                }
+                BodyFormatChoice::Strike(enabled) => {
+                    return copy.set_body_strike(version, range.clone(), enabled).map_err(document_error);
+                }
+                BodyFormatChoice::Color(rgb) => {
+                    return copy.set_body_text_color(version, range.clone(), rgb).map_err(document_error);
                 }
                 BodyFormatChoice::Size(size) => {
                     return copy.set_body_font_size(version, range.clone(), size).map_err(document_error);

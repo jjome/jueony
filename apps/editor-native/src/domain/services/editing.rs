@@ -2065,6 +2065,60 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_strike_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<Option<bool>, DocumentError> {
+        self.engine.body_strike_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_strike(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_strike(document, range, enabled)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn body_text_color_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<[u8; 4], DocumentError> {
+        self.engine.body_text_color_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_text_color(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        rgb: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_text_color(document, range, rgb)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_font_size_at(
         &self,
         document: &EngineDocument<E>,

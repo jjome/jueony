@@ -829,7 +829,7 @@ impl WindowState {
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
         let input = crate::story_dialog::edit_single_line(hwnd, "선택 본문 글자 서식",
-            "굵게 1/2 · 기울임 3/4 · 밑줄 5/6 (적용/해제) · 글꼴 F1–F7 · 크기 S12", "")
+            "굵게 1/2 · 기울임 3/4 · 밑줄 5/6 · 취소선 7/8 · 글꼴 F1–F7 · 크기 S12 · 색 #112233", "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
         let choice = match input.trim() {
@@ -839,6 +839,17 @@ impl WindowState {
             "4" => BodyFormatChoice::Slant(FontSlant::Upright),
             "5" => BodyFormatChoice::Underline(true),
             "6" => BodyFormatChoice::Underline(false),
+            "7" => BodyFormatChoice::Strike(true),
+            "8" => BodyFormatChoice::Strike(false),
+            value if value.starts_with('#') => {
+                let hex = &value[1..];
+                if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err("글자색을 #RRGGBB로 입력하세요.".into());
+                }
+                let rgb = u32::from_str_radix(hex, 16).map_err(|_| "글자색을 #RRGGBB로 입력하세요.")?;
+                let [_, red, green, blue] = rgb.to_be_bytes();
+                BodyFormatChoice::Color([red, green, blue])
+            }
             value if value.starts_with(['S', 's']) => {
                 let points = value[1..].parse::<i32>().ok().filter(|points| (1..=200).contains(points))
                     .ok_or("글자 크기는 S 뒤에 1–200 사이의 정수 포인트로 입력하세요.")?;
@@ -847,7 +858,7 @@ impl WindowState {
             value => {
                 let language = value.strip_prefix(['F', 'f']).and_then(|slot| slot.parse::<usize>().ok())
                     .filter(|slot| (1..=7).contains(slot)).map(|slot| slot - 1)
-                    .ok_or("1–6, 글꼴 F1–F7 또는 크기 S1–S200을 입력하세요.")?;
+                    .ok_or("1–8, 글꼴 F1–F7, 크기 S1–S200 또는 색상 #RRGGBB를 입력하세요.")?;
                 let captured = {
                     let preview = self.preview.borrow();
                     if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {

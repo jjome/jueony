@@ -1401,6 +1401,34 @@ impl Host {
         self.editing.set_body_underline(doc, version, range, enabled)
     }
 
+    pub(crate) fn body_strike_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
+        self.editing.body_strike_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_strike(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_strike(doc, version, range, enabled)
+    }
+
+    pub(crate) fn body_text_color_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u8; 4], DocumentError> {
+        self.editing.body_text_color_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_text_color(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        rgb: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_text_color(doc, version, range, rgb)
+    }
+
     pub(crate) fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
         self.editing.body_font_size_at(self.current_document(version)?, at)
     }

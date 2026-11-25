@@ -32,6 +32,8 @@ use folder_split::{FolderSplit, RELAYOUT};
 mod work_root_dialog;
 #[path = "workspace_reference_file_dialog.rs"]
 mod reference_file_dialog;
+#[path = "document_history_dialog.rs"]
+pub(crate) mod document_history;
 
 const WORKSPACES: u16 = 300;
 const THREADS: u16 = 301;

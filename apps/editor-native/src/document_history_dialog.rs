@@ -1,0 +1,188 @@
+use super::{BUTTON, BUTTON_STYLE, ControlSpec, DIALOG_STATE, LIST, LIST_STYLE, STATIC,
+    control, native_template, run_native_dialog};
+use std::{cell::Cell, fmt};
+use windows::{
+    Win32::{
+        Foundation::{E_FAIL, FILETIME, HWND, LPARAM, SYSTEMTIME, WPARAM},
+        UI::WindowsAndMessaging::{
+            BS_DEFPUSHBUTTON, EndDialog, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL,
+            IDOK, LB_ADDSTRING, LB_GETCURSEL, SendMessageW, SetWindowLongPtrW, SetDlgItemTextW,
+            WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
+        },
+    },
+    core::Error,
+};
+
+const ROWS: u16 = 100;
+const STATUS: u16 = 101;
+const CHOOSE: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const FAILED: isize = 3;
+const CONTROLS: [ControlSpec; 4] = [
+    (ROWS, LIST, [12, 12, 368, 113], LIST_STYLE, ""),
+    (STATUS, STATIC, [12, 130, 368, 16], 0, ""),
+    (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "버전 선택"),
+    (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE, "취소"),
+];
+
+pub(crate) struct VersionRow<Id> {
+    pub id: Id,
+    pub name: String,
+    pub saved_at_ms: Option<u64>,
+}
+
+#[derive(Debug)]
+pub(crate) enum ChooseError<E> {
+    Windows(Error),
+    /// The displayed document scope or exact version is no longer current.
+    Stale,
+    Read(E),
+}
+
+impl<E: fmt::Display> fmt::Display for ChooseError<E> {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Windows(_) => output.write_str("문서 버전 이력 창을 열 수 없습니다."),
+            Self::Stale => output.write_str("문서 또는 버전이 변경됐습니다. 이력을 다시 열어 주세요."),
+            Self::Read(error) => write!(output, "문서 버전을 읽을 수 없습니다. {error}"),
+        }
+    }
+}
+
+/// Rows are the current document's ordered history snapshot. On confirmation, `read_current`
+/// must recheck the active workspace/document/format and read the exact captured ID.
+/// Return `Ok(None)` for a changed scope or missing/replaced version. Cancel never calls it.
+pub(crate) fn choose_version<Id, T, E>(
+    owner: HWND,
+    rows: &[VersionRow<Id>],
+    read_current: impl FnOnce(&Id) -> Result<Option<T>, E>,
+) -> Result<Option<T>, ChooseError<E>> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    if unsafe { GetWindowThreadProcessId(owner, None) } != unsafe { GetCurrentThreadId() } {
+        return Err(ChooseError::Windows(Error::new(E_FAIL, "이력 창 소유자가 올바르지 않습니다.")));
+    }
+    let labels: Vec<_> = rows.iter().map(|row| row_label(&row.name, row.saved_at_ms)).collect();
+    let state = Dialog { labels: &labels, selected: Cell::new(None) };
+    let template = native_template("현재 문서의 버전 이력", 179, &CONTROLS);
+    let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
+        .map_err(ChooseError::Windows)?;
+    match result {
+        result if result == CANCEL as isize => Ok(None),
+        result if result == CHOOSE as isize => {
+            read_selection(rows, state.selected.get(), read_current).map(Some)
+        }
+        -1 => Err(ChooseError::Windows(Error::from_thread())),
+        _ => Err(ChooseError::Windows(Error::new(E_FAIL, "이력 행을 표시하지 못했습니다."))),
+    }
+}
+
+fn read_selection<Id, T, E>(
+    rows: &[VersionRow<Id>], index: Option<usize>,
+    read_current: impl FnOnce(&Id) -> Result<Option<T>, E>,
+) -> Result<T, ChooseError<E>> {
+    let row = index.and_then(|index| rows.get(index)).ok_or(ChooseError::Stale)?;
+    read_current(&row.id).map_err(ChooseError::Read)?.ok_or(ChooseError::Stale)
+}
+
+struct Dialog<'a> {
+    labels: &'a [Vec<u16>],
+    selected: Cell<Option<usize>>,
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
+        let state = unsafe { &*(parameter.0 as *const Dialog<'_>) };
+        if populate(window, state).is_err() {
+            let _ = unsafe { EndDialog(window, FAILED) };
+        }
+        return 1;
+    }
+    if message == WM_CLOSE || message == WM_COMMAND && word.0 == CANCEL as usize {
+        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message != WM_COMMAND || word.0 != CHOOSE as usize {
+        return 0;
+    }
+    let state = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) };
+    let Some(state) = (unsafe { (state as *const Dialog<'_>).as_ref() }) else { return 0 };
+    let index = control(window, ROWS).ok().and_then(|list| {
+        let result = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) };
+        usize::try_from(result.0).ok().filter(|index| *index < state.labels.len())
+    });
+    if let Some(index) = index {
+        state.selected.set(Some(index));
+        let _ = unsafe { EndDialog(window, CHOOSE as isize) };
+    } else if !state.labels.is_empty() {
+        let _ = unsafe { SetDlgItemTextW(window, STATUS as i32, windows::core::w!("버전을 선택하세요.")) };
+    }
+    1
+}
+
+fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
+    let list = control(window, ROWS)?;
+    for (index, label) in state.labels.iter().enumerate() {
+        let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
+        if usize::try_from(row.0) != Ok(index) {
+            return Err(Error::new(E_FAIL, "이력 목록에 행을 추가하지 못했습니다."));
+        }
+    }
+    if state.labels.is_empty() {
+        unsafe { SetDlgItemTextW(window, STATUS as i32, windows::core::w!("저장된 버전이 없습니다."))? };
+    }
+    Ok(())
+}
+
+fn row_label(name: &str, saved_at_ms: Option<u64>) -> Vec<u16> {
+    let date = saved_at_ms.map_or_else(|| "저장 시각 없음".into(), |millis| {
+        format_utc(millis).unwrap_or_else(|| "저장 시각을 표시할 수 없음".into())
+    });
+    let name: String = name.chars().map(|ch| if ch.is_control() { '\u{fffd}' } else { ch }).collect();
+    format!("{date}    {name}").encode_utf16().chain([0]).collect()
+}
+
+fn format_utc(millis: u64) -> Option<String> {
+    windows::core::link!("kernel32.dll" "system" fn FileTimeToSystemTime(
+        file_time: *const FILETIME, system_time: *mut SYSTEMTIME
+    ) -> windows::core::BOOL);
+    let ticks = millis.checked_mul(10_000)?.checked_add(116_444_736_000_000_000)?;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut date = SYSTEMTIME::default();
+    if !unsafe { FileTimeToSystemTime(&file_time, &mut date) }.as_bool() {
+        return None;
+    }
+    Some(format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} UTC",
+        date.wYear, date.wMonth, date.wDay, date.wHour, date.wMinute, date.wSecond, date.wMilliseconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_labels_keep_exact_format_and_reject_stale_scope() {
+        let rows = [
+            VersionRow { id: ("alpha", "HWP", 7), name: "저장".into(), saved_at_ms: Some(0) },
+            VersionRow { id: ("alpha", "HWPX", 8), name: "저장".into(), saved_at_ms: Some(0) },
+        ];
+        for (index, row) in rows.iter().enumerate() {
+            let current = |id: &_| Ok::<_, ()>((*id == row.id).then_some(row.id.1));
+            assert_eq!(read_selection(&rows, Some(index), current).unwrap(), row.id.1);
+            assert!(matches!(read_selection(&rows, Some(1 - index), current), Err(ChooseError::Stale)));
+            assert!(matches!(read_selection(&rows, Some(index), |_| Ok::<_, ()>(None::<()>)), Err(ChooseError::Stale)));
+        }
+        assert!(matches!(read_selection(&rows, Some(2), |_| -> Result<Option<()>, ()> {
+            panic!("unknown row must never reach the reader")
+        }), Err(ChooseError::Stale)));
+        assert!(matches!(read_selection(&rows, Some(0), |_| Err::<Option<()>, _>("I/O")), Err(ChooseError::Read("I/O"))));
+    }
+
+    #[test]
+    fn labels_show_utc_or_legacy_unknown_time() {
+        assert_eq!(format_utc(123).as_deref(), Some("1970-01-01 00:00:00.123 UTC"));
+        assert_eq!(format_utc(u64::MAX), None);
+        let label = row_label("버전\0이름", None);
+        assert_eq!(String::from_utf16_lossy(&label[..label.len() - 1]), "저장 시각 없음    버전�이름");
+    }
+}

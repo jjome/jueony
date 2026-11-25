@@ -246,21 +246,35 @@ impl Preview {
     pub(crate) fn capture_style_creation(
         &self, tab: crate::document_tabs::DocumentTabId, source: u8, name: &str,
     ) -> Result<(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
+        if self.current_body_style_id() != Some(source) {
+            return Err(crate::agent_review::AgentEditError::ChangedContext);
+        }
         crate::agent_review::style_create::CreateStyleReview::capture(
-            &self.editor, self.version, tab, source, name, self.preferred_format(),
+            &self.editor, self.version, tab, self.style_creation_selection()?, source, name, self.preferred_format(),
         )
+    }
+
+    fn style_creation_selection(&self) -> Result<crate::agent_review::style_create::StyleCreationSelection, crate::agent_review::AgentEditError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
+            return Err(crate::agent_review::AgentEditError::ChangedContext);
+        }
+        Ok(crate::agent_review::style_create::StyleCreationSelection {
+            caret: self.caret,
+            anchor: self.selection.anchor(),
+        })
     }
 
     pub(crate) fn check_style_creation(
         &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_create::CreateStyleReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {
-        review.check(&self.editor, self.version, tab)
+        review.check(&self.editor, self.version, tab, self.style_creation_selection()?)
     }
 
     pub(crate) fn apply_style_creation(
         &mut self, tab: crate::document_tabs::DocumentTabId, review: crate::agent_review::style_create::CreateStyleReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {
-        let (version, _) = review.approve().apply(&mut self.editor, self.version, tab)?;
+        let selection = self.style_creation_selection()?;
+        let (version, _) = review.approve().apply(&mut self.editor, self.version, tab, selection)?;
         self.refresh_formatted_body(version);
         Ok(())
     }

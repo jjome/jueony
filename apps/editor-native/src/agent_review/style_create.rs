@@ -1,7 +1,14 @@
 use super::{AgentEditError, AgentReviewText, DocumentFormat, DocumentVersion, Jueony, document_error,
     preflight_document, verify_bound_source, verify_copy};
 use crate::document_tabs::DocumentTabId;
+use jueony_editor_native::TextPosition;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StyleCreationSelection {
+    pub(crate) caret: TextPosition,
+    pub(crate) anchor: Option<TextPosition>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct StoredStyle {
@@ -25,6 +32,7 @@ pub(crate) struct CreateStyleReview {
     editor: Arc<()>,
     version: DocumentVersion,
     tab: DocumentTabId,
+    selection: StyleCreationSelection,
     source: StoredStyle,
     name: String,
 }
@@ -32,21 +40,24 @@ pub(crate) struct CreateStyleReview {
 pub(crate) struct ApprovedCreateStyle(CreateStyleReview);
 
 impl CreateStyleReview {
-    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, tab: DocumentTabId) -> Result<(), AgentEditError> {
+    pub(crate) fn check(
+        &self, editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, selection: StyleCreationSelection,
+    ) -> Result<(), AgentEditError> {
         if !Arc::ptr_eq(&self.editor, &editor.review_identity()) || self.version.document != version.document {
             return Err(AgentEditError::StaleDocument);
         }
         if self.version != version {
             return Err(AgentEditError::StaleRevision);
         }
-        if self.tab != tab || !catalog(editor, version)?.contains(&self.source) {
+        if self.tab != tab || self.selection != selection || !catalog(editor, version)?.contains(&self.source) {
             return Err(AgentEditError::ChangedContext);
         }
         verify_bound_source(editor, version)
     }
 
     pub(crate) fn capture(
-        editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, source: u8, name: &str, format: DocumentFormat,
+        editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, selection: StyleCreationSelection,
+        source: u8, name: &str, format: DocumentFormat,
     ) -> Result<(Self, AgentReviewText), AgentEditError> {
         let original = catalog(editor, version)?;
         let source_style = original.iter().find(|style| style.id == source).ok_or(AgentEditError::OutsideScope)?;
@@ -79,7 +90,7 @@ impl CreateStyleReview {
             changed: 1,
         };
         let source = original.into_iter().find(|style| style.id == source).ok_or(AgentEditError::OutsideScope)?;
-        Ok((Self { editor: editor.review_identity(), version, tab, source, name }, comparison))
+        Ok((Self { editor: editor.review_identity(), version, tab, selection, source, name }, comparison))
     }
 
     pub(crate) fn approve(self) -> ApprovedCreateStyle {
@@ -89,10 +100,10 @@ impl CreateStyleReview {
 
 impl ApprovedCreateStyle {
     pub(crate) fn apply(
-        self, editor: &mut Jueony, version: DocumentVersion, tab: DocumentTabId,
+        self, editor: &mut Jueony, version: DocumentVersion, tab: DocumentTabId, selection: StyleCreationSelection,
     ) -> Result<(DocumentVersion, u8), AgentEditError> {
         let review = self.0;
-        review.check(editor, version, tab)?;
+        review.check(editor, version, tab, selection)?;
         editor.create_paragraph_style(version, review.source.id, &review.name).map_err(document_error)
     }
 }

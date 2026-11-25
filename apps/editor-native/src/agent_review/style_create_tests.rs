@@ -6,6 +6,7 @@ fn a010_create_style_approval_preserves_shared_records_in_both_formats() {
     let mut seed = open();
     let blank = seed.create_document().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let selection = StyleCreationSelection { caret: at, anchor: None };
     let body = seed.paste_body(blank, at, at, "본문🙂").unwrap().version;
     let (body, source) = seed.create_paragraph_style(body, 0, "원본 가").unwrap();
     let body = seed.set_paragraph_style(body, at.paragraph, source).unwrap();
@@ -20,22 +21,22 @@ fn a010_create_style_approval_preserves_shared_records_in_both_formats() {
         let baseline = editor.encode_document(before, format).unwrap();
         let original = catalog(&editor, before).unwrap();
         let character = editor.character_style_declarations(before).unwrap()[0].0;
-        assert!(CreateStyleReview::capture(&editor, before, tab, character, "글자 스타일 시도", format).is_err());
+        assert!(CreateStyleReview::capture(&editor, before, tab, selection, character, "글자 스타일 시도", format).is_err());
         for duplicate in ["원본 가", "원본 \u{1100}\u{1161}"] {
-            assert!(CreateStyleReview::capture(&editor, before, tab, source, duplicate, format).is_err());
+            assert!(CreateStyleReview::capture(&editor, before, tab, selection, source, duplicate, format).is_err());
         }
-        let capture = |editor: &Jueony| CreateStyleReview::capture(editor, before, tab, source, "새 공유 스타일", format).unwrap();
+        let capture = |editor: &Jueony| CreateStyleReview::capture(editor, before, tab, selection, source, "새 공유 스타일", format).unwrap();
         let (review, text) = capture(&editor);
         assert!(text.before.contains(&format!("원본 가 (#{source})")));
         assert!(text.after.contains("새 공유 스타일"));
         drop(capture(&editor));
         let stale = capture(&editor).0.approve();
         let wrong_tab = capture(&editor).0.approve();
-        assert_eq!(wrong_tab.apply(&mut editor, before, DocumentTabId::new(2).unwrap()), Err(AgentEditError::ChangedContext));
+        assert_eq!(wrong_tab.apply(&mut editor, before, DocumentTabId::new(2).unwrap(), selection), Err(AgentEditError::ChangedContext));
         assert_eq!(editor.encode_document(before, format).unwrap(), baseline);
-        let (after, new) = review.approve().apply(&mut editor, before, tab).unwrap();
+        let (after, new) = review.approve().apply(&mut editor, before, tab, selection).unwrap();
         assert_eq!(after.revision, before.revision + 1);
-        assert_eq!(stale.apply(&mut editor, after, tab), Err(AgentEditError::StaleRevision));
+        assert_eq!(stale.apply(&mut editor, after, tab, selection), Err(AgentEditError::StaleRevision));
         let save = scratch.path().join(format!("saved.{ext}"));
         editor.save_new_file(after, save.clone()).unwrap();
         let mut reopened = open();

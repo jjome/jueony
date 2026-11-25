@@ -16,16 +16,30 @@ unsafe extern "system" fn drive_style_create_name(owner: HWND, _: u32, timer: us
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a010_style_create_release_menu() {
+    exercise_style_create::<false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a010_style_create_rejects_moved_selection() {
+    exercise_style_create::<true>();
+}
+
+fn exercise_style_create<const SELECTION_ONLY: bool>() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{DocumentFormat, Paragraph};
-    on_test_desktop("OpenAiStyleCreateRelease", |_| {
+    on_test_desktop("OpenAiStyleCreateRelease", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -51,7 +65,12 @@ fn native_openai_a010_style_create_release_menu() {
 
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = seed.encode_document(source, format).unwrap();
-            for scenario in ["deny-send", "decline", "stale-tab", "apply"] {
+            let scenarios: &[_] = if SELECTION_ONLY {
+                &["stale-selection", "stale-queued"]
+            } else {
+                &["deny-send", "decline", "stale-tab", "apply"]
+            };
+            for &scenario in scenarios {
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -89,12 +108,21 @@ fn native_openai_a010_style_create_release_menu() {
                 if scenario == "stale-tab" {
                     assert!(state.create_document_tab(owner, None));
                 }
-                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                let move_selection = || {
+                    state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
+                    let preview = state.preview.borrow();
+                    let snapshot = preview.text_snapshot().unwrap();
+                    assert_eq!(snapshot.version, before);
+                    assert!(snapshot.anchor.is_some());
+                };
+                if scenario == "stale-selection" { move_selection(); }
+                REVIEW_ACTION.set(Some((matches!(scenario, "apply" | "stale-queued"), Instant::now() + Duration::from_secs(5))));
                 let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(review_timer, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review_timer); }
-                assert_eq!(REVIEW_ACTION.take().is_some(), scenario == "stale-tab");
-                if scenario != "stale-tab" {
+                let skip_review = matches!(scenario, "stale-tab" | "stale-selection");
+                assert_eq!(REVIEW_ACTION.take().is_some(), skip_review, "{ext}/{scenario}");
+                if !skip_review {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains("로컬 원래 이름"));
                     assert!(new.contains("로컬 새 이름"));
@@ -103,8 +131,13 @@ fn native_openai_a010_style_create_release_menu() {
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, scenario == "apply");
-                if queued {
+                assert_eq!(queued, matches!(scenario, "apply" | "stale-queued"));
+                if scenario == "stale-queued" {
+                    move_selection();
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(version(), before);
+                    assert!(!state.model_session.has_review());
+                } else if queued {
                     unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
                     assert_eq!(version().revision, before.revision + 1);
                     let mut reopened = jueony_editor_native::open();
@@ -124,10 +157,11 @@ fn native_openai_a010_style_create_release_menu() {
                         assert_eq!(reopened.paragraph(revision, paragraph), Ok("로컬 원문"));
                         if label == "approved" { menu(owner, MenuCommand::Undo); }
                     }
-                } else if scenario == "decline" {
+                } else if matches!(scenario, "decline" | "stale-selection") {
                     assert_eq!(version(), before);
                 }
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("a010/{ext}/{scenario}: verified");
             }
         }
         set_institutional_policy_fixture(None);

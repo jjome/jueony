@@ -642,6 +642,11 @@ impl Jueony {
         self.host.remove_body_page(version, page, &approved.plan)
     }
 
+    /// Check the complete paragraph owning a page for original-paper capture.
+    pub fn body_page_paper_source(&self, version: DocumentVersion, page: u32) -> Result<Paragraph, DocumentError> {
+        self.host.body_page_paper_source(version, page)
+    }
+
     /// Review insertion of a complete page with its original paper.
     pub fn preview_body_page_paper_paste(
         &self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,

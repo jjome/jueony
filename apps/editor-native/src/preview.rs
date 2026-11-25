@@ -1777,6 +1777,17 @@ impl Preview {
         Ok((version, plan.page(), plan.text().len()))
     }
 
+    pub(crate) fn capture_body_page_paper_source(&self) -> Result<(DocumentVersion, u32, usize), DocumentError> {
+        let (version, at) = self.body_page_text_insertion()?;
+        let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        let paragraph = self.editor.body_page_paper_source(version, page)?;
+        let text = self.editor.paragraph(version, paragraph)?;
+        if at.paragraph != paragraph || text.encode_utf16().count() > 512 {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((version, page, text.len()))
+    }
+
     pub(crate) fn review_body_page_text_paste(
         &self, source: DocumentVersion, page: u32,
     ) -> Result<jueony_editor_native::BodyPageTextCopyPreview, DocumentError> {

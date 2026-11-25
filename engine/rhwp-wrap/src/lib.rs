@@ -2090,6 +2090,11 @@ impl Document {
     }
 
 
+    /// Identify the complete body paragraph eligible for original-paper capture.
+    pub fn body_page_paper_source(&self, page: u32) -> Result<BodyParagraph, EditDocumentError> {
+        self.inner.body_page_paper_source(page)
+    }
+
     /// Preview insertion of a different-paper body page after the exact target page.
     pub fn preview_body_page_paper_paste(
         &self, source: &Self, source_page: u32, target_page: u32,

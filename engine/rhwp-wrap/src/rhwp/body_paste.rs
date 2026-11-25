@@ -174,11 +174,12 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let (style_names, direction, source_shapes) = self.final_paste_paragraph_evidence(target)?;
+        let resolved_format = self.final_paste_resolved_format(target, &source_shapes).ok_or(unsupported)?;
         let insertion_shape = *source_shapes.last().ok_or(unsupported)?;
         let insertion_shape_bytes = self.final_paste_shape_bytes(insertion_shape).ok_or(unsupported)?;
         Ok(crate::FinalTwoLinePasteEvidence {
             target, source: paragraph.text.clone(), lines: lines.map(str::to_owned),
-            style_names, direction, source_shapes, insertion_shape_bytes,
+            style_names, direction, source_shapes, insertion_shape_bytes, resolved_format,
         })
     }
 
@@ -198,6 +199,11 @@ impl EngineDocument {
         if self.final_paste_shape_bytes(insertion_shape).as_ref() != Some(&evidence.insertion_shape_bytes) {
             return Err(mismatch);
         }
+        if self.final_paste_resolved_format(first, &evidence.source_shapes) != Some(evidence.resolved_format)
+            || self.final_paste_resolved_format(first, &[]) != self.final_paste_resolved_format(second, &[])
+        {
+            return Err(mismatch);
+        }
         let first_text = format!("{}{}", evidence.source, evidence.lines[0]);
         for (target, expected, prefix) in [
             (first, first_text.as_str(), evidence.source_shapes.as_slice()),
@@ -213,6 +219,70 @@ impl EngineDocument {
             }
         }
         Ok(())
+    }
+
+    fn final_paste_resolved_format(&self, target: BodyParagraph, shapes: &[u32]) -> Option<[u8; 32]> {
+        use ::rhwp::model::style::{FillType, HeadType};
+        use sha2::{Digest, Sha256};
+        use std::collections::HashMap;
+
+        let info = &self.core.document().doc_info;
+        let paragraph = body_paragraph(&self.core, target)?;
+        let mut para = info.para_shapes.get(usize::from(paragraph.para_shape_id))?.clone();
+        if para.head_type != HeadType::None || para.numbering_id != 0 {
+            return None;
+        }
+        let border = |id: u16| {
+            if id == 0 {
+                return Some(None);
+            }
+            let mut definition = info.border_fills.get(usize::from(id - 1))?.clone();
+            if definition.fill.image.is_some() || definition.fill.fill_type == FillType::Image {
+                return None;
+            }
+            definition.raw_data = None;
+            Some(Some(definition))
+        };
+        let para_border = border(para.border_fill_id)?;
+        let mut tabs = info.tab_defs.get(usize::from(para.tab_def_id))?.clone();
+        tabs.raw_data = None;
+        para.raw_data = None;
+        para.tab_def_id = 0;
+        para.border_fill_id = 0;
+
+        let mut digest = Sha256::new();
+        digest.update(b"jueony/final-two-line/resolved-format/1\0");
+        digest.update(Sha256::digest(serde_json::to_vec(&(para, tabs, para_border)).ok()?));
+        let mut resolved = HashMap::new();
+        for id in shapes {
+            let shape_digest = if let Some(value) = resolved.get(id) {
+                *value
+            } else {
+                let mut shape = character_shape(&self.core, *id)?.clone();
+                let mut fonts = Vec::with_capacity(7);
+                for (language, font_id) in shape.font_ids.iter().enumerate() {
+                    let mut font = info.font_faces.get(language)?.get(usize::from(*font_id))?.clone();
+                    if font.is_embedded || !font.bin_item_id_ref.is_empty() || font.resolved_bin_data_id.is_some()
+                        || font.subst_font.as_ref().is_some_and(|font| {
+                            font.is_embedded || !font.bin_item_id_ref.is_empty() || font.resolved_bin_data_id.is_some()
+                        })
+                    {
+                        return None;
+                    }
+                    font.raw_data = None;
+                    fonts.push(font);
+                }
+                let char_border = border(shape.border_fill_id)?;
+                shape.raw_data = None;
+                shape.font_ids = [0; 7];
+                shape.border_fill_id = 0;
+                let value = Sha256::digest(serde_json::to_vec(&(shape, fonts, char_border)).ok()?);
+                resolved.insert(*id, value);
+                value
+            };
+            digest.update(shape_digest);
+        }
+        Some(digest.finalize().into())
     }
 
     fn final_paste_shape_bytes(&self, id: u32) -> Option<Vec<u8>> {

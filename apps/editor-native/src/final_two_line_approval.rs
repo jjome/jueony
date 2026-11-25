@@ -66,12 +66,21 @@ impl FinalTwoLineReview {
             lines: self.lines.clone(),
             local_style: local_style.to_owned(),
             english_style: english_style.to_owned(),
+            resolved_format: Some(self.evidence.resolved_format()),
             direction: match rtl {
                 None => FinalTwoLineDirection::Default,
                 Some(false) => FinalTwoLineDirection::Ltr,
                 Some(true) => FinalTwoLineDirection::Rtl,
             },
         }
+    }
+
+    /// Check that a stored recording contains matching evidence for this freshly reviewed document.
+    pub fn verify_recording(&self, recorded: &FinalTwoLineRecording) -> Result<(), DocumentError> {
+        if recorded.resolved_format.is_none() || self.recording() != *recorded {
+            return Err(DocumentError::StaleVersion);
+        }
+        Ok(())
     }
 
     pub fn approve(self) -> ApprovedFinalTwoLinePaste {
@@ -144,7 +153,17 @@ mod tests {
             ).unwrap();
 
             // Both reviews produce the exact same persisted record, despite distinct saved shape evidence.
-            assert_eq!(plain_review.recording(), styled_review.recording());
+            let plain_record = plain_review.recording();
+            let styled_record = styled_review.recording();
+            assert_ne!(plain_record.resolved_format, styled_record.resolved_format);
+            assert_eq!(plain_review.verify_recording(&plain_record), Ok(()));
+            assert_eq!(styled_review.verify_recording(&plain_record), Err(DocumentError::StaleVersion));
+            let legacy = FinalTwoLineRecording { resolved_format: None, ..plain_record.clone() };
+            assert_eq!(plain_review.verify_recording(&legacy), Err(DocumentError::StaleVersion));
+            assert_eq!(
+                FinalTwoLineRecording { resolved_format: None, ..plain_record },
+                FinalTwoLineRecording { resolved_format: None, ..styled_record },
+            );
             assert_ne!(plain_review.evidence, styled_review.evidence);
         }
     }

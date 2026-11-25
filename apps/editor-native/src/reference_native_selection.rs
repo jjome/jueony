@@ -1,9 +1,8 @@
 use super::*;
 use jueony_editor_native::reference_index::{ReferenceId, ReferenceIndex, ReferenceMatches};
 
-#[cfg(test)]
 #[path = "reference_native_worker.rs"]
-mod worker;
+pub(super) mod worker;
 
 type Reader<'a> = dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
     -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + 'a;
@@ -36,7 +35,7 @@ impl NativeSources {
         Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots })
     }
 
-    fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
+    pub(super) fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
         if store.directory() != self.profile {
             return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
         }

@@ -123,6 +123,13 @@ impl LinkedFolder {
     pub(super) fn read_document_snapshot(
         &self, relative: &FolderRelativePath, identify: bool,
     ) -> Result<(Vec<u8>, Option<LinkedFileIdentity>), LinkedFolderError> {
+        let (bytes, identity, _) = self.read_document_held(relative, identify)?;
+        Ok((bytes, identity))
+    }
+
+    pub(super) fn read_document_held(
+        &self, relative: &FolderRelativePath, identify: bool,
+    ) -> Result<(Vec<u8>, Option<LinkedFileIdentity>, LinkedDocumentHold), LinkedFolderError> {
         let path = relative.as_path();
         let supported = path.extension().and_then(OsStr::to_str)
             .is_some_and(|ext| ["hwp", "hwpx", "pdf", "docx", "xlsx"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
@@ -137,7 +144,7 @@ impl LinkedFolder {
         }
         let directory = CheckedDirectory::open(&self.directory.join(parent))?;
         // Keep the ancestor locks through the read and share neither writes nor deletion.
-        let file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
+        let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(directory.path.join(name))?;
         let metadata = file.metadata()?;
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -151,12 +158,18 @@ impl LinkedFolder {
         }
         let identity = identify.then(|| LinkedFileIdentity::read(&file)).transpose()?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        file.take(MAX_LINKED_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
+        (&mut file).take(MAX_LINKED_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != metadata.len() {
             return Err(LinkedFolderError::Io(io::Error::new(io::ErrorKind::InvalidData, "document length changed")));
         }
-        Ok((bytes, identity))
+        Ok((bytes, identity, LinkedDocumentHold { _file: file, _directory: directory }))
     }
+}
+
+/// Keeps the verified document and its ancestors open without write or delete sharing.
+pub struct LinkedDocumentHold {
+    _file: File,
+    _directory: CheckedDirectory,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

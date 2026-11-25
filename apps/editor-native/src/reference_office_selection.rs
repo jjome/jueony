@@ -257,7 +257,7 @@ pub(super) fn select(
     };
     let original = sources.borrow().documents.iter().any(|(_, doc)| matches!(doc, Document::Excel(_)))
         .then_some(OriginalActions { bind: &bind, open: &open });
-    match search_citation(owner, count, false, false, &find, &preview, original)? {
+    match search_citation(owner, count, false, false, &find, &preview, original, None)? {
         Some(SearchCitation::Office(hit)) => sources.into_inner().selected(hit).map(Some).map_err(Temporary),
         Some(_) => Err(WrongFormat),
         None => Ok(None),

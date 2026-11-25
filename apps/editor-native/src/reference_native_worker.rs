@@ -1,22 +1,24 @@
 use super::*;
+use jueony_editor_native::workspaces::LinkedDocumentHold;
 use std::{
     sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}},
     thread,
 };
 
-pub(super) struct PendingSearch {
+pub(in super::super) struct PendingSearch {
     receiver: Receiver<Result<PreparedSearch, String>>,
     cancelled: Arc<AtomicBool>,
 }
 
-pub(super) struct PreparedSearch {
+pub(in super::super) struct PreparedSearch {
     generation: u64,
     sources: NativeSources,
     matches: ReferenceMatches,
+    hold: LinkedDocumentHold,
 }
 
 impl PendingSearch {
-    pub(super) fn start(
+    pub(in super::super) fn start(
         mut sources: NativeSources, generation: u64, query: String, question: bool,
         reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
@@ -40,7 +42,18 @@ impl PendingSearch {
                     }
                     snapshot
                 }, &query, question)?;
-                Ok(PreparedSearch { generation, sources, matches })
+                if stop.load(Ordering::Acquire) {
+                    return Err(ReferenceError::StaleCitation.to_string());
+                }
+                let source = &sources.slots[0];
+                let (bytes, identity, hold) = store.read_linked_original_held(sources.workspace, sources.folder, &source.path)
+                    .map_err(|error| error.to_string())?;
+                let digest: [u8; 32] = Sha256::digest(bytes).into();
+                if source.identity != Some(identity) || source.digest != Some(digest) {
+                    return Err(ReferenceError::StaleCitation.to_string());
+                }
+                sources.check_scope(&mut store)?;
+                Ok(PreparedSearch { generation, sources, matches, hold })
             })();
             if !stop.load(Ordering::Acquire) {
                 let _ = sender.send(result);
@@ -49,12 +62,16 @@ impl PendingSearch {
         Ok(Self { receiver, cancelled })
     }
 
-    pub(super) fn try_finish(&self) -> Option<Result<PreparedSearch, String>> {
+    pub(in super::super) fn try_finish(&self) -> Option<Result<PreparedSearch, String>> {
         match self.receiver.try_recv() {
             Ok(completion) => Some(completion),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(Err("참고 자료 검색 작업이 종료됐습니다.".into())),
         }
+    }
+
+    pub(in super::super) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -124,19 +141,22 @@ mod tests {
         }
         release.send(()).unwrap();
         let prepared = finish(&pending).unwrap();
-        let (_, hits) = prepared.confirm(&mut store, 1, &read).unwrap();
+        let (_, hits, hold) = prepared.confirm(&mut store, 1).unwrap();
         assert_eq!(hits.citations.len(), 1);
+        let parked = linked.join("parked.hwpx");
+        assert!(std::fs::rename(&file, &parked).is_err());
+        assert!(std::fs::write(&file, &bytes).is_err());
+        drop(hold);
 
         let (pending, release, _) = launch(&store, 2);
         release.send(()).unwrap();
-        assert!(finish(&pending).unwrap().confirm(&mut store, 3, &|_, _, _, _| panic!("stale request read a file")).is_err());
+        assert!(finish(&pending).unwrap().confirm(&mut store, 3).is_err());
 
         let (pending, release, _) = launch(&store, 4);
-        let parked = linked.join("parked.hwpx");
         std::fs::rename(&file, &parked).unwrap();
         std::fs::write(&file, &bytes).unwrap();
         release.send(()).unwrap();
-        assert!(finish(&pending).unwrap().confirm(&mut store, 4, &read).is_err());
+        assert!(finish(&pending).is_err());
 
         let (pending, release, done) = launch(&store, 5);
         let cancelled = Arc::clone(&pending.cancelled);
@@ -154,27 +174,18 @@ mod tests {
 
 impl Drop for PendingSearch {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+        self.cancel();
     }
 }
 
 impl PreparedSearch {
-    /// The caller must use the current scope and request generation. This final read can block.
-    pub(super) fn confirm(
-        self, store: &mut WorkspaceStore, generation: u64, reader: &Reader<'_>,
-    ) -> Result<(NativeSources, ReferenceMatches), String> {
+    pub(in super::super) fn confirm(
+        self, store: &mut WorkspaceStore, generation: u64,
+    ) -> Result<(NativeSources, ReferenceMatches, LinkedDocumentHold), String> {
         if generation != self.generation {
             return Err(ReferenceError::StaleCitation.to_string());
         }
         self.sources.check_scope(store)?;
-        let source = &self.sources.slots[0];
-        let snapshot = reader(store, self.sources.workspace, self.sources.folder, &source.path)
-            .map_err(|error| error.to_string())?;
-        self.sources.check_scope(store)?;
-        let digest: [u8; 32] = Sha256::digest(snapshot.0).into();
-        if source.identity != Some(snapshot.1) || source.digest != Some(digest) {
-            return Err(ReferenceError::StaleCitation.to_string());
-        }
-        Ok((self.sources, self.matches))
+        Ok((self.sources, self.matches, self.hold))
     }
 }

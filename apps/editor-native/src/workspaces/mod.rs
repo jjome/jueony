@@ -8,7 +8,7 @@ pub use style_gallery_preview::{StyleGalleryPreview, StyleGalleryPreviewError};
 
 pub use linked_folders::{
     FolderEntry, FolderEntryKind, FolderId, FolderListing, FolderRelativePath, LinkedFolder,
-    LinkedFileIdentity, LinkedFolderError,
+    LinkedDocumentHold, LinkedFileIdentity, LinkedFolderError,
 };
 pub use model::{
     ChatMessage, ChatThread, MessageRole, ThreadId, Workspace, WorkspaceChange, WorkspaceCommand,

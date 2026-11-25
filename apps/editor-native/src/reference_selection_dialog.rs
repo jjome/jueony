@@ -16,6 +16,7 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 mod office;
 #[path = "reference_native_selection.rs"]
 mod native;
+use native::worker::{PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -30,8 +31,8 @@ use windows::{
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
                 LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
-                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WS_BORDER,
+                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetTimer, KillTimer, SetWindowLongPtrW,
+                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WM_TIMER, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
@@ -62,6 +63,7 @@ const ATTACH: u16 = 113;
 const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
+const SEARCH_COMPLETION_TIMER: usize = 1;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
 
 #[derive(Debug)]
@@ -146,24 +148,39 @@ pub(crate) fn select_workspace_citation(
         return Err(WrongFormat);
     }
     let count = paths.len();
-    let sources = RefCell::new(native::NativeSources::new(store, workspace, revision, folder, paths).map_err(Reference)?);
+    let sources = RefCell::new(Some(native::NativeSources::new(store, workspace, revision, folder, paths.clone()).map_err(Reference)?));
     let store = RefCell::new(store);
     let find = |query: &str, question| {
-        let mut sources = sources.borrow_mut();
+        let mut slot = sources.borrow_mut();
+        let sources = slot.as_mut().ok_or("참고 자료를 다시 검색하세요.")?;
         let matches = sources.search(&mut store.borrow_mut(), &load_file, query, question)?;
-        let rows = matches.citations.into_iter().map(|citation| {
-            let (label, _) = sources.read(&citation)?;
-            let row = format!("{} · {}", visible_text(label), citation_location(&citation));
-            Ok((row, SearchCitation::Native(citation)))
-        }).collect::<Result<Vec<_>, String>>()?;
-        Ok((rows, matches.has_more, sources.unavailable_count()))
+        native_rows(sources, matches)
+    };
+    let start = |generation, query, question| {
+        let mut slot = sources.borrow_mut();
+        let sources = match slot.take() {
+            Some(sources) => sources,
+            None => native::NativeSources::new(&store.borrow(), workspace, revision, folder, paths.clone())
+                .map_err(|error| error.to_string())?,
+        };
+        PendingSearch::start(sources, generation, query, question, WorkspaceStore::read_linked_original_snapshot)
+    };
+    let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let (current, matches, hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
+        let rows = native_rows(&current, matches)?;
+        sources.replace(Some(current));
+        let result = publish(rows).map_err(|error| error.to_string());
+        drop(hold);
+        result
     };
     let preview = |hit: &SearchCitation| match hit {
-        SearchCitation::Native(citation) => sources.borrow().preview(&mut store.borrow_mut(), &load_file, citation),
+        SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
+            .preview(&mut store.borrow_mut(), &load_file, citation),
         _ => Err(WrongFormat.to_string()),
     };
     let bind_original = |hit: &SearchCitation| match hit {
-        SearchCitation::Native(citation) => sources.borrow().bind_original(&mut store.borrow_mut(), citation)
+        SearchCitation::Native(citation) => sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
+            .bind_original(&mut store.borrow_mut(), citation)
             .map(OriginalBinding::Native),
         _ => Err(WrongFormat.to_string()),
     };
@@ -172,14 +189,26 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
-    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original))? {
+    let background = (count == 1).then(|| BackgroundSearch::new(&start, &finish));
+    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original), background)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
     };
-    let selected = sources.into_inner().into_selection(citation)
+    let selected = sources.into_inner().ok_or_else(|| Windows(display_error()))?.into_selection(citation)
         .map_err(|error| Windows(Error::new(E_FAIL, error)))?;
     Ok(Some(SelectedReference::Native(selected)))
+}
+
+fn native_rows(
+    sources: &native::NativeSources, matches: jueony_editor_native::reference_index::ReferenceMatches,
+) -> Result<SearchOutput, String> {
+    let rows = matches.citations.into_iter().map(|citation| {
+        let (label, _) = sources.read(&citation)?;
+        let row = format!("{} · {}", visible_text(label), citation_location(&citation));
+        Ok((row, SearchCitation::Native(citation)))
+    }).collect::<Result<Vec<_>, String>>()?;
+    Ok((rows, matches.has_more, sources.unavailable_count()))
 }
 
 fn select_temporary(
@@ -211,7 +240,7 @@ fn select_temporary(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, true, false, &find, &preview, None)? {
+    match search_citation(owner, 1, true, false, &find, &preview, None, None)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -220,12 +249,12 @@ fn select_temporary(
 
 fn search_citation(
     owner: HWND, count: usize, questions: bool, refresh: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
-    original: Option<OriginalActions<'_>>,
+    original: Option<OriginalActions<'_>>, background: Option<BackgroundSearch<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
-        insufficient: Cell::new(false), original, bound_original: RefCell::new(None),
+        insufficient: Cell::new(false), original, background, bound_original: RefCell::new(None),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
         .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)
@@ -454,8 +483,41 @@ impl SearchCitation {
     }
 }
 
-type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool, usize), String> + 'a;
+type SearchOutput = (Vec<(String, SearchCitation)>, bool, usize);
+type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<SearchOutput, String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
+type SearchStart<'a> = dyn Fn(u64, String, bool) -> Result<PendingSearch, String> + 'a;
+type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
+    -> Result<(), String> + 'a;
+
+struct BackgroundSearch<'a> {
+    start: &'a SearchStart<'a>,
+    publish: &'a SearchPublish<'a>,
+    generation: Cell<u64>,
+    pending: RefCell<Option<(u64, String, PendingSearch)>>,
+}
+
+impl<'a> BackgroundSearch<'a> {
+    fn new(start: &'a SearchStart<'a>, publish: &'a SearchPublish<'a>) -> Self {
+        Self { start, publish, generation: Cell::new(0), pending: RefCell::new(None) }
+    }
+
+    fn invalidate(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+    }
+
+    fn cancel_outdated(&self, window: HWND) {
+        self.invalidate();
+        let mut pending = self.pending.borrow_mut();
+        if let Some((_, _, job)) = pending.as_ref() {
+            job.cancel();
+            if job.try_finish().is_some() {
+                pending.take();
+                let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+            }
+        }
+    }
+}
 
 enum OriginalBinding {
     Native(LinkedOriginal),
@@ -477,6 +539,7 @@ struct OriginalActions<'a> {
 }
 
 struct Search<'a> {
+    background: Option<BackgroundSearch<'a>>,
     original: Option<OriginalActions<'a>>,
     bound_original: RefCell<Option<(SearchCitation, OriginalBinding)>>,
     count: usize,
@@ -528,7 +591,51 @@ impl Search<'_> {
             self.last_mode.set(Some(question));
             set_buttons(window, [(REFRESH, true)])?;
         }
-        match (self.find)(&query, question) {
+        if let Some(background) = &self.background {
+            let mut pending = background.pending.borrow_mut();
+            if pending.is_some() {
+                return set_text(window, STATUS, "이전 검색이 끝나면 다시 검색하세요.");
+            }
+            background.invalidate();
+            let generation = background.generation.get();
+            if unsafe { SetTimer(Some(window), SEARCH_COMPLETION_TIMER, 50, None) } == 0 {
+                return set_text(window, STATUS, "검색 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            match (background.start)(generation, query.clone(), question) {
+                Ok(job) => {
+                    *pending = Some((generation, query, job));
+                    return set_text(window, STATUS, "선택한 참고 자료를 검색하는 중입니다.");
+                }
+                Err(error) => {
+                    let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+                    return set_text(window, STATUS, &error);
+                }
+            }
+        }
+        self.show_results(window, query.clone(), (self.find)(&query, question))
+    }
+
+    fn complete(&self, window: HWND) -> windows::core::Result<()> {
+        let Some(background) = &self.background else { return Ok(()) };
+        let mut pending = background.pending.borrow_mut();
+        let Some((_, _, job)) = pending.as_ref() else { return Ok(()) };
+        let Some(result) = job.try_finish() else { return Ok(()) };
+        let (generation, query, _) = pending.take().unwrap();
+        let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+        if generation != background.generation.get() {
+            return set_text(window, STATUS, "검색어가 바뀌었습니다. 다시 검색하세요.");
+        }
+        let result = result.and_then(|result| {
+            (background.publish)(result, generation, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
+        });
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => set_text(window, STATUS, &error),
+        }
+    }
+
+    fn show_results(&self, window: HWND, query: String, results: Result<SearchOutput, String>) -> windows::core::Result<()> {
+        match results {
             Ok((results, has_more, unavailable)) => {
                 let count = results.len();
                 let mut status = if count == 0 {
@@ -565,6 +672,7 @@ impl Search<'_> {
             return Ok(true);
         }
         if id == QUERY && notification == EN_CHANGE {
+            if let Some(background) = &self.background { background.cancel_outdated(window); }
             self.last_mode.set(None);
             if self.refresh { set_buttons(window, [(REFRESH, false)])?; }
             self.reset(window)?;
@@ -787,6 +895,18 @@ unsafe extern "system" fn dialog_proc(
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == WM_TIMER && word.0 == SEARCH_COMPLETION_TIMER {
+        let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+        if let Some(state) = unsafe { pointer.as_ref() }
+            && let Stage::Search(search) = &state.stage
+            && !state.busy.replace(true)
+        {
+            let result = search.complete(window);
+            state.busy.set(false);
+            finish_command(window, state, result.map(|()| false));
+        }
+        return 1;
+    }
     if message != WM_COMMAND {
         return 0;
     }
@@ -986,6 +1106,92 @@ mod original_preview_tests {
         exercise_original(true);
     }
 
+    #[test]
+    fn linked_worker_dialog_does_not_publish_after_query_change_or_destroy() {
+        use std::{sync::mpsc, time::{Duration, Instant}};
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 검색 창" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, scratch.path()).unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let document = editor.paste_body(blank, at, at, "합성 근거 47000").unwrap().version;
+        let file = scratch.path().join("worker.hwpx");
+        let bytes = editor.encode_document(document, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let relative = FolderRelativePath::parse(Path::new("worker.hwpx")).unwrap();
+        let store = RefCell::new(store);
+        let (entered, ready) = mpsc::channel();
+        let release = RefCell::new(None);
+        let start = |generation, query, question| {
+            let store = store.borrow();
+            let sources = native::NativeSources::new(&store, workspace, store.state().revision(), folder, vec![relative.clone()])
+                .map_err(|error| error.to_string())?;
+            let (resume, gate) = mpsc::channel();
+            release.replace(Some(resume));
+            let entered = entered.clone();
+            PendingSearch::start(sources, generation, query, question, move |store, workspace, folder, path| {
+                let snapshot = store.read_linked_original_snapshot(workspace, folder, path);
+                entered.send(()).unwrap();
+                gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                snapshot
+            })
+        };
+        let published = Cell::new(0);
+        let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+            let (sources, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
+            publish(native_rows(&sources, matches)?).map_err(|error| error.to_string())?;
+            published.set(published.get() + 1);
+            Ok(())
+        };
+        let state = DialogState::new(Stage::Search(Search {
+            background: Some(BackgroundSearch::new(&start, &finish)),
+            original: None, bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
+            last_mode: Cell::new(None), find: &|_, _| panic!("search ran on the UI thread"),
+            preview: &|_| panic!("no preview"), results: RefCell::new(None),
+            selected: RefCell::new(None), insufficient: Cell::new(false),
+        }));
+        let Stage::Search(search) = &state.stage else { unreachable!() };
+        let template = dialog_template("합성 검색", 296, &SEARCH_CONTROLS);
+        let module = unsafe { GetModuleHandleW(None) }.unwrap();
+        let window = unsafe {
+            CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
+        }.unwrap();
+        let begin = || {
+            set_text(window, QUERY, "47000").unwrap();
+            let button = control(window, SEARCH).unwrap();
+            unsafe { SendMessageW(window, WM_COMMAND, Some(WPARAM(SEARCH.into())), Some(LPARAM(button.0 as isize))) };
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        let finish_pending = || {
+            release.take().unwrap().send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while search.background.as_ref().unwrap().pending.borrow().is_some() {
+                unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(SEARCH_COMPLETION_TIMER)), None) };
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        begin();
+        set_text(window, QUERY, "48000").unwrap();
+        finish_pending();
+        assert_eq!(published.get(), 0);
+        begin();
+        finish_pending();
+        assert_eq!(published.get(), 1);
+        assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), 1);
+        std::fs::write(&file, &bytes).unwrap();
+        begin();
+        unsafe { DestroyWindow(window) }.unwrap();
+        drop(state);
+        release.take().unwrap().send(()).unwrap();
+        assert_eq!(published.get(), 1);
+    }
+
     fn exercise_original(table_cell: bool) {
         let scratch = tempfile::tempdir().unwrap();
         let linked = scratch.path().join("linked");
@@ -1055,6 +1261,7 @@ mod original_preview_tests {
                 _ => panic!("native token"),
             };
             let state = DialogState::new(Stage::Search(Search {
+                background: None,
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
                 last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),

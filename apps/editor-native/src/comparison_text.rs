@@ -1,6 +1,8 @@
 use std::fmt::Write;
 
-use jueony_editor_native::document_compare::{ComparedParagraph, DocumentComparison, FlatTableComparison, ParagraphChangeKind};
+use jueony_editor_native::{ParagraphAlignment, document_compare::{
+    ComparedParagraph, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
+}};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
 
@@ -29,14 +31,62 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         after.push_str(&right);
     }
     if changes.is_empty() {
-        let equal = "비교한 일반 본문에 변경이 없습니다.";
+        let equal = if comparison.paragraph_alignment_changes().is_empty() {
+            "비교한 일반 본문에 변경이 없습니다."
+        } else {
+            "비교한 일반 본문 텍스트에 변경이 없습니다."
+        };
         before.push_str(equal);
         after.push_str(equal);
     }
     if let Some(table) = comparison.flat_table() {
         append_flat_table(&mut before, &mut after, table);
     }
+    append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     (before, after)
+}
+
+fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: &[ParagraphAlignmentChange]) {
+    if changes.is_empty() {
+        return;
+    }
+    const HEADING: &str = "\n\n본문 문단 정렬 변경\n";
+    const OMITTED: &str = "\n이후 문단 정렬 변경은 표시 한도를 넘었습니다.";
+    let mut remaining = MAX_DISPLAY_BYTES.saturating_sub(before.len().max(after.len()));
+    if remaining < HEADING.len() + OMITTED.len() {
+        if remaining >= OMITTED.len() {
+            before.push_str(OMITTED);
+            after.push_str(OMITTED);
+        }
+        return;
+    }
+    before.push_str(HEADING);
+    after.push_str(HEADING);
+    remaining -= HEADING.len() + OMITTED.len();
+    let label = |alignment| match alignment {
+        ParagraphAlignment::Justify => "양쪽",
+        ParagraphAlignment::Left => "왼쪽",
+        ParagraphAlignment::Right => "오른쪽",
+        ParagraphAlignment::Center => "가운데",
+        ParagraphAlignment::Distribute => "배분",
+        ParagraphAlignment::Split => "나눔",
+    };
+    for (index, change) in changes.iter().enumerate() {
+        let row = |at: jueony_editor_native::Paragraph, alignment| {
+            format!("{}. {}구역 {}문단 · {} 정렬\n", index + 1, at.section + 1, at.index + 1, label(alignment))
+        };
+        let left = row(change.before_address, change.before_alignment);
+        let right = row(change.after_address, change.after_alignment);
+        let needed = left.len().max(right.len());
+        if needed > remaining {
+            before.push_str(OMITTED);
+            after.push_str(OMITTED);
+            break;
+        }
+        before.push_str(&left);
+        after.push_str(&right);
+        remaining -= needed;
+    }
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
@@ -123,6 +173,55 @@ mod tests {
         assert!(after.starts_with("이후 😀"));
         assert!(before.ends_with("비교 문서의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."));
         assert_eq!(before.split_once("\n\n").unwrap().1, after.split_once("\n\n").unwrap().1);
+    }
+
+    #[test]
+    fn shows_alignment_and_each_address_without_editing_opened_documents() {
+        use jueony_editor_native::{DocumentError, TextPosition};
+        use jueony_editor_native::document_compare::compare_documents;
+        let mut editor = open();
+        let at = Paragraph { section: 0, index: 0 };
+        let seed = editor.create_document().unwrap();
+        let seed = editor.replace_text(ReplaceText {
+            version: seed, range: TextRange { paragraph: at, bytes: 0..0 }, replacement: "같은 문장🙂",
+        }).unwrap();
+        let seed = editor.set_paragraph_alignment(seed, at, ParagraphAlignment::Left).unwrap();
+        let left = editor.encode_document(seed, DocumentFormat::Hwp).unwrap();
+        let before = editor.open_document(&left).unwrap();
+        let right = editor.split_paragraph(seed, TextPosition { paragraph: at, byte: 0 }).unwrap();
+        let right = editor.set_paragraph_alignment(right.version, right.caret.paragraph, ParagraphAlignment::Right).unwrap();
+        let right = editor.encode_document(right, DocumentFormat::Hwpx).unwrap();
+        let after = editor.open_document(&right).unwrap();
+        let before_bytes = editor.encode_document(before, DocumentFormat::Hwp).unwrap();
+        let after_bytes = editor.encode_document(after, DocumentFormat::Hwpx).unwrap();
+        let report = compare_documents(&editor, before, &editor, after).unwrap();
+        let (left, right) = comparison_text(&report);
+        assert!(left.contains("1. 추가\n해당 문단 없음"));
+        assert!(right.contains("1. 추가\n1구역 1문단"));
+        assert!(left.ends_with("본문 문단 정렬 변경\n1. 1구역 1문단 · 왼쪽 정렬\n"), "{left}");
+        assert!(right.ends_with("본문 문단 정렬 변경\n1. 1구역 2문단 · 오른쪽 정렬\n"), "{right}");
+        assert!(editor.encode_document(before, DocumentFormat::Hwp).unwrap() == before_bytes);
+        assert!(editor.encode_document(after, DocumentFormat::Hwpx).unwrap() == after_bytes);
+        assert_eq!(editor.undo(before), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(editor.undo(after), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn alignment_rows_are_truncated_together_after_existing_output() {
+        let at = jueony_editor_native::Paragraph { section: 0, index: 0 };
+        let mut before = "x".repeat(MAX_DISPLAY_BYTES - 200);
+        let mut after = "y".repeat(MAX_DISPLAY_BYTES - 200);
+        let row = ParagraphAlignmentChange {
+            before_address: at, after_address: at,
+            before_alignment: ParagraphAlignment::Left, after_alignment: ParagraphAlignment::Right,
+        };
+        append_paragraph_alignment(&mut before, &mut after, &[row; 8]);
+        for column in [&before, &after] {
+            assert!(column.len() <= MAX_DISPLAY_BYTES);
+            assert!(column.contains("1. 1구역 1문단"));
+            assert!(column.ends_with("이후 문단 정렬 변경은 표시 한도를 넘었습니다."));
+        }
+        assert_eq!(before.matches("1구역").count(), after.matches("1구역").count());
     }
 
     #[test]

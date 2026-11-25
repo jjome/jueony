@@ -16,6 +16,8 @@ const FILE_LIST_DIRECTORY: u32 = 0x0001;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const FILE_SHARE_READ: u32 = 0x0001;
 const FILE_SHARE_WRITE: u32 = 0x0002;
+const FILE_SHARE_DELETE: u32 = 0x0004;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 
 const MAX_PATH_COMPONENTS: usize = 128;
 const MAX_PATH_UNITS: usize = 32_766;
@@ -64,6 +66,14 @@ impl LinkedFolder {
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+
+    pub(super) fn checked_watch_parent(&self, parent: &Path) -> Result<CheckedDirectory, LinkedFolderError> {
+        let root = absolute_parts(&self.directory).ok_or(LinkedFolderError::InvalidRoot)?.0;
+        if !is_local_drive(&root) {
+            return Err(LinkedFolderError::InvalidRoot);
+        }
+        CheckedDirectory::open(&self.directory.join(parent))
     }
 
     pub(super) fn is_valid(&self) -> bool {
@@ -269,6 +279,16 @@ pub(crate) struct CheckedDirectory {
 }
 
 impl CheckedDirectory {
+    pub(super) fn open_notification_handle(&self) -> Result<(File, LinkedFileIdentity), LinkedFolderError> {
+        let expected = self.identity()?;
+        let file = open_directory_with_flags(&self.path,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_FLAG_OVERLAPPED)?;
+        if LinkedFileIdentity::read(&file)? != expected {
+            return Err(io::Error::other("notification directory identity changed").into());
+        }
+        Ok((file, expected))
+    }
+
     pub(super) fn handles(&self) -> &[File] {
         &self.ancestors
     }
@@ -373,12 +393,16 @@ impl CheckedDirectory {
 }
 
 fn open_directory(path: &Path, share_mode: u32) -> Result<File, LinkedFolderError> {
+    open_directory_with_flags(path, share_mode, 0)
+}
+
+fn open_directory_with_flags(path: &Path, share_mode: u32, flags: u32) -> Result<File, LinkedFolderError> {
     // Open the component itself. Keep directory handles live so the components cannot be
     // renamed or replaced through an ordinary open between validation and enumeration.
     let file = OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
         .share_mode(share_mode)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | flags)
         .open(path)?;
     let metadata = file.metadata()?;
     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {

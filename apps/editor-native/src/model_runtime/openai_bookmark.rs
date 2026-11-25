@@ -335,6 +335,14 @@ impl OpenAiResponses {
             "Propose the locally specified next paragraph style at slot 0.")
     }
 
+    pub fn generate_page_hide(&self, request: GenerationRequest<'_>, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration) -> Result<(), ModelFailure> {
+        self.send_single_slot_tool(
+            request, key, cancellation, timeout, "set_page_hide",
+            "Propose applying the local page hiding settings to slot 0.",
+        )
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

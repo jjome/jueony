@@ -203,3 +203,7 @@ mod line_numbers_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_next_style_winhttp_test.rs"]
 mod next_style_winhttp_test;
+
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_page_hide_winhttp_test.rs"]
+mod page_hide_winhttp_test;

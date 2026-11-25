@@ -366,6 +366,10 @@ mod tests {
     fn a021_local_story_creation_requires_current_confirmed_review() {
         use std::cell::RefCell;
         use crate::{agent_edit_controller::{ReviewApplication, ReviewDecision}, model_session::ModelSession};
+        use jueony_editor_native::{
+            document_history::WorkspaceHistory,
+            workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore},
+        };
 
         let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
         let start = BodyParagraph { section: 0, paragraph: 0 };
@@ -374,24 +378,34 @@ mod tests {
         }).unwrap();
         seed.insert_section_break(TextPosition { paragraph: start, byte: 5 }).unwrap();
         let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
+        store.set_work_root(workspace, Some(&root)).unwrap();
         let tab = DocumentTabId::new(1).unwrap();
         let at = jueony_editor_native::TextPosition {
             paragraph: jueony_editor_native::Paragraph { section: 1, index: 0 }, byte: 0,
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = seed.encode(format).unwrap();
-            let path = scratch.path().join(format!("input.{ext}"));
-            std::fs::write(&path, &bytes).unwrap();
             for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let filename = format!("input-{kind:?}.{ext}");
+                let path = root.join(&filename);
+                std::fs::write(&path, &bytes).unwrap();
                 let view = RefCell::new(Preview::new().unwrap());
                 view.borrow_mut().open_file(path.clone()).unwrap();
                 assert!(matches!(view.borrow().prepare_header_footer_creation(tab, kind), Err(DocumentError::Unsupported)));
                 assert!(view.borrow_mut().browse_page(PageDirection::Next).unwrap());
                 view.borrow_mut().return_from_story(at);
                 let version = view.borrow().version;
+                view.borrow_mut().editor.bind_workspace_edit_policy(version, Some(scratch.path().to_owned()), path.clone());
                 let session = ModelSession::default();
                 let stage = || session.prepare_header_footer_creation(&view.borrow(), tab, kind).unwrap().0;
-                let apply = |id, active| session.apply_document_review(id, &view, Some(active), || false, || unreachable!(), || Ok(None));
+                let apply = |id, active| session.apply_document_review(
+                    id, &view, Some(active), || false, || unreachable!(), || Ok(Some(scratch.path().to_owned())),
+                );
                 let cancelled = stage();
                 assert!(matches!(apply(cancelled, 1), ReviewApplication::Ignored));
                 assert!(matches!(session.resolve_document_review(cancelled, Ok(false)), ReviewDecision::Notice(_)));
@@ -403,7 +417,16 @@ mod tests {
                 assert!(view.borrow_mut().browse_page(PageDirection::Previous).unwrap());
                 assert!(matches!(apply(moved, 1), ReviewApplication::Notice(_)));
                 assert!(view.borrow_mut().browse_page(PageDirection::Next).unwrap());
+                let locked = stage();
+                assert!(matches!(session.resolve_document_review(locked, Ok(true)), ReviewDecision::Queue));
+                let work_root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                let policy = WorkspaceMutations::for_workspace(work_root, scratch.path(), workspace).unwrap();
+                let relative = FolderRelativePath::parse(std::path::Path::new(&filename)).unwrap();
+                policy.protect_file(&relative, true).unwrap();
+                assert!(matches!(apply(locked, 1), ReviewApplication::Notice(_)));
+                policy.protect_file(&relative, false).unwrap();
                 assert_eq!(view.borrow_mut().editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(view.borrow().editor.workspace_history_document_id(version, &mut store, workspace).unwrap(), None);
                 let stale = view.borrow().prepare_header_footer_creation(tab, kind).unwrap().respond(true).unwrap();
                 let accepted = stage();
                 assert!(matches!(session.resolve_document_review(accepted, Ok(true)), ReviewDecision::Queue));
@@ -431,6 +454,17 @@ mod tests {
                 assert_eq!(view.editor.create_header_footer(edited, 1, kind, HeaderFooterPages::All),
                     Err(DocumentError::HeaderFooterAlreadyDeclared));
                 assert!(view.editor.header_footers(edited, 0).unwrap().is_empty());
+                let id = view.editor.workspace_history_document_id(edited, &mut store, workspace).unwrap().unwrap();
+                let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
+                let versions = history.versions(&id, view.preferred_format()).unwrap();
+                let [event] = versions.as_slice() else { panic!("expected one approved event") };
+                let before = history.read_before_version(&id, view.preferred_format(), &event.id).unwrap().unwrap();
+                let after = history.read_version(&id, view.preferred_format(), &event.id).unwrap().unwrap();
+                let mut archived = open();
+                let previous = archived.open_document(&before).unwrap();
+                let current = archived.open_document(&after).unwrap();
+                assert!(archived.header_footers(previous, 1).unwrap().is_empty());
+                assert_eq!(archived.direct_page_header_footer(current, 1, kind).unwrap(), Some(declared));
                 let output = scratch.path().join(format!("copy-{kind:?}.{ext}"));
                 view.save_new_file(output.clone()).unwrap();
                 let mut reader = open();

@@ -245,18 +245,15 @@ mod tests {
             let undone = editor.undo(applied).unwrap();
             assert_eq!(editor.paragraph(undone, paragraph).unwrap(), "원본");
 
-            // An unavailable Git repository leaves the successfully edited revision intact.
-            let backend = scratch.path().join("DocumentHistory");
-            let suspended = scratch.path().join("held-history");
-            fs::rename(&backend, &suspended).unwrap();
-            fs::write(&backend, b"blocked").unwrap();
+            // The Git writer can fail independently of the pack worker and approved edit.
+            let writer_lock = scratch.path().join(format!("DocumentHistory/workspace-{}.git/jueony-history.lock", workspace.get()));
+            let blocked_writer = fs::OpenOptions::new().read(true).share_mode(0).open(writer_lock).unwrap();
             let pending = capture(&editor, undone);
             let (applied, _) = apply(&mut editor, undone, false).unwrap();
             assert!(pending.record(&editor, applied).is_err());
             assert_eq!(editor.paragraph(applied, paragraph).unwrap(), "승인 원본");
             assert_eq!(fs::read(&path).unwrap(), disk);
-            fs::remove_file(&backend).unwrap();
-            fs::rename(suspended, backend).unwrap();
+            drop(blocked_writer);
             assert_eq!(history.versions(&permanent, format).unwrap().len(), 2);
             let blank = editor.create_document().unwrap();
             assert!(editor.capture_approved_edit_history(blank, scratch.path(), format).unwrap().is_none());

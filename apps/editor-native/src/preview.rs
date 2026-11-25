@@ -6515,18 +6515,15 @@ mod tests {
             assert_eq!(history.versions(&id, format).unwrap().len(), 2);
             policy.protect_file(&relative, false).unwrap();
 
-            let backend = scratch.path().join("DocumentHistory");
-            let parked = scratch.path().join("parked-history");
-            fs::rename(&backend, &parked).unwrap();
-            fs::write(&backend, b"blocked history").unwrap();
+            use std::os::windows::fs::OpenOptionsExt;
+            let writer_lock = scratch.path().join(format!("DocumentHistory/workspace-{}.git/jueony-history.lock", workspace.get()));
+            let blocked_writer = fs::OpenOptions::new().read(true).share_mode(0).open(writer_lock).unwrap();
             let blocked = stage("blocked-git");
             assert!(matches!(session.resolve_document_review(blocked, Ok(true)), ReviewDecision::Queue));
             assert!(matches!(apply(blocked), ReviewApplication::ChangedWithHistoryError));
             assert_eq!(preview.borrow().paragraph_snapshot().unwrap().text, "승인 원문");
             assert_eq!(fs::read(&path).unwrap(), disk);
-            assert_eq!(fs::read(&backend).unwrap(), b"blocked history");
-            fs::remove_file(&backend).unwrap();
-            fs::rename(parked, backend).unwrap();
+            drop(blocked_writer);
             assert_eq!(history.versions(&id, format).unwrap().len(), 2);
         }
     }

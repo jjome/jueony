@@ -129,8 +129,19 @@ mod tests {
 
     #[test]
     fn a007_page_break_only_approval_keeps_cell_page_and_title_flags() {
-        use jueony_editor_native::{CellTextRange, ReplaceCellText};
+        use crate::{agent_edit_controller::{ReviewApplication, ReviewDecision}, model_session::ModelSession};
+        use jueony_editor_native::{
+            CellTextRange, ReplaceCellText, document_history::WorkspaceHistory,
+            workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+        };
+        use std::cell::RefCell;
         let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
+        store.set_work_root(workspace, Some(&root)).unwrap();
         let mut author = jueony_editor_native::open();
         let blank = author.create_document().unwrap();
         let anchor = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
@@ -150,7 +161,7 @@ mod tests {
                 let before = TablePagination { page_break: old, header_rows: 1, repeat_header: true };
                 let revision = author.open_document(&author.encode_document(seeded, format).unwrap()).unwrap();
                 let revision = author.set_table_pagination(revision, table, before).unwrap();
-                let input = scratch.path().join(format!("input-{old:?}.{extension}"));
+                let input = root.join(format!("input-{old:?}.{extension}"));
                 let bytes = author.encode_document(revision, format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
                 let mut preview = Preview::new().unwrap();
@@ -174,13 +185,34 @@ mod tests {
                 assert!(matches!(preview.apply_agent_table_page_break(4, wrong_caret), Err(AgentEditError::ChangedContext)));
                 preview.publish_cell_caret(version, caret);
                 let stale = prepare(&preview).respond(true).unwrap();
-                let approval = prepare(&preview).respond(true).unwrap();
-                preview.apply_agent_table_page_break(4, approval).unwrap();
+                let session = ModelSession::default();
+                let (review, text) = preview.prepare_agent_table_page_break(4, new).unwrap();
+                let approval = session.prepare_table_page_break(&preview, 4, review, text).unwrap().0;
+                assert!(matches!(session.resolve_document_review(approval, Ok(true)), ReviewDecision::Queue));
+                let preview = RefCell::new(preview);
+                assert!(matches!(session.apply_document_review(
+                    approval, &preview, Some(4), || false, || unreachable!(), || Ok(Some(scratch.path().to_owned())),
+                ), ReviewApplication::Changed));
+                let mut preview = preview.into_inner();
                 let edited = preview.version;
                 assert_eq!(edited.revision, version.revision + 1);
                 assert_eq!(preview.page().unwrap().index, page);
                 assert_eq!(preview.cell_view_location(), Some(selection));
                 assert!(matches!(preview.apply_agent_table_page_break(4, stale), Err(AgentEditError::ChangedContext)));
+
+                let format = preview.preferred_format();
+                let id = preview.editor.workspace_history_document_id(edited, &mut store, workspace).unwrap().unwrap();
+                let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
+                let versions = history.versions(&id, format).unwrap();
+                let [event] = versions.as_slice() else { panic!("expected one approved event") };
+                let previous = history.read_before_version(&id, format, &event.id).unwrap().unwrap();
+                let current = history.read_version(&id, format, &event.id).unwrap().unwrap();
+                let mut archived = jueony_editor_native::open();
+                let previous = archived.open_document(&previous).unwrap();
+                let current = archived.open_document(&current).unwrap();
+                assert_eq!(archived.table_pagination(previous, table), Ok(before));
+                assert_eq!(archived.table_pagination(current, table), Ok(TablePagination { page_break: new, ..before }));
+                assert_eq!(archived.cell_paragraph(current, other), Ok("이웃값"));
 
                 let copy = scratch.path().join(format!("copy-{old:?}.{extension}"));
                 preview.editor.save_new_file(edited, copy.clone()).unwrap();

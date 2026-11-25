@@ -8,6 +8,66 @@ thread_local! {
 #[path = "../tests/support/word_fixture.rs"]
 mod docx_import_fixture;
 
+fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetDlgItem, GetWindow,
+        GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG,
+        WM_COMMAND, WM_GETTEXT,
+    };
+    windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    struct Probe { owner: HWND, button: i32, text: Option<String> }
+    fn text(hwnd: HWND) -> String {
+        let mut buffer = [0_u16; 4096];
+        let mut count = 0;
+        let read = unsafe { SendMessageTimeoutW(hwnd, WM_GETTEXT, WPARAM(buffer.len()),
+            LPARAM(buffer.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 250, Some(&mut count)) };
+        if read.0 == 0 { return String::new(); }
+        String::from_utf16_lossy(&buffer[..count])
+    }
+    unsafe extern "system" fn visit(dialog: HWND, context: LPARAM) -> windows::core::BOOL {
+        let probe = unsafe { &mut *(context.0 as *mut Probe) };
+        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner)
+            || text(dialog) != "Word 텍스트 사본 검토" {
+            return true.into();
+        }
+        let Ok(button) = (unsafe { GetDlgItem(Some(dialog), probe.button) }) else { return true.into() };
+        let mut message = String::new();
+        let mut child = unsafe { GetWindow(dialog, GW_CHILD) };
+        while let Ok(control) = child {
+            message.push_str(&text(control));
+            child = unsafe { GetWindow(control, GW_HWNDNEXT) };
+        }
+        const BM_CLICK: u32 = 0x00f5;
+        if unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }.is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            // A button on an inactive desktop can ignore BM_CLICK.
+            if unsafe { GetDlgItem(Some(dialog), probe.button) }.ok() == Some(button) {
+                let _ = unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(probe.button as usize), LPARAM(button.0 as isize)) };
+            }
+            probe.text = Some(message);
+            return false.into();
+        }
+        true.into()
+    }
+    let owner_thread = unsafe { GetWindowThreadProcessId(owner, None) };
+    let desktop = unsafe { GetThreadDesktop(owner_thread) }.0.addr();
+    let owner = owner.0.addr();
+    std::thread::spawn(move || {
+        let mut probe = Probe { owner: HWND(owner as _), button: if accept { IDYES.0 } else { IDNO.0 }, text: None };
+        if unsafe { SetThreadDesktop(HANDLE(desktop as _)) }.as_bool() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                let _ = unsafe { EnumThreadWindows(owner_thread, Some(visit), LPARAM((&raw mut probe) as isize)) };
+                if let Some(text) = probe.text.take() { return text; }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        eprintln!("The isolated DOCX review child could not answer its owned HWND");
+        std::process::exit(1);
+    })
+}
+
 #[test]
 fn docx_import_shell_selection_approval_and_file_races() {
     use crate::file_dialog::modal_test::{DOCX_SOURCE_REQUEST, FORM_SAVE_REQUEST};
@@ -26,13 +86,21 @@ fn docx_import_shell_selection_approval_and_file_races() {
         let profile = tempfile::tempdir().unwrap();
         let source = profile.path().join("source.docx");
         let target = profile.path().join("copy.hwpx");
+        let initial = profile.path().join("initial.hwpx");
         let bytes = docx();
         std::fs::write(&source, &bytes).unwrap();
+        let mut seed = jueony_editor_native::open();
+        let empty = seed.create_document().unwrap();
+        seed.save_new_file(empty, initial.clone()).unwrap();
+        let initial_bytes = std::fs::read(&initial).unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
         state.load_view_profile(ProfileDirectory::from_local_app_data(profile.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(hwnd).unwrap();
+        state.open_document_path(hwnd, initial.clone());
+        let view = ViewPreferences::Percent(jueony_editor_native::view_preferences::ZoomPercent::new(175).unwrap());
+        state.view.set(View::from_preference(view));
         let active = state.active_document_tab().unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let choose = |cancel, approval: Option<DocxApproval>| {
@@ -46,12 +114,18 @@ fn docx_import_shell_selection_approval_and_file_races() {
         };
         choose(true, None);
         assert!(!target.exists());
-        choose(false, Some(|_, _, message| {
-            assert!(message.contains("원본 SHA-256"));
-            assert!(message.contains("table structure"));
-            false
-        }));
+        let reject = answer_docx_review(hwnd, false);
+        choose(false, None);
+        let review = reject.join().unwrap();
+        assert!(review.contains("원본 SHA-256"));
+        assert!(review.contains("table structure"));
+        assert!(review.contains("styles, fonts"));
+        assert!(review.contains("embedded objects"));
+        assert!(review.contains("tracked changes"));
         assert!(!target.exists());
+        assert_eq!(state.active_document_tab(), Some(active));
+        assert_eq!(state.preview.borrow().file_path(), Some(initial.as_path()));
+        assert_eq!(state.view.get().preference(), view);
         choose(false, Some(|source, _, _| {
             std::fs::write(source, changed_docx()).unwrap();
             true
@@ -69,7 +143,9 @@ fn docx_import_shell_selection_approval_and_file_races() {
         assert_eq!(state.active_document_tab(), Some(active));
         std::fs::remove_file(&target).unwrap();
 
-        choose(false, Some(|_, _, _| true));
+        let accept = answer_docx_review(hwnd, true);
+        choose(false, None);
+        assert_eq!(accept.join().unwrap(), review);
         assert_ne!(state.active_document_tab(), Some(active));
         assert_eq!(state.preview.borrow().file_path(), Some(target.as_path()));
         assert_eq!(state.preview.borrow().preferred_format(), DocumentFormat::Hwpx);
@@ -79,6 +155,11 @@ fn docx_import_shell_selection_approval_and_file_races() {
             assert_eq!(reader.paragraph(reopened, Paragraph { section: 0, index }), Ok(text));
         }
         assert_eq!(std::fs::read(source).unwrap(), bytes);
+        state.cycle_document_tab(hwnd, false);
+        assert_eq!(state.active_document_tab(), Some(active));
+        assert_eq!(state.preview.borrow().file_path(), Some(initial.as_path()));
+        assert_eq!(state.view.get().preference(), view);
+        assert_eq!(std::fs::read(initial).unwrap(), initial_bytes);
     });
 }
 

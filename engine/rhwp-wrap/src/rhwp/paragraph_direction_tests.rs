@@ -163,3 +163,69 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
         }
     }
 }
+
+#[test]
+fn split_rtl_text_before_ltr_bookmark_keeps_direction_and_logical_order() {
+    use crate::{BodyParagraph, DocumentEdit, EditDocumentError, TextPosition};
+    use ParagraphTextDirection::{Ltr, Rtl};
+    let mut fixture = EngineDocument::open(&hwpx_fixture(Some(Rtl))).unwrap();
+    let split_at = "Latin abc | ".len();
+    let anchor = |paragraph| BodyParagraph { section: 0, paragraph };
+    fixture.core.split_paragraph_native(0, 0, BODY.chars().count(), None).unwrap();
+    fixture.core.insert_text_native(0, 1, 0, "Next 🙂 42").unwrap();
+    let mut model = fixture.core.document().clone();
+    let rtl = model.sections[0].paragraphs[0].para_shape_id;
+    let mut shape = model.doc_info.para_shapes[usize::from(rtl)].clone();
+    shape.hwpx_text_direction = Some(Ltr);
+    shape.raw_data = None;
+    let ltr = u16::try_from(model.doc_info.para_shapes.len()).unwrap();
+    model.doc_info.para_shapes.push(shape);
+    model.sections[0].paragraphs[1].para_shape_id = ltr;
+    model.doc_info.raw_stream_dirty = true;
+    fixture.core.set_document(model);
+    fixture.add_body_bookmark(TextPosition { paragraph: anchor(1), byte: "Next ".len() }, "RTL 다음 표식").unwrap();
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut doc = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+        let before = doc.encode(format).unwrap();
+        let checkpoint = doc.checkpoint().unwrap();
+        let bookmark = doc.body_bookmarks().unwrap().into_iter().next().unwrap();
+        let verify = |doc: &EngineDocument, expected: &[(&str, ParagraphTextDirection, u32)], bookmark_index| {
+            let model = doc.core.document();
+            let paragraphs = &model.sections[0].paragraphs;
+            assert_eq!(paragraphs.len(), expected.len());
+            for (para, (text, direction, bit)) in paragraphs.iter().zip(expected) {
+                assert_eq!(&para.text, text);
+                let shape = &model.doc_info.para_shapes[usize::from(para.para_shape_id)];
+                assert_eq!(shape.hwpx_text_direction.as_ref(), Some(direction));
+                let bits = shape.attr2 & DIRECTION_MASK;
+                assert!(bits == *bit || (format == DocumentFormat::Hwpx && bits == 0),
+                    "{format:?} {text}: unexpected direction bits {bits:#x}");
+                assert_eq!(shape.attr2 & LATIN_AUTO_SPACING, LATIN_AUTO_SPACING);
+            }
+            let marks = doc.body_bookmarks().unwrap();
+            let [actual] = marks.as_slice() else { panic!("one bookmark expected") };
+            assert_eq!((&actual.name, actual.position.paragraph, actual.position.byte, actual.address.control),
+                (&bookmark.name, anchor(bookmark_index), bookmark.position.byte, bookmark.address.control));
+            assert_eq!(actual.address.anchor, anchor(bookmark_index));
+        };
+        let original = [(BODY, Rtl, 4), ("Next 🙂 42", Ltr, 8)];
+        verify(&doc, &original, 1);
+        let at = TextPosition { paragraph: anchor(0), byte: split_at };
+        let edit = doc.apply(DocumentEdit::SplitParagraph { at }).unwrap();
+        assert_eq!(edit.insertion_end, Some(TextPosition { paragraph: anchor(1), byte: 0 }));
+        let (left, right) = BODY.split_at(split_at);
+        let edited = [(left, Rtl, 4), (right, Rtl, 4), ("Next 🙂 42", Ltr, 8)];
+        verify(&doc, &edited, 2);
+        let encoded = doc.encode(format).unwrap();
+        assert_eq!(doc.apply(DocumentEdit::JoinParagraphs { first: anchor(1) }),
+            Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(doc.encode(format).unwrap(), encoded);
+        verify(&EngineDocument::open(&encoded).unwrap(), &edited, 2);
+        doc.restore_checkpoint(&checkpoint).unwrap();
+        verify(&doc, &original, 1);
+        assert_eq!(doc.encode(format).unwrap(), before);
+        verify(&EngineDocument::open(&doc.encode(format).unwrap()).unwrap(), &original, 1);
+        println!("{format:?}: RTL split, LTR bookmark ownership, cross-direction join refusal, and checkpoint readback");
+    }
+}

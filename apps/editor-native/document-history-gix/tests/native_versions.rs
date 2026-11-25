@@ -11,6 +11,54 @@ const FORMATS: [(Format, &[u8], &[u8]); 2] = [
 
 struct Scratch(PathBuf);
 
+fn copy_files(source: &std::path::Path, target: &std::path::Path) {
+    fs::create_dir_all(target).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let to = target.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_files(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn workspace_approved_edit_schedules_a_pack_containing_both_snapshots() {
+    use std::time::{Duration, Instant};
+    for (format, before, after) in FORMATS {
+        let scratch = Scratch::new();
+        let history = WorkspaceHistory::open((&scratch.0, NonZeroU64::MIN)).unwrap();
+        history.record_edit("doc", format, "approved", before, after).unwrap();
+        let source = scratch.0.join("DocumentHistory/workspace-1.git");
+        let pack = source.join("objects/pack");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let indexed = fs::read_dir(&pack).unwrap().flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "idx"));
+            if indexed { break; }
+            assert!(Instant::now() < deadline, "approved edit pack was not published");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let copy = scratch.0.join("packs-only.git");
+        drop(History::create(&copy).unwrap());
+        // The pack writer removes its keep marker after publication.
+        for entry in fs::read_dir(&pack).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "idx" || ext == "pack") {
+                fs::copy(&path, copy.join("objects/pack").join(entry.file_name())).unwrap();
+            }
+        }
+        copy_files(&source.join("refs/documents"), &copy.join("refs/documents"));
+        let packed = History::open(&copy).unwrap();
+        let versions = packed.versions("doc", format).unwrap();
+        let [event] = versions.as_slice() else { panic!("expected one approved event") };
+        assert_eq!(packed.read_before_version("doc", format, &event.id).unwrap().as_deref(), Some(before));
+        assert_eq!(packed.read_version("doc", format, &event.id).unwrap().as_deref(), Some(after));
+    }
+}
+
 #[test]
 fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history() {
     let scratch = Scratch::new();
@@ -29,18 +77,6 @@ fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history(
         assert_eq!(History::open(&source).unwrap().pack_versions("doc", format, &AtomicBool::new(false)).unwrap(), 6);
         writer.unlock().unwrap();
         assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(edited));
-    }
-    fn copy_files(source: &std::path::Path, target: &std::path::Path) {
-        fs::create_dir_all(target).unwrap();
-        for entry in fs::read_dir(source).unwrap() {
-            let entry = entry.unwrap();
-            let to = target.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_files(&entry.path(), &to);
-            } else {
-                fs::copy(entry.path(), to).unwrap();
-            }
-        }
     }
     copy_files(&source.join("objects/pack"), &copy.join("objects/pack"));
     copy_files(&source.join("refs/documents"), &copy.join("refs/documents"));

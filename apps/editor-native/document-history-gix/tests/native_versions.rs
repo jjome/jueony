@@ -1,5 +1,6 @@
 use jueony_document_history_gix::{Error, Format, History, WorkspaceHistory};
 use std::{fs, num::NonZeroU64, path::PathBuf, process::Command, sync::Barrier, time::{SystemTime, UNIX_EPOCH}};
+use std::sync::atomic::AtomicBool;
 
 const FORMATS: [(Format, &[u8], &[u8]); 2] = [
     (Format::Hwp, include_bytes!("../../tests/fixtures/g071-following-two.hwp"),
@@ -9,6 +10,90 @@ const FORMATS: [(Format, &[u8], &[u8]); 2] = [
 ];
 
 struct Scratch(PathBuf);
+
+#[test]
+fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history() {
+    let scratch = Scratch::new();
+    let source = scratch.0.join("original.git");
+    let history = History::create(&source).unwrap();
+    let copy = scratch.0.join("packs-only.git");
+    drop(History::create(&copy).unwrap());
+    for (format, original, edited) in FORMATS {
+        history.record("doc", format, "first", original).unwrap();
+        history.record("doc", format, "second", edited).unwrap();
+        // The ordinary writer lock must not be needed to pack immutable committed snapshots.
+        let writer = fs::OpenOptions::new().read(true).write(true)
+            .open(source.join("jueony-history.lock")).unwrap();
+        writer.lock().unwrap();
+        assert_eq!(History::open(&source).unwrap().pack_versions("doc", format, &AtomicBool::new(false)).unwrap(), 6);
+        writer.unlock().unwrap();
+        assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(original));
+    }
+    fn copy_files(source: &std::path::Path, target: &std::path::Path) {
+        fs::create_dir_all(target).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let to = target.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_files(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    copy_files(&source.join("objects/pack"), &copy.join("objects/pack"));
+    copy_files(&source.join("refs/documents"), &copy.join("refs/documents"));
+    let packed = History::open(&copy).unwrap();
+    for (format, original, edited) in FORMATS {
+        assert_eq!(packed.read("doc", format, "first").unwrap().as_deref(), Some(original));
+        let versions = packed.versions("doc", format).unwrap();
+        let second = versions.iter().find(|version| version.name == "second").unwrap();
+        assert_eq!(packed.read_version("doc", format, &second.id).unwrap().as_deref(), Some(edited));
+    }
+    for (format, original, edited) in FORMATS {
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let packer = scope.spawn(|| {
+                let worker = History::open(&source).unwrap();
+                start.wait();
+                worker.pack_versions("doc", format, &AtomicBool::new(false)).unwrap();
+            });
+            start.wait();
+            history.record("doc", format, "concurrent", edited).unwrap();
+            assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(original));
+            packer.join().unwrap();
+        });
+        let reopened = History::open(&source).unwrap();
+        assert_eq!(reopened.read("doc", format, "concurrent").unwrap().as_deref(), Some(edited));
+    }
+}
+
+#[test]
+fn pack_publication_error_preserves_loose_versions() {
+    let scratch = Scratch::new();
+    let repo = scratch.0.join("failure.git");
+    let history = History::create(&repo).unwrap();
+    for (format, original, _) in FORMATS {
+        history.record("doc", format, "first", original).unwrap();
+        assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(original));
+        assert_eq!(history.versions("doc", format).unwrap().len(), 1);
+    }
+    let pack = repo.join("objects/pack");
+    fs::remove_dir(&pack).unwrap();
+    fs::write(&pack, b"blocked").unwrap();
+    for (format, _, _) in FORMATS {
+        let error = history.pack_versions("doc", format, &AtomicBool::new(false)).unwrap_err();
+        assert!(matches!(&error, Error::Git(error) if error.is::<gix_pack::bundle::write::Error>()), "{error:?}");
+    }
+    assert_eq!(fs::read(&pack).unwrap(), b"blocked");
+    // Restore access to the directory before asking Gitoxide to scan the object store.
+    fs::remove_file(&pack).unwrap();
+    fs::create_dir(&pack).unwrap();
+    for (format, original, _) in FORMATS {
+        let reopened = History::open(&repo).unwrap();
+        assert_eq!(reopened.read("doc", format, "first").unwrap().as_deref(), Some(original));
+    }
+}
 
 impl Scratch {
     fn new() -> Self {

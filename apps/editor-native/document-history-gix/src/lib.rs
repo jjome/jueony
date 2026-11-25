@@ -7,6 +7,7 @@ mod workspace;
 pub use workspace::WorkspaceHistory;
 mod timeline;
 pub use timeline::{Version, VersionId};
+mod pack;
 
 #[derive(Clone, Copy)]
 pub enum Format { Hwp, Hwpx }

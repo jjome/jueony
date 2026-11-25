@@ -374,6 +374,7 @@ mod tests {
         MoveSelection,
         EditAndUndo,
         ReplaceEditor,
+        ReplaceSource(PathBuf, Vec<u8>),
         SwitchTab(PathBuf),
     }
 
@@ -425,6 +426,7 @@ mod tests {
                         assert_eq!(next.page_with_version().unwrap().0, prior);
                         state.preview.replace(next);
                     }
+                    Action::ReplaceSource(path, bytes) => std::fs::write(path, bytes).unwrap(),
                     Action::SwitchTab(input) => assert!(state.create_document_tab(owner, Some(input))),
                     _ => {}
                 }
@@ -1604,6 +1606,28 @@ mod tests {
                     assert_eq!(selected_size(), initial);
                     assert!(!state.preview.borrow().has_unsaved_changes());
                 }
+                let mut external = jueony_editor_native::open();
+                let external_version = external.open_document(&bytes).unwrap();
+                let external_table = external.tables(external_version, anchor).unwrap()[0];
+                let replacement_document = external.set_table_cell_size(
+                    external_version, CellParagraph { table: external_table, row: 0, column: 0, paragraph: 0 },
+                    (PageLength(12400), precise.1),
+                ).unwrap();
+                let replacement = external.encode_document(replacement_document, format).unwrap();
+                assert_ne!(replacement, bytes);
+                open_dialog(&window, Action::ReplaceSource(input.clone(), replacement.clone()));
+                assert_eq!(
+                    state.preview.borrow().notice(),
+                    Some("표 크기 창을 열었을 때의 대상이 변경되었습니다."),
+                );
+                assert_eq!(version(), original);
+                assert_eq!(selected_size(), initial);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), original);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&input).unwrap(), replacement);
+                std::fs::write(&input, &bytes).unwrap();
+
                 let unchanged = scratch.path().join(format!("unchanged.{ext}"));
                 state.preview.borrow_mut().save_new_file(unchanged.clone()).unwrap();
                 assert_eq!(std::fs::read(unchanged).unwrap(), editor.encode_document(baseline, format).unwrap());
@@ -1666,7 +1690,7 @@ mod tests {
                 }
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
                 assert_eq!(std::fs::read(other).unwrap(), bytes);
-                println!("{ext}: exact modal units, cancel, stale editor/selection/version/tab, one Undo/Redo and reopen");
+                println!("{ext}: exact modal units, cancel, stale editor/selection/version/tab/source, one Undo/Redo and reopen");
             }
         });
     }

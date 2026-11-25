@@ -63,6 +63,7 @@ pub(crate) enum PendingDocumentEdit {
     StyleCreate(crate::agent_review::style_create::CreateStyleReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     BodyWeight(crate::agent_review::body_weight::BodyWeightReview),
+    BodyParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
     NumberingClear(crate::agent_review::numbering_clear::NumberingClearReview),
@@ -191,7 +192,7 @@ impl ModelSession {
             | PendingDocumentEdit::HeaderFooterDeletion(_)
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
+            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

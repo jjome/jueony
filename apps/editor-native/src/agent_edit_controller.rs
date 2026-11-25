@@ -346,6 +346,16 @@ impl ModelSession {
             Ok((PendingDocumentEdit::BodyWeight(target), comparison))
         })
     }
+    pub(crate) fn prepare_body_paragraph_format(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::body_paragraph_format::BodyParagraphFormatReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_body_paragraph_format_review(scope, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::BodyParagraphFormat(target), comparison))
+        })
+    }
 
     pub(crate) fn prepare_apply_style(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
@@ -687,6 +697,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::BodyWeight(target) => next_style_scope()
                 .and_then(|scope| preview.apply_body_weight_review(scope, target).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::BodyParagraphFormat(target) => next_style_scope()
+                .and_then(|scope| preview.apply_body_paragraph_format_review(scope, target).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::ApplyStyle(target) => next_style_scope()
                 .and_then(|scope| preview.apply_reviewed_paragraph_style(target, scope).map_err(|error| error.to_string()))

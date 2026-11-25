@@ -867,10 +867,39 @@ impl WindowState {
         }
         preview.prepare_body_weight_review(scope, choice).map(Some).map_err(|error| error.to_string())
     }
+    pub(super) fn capture_agent_body_paragraph_format(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::body_paragraph_format::BodyParagraphFormatReview>, String> {
+        use crate::agent_review::body_paragraph_format::ParagraphFormatChoice;
+        use jueony_editor_native::ParagraphAlignment;
+        let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let scope = self.next_style_scope()?;
+        let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", "왼쪽 정렬 1 / 가운데 정렬 2 / 오른쪽 정렬 3 / 문단 뒤 6pt 4", "")
+            .map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let choice = match input.trim() {
+            "1" => ParagraphFormatChoice::Align(ParagraphAlignment::Left),
+            "2" => ParagraphFormatChoice::Align(ParagraphAlignment::Center),
+            "3" => ParagraphFormatChoice::Align(ParagraphAlignment::Right),
+            "4" => ParagraphFormatChoice::SpaceAfter,
+            _ => return Err("본문 문단 서식 번호 1–4를 입력하세요.".into()),
+        };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
+            return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
+        }
+        preview.prepare_body_paragraph_format_review(scope, choice).map(Some).map_err(|error| error.to_string())
+    }
 
     pub(super) fn review_agent_body_weight(&self, hwnd: HWND, target: crate::agent_review::body_weight::BodyWeightReview) {
         let staged = self.next_style_scope().and_then(|scope| {
             self.model_session.prepare_body_weight(&self.preview.borrow(), scope, target)
+        });
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+    pub(super) fn review_agent_body_paragraph_format(&self, hwnd: HWND, target: crate::agent_review::body_paragraph_format::BodyParagraphFormatReview) {
+        let staged = self.next_style_scope().and_then(|scope| {
+            self.model_session.prepare_body_paragraph_format(&self.preview.borrow(), scope, target)
         });
         self.confirm_staged_agent_review(hwnd, staged);
     }

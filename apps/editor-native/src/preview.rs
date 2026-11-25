@@ -40,6 +40,8 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/agent_body_weight.rs"]
 mod agent_body_weight;
+#[path = "preview/agent_body_paragraph_format.rs"]
+mod agent_body_paragraph_format;
 #[path = "preview/body_style_selection.rs"]
 pub(crate) mod body_style_selection;
 #[path = "preview/nested_table_read.rs"]

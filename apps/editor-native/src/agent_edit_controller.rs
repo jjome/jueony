@@ -128,6 +128,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_section_merge(
+        &self, preview: &Preview, tab: u64, review: crate::agent_review::section_merge::SectionMergeReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_merge(tab, &review).map_err(|error| error.to_string())?;
+            let text = review.comparison();
+            Ok((PendingDocumentEdit::SectionMerge(tab, review), text))
+        })
+    }
+
     pub(crate) fn prepare_subdivision(
         &self, preview: &Preview, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,
@@ -424,6 +434,14 @@ impl ModelSession {
                     Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
                 } else {
                     preview.apply_agent_table_page_break(captured, review.respond(true).unwrap())
+                        .map(|()| true).map_err(|error| error.to_string())
+                }
+            }
+            PendingDocumentEdit::SectionMerge(captured, review) => {
+                if tab != Some(captured) {
+                    Err("확인한 구역의 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_section_merge(captured, review)
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }

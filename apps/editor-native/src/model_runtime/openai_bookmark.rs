@@ -172,6 +172,18 @@ impl OpenAiResponses {
 
     pub const TABLE_PAGE_BREAK_PROMPT: &'static str = "로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.";
 
+    pub const SECTION_MERGE_PROMPT: &'static str = "로컬에서 확인한 인접 본문 구역 합치기를 제안하세요.";
+
+    pub fn generate_section_merge(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_MERGE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "merge_adjacent_body_sections",
+            "Propose merging the locally verified adjacent body sections at slot 0.")
+    }
+
     pub fn generate_table_page_break(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

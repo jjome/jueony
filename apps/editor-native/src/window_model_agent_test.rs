@@ -9,6 +9,9 @@ use super::*;
 #[path = "n032_model_replan_test.rs"]
 mod n032_model_replan_test;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_section_merge_wire_test.rs"]
+mod section_merge_wire;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_g125_model_test.rs"]
 mod window_g125_model_test;
 #[path = "window_agent_candidates_test.rs"]

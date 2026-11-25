@@ -231,7 +231,7 @@ fn fingerprint(editor: &Jueony, version: DocumentVersion, format: DocumentFormat
     Ok(Sha256::digest(bytes).into())
 }
 
-fn bound_source(editor: &Jueony, version: DocumentVersion) -> Result<Option<(PathBuf, DocumentContentFingerprint)>, AgentEditError> {
+pub(super) fn bound_source(editor: &Jueony, version: DocumentVersion) -> Result<Option<(PathBuf, DocumentContentFingerprint)>, AgentEditError> {
     match editor.view_source(version) {
         Ok(source) => Ok(Some(source)),
         Err(FileError::NoFileBinding) => Ok(None),

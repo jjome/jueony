@@ -1833,6 +1833,30 @@ impl Preview {
         }
     }
 
+    fn agent_section_merge_context(&self, tab: u64) -> Result<crate::agent_review::section_merge::SectionMergeContext, AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        if self.editor.caret_rect(version, caret).map_err(crate::agent_review::document_error)?.page_index != page {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(crate::agent_review::section_merge::SectionMergeContext { tab, version, caret, page, format: self.preferred_format() })
+    }
+
+    pub(crate) fn prepare_agent_section_merge(&self, tab: u64) -> Result<crate::agent_review::section_merge::SectionMergeReview, AgentEditError> {
+        crate::agent_review::section_merge::SectionMergeReview::prepare(&self.editor, self.agent_section_merge_context(tab)?)
+    }
+
+    pub(crate) fn check_agent_section_merge(&self, tab: u64, review: &crate::agent_review::section_merge::SectionMergeReview) -> Result<(), AgentEditError> {
+        review.check(&self.editor, self.agent_section_merge_context(tab)?)
+    }
+
+    pub(crate) fn apply_agent_section_merge(&mut self, tab: u64, review: crate::agent_review::section_merge::SectionMergeReview) -> Result<(), AgentEditError> {
+        let live = self.agent_section_merge_context(tab)?;
+        let receipt = review.apply(&mut self.editor, live)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);

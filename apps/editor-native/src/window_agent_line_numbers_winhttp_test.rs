@@ -414,14 +414,18 @@ unsafe extern "system" fn drive_line_number_settings(owner: HWND, _: u32, timer:
 fn native_openai_a043_release_menu() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
-    on_test_desktop("OpenAiLineNumbersRelease", |_| {
+    on_test_desktop("OpenAiLineNumbersRelease", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -441,6 +445,23 @@ fn native_openai_a043_release_menu() {
         }).unwrap();
         fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
         let bytes = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let hwp_bytes = fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
+        let hwp = scratch.path().join("unsupported.hwp");
+        std::fs::write(&hwp, &hwp_bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(hwp.clone())));
+        let unsupported = state.preview.borrow().text_snapshot().unwrap().version;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        OPENAI_WIRE.set(Some(port));
+        menu(owner, MenuCommand::ModelLineNumbers);
+        assert_eq!(OPENAI_WIRE.take(), Some(port));
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+        assert_eq!(state.preview.borrow().notice(), Some("지원되는 HWPX 일반 본문 구역에 캐럿을 놓으세요."));
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, unsupported);
+        assert_eq!(std::fs::read(hwp).unwrap(), hwp_bytes);
+        println!("A043 HWP: rejected without changes or dispatch");
 
         for scenario in ["deny-send", "policy", "decline", "stale-edit", "stale-tab", "apply"] {
             let path = scratch.path().join(format!("{scenario}.hwpx"));
@@ -550,19 +571,20 @@ unsafe extern "system" fn drive_solid_background(owner: HWND, _: u32, timer: usi
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a044_solid_background_menu() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::DocumentFormat;
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition};
     const TOOL: &str = "set_section_solid_background";
     const PROMPT: &str = OpenAiResponses::SOLID_BACKGROUND_PROMPT;
     on_test_desktop("OpenAiSolidBackground", |desktop| {
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.model_preferences.borrow_mut().push(ModelPreferences {
@@ -577,10 +599,16 @@ fn native_openai_a044_solid_background_menu() {
         set_institutional_policy_fixture(Some(policy.into_os_string()));
         let mut fixture = jueony_editor_native::open();
         let blank = fixture.create_document().unwrap();
-        let original = fixture.set_section_solid_background(blank, 0, Some([0x11, 0x22, 0x33])).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+        let text = fixture.paste_body(blank, at, at, "첫째이웃").unwrap().version;
+        let split = fixture.insert_section_break(text, TextPosition { paragraph, byte: "첫째".len() }).unwrap().version;
+        let neighbor = Some([0x44, 0x55, 0x66]);
+        let original = fixture.set_section_solid_background(split, 0, Some([0x11, 0x22, 0x33])).unwrap();
+        let original = fixture.set_section_solid_background(original, 1, neighbor).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = fixture.encode_document(original, format).unwrap();
-            for scenario in ["deny-send", "wrong-args", "decline", "stale-edit", "stale-tab", "apply"] {
+            for scenario in ["deny-send", "wrong-args", "decline", "stale-edit", "stale-tab", "stale-source", "apply"] {
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -624,6 +652,8 @@ fn native_openai_a044_solid_background_menu() {
                     let twin = scratch.path().join(format!("twin.{ext}"));
                     std::fs::write(&twin, &bytes).unwrap();
                     assert!(state.create_document_tab(owner, Some(twin)));
+                } else if scenario == "stale-source" {
+                    std::fs::write(&path, b"synthetic disk replacement").unwrap();
                 }
                 REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
@@ -644,16 +674,28 @@ fn native_openai_a044_solid_background_menu() {
                     assert_eq!(after.1, Some([0xAA, 0xBB, 0xCC]));
                     let output = scratch.path().join(format!("saved.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                    let version = fixture.open_file(output).unwrap();
-                    assert_eq!(fixture.section_solid_background(version, 0).unwrap(), after.1);
+                    let mut reopened = jueony_editor_native::open();
+                    let version = reopened.open_file(output).unwrap();
+                    assert_eq!(reopened.section_solid_background(version, 0).unwrap(), after.1);
+                    assert_eq!(reopened.section_solid_background(version, 1).unwrap(), neighbor);
+                    assert_eq!(reopened.paragraph(version, Paragraph { section: 1, index: 0 }), Ok("이웃"));
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(state.preview.borrow().current_solid_background(None).unwrap().1, before.1);
+                    let undo = scratch.path().join(format!("background-undo.{ext}"));
+                    state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+                    let restored = reopened.open_file(undo).unwrap();
+                    assert_eq!(reopened.section_solid_background(restored, 0).unwrap(), before.1);
+                    assert_eq!(reopened.section_solid_background(restored, 1).unwrap(), neighbor);
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
                         Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                 } else if scenario != "stale-tab" {
                     assert_eq!(state.preview.borrow().current_solid_background(None).unwrap().1, before.1);
                 }
-                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                if scenario == "stale-source" {
+                    assert_eq!(std::fs::read(&path).unwrap(), b"synthetic disk replacement");
+                } else {
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
                 println!("A044 {ext} {scenario}: verified");
             }
         }

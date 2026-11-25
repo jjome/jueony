@@ -42,12 +42,15 @@ impl Preview {
     pub(crate) fn check_agent_solid_background(&self, review: &SolidBackgroundAgentReview) -> bool {
         std::sync::Arc::ptr_eq(&review.owner, &self.editor.review_identity())
             && self.current_solid_background(None).ok() == Some((review.captured, review.review().before))
+            && crate::agent_review::verify_bound_source(&self.editor, review.captured.0).is_ok()
     }
 
     pub(crate) fn apply_agent_solid_background(
         &mut self, approved: ApprovedSolidBackgroundAgentReview,
     ) -> Result<(), ReplayError> {
-        if self.body_insertion().ok() != Some(approved.captured) {
+        if self.body_insertion().ok() != Some(approved.captured)
+            || crate::agent_review::verify_bound_source(&self.editor, approved.captured.0).is_err()
+        {
             return Err(ReplayError::ChangedSectionBackground);
         }
         let version = approved.proposal.apply(&mut self.editor, approved.captured.0)?;

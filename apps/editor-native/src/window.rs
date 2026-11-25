@@ -1435,7 +1435,7 @@ impl WindowState {
                     else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI 모델을 선택하세요." }
                     else if style_create { "문단 스타일 생성 제안에는 OpenAI 모델을 선택하세요." }
                     else if style_rename { "스타일 이름 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
+                    else if split { "병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_row { "빈 행 추가 제안에는 OpenAI 모델을 선택하세요." }
                     else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
@@ -1690,7 +1690,7 @@ impl WindowState {
             match captured {
                 Ok(target) => Some(target),
                 Err(crate::agent_review::AgentEditError::InvalidRange) if split => {
-                    return self.set_notice(hwnd, "분할을 제안할 가로 병합 셀을 선택하세요.");
+                    return self.set_notice(hwnd, "분할을 제안할 병합 셀을 선택하세요.");
                 }
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
@@ -1717,7 +1717,7 @@ impl WindowState {
             else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if style_create { "문단 스타일 생성 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if style_rename { "스타일 이름 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if split { "병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_row { "빈 행 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }

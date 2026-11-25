@@ -492,7 +492,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelBookmark, w!("OpenAI 점 책갈피 제안…")),
         (MenuCommand::ModelBookmarkRename, w!("OpenAI 점 책갈피 이름 변경 제안…")),
         (MenuCommand::ModelBookmarkDelete, w!("OpenAI 점 책갈피 삭제 제안…")),
-        (MenuCommand::ModelSplitPrimary, w!("OpenAI 가로 병합 셀 분할 제안…")),
+        (MenuCommand::ModelSplitPrimary, w!("OpenAI 병합 셀 분할 제안…")),
         (MenuCommand::ModelBodyCandidates, w!("OpenAI 선택 본문 후보 비교…")),
         (MenuCommand::ModelBodyDraft, w!("OpenAI 새 문서 본문 초안…")),
         (MenuCommand::ModelReadSuggestion, w!("OpenAI 선택 본문 읽기 제안…")),

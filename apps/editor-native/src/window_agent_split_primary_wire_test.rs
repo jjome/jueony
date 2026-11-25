@@ -10,7 +10,7 @@ use jueony_editor_native::{
 use serde_json::{Value, json};
 
 const TOOL: &str = "split_primary_merged_cell";
-const PROMPT: &str = "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.";
+const PROMPT: &str = "현재 선택한 병합 주 셀의 분할을 제안하세요.";
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
@@ -36,19 +36,30 @@ fn native_openai_split_primary_release_menu() {
         std::fs::write(&policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":MODEL,"destination":selection.destination(),"uploads":["prompt"]
         }]}).to_string()).unwrap();
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let original = source.encode_document(merged, format).unwrap();
+        let vertical = include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").to_vec();
+        let mut vertical_reader = jueony_editor_native::open();
+        let vertical_primary = vertical_reader.open_document(&vertical).unwrap();
+        let vertical_table = vertical_reader.page_layout(vertical_primary, 0..1).unwrap().pages[0].merged_cells[0].table;
+        let vertical_owner = CellParagraph { table: vertical_table, ..primary };
+        for (ext, original, vertical, primary) in [
+            ("hwp", source.encode_document(merged, DocumentFormat::Hwp).unwrap(), false, primary),
+            ("hwpx", source.encode_document(merged, DocumentFormat::Hwpx).unwrap(), false, primary),
+            ("hwpx", vertical, true, vertical_owner),
+        ] {
             for scenario in ["invalid-cell", "other-provider", "deny-send", "deny-policy", "model", "address", "coordinate", "slot", "format",
                 "duplicate", "decline", "delayed-edit", "apply"]
             {
-                let file = scratch.path().join(format!("{scenario}.{ext}"));
+                if vertical && !matches!(scenario, "coordinate" | "decline" | "delayed-edit" | "apply") {
+                    continue;
+                }
+                let file = scratch.path().join(format!("{scenario}-{vertical}.{ext}"));
                 std::fs::write(&file, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
-                click_table_cell(&window, 1, 0, false);
+                click_table_cell(&window, 1, u16::from(vertical), false);
                 assert!(state.preview.borrow().capture_agent_split_primary().is_err());
                 if scenario == "invalid-cell" {
                     menu(owner, MenuCommand::ModelSplitPrimary);
-                    assert_eq!(state.preview.borrow().notice(), Some("분할을 제안할 가로 병합 셀을 선택하세요."));
+                    assert_eq!(state.preview.borrow().notice(), Some("분할을 제안할 병합 셀을 선택하세요."));
                     assert!(!state.model_session.has_request());
                     continue;
                 }
@@ -66,7 +77,7 @@ fn native_openai_split_primary_release_menu() {
                     } else if scenario == "other-provider" {
                         state.last_provider.set(ProviderId::GeminiGenerateContent);
                         menu(owner, MenuCommand::ModelSplitPrimary);
-                        assert_eq!(state.preview.borrow().notice(), Some("가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요."));
+                        assert_eq!(state.preview.borrow().notice(), Some("병합 셀 분할 제안에는 OpenAI 모델을 선택하세요."));
                         state.last_provider.set(ProviderId::OpenAiResponses);
                     } else {
                         let chosen = (scenario == "model").then_some("unsupported-model");
@@ -76,7 +87,7 @@ fn native_openai_split_primary_release_menu() {
                             || menu(owner, MenuCommand::ModelSplitPrimary));
                         set_institutional_policy_fixture(None);
                         if scenario == "model" {
-                            assert_eq!(state.preview.borrow().notice(), Some("가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다."));
+                            assert_eq!(state.preview.borrow().notice(), Some("병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다."));
                         } else {
                             assert_eq!(state.preview.borrow().notice(), Some(PolicyError::Read.to_string().as_str()));
                         }
@@ -137,7 +148,7 @@ fn native_openai_split_primary_release_menu() {
                     assert_eq!(REVIEW_ACTION.take().is_none(), visible);
                     if visible {
                         let [_, previous, after] = OBSERVED.take().unwrap();
-                        assert_eq!(previous, "1쪽 · 1행 1열\r\n가로 병합 셀");
+                        assert_eq!(previous, if vertical { "1쪽 · 1행 1열\r\n세로 병합 셀" } else { "1쪽 · 1행 1열\r\n가로 병합 셀" });
                         assert_eq!(after, "1쪽 · 1행 1열\r\n기존 격자로 분할 · 주 셀에 문단 유지");
                     } else {
                         assert_eq!(state.preview.borrow().notice(), Some(AgentEditError::ChangedContext.to_string().as_str()));
@@ -156,18 +167,30 @@ fn native_openai_split_primary_release_menu() {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(stamp().revision, before.revision + 1);
                     assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 4);
-                    let output = scratch.path().join(format!("split.{ext}"));
+                    let output = scratch.path().join(format!("split-{vertical}.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let saved = reopened.open_file(output).unwrap();
-                    assert_eq!(reopened.cell_paragraph(saved, primary), Ok("주 셀"));
-                    assert_eq!(reopened.cell_paragraph(saved, CellParagraph { paragraph: 1, ..primary }), Ok("둘째"));
-                    assert_eq!(reopened.cell_paragraph(saved, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                    if vertical {
+                        assert_eq!(reopened.cell_paragraph(saved, primary), Ok("병합🙂"));
+                        let lower = CellParagraph { row: 1, ..primary };
+                        assert_eq!(reopened.cell_paragraph(saved, lower), Ok(""));
+                        assert_eq!(reopened.cell_paragraph(saved, CellParagraph { column: 1, ..lower }), Ok("아래🗑"));
+                        use jueony_editor_native::PageLength;
+                        assert_eq!(reopened.table_cell_size(saved, primary).unwrap().1, PageLength(2000));
+                        assert_eq!(reopened.table_cell_size(saved, lower).unwrap().1, PageLength(2800));
+                    } else {
+                        assert_eq!(reopened.cell_paragraph(saved, primary), Ok("주 셀"));
+                        assert_eq!(reopened.cell_paragraph(saved, CellParagraph { paragraph: 1, ..primary }), Ok("둘째"));
+                        assert_eq!(reopened.cell_paragraph(saved, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                    }
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(state.preview.borrow().page().unwrap().merged_cells.len(), 1);
                     let undone = stamp();
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(stamp(), undone);
+                    menu(owner, MenuCommand::Redo);
+                    assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 4);
                 }
                 assert!(!state.model_session.has_review());
                 assert!(!state.model_session.has_request());

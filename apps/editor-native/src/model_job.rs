@@ -129,7 +129,7 @@ impl OpenAiEditRequest {
             Self::Add(_) => "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.",
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
             Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
-            Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
+            Self::SplitPrimary(_) => "현재 선택한 병합 주 셀의 분할을 제안하세요.",
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,

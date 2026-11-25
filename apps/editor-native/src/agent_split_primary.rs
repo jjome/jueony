@@ -19,6 +19,7 @@ pub(crate) struct SplitPrimaryTarget {
     format: DocumentFormat,
     fingerprint: [u8; 32],
     source: Option<(PathBuf, DocumentContentFingerprint)>,
+    vertical: bool,
 }
 
 pub(crate) struct SplitPrimaryReview(SplitPrimaryTarget);
@@ -194,13 +195,27 @@ impl SplitPrimaryTarget {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
     ) -> Result<Self, AgentEditError> {
-        // The merged paragraph read port limits this route to first-level horizontal primaries.
-        editor.merged_primary_paragraph(version, cell).map_err(document_error)?;
+        let layout = editor.page_layout(version, page..page.checked_add(1).ok_or(AgentEditError::InvalidRange)?)
+            .map_err(document_error)?;
+        let shown = layout.pages.first().ok_or(AgentEditError::InvalidRange)?;
+        let mut regions = shown.merged_cells.iter().filter(|region| region.table == cell.table);
+        let region = regions.next().ok_or(AgentEditError::ProtectedRange)?;
+        if regions.next().is_some() || (region.row, region.column, cell.paragraph) != (cell.row, cell.column, 0) {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        let vertical = format == DocumentFormat::Hwpx && (cell.row, cell.column) == (0, 0)
+            && shown.table_cells.iter().filter(|region| region.table == cell.table)
+                .map(|region| (region.row, region.column)).eq([(0, 1), (1, 1)]);
+        if !vertical {
+            editor.merged_primary_paragraph(version, cell).map_err(document_error)?;
+        }
         let edit = TableSpanEdit::Split { cell: (cell.row, cell.column) };
         if !editor.can_edit_table_span(version, cell.table, edit) {
             return Err(AgentEditError::ProtectedRange);
         }
-        Self::seal(editor, version, page, cell, format)
+        let mut target = Self::seal(editor, version, page, cell, format)?;
+        target.vertical = vertical;
+        Ok(target)
     }
 
     pub(super) fn seal(editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat) -> Result<Self, AgentEditError> {
@@ -208,6 +223,7 @@ impl SplitPrimaryTarget {
             editor: editor.review_identity(), version, cell, page, format,
             fingerprint: fingerprint(editor, version, format)?,
             source: bound_source(editor, version)?,
+            vertical: false,
         })
     }
 
@@ -236,7 +252,7 @@ impl SplitPrimaryTarget {
         let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1,
             u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
         let comparison = AgentReviewText {
-            before: format!("{location}\r\n가로 병합 셀"),
+            before: format!("{location}\r\n{} 병합 셀", if self.vertical { "세로" } else { "가로" }),
             after: format!("{location}\r\n기존 격자로 분할 · 주 셀에 문단 유지"),
             changed: 1,
         };

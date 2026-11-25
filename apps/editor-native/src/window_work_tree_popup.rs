@@ -18,9 +18,9 @@ impl Drop for Popup {
     }
 }
 
-pub(super) enum Action { Protect(bool), Rename }
+pub(super) enum Action { Protect(bool), Rename, CreateFolder }
 
-fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool) -> windows::core::Result<Popup> {
+fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_protection: bool) -> windows::core::Result<Popup> {
     let popup = Popup(unsafe { CreatePopupMenu()? });
     if let Some(path) = ancestor {
         let text = format!("상위 폴더 수정 금지: {}", path.display()).replace('&', "&&");
@@ -28,20 +28,19 @@ fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool) -> wind
         unsafe { AppendMenuW(popup.0, MF_STRING | MF_GRAYED, 0, PCWSTR(text.as_ptr()))? };
     }
     let (id, label) = if directly_locked { (2, w!("수정 금지 해제")) } else { (1, w!("수정 금지")) };
-    unsafe { AppendMenuW(popup.0, MF_STRING, id, label)? };
-    if document {
-        let flags = if directly_locked || ancestor.is_some() { MF_STRING | MF_GRAYED } else { MF_STRING };
-        unsafe { AppendMenuW(popup.0, flags, 3, w!("이름 변경"))? };
-    }
+    if show_protection { unsafe { AppendMenuW(popup.0, MF_STRING, id, label)? }; }
+    let flags = if directly_locked || ancestor.is_some() { MF_STRING | MF_GRAYED } else { MF_STRING };
+    let (id, label) = if document { (3, w!("이름 변경")) } else { (4, w!("새 폴더")) };
+    unsafe { AppendMenuW(popup.0, flags, id, label)? };
     Ok(popup)
 }
 
 pub(super) fn show(
-    owner: HWND, point: POINT, directly_locked: bool, ancestor: Option<&Path>, document: bool,
+    owner: HWND, point: POINT, directly_locked: bool, ancestor: Option<&Path>, document: bool, show_protection: bool,
 ) -> windows::core::Result<Option<Action>> {
-    let popup = build(directly_locked, ancestor, document)?;
+    let popup = build(directly_locked, ancestor, document, show_protection)?;
     let result = unsafe { TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, owner, None) };
-    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), _ => None })
+    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), _ => None })
 }
 
 #[cfg(test)]
@@ -53,15 +52,18 @@ mod tests {
 
     #[test]
     fn native_popup_displays_inherited_folder_and_only_the_direct_action() {
-        let plain = build(false, None, false).unwrap();
-        assert_eq!(unsafe { GetMenuItemCount(Some(plain.0)) }, 1);
+        let plain = build(false, None, false, true).unwrap();
+        assert_eq!(unsafe { GetMenuItemCount(Some(plain.0)) }, 2);
         assert_eq!(unsafe { GetMenuItemID(plain.0, 0) }, 1);
-        let inherited = build(true, Some(Path::new(r"C:\합성 & 보호")), true).unwrap();
+        assert_eq!(unsafe { GetMenuItemID(plain.0, 1) }, 4);
+        let locked = build(true, None, false, true).unwrap();
+        assert_ne!(unsafe { GetMenuState(locked.0, 1, MF_BYPOSITION) } & MF_GRAYED.0, 0);
+        let inherited = build(true, Some(Path::new(r"C:\합성 & 보호")), true, true).unwrap();
         assert_eq!(unsafe { GetMenuItemCount(Some(inherited.0)) }, 3);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 1) }, 2);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 2) }, 3);
         assert_ne!(unsafe { GetMenuState(inherited.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);
-        let writable = build(false, None, true).unwrap();
+        let writable = build(false, None, true, true).unwrap();
         assert_eq!(unsafe { GetMenuItemID(writable.0, 1) }, 3);
         assert_eq!(unsafe { GetMenuState(writable.0, 1, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         let state = unsafe { GetMenuState(inherited.0, 0, MF_BYPOSITION) };

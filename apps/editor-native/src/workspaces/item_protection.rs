@@ -52,8 +52,7 @@ impl WorkspaceMutations<'_> {
     pub fn select_protection_item(
         &self, relative: FolderRelativePath, kind: WorkTreeItemKind,
     ) -> io::Result<SelectedWorkTreeItem> {
-        if relative.as_path().as_os_str().is_empty()
-            || matches!(kind, WorkTreeItemKind::Document) && !relative.as_path().extension()
+        if matches!(kind, WorkTreeItemKind::Document) && !relative.as_path().extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("hwp") || ext.eq_ignore_ascii_case("hwpx"))
         {

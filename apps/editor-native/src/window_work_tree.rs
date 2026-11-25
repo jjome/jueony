@@ -47,14 +47,21 @@ impl WindowState {
         let service = WorkspaceMutations::for_workspace(root, store.directory(), workspace.id())?;
         let selected = service.select_protection_item(path.clone(), kind)?;
         let identity = held.as_ref().map(OpenedWorkspaceFile::identity).transpose()?;
+        let directory = if matches!(kind, WorkTreeItemKind::Folder) {
+            Some(store.resolve_work_root_directory(workspace.id(), &path)?.identity()?)
+        } else { None };
         drop(held);
         let status = service.item_protection(&selected)?;
         let action = protection_popup::show(owner, point, status.directly_locked, status.protected_ancestor.as_deref(),
-            matches!(kind, WorkTreeItemKind::Document))?;
+            matches!(kind, WorkTreeItemKind::Document), !path.as_path().as_os_str().is_empty())?;
         let Some(action) = action else { return Ok(()) };
         if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
         let protect = match action {
             protection_popup::Action::Protect(protect) => protect,
+            protection_popup::Action::CreateFolder => {
+                let identity = directory.ok_or("새 폴더를 만들 위치를 선택하세요.")?;
+                return self.create_work_tree_folder(owner, token, workspace.id(), store.state().revision(), path, identity);
+            }
             protection_popup::Action::Rename => {
                 let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
                 return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
@@ -71,6 +78,30 @@ impl WindowState {
         drop(tree);
         self.update_tab_name();
         self.set_notice(owner, protection_label(&status));
+        Ok(())
+    }
+
+    fn create_work_tree_folder(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        parent: FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let Some(name) = crate::story_dialog::edit_single_line(owner, "새 작업 폴더", "새 폴더 이름", "")?
+            else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let mut fresh = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = fresh.store_mut();
+        let tree = self.chat_pane.work_tree.borrow();
+        let tree = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?;
+        tree.protection_row(store)?.filter(|(current, path, kind, _)| {
+            *current == token && *path == parent && matches!(kind, WorkTreeItemKind::Folder)
+        }).ok_or("선택한 작업 폴더가 바뀌었습니다.")?;
+        let child = store.create_work_subfolder(workspace, revision, &parent, identity, &name)?;
+        if tree.publish_created_folder(store, token, child).is_err() {
+            let _ = tree.reload(store);
+            self.set_notice(owner, "폴더는 만들었지만 선택을 갱신하지 못했습니다. 작업 목록을 새로 고치세요.");
+        } else {
+            self.set_notice(owner, "작업 폴더를 만들었습니다.");
+        }
         Ok(())
     }
 
@@ -396,7 +427,12 @@ mod tests {
         if let Some((profile, workspace, relative)) = reply.protect {
             let store = WorkspaceStore::open(&profile).unwrap();
             let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
-            WorkspaceMutations::for_workspace(root, &profile, workspace).unwrap().protect_file(&relative, true).unwrap();
+            let mutations = WorkspaceMutations::for_workspace(root, &profile, workspace).unwrap();
+            if relative.as_path().as_os_str().is_empty() {
+                mutations.protect_directory(&relative, true).unwrap();
+            } else {
+                mutations.protect_file(&relative, true).unwrap();
+            }
         }
         let value: Vec<_> = reply.name.encode_utf16().chain([0]).collect();
         let command = if reply.cancel { IDCANCEL } else { IDOK };
@@ -539,6 +575,60 @@ mod tests {
                 std::fs::remove_file(root.join(occupied)).unwrap();
                 std::fs::remove_file(root.join(next)).unwrap();
             }
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        });
+    }
+    #[test]
+    fn nr24_create_folder_uses_native_dialog_and_selects_child() {
+        window_tabs_test::on_worker_desktop("nr24_create_folder_uses_native_dialog_and_selects_child", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.toggle_workspace_pane(owner);
+            let control = state.chat_pane.work_tree.borrow().as_ref().unwrap().hwnd();
+            let send = |message, word, param| unsafe { SendMessageW(control, message, Some(WPARAM(word)), Some(LPARAM(param))).0 };
+            let root_row = send(TVM_GETNEXTITEM, TVGN_ROOT as usize, 0);
+            assert_ne!(send(TVM_SELECTITEM, TVGN_CARET as usize, root_row), 0);
+            let selected = || state.chat_pane.work_tree.borrow().as_ref().unwrap().protection_row(&store).unwrap().unwrap();
+            let (token, parent, _, _) = selected();
+            let identity = store.resolve_work_root_directory(workspace, &parent).unwrap().identity().unwrap();
+            let run = |name: &str, cancel, late: bool| {
+                let protect = late.then(|| (profile.clone(), workspace, parent.clone()));
+                RENAME_REPLY.set(Some(RenameReply { name: name.into(), cancel, protect, attempts: 0 }));
+                let timer = unsafe { SetTimer(Some(owner), 177, 25, Some(answer_rename)) };
+                assert_ne!(timer, 0);
+                let result = state.create_work_tree_folder(owner, token, workspace, store.state().revision(), parent.clone(), identity);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(RENAME_REPLY.take().is_none());
+                result
+            };
+            run("취소", true, false).unwrap();
+            assert!(!root.join("취소").exists());
+            run("새 폴더", false, false).unwrap();
+            assert!(root.join("새 폴더").is_dir());
+            assert_eq!(selected().1.as_path(), Path::new("새 폴더"));
+            assert_ne!(send(TVM_SELECTITEM, TVGN_CARET as usize, root_row), 0);
+            assert!(run("새 폴더", false, false).is_err());
+            assert!(root.join("새 폴더").is_dir());
+            assert!(run("보호 중", false, true).is_err());
+            assert!(!root.join("보호 중").exists());
+            let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap()
+                .protect_directory(&parent, false).unwrap();
+            run("둘째", false, false).unwrap();
+            assert_eq!(selected().1.as_path(), Path::new("둘째"));
+            drop(window);
             crate::profile_directory::MACRO_TEST_PROFILE.set(None);
         });
     }

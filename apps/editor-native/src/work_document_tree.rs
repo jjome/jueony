@@ -273,7 +273,7 @@ impl WorkDocumentTree {
         }
         let token = info.lParam.0;
         let row = self.row(token)?;
-        if row.path.as_path().as_os_str().is_empty() { return Ok(None) }
+
         let (kind, held) = if row.kind == FolderEntryKind::File {
             // Check the file identity captured when the TreeView selected this row.
             let WorkTreeEvent::Open(file) = self.activate(store)? else { return Err(WorkTreeError::StaleItem) };
@@ -282,6 +282,44 @@ impl WorkDocumentTree {
             (WorkTreeItemKind::Folder, None)
         };
         Ok(Some((token, row.path, kind, held)))
+    }
+
+    pub(crate) fn publish_created_folder(
+        &self, store: &WorkspaceStore, token: isize, destination: FolderRelativePath,
+    ) -> Result<(), WorkTreeError> {
+        use windows::Win32::UI::Controls::{TVGN_CHILD, TVGN_NEXT, TVM_EXPAND, TVM_SELECTITEM};
+        let parent = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));
+        let row = self.row(token)?;
+        let row_token = |item| {
+            let mut info = TVITEMW { mask: TVIF_PARAM, hItem: HTREEITEM(item), ..Default::default() };
+            (self.send(TVM_GETITEMW, WPARAM(0), LPARAM((&mut info as *mut TVITEMW) as isize)) != 0)
+                .then_some(info.lParam.0)
+        };
+        if parent == 0 || row_token(parent) != Some(token) || row.kind != FolderEntryKind::Directory {
+            return Err(WorkTreeError::StaleItem);
+        }
+        let child = if row.expanded {
+            let title = destination.as_path().file_name().ok_or(WorkTreeError::StaleItem)?.to_string_lossy().into_owned();
+            self.insert(HTREEITEM(parent), &title, destination, FolderEntryKind::Directory)?
+        } else {
+            self.expand(store, HTREEITEM(parent), token)?;
+            let mut child = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CHILD as usize), LPARAM(parent));
+            while child != 0 {
+                if row_token(child).and_then(|token| self.row(token).ok()).is_some_and(|row| row.path == destination) {
+                    break;
+                }
+                child = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_NEXT as usize), LPARAM(child));
+            }
+            child
+        };
+        let indicator = TVITEMW { mask: TVIF_CHILDREN, hItem: HTREEITEM(parent),
+            cChildren: TVITEMEXW_CHILDREN(1), ..Default::default() };
+        self.send(TVM_SETITEMW, WPARAM(0), LPARAM((&indicator as *const TVITEMW) as isize));
+        self.send(TVM_EXPAND, WPARAM(TVE_EXPAND.0 as usize), LPARAM(parent));
+        if child == 0 || self.send(TVM_SELECTITEM, WPARAM(TVGN_CARET as usize), LPARAM(child)) == 0 {
+            return Err(WorkTreeError::StaleItem);
+        }
+        Ok(())
     }
 
     pub(crate) fn publish_renamed_row(
@@ -337,7 +375,7 @@ impl WorkDocumentTree {
 
     fn insert(
         &self, parent: HTREEITEM, title: &str, path: FolderRelativePath, kind: FolderEntryKind,
-    ) -> Result<(), WorkTreeError> {
+    ) -> Result<isize, WorkTreeError> {
         let token = self.next_token.get();
         self.next_token.set(token.checked_add(1).ok_or(WorkTreeError::StaleItem)?);
         let mut text: Vec<_> = title.encode_utf16().chain([0]).collect();
@@ -349,11 +387,12 @@ impl WorkDocumentTree {
             ..Default::default()
         };
         let insert = TVINSERTSTRUCTW { hParent: parent, hInsertAfter: TVI_LAST, Anonymous: TVINSERTSTRUCTW_0 { item } };
-        if self.send(TVM_INSERTITEMW, WPARAM(0), LPARAM((&insert as *const TVINSERTSTRUCTW) as isize)) == 0 {
+        let handle = self.send(TVM_INSERTITEMW, WPARAM(0), LPARAM((&insert as *const TVINSERTSTRUCTW) as isize));
+        if handle == 0 {
             return Err(WorkTreeError::Windows(Error::from_thread()));
         }
         self.rows.borrow_mut().items.insert(token, Row { path, kind, expanded: false });
-        Ok(())
+        Ok(handle)
     }
 
     fn send(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> isize {

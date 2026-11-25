@@ -68,6 +68,8 @@ mod window_table_calculation;
 mod window_table_pagination;
 #[path = "window_section_break_review.rs"]
 mod window_section_break_review;
+#[path = "window_agent_section_columns.rs"]
+mod window_agent_section_columns;
 #[path = "window_table_cell_size.rs"]
 mod window_table_cell_size;
 #[path = "window_table_cell_padding.rs"]
@@ -345,6 +347,7 @@ enum ModelCommand {
     SectionMerge,
     PageHide,
     SectionBreak,
+    SectionColumns,
     LineNumbers,
     SolidBackground,
     MasterLine { delete: bool },
@@ -994,6 +997,7 @@ impl WindowState {
             MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
             MenuCommand::ModelSectionTabs => self.run_model_command(hwnd, ModelCommand::SectionTabs, None),
+            MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionBreak => self.run_model_command(hwnd, ModelCommand::SectionBreak, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionMerge => self.run_model_command(hwnd, ModelCommand::SectionMerge, Some(ProviderId::OpenAiResponses)),
             MenuCommand::AgentCreateHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, false),
@@ -1186,7 +1190,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1259,7 +1263,7 @@ impl WindowState {
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
-        let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::Bookmark | ModelCommand::BookmarkRename
+        let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::Bookmark | ModelCommand::BookmarkRename
             | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
@@ -1409,6 +1413,12 @@ impl WindowState {
             } else if section_tabs {
                 match self.capture_agent_section_tabs_request(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::SectionTabs(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if command == ModelCommand::SectionColumns {
+                match self.capture_agent_section_columns_request(hwnd) {
+                    Ok(Some(review)) => Ok(OpenAiEditRequest::SectionColumns(review)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1670,6 +1680,11 @@ impl WindowState {
         if let Some(OpenAiEditRequest::SectionTabs(target)) = &openai_edit {
             if self.preview.borrow().check_agent_section_tabs(self.active_document_tab().map(|tab| tab.get()), target).is_err() {
                 return self.set_notice(hwnd, "확인한 구역이나 원본이 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::SectionColumns(review)) = &openai_edit {
+            if let Err(error) = self.preview.borrow().check_agent_section_columns(self.active_document_tab().map(|tab| tab.get()), review) {
+                return self.set_notice(hwnd, error.to_string());
             }
         }
         if let Some(OpenAiEditRequest::SectionBreak(target)) = &openai_edit {
@@ -2091,6 +2106,11 @@ impl WindowState {
             Ok(Ok(ModelOutput::OpenAiSectionTabs(target))) => {
                 let tab = self.active_document_tab().map(|tab| tab.get());
                 let staged = self.model_session.prepare_section_tabs(&self.preview.borrow(), tab, target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiSectionColumns(review))) => {
+                let tab = self.active_document_tab().map(|id| id.get());
+                let staged = self.model_session.prepare_section_columns(&self.preview.borrow(), tab, review);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiSectionBreak(target))) => {

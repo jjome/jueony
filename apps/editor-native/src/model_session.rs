@@ -45,6 +45,7 @@ pub(crate) enum PendingDocumentEdit {
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
+    SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
@@ -187,7 +188,7 @@ impl ModelSession {
             | PendingDocumentEdit::HeaderFooterDeletion(_)
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
+            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

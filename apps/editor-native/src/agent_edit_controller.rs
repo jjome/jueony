@@ -187,6 +187,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_section_columns(
+        &self, preview: &Preview, tab: Option<u64>, review: crate::preview::SectionColumnsReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_columns(tab, &review).map_err(|error| error.to_string())?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::SectionColumns(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_section_break(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -612,6 +622,8 @@ impl ModelSession {
                 }
             }
             PendingDocumentEdit::SectionTabs(target) => preview.apply_agent_section_tabs(tab, target)
+                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SectionColumns(review) => preview.apply_agent_section_columns(tab, review)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionBreak(target) => preview.apply_agent_section_break(tab, target)
                 .map_err(|error| error.to_string()),

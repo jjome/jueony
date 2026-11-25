@@ -109,6 +109,10 @@ struct TextCut {
     text: String,
 }
 
+#[path = "preview_agent_section_columns.rs"]
+mod agent_section_columns;
+pub(crate) use agent_section_columns::SectionColumnsReview;
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,

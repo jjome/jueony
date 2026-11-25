@@ -424,6 +424,18 @@ impl OpenAiResponses {
             "Propose the locally selected stored paragraph style at slot 0.")
     }
 
+    pub const SECTION_COLUMNS_PROMPT: &'static str = "로컬에서 선택한 구역 단 설정을 제안하세요.";
+
+    pub fn generate_section_columns(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_COLUMNS_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_columns",
+            "Propose applying the locally chosen section columns at slot 0.")
+    }
+
     pub const SECTION_BREAK_PROMPT: &'static str = "로컬에서 확인한 본문 구역 나누기를 제안하세요.";
 
     pub fn generate_section_break(

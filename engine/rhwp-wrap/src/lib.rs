@@ -2089,7 +2089,7 @@ impl Document {
         self.inner.can_remove_empty_section(caret)
     }
 
-    /// Removes one compatible, empty interior section at the exact body caret.
+    /// Removes one compatible, empty interior or final section at the exact body caret.
     pub fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.remove_empty_section(caret)
     }

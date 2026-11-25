@@ -5,7 +5,7 @@ impl WindowState {
     pub(super) fn remove_empty_section(&self, hwnd: HWND) {
         let target = self.preview.borrow().empty_section_at_caret();
         let Ok(target) = target else {
-            return self.set_notice(hwnd, "선택 없이 호환되는 빈 중간 구역의 본문에 캐럿을 놓으세요.");
+            return self.set_notice(hwnd, "선택 없이 호환되는 빈 중간 또는 마지막 구역의 본문에 캐럿을 놓으세요.");
         };
         let section = target.1.paragraph.section + 1;
         let prompt = format!("{section}번째 구역과 그 빈 쪽을 삭제할까요?");
@@ -30,7 +30,6 @@ mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
-    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
         BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu,
         GetWindow, IDNO, SendMessageW,
@@ -38,21 +37,20 @@ mod tests {
 
     #[test]
     fn native_empty_section_menu_cancels_approves_and_reopens_both_formats() {
-        on_test_desktop("RemoveEmptySection", |desktop| {
-            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
-            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
-            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
-            let result = std::panic::catch_unwind(exercise);
-            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
-            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        });
+        super::super::window_tabs_test::on_worker_desktop("native_empty_section_menu_cancels_approves_and_reopens_both_formats", || exercise(false));
     }
 
-    fn exercise() {
+    #[test]
+    fn native_empty_section_menu_removes_final_section() {
+        super::super::window_tabs_test::on_worker_desktop(
+            "native_empty_section_menu_removes_final_section", || exercise(true),
+        );
+    }
+
+    fn exercise(final_section: bool) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
         assert!((0..unsafe { GetMenuItemCount(Some(edit_menu)) }).any(|i|
             (unsafe { GetMenuItemID(edit_menu, i) }) == MenuCommand::RemoveEmptySection as u32));
@@ -61,10 +59,12 @@ mod tests {
         let first = BodyParagraph { section: 0, paragraph: 0 };
         let middle = BodyParagraph { section: 1, paragraph: 0 };
         fixture.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞임뒤",
+            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: if final_section { "앞임" } else { "앞임뒤" },
         }).unwrap();
         fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: "앞".len() }).unwrap();
-        fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: middle, byte: "임".len() }).unwrap();
+        if !final_section {
+            fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: middle, byte: "임".len() }).unwrap();
+        }
         fixture.apply(DocumentEdit::ReplaceText {
             range: TextRange { paragraph: middle, bytes: 0.."임".len() }, replacement: "",
         }).unwrap();
@@ -77,7 +77,7 @@ mod tests {
             let bytes = fixture.encode(wire).unwrap();
             std::fs::write(&source, &bytes).unwrap();
             let original = editor.open_file(source.clone()).unwrap();
-            let layout = editor.page_layout(original, 0..3).unwrap();
+            let layout = editor.page_layout(original, 0..if final_section { 2 } else { 3 }).unwrap();
             let version = {
                 let mut preview = window.state.preview.borrow_mut();
                 preview.open_file(source.clone()).unwrap();
@@ -94,36 +94,52 @@ mod tests {
                 let position = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
                 let rect = editor.caret_rect(original, position).unwrap();
                 assert_eq!(rect.page_index, preview.page().unwrap().index);
-                assert!(preview.begin_text_drag(rect.x + 0.1, rect.y + rect.height / 2.0).is_some());
+                drop(preview);
+                let (width, height) = window.state.document_viewport(hwnd).unwrap();
+                let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
+                let scale = dpi(hwnd) as f32 / 96.0;
+                let x = ((page.left + (rect.x + 0.5) as f32 * page.zoom) * scale).ceil() as u16;
+                let y = ((page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * scale).round() as u16
+                    + window.state.tab_height.get() as u16;
+                let point = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.body_insertion().unwrap(), (version, position));
                 window.state.sync_active_tsf(&mut preview);
-                assert_eq!(preview.empty_section_at_caret().unwrap(), (version, TextPosition {
-                    paragraph: Paragraph { section: 1, index: 0 }, byte: 0,
-                }));
+                assert_eq!(preview.page().unwrap().index, rect.page_index);
+                assert_eq!(preview.empty_section_at_caret().unwrap(), (version, position));
             }
+            eprintln!("{suffix}: dispatch cancel");
             answer(hwnd, false);
             assert!(window.state.preview.borrow().is_current_version(version));
-            assert_eq!(window.state.preview.borrow().page_count().unwrap(), 3);
+            assert_eq!(window.state.preview.borrow().page_count().unwrap(), layout.total_pages);
+            eprintln!("{suffix}: dispatch approve");
             answer(hwnd, true);
             let moved = window.state.preview.borrow().body_insertion().unwrap();
             assert_eq!(moved.0.revision, version.revision + 1);
-            assert_eq!(moved.1.paragraph.section, 1);
+            assert_eq!(moved.1, TextPosition { paragraph: Paragraph { section: usize::from(!final_section), index: 0 }, byte: if final_section { "앞".len() } else { 0 } });
             let output = scratch.path().join(format!("removed.{suffix}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let reopened = editor.open_file(output).unwrap();
             assert_eq!(editor.encode_document(reopened, format).unwrap().get(..4), bytes.get(..4));
-            let after = editor.page_layout(reopened, 0..2).unwrap();
-            assert_eq!(after.total_pages, 2);
+            let after = editor.page_layout(reopened, 0..layout.total_pages - 1).unwrap();
+            assert_eq!(after.total_pages, layout.total_pages - 1);
             assert_eq!(after.pages[0], layout.pages[0]);
-            let mut expected = layout.pages[2].clone();
-            expected.index = 1;
-            assert_eq!(after.pages[1], expected);
+            if !final_section {
+                let mut expected = layout.pages[2].clone();
+                expected.index = 1;
+                assert_eq!(after.pages[1], expected);
+            }
             dispatch(hwnd, MenuCommand::Undo);
             let restored = {
                 let preview = window.state.preview.borrow();
                 let version = preview.current_page_setup().unwrap().0;
                 preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
             };
-            assert_eq!(editor.page_layout(restored, 0..3).unwrap(), layout);
+            assert_eq!(editor.page_layout(restored, 0..layout.total_pages).unwrap(), layout);
             assert_eq!(std::fs::read(source).unwrap(), bytes);
         }
     }

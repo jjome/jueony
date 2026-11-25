@@ -1,0 +1,106 @@
+param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+$kits = @(
+    @{ id='5583959d'; path=$OldKit; gui='8A431355E073372B0667F3FA60D358D5C332CCCC45D6FD9114EB928A0B46A858'; manifest='38B082A8753A0631BB33B67429F8D095FD6DF46078E65E5AC7163CCFD3838EA2' },
+    @{ id='1838b81b'; path=$NewKit; gui='FEA2B585BE1ED66C77C8B7AC6984CCB08861A6EF749479E1E72A98DAC8E68680'; manifest='DF138F33E19F255C1506088695E27F2FFF2653A5309CB02E2841419A7B949260' }
+)
+$hashes = [ordered]@{
+    hwp='B1456EA500E6BFBA439F826D952986F7A3359028161B1405FA674F217F960A7A'
+    hwpx='8789FC18599CE4C5C12CB51F0A98FDF506E51CAAB51DC7318F29C2F9DAF021CF'
+}
+foreach ($kit in $kits) {
+    $kit.exe = (Resolve-Path "$($kit.path)/package/jueony-editor-native.exe").Path
+    if ((Get-FileHash $kit.exe).Hash -cne $kit.gui -or
+        (Get-FileHash "$($kit.path)/package/package.json").Hash -cne $kit.manifest -or
+        (Get-FileHash "$($kit.path)/package/engine-source.json").Hash -cne 'F7B313C66EC97EF58B208DBF281AF11678A204301C2455F8D123234D16AE3539') {
+        throw "Kit fingerprint mismatch: $($kit.id)"
+    }
+}
+$sources = @{}
+foreach ($format in $hashes.Keys) {
+    $sources[$format] = (Resolve-Path "$FixtureDirectory/73-pages-$format.$format").Path
+    if ((Get-FileHash $sources[$format]).Hash -cne $hashes[$format]) { throw "Fixture fingerprint mismatch: $format" }
+}
+$ast = [scriptblock]::Create((Get-Content "$repo/scripts/test-native-editor-portable-install.ps1" -Raw)).Ast
+foreach ($name in 'Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess') {
+    $fn = $ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$profile = Get-EffectiveLocalAppData
+if ($profile -notmatch '\\openai\.codex_2p2nqsd0c76g0\\AC\\#!sandbox\.\{[0-9a-f-]+\}$' -or
+    (Test-Path -LiteralPath (Join-Path $profile 'Jueony')) -or (Test-Path Env:JUEONY_INSTITUTION_POLICY)) {
+    throw 'An empty disposable Known Folder with no inherited institution policy is required.'
+}
+Initialize-TestMenu
+$out = (New-Item -ItemType Directory $Output).FullName
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Nr09Host {
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In,Out] Memory state);
+    [StructLayout(LayoutKind.Sequential)]
+    public class Memory { public uint Length=64, Load; public ulong Total, Available, Page, FreePage, Virtual, FreeVirtual, Extended; }
+    public static long[] Cpu() {
+        if (!GetSystemTimes(out long idle, out long kernel, out long user)) throw new InvalidOperationException("CPU sample failed");
+        return new[] { idle, kernel + user };
+    }
+    public static ulong Available() {
+        var state = new Memory();
+        if (!GlobalMemoryStatusEx(state)) throw new InvalidOperationException("Memory sample failed");
+        return state.Available;
+    }
+}
+'@
+function Get-Builders { @(Get-Process cargo,rustc,clang,ld.lld -ErrorAction SilentlyContinue).Count }
+function Get-Load {
+    $before = [Nr09Host]::Cpu()
+    $buildersBefore = Get-Builders
+    Start-Sleep -Seconds 3
+    $after = [Nr09Host]::Cpu()
+    [pscustomobject]@{
+        cpu=[math]::Round(100*(1-($after[0]-$before[0])/($after[1]-$before[1])),2)
+        buildersBefore=$buildersBefore; buildersAfter=(Get-Builders); freeBytes=[Nr09Host]::Available()
+    }
+}
+if ($PreflightOnly) {
+    Get-Load | ConvertTo-Json -Compress | Set-Content "$out/preflight.json"
+    return
+}
+foreach ($pair in 0..5) {
+    foreach ($format in $hashes.Keys) {
+        $source = $sources[$format]
+        $title = "$([IO.Path]::GetFileName($source)) — Jueony"
+        $first = if ($format -eq 'hwp') { $pair % 2 } else { 1 - $pair % 2 }
+        foreach ($index in @($first,(1-$first))) {
+            $kit = $kits[$index]
+            $load = Get-Load
+            [pscustomobject]@{pair=$pair; format=$format; kit=$kit.id; load=$load} |
+                ConvertTo-Json -Depth 4 -Compress | Add-Content "$out/load.jsonl"
+            if ($load.buildersBefore -or $load.buildersAfter -or $load.cpu -gt 35 -or $load.freeBytes -lt 2GB) {
+                throw 'Host load or memory precondition failed.'
+            }
+            $startedUtc = [DateTime]::UtcNow.ToString('o')
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $editor = Start-TestProcess $kit.exe @($source) $out
+            try {
+                do {
+                    $window = [JueonyPortableQa.Menu]::FindWindow($editor.Id,$title)
+                    if ($window -ne [IntPtr]::Zero) { break }
+                    if ($editor.HasExited -or $timer.Elapsed.TotalSeconds -gt 15) { throw 'Document window unavailable.' }
+                    Start-Sleep -Milliseconds 5
+                } while ($true)
+                $timer.Stop()
+                $observedUtc = [DateTime]::UtcNow.ToString('o')
+                $builders = Get-Builders
+                if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode) { throw 'Editor did not close normally.' }
+                if ((Get-FileHash $source).Hash -cne $hashes[$format]) { throw 'Synthetic source changed.' }
+                [pscustomobject]@{pair=$pair; format=$format; kit=$kit.id; milliseconds=$timer.Elapsed.TotalMilliseconds;
+                    startedUtc=$startedUtc; observedUtc=$observedUtc; buildersAtWindow=$builders} |
+                    ConvertTo-Json -Compress | Add-Content "$out/opens.jsonl"
+                if ($builders) { throw 'Build overlap at document window observation.' }
+            } finally { Stop-TestProcess $editor; $editor.Dispose() }
+        }
+    }
+}

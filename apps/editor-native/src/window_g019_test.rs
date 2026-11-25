@@ -277,3 +277,84 @@ fn g019_cancellation_with_prior_write() {
         println!("Prior write applied once; reverse ACP selection survives HWND apply and Undo removes only the prior write");
     });
 }
+
+#[test]
+fn g019_cancelled_native_modal_rebinds_input_to_the_active_tab() {
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetWindow, IDCANCEL, PostQuitMessage};
+
+    thread_local! {
+        static ATTEMPTS: Cell<u32> = const { Cell::new(0) };
+        static OBSERVED: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+    }
+    unsafe extern "system" fn cancel_modal(owner: HWND, _: u32, timer: usize, _: u32) {
+        let cancel = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok()
+            .filter(|&dialog| dialog != owner)
+            .and_then(|dialog| unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.ok());
+        let Some(cancel) = cancel else {
+            let attempts = ATTEMPTS.with(|attempts| { let n = attempts.get() + 1; attempts.set(n); n });
+            if attempts >= 120 {
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    PostQuitMessage(1);
+                }
+            }
+            return;
+        };
+        let Some(state) = (unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() })
+            else { return };
+        let before = state.active_document_tab();
+        state.change_tab_during_test_prompt(owner);
+        let editor_message = MSG { hwnd: owner, message: WM_KEYDOWN, ..MSG::default() };
+        let routes = state.tsf.borrow().as_ref().unwrap().owns_keyboard_message(&editor_message);
+        OBSERVED.set(Some((before != state.active_document_tab(), unsafe { GetFocus() } != owner, routes)));
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            SendMessageW(cancel, BM_CLICK, None, None);
+        }
+    }
+
+    on_test_desktop("G019NativeModal", |_| {
+        let window = show_window();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        type_committed(&window, "한🙂");
+        let first = snapshot(&window);
+        let first_tab = state.active_document_tab();
+        assert!(state.create_document_tab(owner, None));
+        type_committed(&window, "둘🚀");
+        let second = snapshot(&window);
+        let second_tab = state.active_document_tab();
+        key(&window, VK_TAB.0, true, false);
+        assert_eq!(state.active_document_tab(), first_tab);
+        assert_eq!(snapshot(&window), first);
+
+        OBSERVED.set(None);
+        let timer = unsafe { SetTimer(Some(owner), 198, 25, Some(cancel_modal)) };
+        assert_ne!(timer, 0);
+        let edited = crate::story_dialog::edit_single_line(owner, "입력 확인", "취소 시 입력 위치", "합성").unwrap();
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        assert!(edited.is_none());
+        assert_eq!(OBSERVED.take(), Some((true, true, false)));
+        assert_eq!(unsafe { GetFocus() }, owner);
+        assert_eq!(state.active_document_tab(), second_tab);
+        assert_eq!(snapshot(&window), second);
+
+        let editor_message = MSG { hwnd: owner, message: WM_KEYDOWN, ..MSG::default() };
+        let service = {
+            let tsf = state.tsf.borrow();
+            let tsf = tsf.as_ref().unwrap();
+            assert!(tsf.owns_keyboard_message(&editor_message));
+            assert_eq!(tsf.staging_view().0, "둘🚀".encode_utf16().collect::<Vec<_>>());
+            tsf.scripted_composition().unwrap()
+        };
+        assert!(service.start().unwrap());
+        service.set_text(3, 3, "나").unwrap();
+        service.end().unwrap();
+        assert!(dispatch_tsf_updates(&window) > 0);
+        assert_eq!(snapshot(&window).text, "둘🚀나");
+        key(&window, VK_TAB.0, true, false);
+        assert_eq!(state.active_document_tab(), first_tab);
+        assert_eq!(snapshot(&window), first);
+    });
+}

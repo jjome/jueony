@@ -12,6 +12,7 @@ use windows::Win32::System::Com::{
     FORMATETC, IDataObject,
 };
 use windows::Win32::System::Ole::{CONNECT_E_ADVISELIMIT, CONNECT_E_NOCONNECTION};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     MSG, PostMessageW, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
@@ -80,8 +81,13 @@ impl TsfSession {
         Ok(Self { document, context, keystrokes, previous_focus, thread, state, _apartment: apartment })
     }
 
+    pub(crate) fn owns_keyboard_message(&self, msg: &MSG) -> bool {
+        // A queued message can still name the editor while a native modal has focus.
+        msg.hwnd == self.state.hwnd && unsafe { GetFocus() } == self.state.hwnd
+    }
+
     pub fn route_key(&self, msg: &MSG) -> Result<bool> {
-        if msg.hwnd != self.state.hwnd {
+        if !self.owns_keyboard_message(msg) {
             return Ok(false);
         }
         unsafe {

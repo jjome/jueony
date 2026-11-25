@@ -1613,7 +1613,11 @@ impl Preview {
 
     pub(crate) fn capture_png_body_page(&self) -> Result<(DocumentVersion, u32, BodyObjectAddress), DocumentError> {
         let (version, page, owner) = self.capture_inline_png_copy()?;
-        self.editor.check_png_body_page_source(version, page, owner)?;
+        match self.editor.check_png_body_page_source(version, page, owner) {
+            Ok(()) => {}
+            Err(DocumentError::Unsupported) => self.editor.check_rowless_png_page_transfer_source(version, page, owner)?,
+            Err(error) => return Err(error),
+        }
         Ok((version, page, owner))
     }
 

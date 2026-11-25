@@ -1,0 +1,58 @@
+#![cfg(windows)]
+use jueony_editor_native::{
+    CellParagraph, CellTextRange, DocumentError, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition,
+    macro_replay::SimpleTableColumnRecipe, macro_store::MacroStore,
+    workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+};
+
+#[test]
+fn column_publication_rollback_preserves_grid_text_and_undo() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(scratch.path()).unwrap()
+        .apply(WorkspaceCommand::CreateWorkspace { name: "합성 빈 열" }).unwrap()
+    else { panic!("workspace") };
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let built = editor.insert_table_with_width(blank, TextPosition { paragraph: body, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
+        let table = editor.tables(built, body).unwrap()[0];
+        let source = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let right = CellParagraph { column: 1, ..source };
+        let built = editor.replace_cell_text(ReplaceCellText {
+            version: built, range: CellTextRange { paragraph: right, bytes: 0..0 }, replacement: "원문🙂",
+        }).unwrap().version;
+        let path = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(built, path.clone()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let open = editor.open_file(path.clone()).unwrap();
+        let bytes = editor.encode_document(open, format).unwrap();
+        let review = |editor: &_| SimpleTableColumnRecipe::capture(editor, open, source, format).unwrap();
+        let wrong = review(&editor).approve();
+        assert!(wrong.apply(&mut editor, open, right, format).is_err());
+        let denied = review(&editor).approve().apply_with_publication(&mut editor, open, source, format,
+            |_| Err::<(), _>("synthetic publication error")).unwrap();
+        assert_eq!(denied, Err("synthetic publication error"));
+        assert_eq!(editor.encode_document(open, format).unwrap(), bytes);
+        assert_eq!(editor.undo(open), Err(DocumentError::HistoryUnavailable));
+        assert!(store.load_recording(workspace, ext).unwrap().is_none());
+
+        let recorded = review(&editor).approve().apply_with_publication(&mut editor, open, source, format,
+            |recording| store.insert_recording(workspace, ext, recording)).unwrap().unwrap();
+        let undone = editor.undo(recorded).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), bytes);
+        let saved_recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        let replay = saved_recipe.preview_simple_table_column(&editor, undone, source, format).unwrap()
+            .approve().apply(&mut editor, undone, source, format).unwrap();
+        assert_eq!(replay.version.revision, undone.revision + 1);
+        assert_eq!((replay.dimensions.rows, replay.dimensions.columns), (2, 3));
+        let output = scratch.path().join(format!("approved.{ext}"));
+        editor.save_new_file(replay.version, output.clone()).unwrap();
+        let saved = editor.open_file(output).unwrap();
+        assert_eq!(editor.cell_paragraph(saved, right), Ok(""));
+        assert_eq!(editor.cell_paragraph(saved, CellParagraph { column: 2, ..right }), Ok("원문🙂"));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}

@@ -1244,6 +1244,15 @@ impl<E: DocumentEngine> Editing<E> {
         }, publish)
     }
 
+    pub(crate) fn insert_table_column_with_recording<P>(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, column: u16,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(doc, version, |engine, document| {
+            engine.insert_table_column(document, table, column, TableColumnSide::Right).map(|_| true)
+        }, publish)
+    }
+
     pub(crate) fn preview_table_formulas(
         &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {

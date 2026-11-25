@@ -82,3 +82,92 @@ fn root_cell_input_field_read_survives_same_format_reopen() {
         assert!(matches!(reader.cell_input_field(reopened, addresses[0]), Err(DocumentError::StaleVersion)));
     }
 }
+
+#[test]
+fn root_cell_input_field_keeps_block_view_boundary_across_processes() {
+    use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+    const ROOT: &str = "JUEONY_N016_VIEW_BOUNDARY_TEMP";
+    if let Some(root) = std::env::var_os(ROOT) {
+        verify_cell_view_boundary(std::path::Path::new(&root), false);
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let workspaces_dir = scratch.path().join("workspaces");
+    std::fs::create_dir(&workspaces_dir).unwrap();
+    std::fs::create_dir(scratch.path().join("views")).unwrap();
+    let mut workspaces = WorkspaceStore::open(&workspaces_dir).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "셀 보기 1" }).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "셀 보기 2" }).unwrap();
+
+    let mut editor = open();
+    let version = editor.open_document(&fixture()).unwrap();
+    for (name, format) in [("field.hwp", DocumentFormat::Hwp), ("field.hwpx", DocumentFormat::Hwpx)] {
+        let bytes = editor.encode_document(version, format).unwrap();
+        std::fs::write(scratch.path().join(name), bytes).unwrap();
+    }
+    verify_cell_view_boundary(scratch.path(), true);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "root_cell_input_field_keeps_block_view_boundary_across_processes", "--nocapture"])
+        .env(ROOT, scratch.path()).output().unwrap();
+    assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+        "{} {}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+}
+
+fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
+    use jueony_editor_native::{
+        CellTextPosition,
+        view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, StoredCellSelection,
+            ViewPreferencesError, ViewPreferencesStore},
+        workspaces::WorkspaceStore,
+    };
+    let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let other = workspaces.state().workspaces().iter().find(|entry| entry.id() != workspace).unwrap().id();
+    let views = root.join("views");
+    for (name, neighbor) in [("field.hwp", "field.hwpx"), ("field.hwpx", "field.hwp")] {
+        let path = root.join(name).canonicalize().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let store = ViewPreferencesStore::open_document(&views, workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+        let mut editor = open();
+        let version = editor.open_document(&bytes).unwrap();
+        let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        let paragraph = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        let field = editor.cell_input_field(version, CellInputFieldAddress {
+            paragraph, control: 0, field_id: 11,
+        }).unwrap();
+        let resolver = editor.cell_view_resolver(version).unwrap();
+        assert_eq!(field.value, "가😀나");
+        // Both endpoints of a reverse field selection are valid UTF-8 but
+        // neither can enter the legacy ordinary cell caret view.
+        for byte in [field.bytes.end, field.bytes.start] {
+            assert!(matches!(StoredCellSelection::capture_root_caret(
+                fingerprint, CellTextPosition { paragraph, byte }, &resolver,
+            ), Err(ViewPreferencesError::InvalidCellPath)));
+        }
+        let cell = CellCoordinate { row: 0, column: 1 };
+        let block = CellViewLocation::Block { anchor: cell, focus: cell };
+        let table_path = CellTablePath::new(table, &[]).unwrap();
+        let snapshot = store.load().unwrap();
+        if publish {
+            let selection = StoredCellSelection::capture(fingerprint, table_path, block, &resolver).unwrap();
+            let view = snapshot.value().unwrap_or(jueony_editor_native::view_preferences::ViewPreferences::FitPage);
+            store.save_document_cell_state(&snapshot, view, None, selection).unwrap();
+            continue;
+        }
+
+        let saved = snapshot.cell_selection().unwrap();
+        assert_eq!(saved.restore(fingerprint, &resolver).unwrap(), (&table_path, block));
+        let other_path = root.join(neighbor).canonicalize().unwrap();
+        for scope in [
+            ViewPreferencesStore::open_document(&views, other, &path).unwrap(),
+            ViewPreferencesStore::open_document(&views, workspace, &other_path).unwrap(),
+        ] {
+            let swapped = scope.cell_document_fingerprint(&bytes).unwrap();
+            assert!(matches!(saved.restore(swapped, &resolver), Err(ViewPreferencesError::DocumentChanged)));
+        }
+        let changed = store.cell_document_fingerprint(&[]).unwrap();
+        assert!(matches!(saved.restore(changed, &resolver), Err(ViewPreferencesError::DocumentChanged)));
+    }
+}

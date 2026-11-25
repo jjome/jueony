@@ -5,6 +5,64 @@ use std::{
     thread,
 };
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in super::super) struct FileStamp(LinkedFileIdentity, [u8; 32]);
+
+impl FileStamp {
+    fn from_bytes(bytes: &[u8], identity: LinkedFileIdentity) -> Self {
+        Self(identity, Sha256::digest(bytes).into())
+    }
+}
+
+pub(in super::super) struct PendingProbe {
+    receiver: Receiver<Result<Option<FileStamp>, String>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl PendingProbe {
+    pub(in super::super) fn start(sources: &NativeSources) -> Result<(Self, Option<FileStamp>), String> {
+        let [source] = sources.slots.as_slice() else { return Err(ReferenceError::UnknownReference.to_string()) };
+        let profile = sources.profile.clone();
+        let (workspace, revision, folder) = (sources.workspace, sources.revision, sources.folder);
+        let path = source.path.clone();
+        let indexed = source.identity.zip(source.digest).map(|(identity, digest)| FileStamp(identity, digest));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancelled);
+        thread::Builder::new().name("linked-reference-probe".into()).spawn(move || {
+            let result = (|| {
+                let mut store = WorkspaceStore::open(&profile).map_err(|error| error.to_string())?;
+                super::check_scope(&profile, workspace, revision, &mut store)?;
+                if stop.load(Ordering::Acquire) { return Ok(None); }
+                let stamp = store.read_linked_original_snapshot(workspace, folder, &path).ok()
+                    .map(|(bytes, identity)| FileStamp::from_bytes(&bytes, identity));
+                super::check_scope(&profile, workspace, revision, &mut store)?;
+                Ok(stamp)
+            })();
+            if !stop.load(Ordering::Acquire) { let _ = sender.send(result); }
+        }).map_err(|error| error.to_string())?;
+        Ok((Self { receiver, cancelled }, indexed))
+    }
+
+    pub(in super::super) fn try_finish(&self) -> Option<Result<Option<FileStamp>, String>> {
+        match self.receiver.try_recv() {
+            Ok(completion) => Some(completion),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("참고 자료 상태 확인이 종료됐습니다.".into())),
+        }
+    }
+
+    pub(in super::super) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for PendingProbe {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 pub(in super::super) struct PendingSearch {
     receiver: Receiver<Result<PreparedSearch, String>>,
     cancelled: Arc<AtomicBool>,
@@ -20,6 +78,7 @@ pub(in super::super) struct PreparedSearch {
 impl PendingSearch {
     pub(in super::super) fn start(
         mut sources: NativeSources, generation: u64, query: String, question: bool,
+        stable: Option<FileStamp>,
         reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
     ) -> Result<Self, String> {
@@ -38,6 +97,11 @@ impl PendingSearch {
                     }
                     let snapshot = reader(store, scope, folder, path);
                     if stop.load(Ordering::Acquire) {
+                        return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
+                    }
+                    if let Some(expected) = stable
+                        && snapshot.as_ref().ok().map(|(bytes, identity)| FileStamp::from_bytes(bytes, *identity)) != Some(expected)
+                    {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
                     snapshot
@@ -108,7 +172,7 @@ mod tests {
             let (release, stalled) = mpsc::sync_channel(0);
             let (exited, done) = mpsc::channel();
             let expected = relative.clone();
-            let pending = PendingSearch::start(sources, generation, "47000".into(), false, move |store, owner, root, path| {
+            let pending = PendingSearch::start(sources, generation, "47000".into(), false, None, move |store, owner, root, path| {
                 assert_eq!((owner, root, path), (workspace, folder, &expected));
                 let snapshot = read(store, owner, root, path);
                 entered.send(()).unwrap();

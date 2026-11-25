@@ -60,11 +60,11 @@ impl Preview {
 
     fn check_header_footer_deletion_context(&self, target: &HeaderFooterSelection) -> Result<(), DocumentError> {
         let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::InvalidRange)?;
-        if (version, caret, caret.paragraph.section) != (target.version, target.caret, target.address.anchor.section)
-            || self.editor.caret_rect(version, caret)?.page_index != target.page
-        {
+        if (version, caret, caret.paragraph.section) != (target.version, target.caret, target.address.anchor.section) {
             return Err(DocumentError::StaleVersion);
         }
+        // The visible direct declaration identifies the physical page even when
+        // its control makes caret geometry unavailable in the owner paragraph.
         self.verify_header_footer_selection(target, true)
     }
 

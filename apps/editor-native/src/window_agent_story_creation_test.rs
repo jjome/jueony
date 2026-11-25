@@ -34,6 +34,15 @@ fn a022_regular_ai_menu_deletes_only_the_confirmed_direct_story() {
                 assert!(review.before.ends_with(&original));
                 assert!(review.after.contains("이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다."));
                 let (before, at) = state.preview.borrow().body_insertion().unwrap();
+                let other_section = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+                state.preview.borrow_mut().return_from_story(other_section);
+                assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+                assert_eq!(state.preview.borrow().prepare_header_footer_deletion(tab, kind).err(), Some(DocumentError::StaleVersion));
+                {
+                    let mut preview = state.preview.borrow_mut();
+                    preview.return_from_story(at);
+                    state.sync_active_tsf(&mut preview);
+                }
                 for case in ["cancel", "stale", "apply"] {
                     REVIEW_ACTION.set(Some((case != "cancel", Instant::now() + Duration::from_secs(5))));
                     let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
@@ -141,10 +150,12 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
                 let created = reader.direct_page_header_footer(saved, 1, kind).unwrap().unwrap();
                 assert_eq!(created.anchor.section, 1);
                 assert_eq!(reader.header_footer_text(saved, created), Ok(""));
+                assert_eq!(reader.caret_rect(saved, at).err(), Some(DocumentError::Unsupported));
                 assert!(reader.header_footers(saved, 0).unwrap().is_empty());
                 let tab = state.active_document_tab().unwrap();
                 let (_, review) = state.preview.borrow().prepare_header_footer_deletion(tab, kind).unwrap();
                 assert!(review.before.ends_with("(빈 내용)"));
+                assert_eq!(state.preview.borrow().body_insertion().unwrap().1, at);
                 REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
                 assert_ne!(timer, 0);
@@ -155,6 +166,7 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
                 assert!(unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
                 unsafe { DispatchMessageW(&queued); }
                 assert!(state.preview.borrow().header_footer_for_edit(kind).unwrap().is_none());
+                assert_eq!(state.preview.borrow().body_insertion().unwrap().1, at);
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap().2, "");
                 menu(owner, MenuCommand::Undo);

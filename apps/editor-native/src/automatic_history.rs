@@ -376,6 +376,15 @@ mod tests {
                 let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
                 let saved = fs::read(&path).unwrap();
                 assert_eq!(history.read(&permanent, format, &event).unwrap().unwrap(), saved);
+                if prior_event.is_none() {
+                    println!(
+                        "format={extension} bytes_match={} pending_event_recovered={} initial_sha256={} retry_sha256={}",
+                        saved == failed_bytes,
+                        event == pending_event,
+                        hex(&Sha256::digest(&failed_bytes)),
+                        hex(&Sha256::digest(&saved)),
+                    );
+                }
                 if saved == failed_bytes && prior_event.is_none() {
                     assert_eq!(event, pending_event);
                     assert!(!pending.exists());

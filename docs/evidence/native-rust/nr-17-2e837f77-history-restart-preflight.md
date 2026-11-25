@@ -37,3 +37,16 @@ HWPX 재인코딩 지문 및 이전 이벤트 복구 여부는 미확인이다. 
 | `restart-mingw-test.log` | `8809c9af4eb575f82cea92c2fbf5d8fb012dfb0e7ba0775f02119fae1c3fc477` |
 | `restart-run-gate.log` | `32c33ee21e97c33cb4178a333c15f37e66eb4d40a5b669d97a841b2500051ea9` |
 | `restart-test.log` | `9fedd8cd8d0fa0cf9da6e5072be3658f1f822c4dfd714127b0261774418e2a3a` |
+
+## 형식별 첫 재저장 계측
+
+동일 로컬 제품 기준 `2e837f77` 및 캐시에서 테스트 출력만 추가하고 같은 `--lib` 표적을 재실행했다. 시작 시 가용 메모리 2,769,031,168바이트, 활성 링커 0개. 종료 코드 0, 1건 통과, 214건 필터링, 시험 본문 1.91초.
+
+| 형식 | 바이트 일치 | 실패 이벤트 ID 복구 | 최초 저장 SHA-256 | 첫 재저장 SHA-256 |
+| --- | --- | --- | --- | --- |
+| HWP | true | true | `e0bde5ee14c7cebfb53eedce5ed50ef9a13eeb213fc19bdddd39acb8fc0999a9` | `e0bde5ee14c7cebfb53eedce5ed50ef9a13eeb213fc19bdddd39acb8fc0999a9` |
+| HWPX | false | false | `0516dcb919e514ca005ea8594200b8b096834b66d33e41235c0589da5374c8ca` | `2826f6aebcac8d4295ae2a1d6c6ed8f0ba2307976f81632388e6c6467834915b` |
+
+HWPX의 기존 pending 파일은 최초 바이트의 SHA-256을 경로에, 이벤트 ID를 본문에 저장한다. 정상 재저장은 새로 인코딩한 바이트를 디스크에 게시한 뒤 콜백에 넘기므로 새 SHA-256에 해당하는 이벤트가 생성되고 기존 pending은 남는다. 해시로 이전 내용은 복원할 수 없다. 덮어쓰기 전에는 `DocumentFile::read_bound`가 현재 파일을 열린 기준 지문으로 검증하여 정확한 원본 바이트를 읽을 수 있다. 그 읽기 결과가 최초 pending의 문서 ID·형식·SHA-256과 일치하는 경우에만 이전 기록의 입력으로 삼을 수 있다. 이 경계는 메모리 편집 내용의 일반 저장 경로와 별개이고 외부 교체를 기존 기록으로 채택하지 않는다. 이미 교체가 끝났거나 바운드 파일이 달라진 경우에는 이 경계에서 과거 바이트를 얻을 수 없다. 재인코딩 차이의 ZIP 항목별 원인은 조사 범위에 포함하지 않았고, 복구 경로도 구현하지 않았다.
+
+로컬 `restart-formats-test.log` SHA-256 `02f20894c49d8b7315836ea7a4bb65aa28f9f929f7fcbcfc5d3b4976dfb27561`.

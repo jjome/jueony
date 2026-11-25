@@ -727,6 +727,46 @@ fn advertised_large_response_that_stalls_before_the_limit_times_out() {
 
 #[test]
 #[ignore = "requires Windows loopback access"]
+fn hyperclova_tool_request_stays_on_the_approved_origin() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let selection = ModelSelection::hyperclova("HCX-005".into()).unwrap();
+    let approval = NetworkConsent::from_user_approval(&selection);
+    let request = || GenerationRequest {
+        selection: &selection, prompt: "합성 도구 요청", consent: Some(&approval),
+    };
+    let cancel = Cancellation::default();
+    let destination = listener();
+    destination.set_nonblocking(true).unwrap();
+    let destination_port = destination.local_addr().unwrap().port();
+    let (port, server) = mock(move |observed, mut stream| {
+        assert_eq!(observed.line, "POST /v3/chat-completions/HCX-005 HTTP/1.1");
+        assert_eq!(observed.authorization.as_deref(), Some("Bearer synthetic-local-test-secret"));
+        assert_eq!(observed.body["toolChoice"]["function"]["name"], super::REPLACE_BODY_TOOL);
+        let body = json!({"status":{"code":"20000"},"result":{"finishReason":"tool_calls",
+            "message":{"role":"assistant","toolCalls":[{"id":"synthetic-call","type":"function",
+                "function":{"name":super::REPLACE_BODY_TOOL,"arguments":{"slot":0,"replacement":"합성 결과"}}}]}}});
+        reply(&mut stream, "200 OK", "", body.to_string().as_bytes()).unwrap();
+    });
+    let result = HyperClovaChatCompletions::loopback(port).generate_body_tools(request(), &key(), &cancel, TIMEOUT);
+    server.join().unwrap();
+    let call = HyperClovaChatCompletions::decode_body_tool_response(&result.unwrap(), &cancel).unwrap();
+    assert_eq!((call.slot, call.replacement.as_str()), (0, "합성 결과"));
+
+    for (status, code) in [("307 Temporary Redirect", 307), ("308 Permanent Redirect", 308)] {
+        let (port, server) = mock(move |_, mut stream| {
+            let header = format!("Location: http://127.0.0.1:{destination_port}/other-origin\r\n");
+            reply(&mut stream, status, &header, b"").unwrap();
+        });
+        let result = HyperClovaChatCompletions::loopback(port).generate_body_tools(request(), &key(), &cancel, TIMEOUT);
+        server.join().unwrap();
+        assert_eq!(result.unwrap_err(), ModelFailure::HttpStatus(code));
+        assert!(matches!(destination.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
 fn unsupported_hyperclova_models_never_dispatch_body_tools() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let server = listener();

@@ -2452,15 +2452,27 @@ fn recorded_edit_rolls_back_post_paste_validation_error() {
         let current = editing.restore(&mut doc, edited, Direction::Undo).unwrap();
         let before_bytes = editing.encode(&doc, format).unwrap();
         let before_layout = editing.layout(&doc, 0..1).unwrap();
+        let target = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+        let caret = rhwp_wrap::TextPosition { paragraph: target, byte: end.byte };
+        let review = doc.document.review_final_two_line_paste(caret, ["첫🚀", "둘째"]).unwrap();
         let publish_called = std::cell::Cell::new(false);
         let result = editing.publish_recorded_edit(&mut doc, current, |engine, document| {
             engine.paste_body(document, end, end, &["첫🚀", "둘째"])?;
-            Err(DocumentError::InvalidRange)
+            document.set_body_character_format(
+                rhwp_wrap::TextRange {
+                    paragraph: rhwp_wrap::BodyParagraph { paragraph: 1, ..target },
+                    bytes: 0.."둘째".len(),
+                },
+                rhwp_wrap::CharacterFormat { weight: Some(rhwp_wrap::FontWeight::Bold), slant: None },
+            ).unwrap();
+            document.verify_final_two_line_paste(&review)
+                .map_err(|_| DocumentError::EngineFailure)?;
+            Ok(true)
         }, || {
             publish_called.set(true);
             Ok::<(), ()>(())
         });
-        assert_eq!(result, Err(DocumentError::InvalidRange));
+        assert_eq!(result, Err(DocumentError::EngineFailure));
         assert!(!publish_called.get());
         assert_eq!(doc.version(), current);
         assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂"));
@@ -2472,7 +2484,10 @@ fn recorded_edit_rolls_back_post_paste_validation_error() {
         assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂R"));
         let base = editing.restore(&mut doc, redone, Direction::Undo).unwrap();
         let applied = editing.publish_recorded_edit(&mut doc, base, |engine, document| {
-            engine.paste_body(document, end, end, &["첫🚀", "둘째"]).map(|(_, changed)| changed)
+            let (_, changed) = engine.paste_body(document, end, end, &["첫🚀", "둘째"])?;
+            document.verify_final_two_line_paste(&review)
+                .map_err(|_| DocumentError::EngineFailure)?;
+            Ok(changed)
         }, || Ok::<(), ()>(())).unwrap().unwrap();
         assert_eq!(applied.revision, base.revision + 1);
         assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂첫🚀"));
@@ -2483,5 +2498,20 @@ fn recorded_edit_rolls_back_post_paste_validation_error() {
         editing.restore(&mut doc, undone, Direction::Redo).unwrap();
         assert_eq!(editing.paragraph(&doc, next), Ok("둘째"));
 
+    }
+}
+
+#[cfg(windows)]
+impl Editing<crate::adapters::RhwpWrap> {
+    pub(crate) fn final_two_line_paste_with_recording<E>(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion,
+        caret: TextPosition, lines: [&str; 2], evidence: &rhwp_wrap::FinalTwoLinePasteEvidence,
+        publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        self.publish_recorded_edit(doc, version, |engine, document| {
+            let (_, changed) = engine.paste_body(document, caret, caret, &lines)?;
+            document.verify_final_two_line_paste(evidence).map_err(|_| DocumentError::EngineFailure)?;
+            Ok(changed)
+        }, publish)
     }
 }

@@ -24,6 +24,10 @@ use std::sync::Arc;
 #[path = "user_style_shortcuts.rs"]
 pub mod user_style_shortcuts;
 
+#[cfg(windows)]
+#[path = "final_two_line_approval.rs"]
+pub mod final_two_line_approval;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,

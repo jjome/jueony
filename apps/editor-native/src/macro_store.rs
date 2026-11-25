@@ -11,6 +11,9 @@ use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
 use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
+#[path = "final_two_line_store.rs"]
+pub mod final_two_line;
+
 const SCHEMA: u32 = 1;
 const LATEST_RECORDING_SCHEMA: u32 = 12;
 const MAX_NAME_BYTES: usize = 512;

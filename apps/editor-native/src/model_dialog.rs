@@ -193,6 +193,12 @@ pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Resul
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_final_two_line_macro(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "두 줄 삽입 및 업무 기록 승인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_body_selection_macro(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

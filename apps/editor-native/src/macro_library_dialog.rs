@@ -51,6 +51,7 @@ const RECORD_PARAGRAPH_STYLE: u16 = 643;
 const RUN_PARAGRAPH_STYLE: u16 = 644;
 const RECORD_HEADING_REPEAT: u16 = 645;
 const RUN_HEADING_REPEAT: u16 = 646;
+const RECORD_FINAL_TWO_LINE: u16 = 647;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -60,6 +61,7 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MacroLibraryAction {
     NewDefinition,
+    RecordFinalTwoLine,
     ImportDefinition,
     Run(usize),
     RunCell(usize),
@@ -203,6 +205,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             };
             close_with(window, state, MacroLibraryAction::BasicDraft(kind))
         }
+        (RECORD_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::RecordFinalTwoLine),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
         (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
@@ -388,6 +391,7 @@ fn native_template() -> Vec<u32> {
         (DRAFT_PLAN, BUTTON, [118, 302, 100, 18], TAB, "계획 기본 초안"),
         (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
         (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
+        (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 222, 18], TAB, "마지막 본문 문단에 두 줄 삽입"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

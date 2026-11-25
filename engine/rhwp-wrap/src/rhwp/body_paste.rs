@@ -158,6 +158,96 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn review_final_two_line_paste(
+        &self, caret: TextPosition, lines: [&str; 2],
+    ) -> Result<crate::FinalTwoLinePasteEvidence, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let model = self.core.document();
+        let target = caret.paragraph;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        if model.sections.len() != 1
+            || model.sections[0].section_def.text_direction != 0
+            || model.sections[0].paragraphs.len().checked_sub(1) != Some(target.paragraph)
+            || paragraph.text.is_empty() || caret.byte != paragraph.text.len()
+            || lines.iter().any(|line| line.is_empty() || line.chars().any(char::is_control))
+        {
+            return Err(unsupported);
+        }
+        let (style_names, direction, source_shapes) = self.final_paste_paragraph_evidence(target)?;
+        let insertion_shape = *source_shapes.last().ok_or(unsupported)?;
+        let insertion_shape_bytes = self.final_paste_shape_bytes(insertion_shape).ok_or(unsupported)?;
+        Ok(crate::FinalTwoLinePasteEvidence {
+            target, source: paragraph.text.clone(), lines: lines.map(str::to_owned),
+            style_names, direction, source_shapes, insertion_shape_bytes,
+        })
+    }
+
+    pub(crate) fn verify_final_two_line_paste(
+        &self, evidence: &crate::FinalTwoLinePasteEvidence,
+    ) -> Result<(), EditDocumentError> {
+        let mismatch = EditDocumentError::EditFailed;
+        let sections = &self.core.document().sections;
+        let first = evidence.target;
+        let second = BodyParagraph { paragraph: first.paragraph + 1, ..first };
+        if sections.len() != 1 || sections[0].section_def.text_direction != 0
+            || sections[0].paragraphs.len() != second.paragraph + 1
+        {
+            return Err(mismatch);
+        }
+        let insertion_shape = *evidence.source_shapes.last().ok_or(mismatch)?;
+        if self.final_paste_shape_bytes(insertion_shape).as_ref() != Some(&evidence.insertion_shape_bytes) {
+            return Err(mismatch);
+        }
+        let first_text = format!("{}{}", evidence.source, evidence.lines[0]);
+        for (target, expected, prefix) in [
+            (first, first_text.as_str(), evidence.source_shapes.as_slice()),
+            (second, evidence.lines[1].as_str(), &[]),
+        ] {
+            require_body_text(&self.core, target, expected)?;
+            let (names, direction, shapes) = self.final_paste_paragraph_evidence(target).map_err(|_| mismatch)?;
+            if names != evidence.style_names || direction != evidence.direction
+                || !shapes.starts_with(prefix)
+                || shapes[prefix.len()..].iter().any(|shape| *shape != insertion_shape)
+            {
+                return Err(mismatch);
+            }
+        }
+        Ok(())
+    }
+
+    fn final_paste_shape_bytes(&self, id: u32) -> Option<Vec<u8>> {
+        character_shape(&self.core, id).map(::rhwp::serializer::doc_info::serialize_char_shape)
+    }
+
+    fn final_paste_paragraph_evidence(
+        &self, target: BodyParagraph,
+    ) -> Result<((String, String), u8, Vec<u32>), EditDocumentError> {
+        use ::rhwp::model::style::ParagraphTextDirection::{Ltr, Rtl};
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let section_start = target.paragraph == 0 && paragraph.raw_break_type & !0x03 == 0
+            && matches!(paragraph.column_type, ColumnBreakType::None | ColumnBreakType::Section | ColumnBreakType::MultiColumn);
+        if (!section_start && (paragraph.column_type != ColumnBreakType::None || paragraph.raw_break_type != 0))
+            || paragraph.numbering_restart.is_some()
+        {
+            return Err(unsupported);
+        }
+        let info = &self.core.document().doc_info;
+        let style = info.styles.get(usize::from(paragraph.style_id)).ok_or(unsupported)?;
+        let shape = info.para_shapes.get(usize::from(paragraph.para_shape_id)).ok_or(unsupported)?;
+        let direction = match (&shape.hwpx_text_direction, shape.attr2 & 0x0c) {
+            (None, 0) => 0,
+            (Some(Ltr), 0x08) => 1,
+            (Some(Rtl), 0x04) => 2,
+            _ => return Err(unsupported),
+        };
+        let shapes = super::preservation::character_shapes(paragraph).ok_or(unsupported)?;
+        if shapes.iter().any(|&id| character_shape(&self.core, id).is_none()) {
+            return Err(unsupported);
+        }
+        Ok(((style.local_name.clone(), style.english_name.clone()), direction, shapes))
+    }
+
     pub(crate) fn paste_body(
         &mut self, start: TextPosition, end: TextPosition, inserted: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {

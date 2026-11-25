@@ -1337,6 +1337,21 @@ impl Host {
         self.editing.set_table_row_break_with_recording(doc, version, table, settings, publish)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn final_two_line_paste_with_recording<E>(
+        &mut self, version: DocumentVersion, caret: TextPosition, lines: [&str; 2],
+        evidence: &rhwp_wrap::FinalTwoLinePasteEvidence, publish: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<DocumentVersion, E>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.final_two_line_paste_with_recording(doc, version, caret, lines, evidence, publish)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn bound_format(&self, version: DocumentVersion) -> Result<DocumentFormat, DocumentError> {
+        self.current_document(version)?;
+        self.files.get(&version.document).map(FileBinding::format).ok_or(DocumentError::Unsupported)
+    }
+
     pub(crate) fn set_master_position_with_recording<E>(
         &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
         publish: impl FnOnce() -> Result<(), E>,

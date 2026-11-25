@@ -966,3 +966,65 @@ fn n038_heading_repeat_records_only_existing_headings_and_rolls_back() {
         assert_eq!(store.load_recording(workspace, "legacy").unwrap(), Some(legacy.clone()));
     }
 }
+
+#[test]
+fn final_two_line_store_shares_gate_and_preserves_legacy_on_failure() {
+    use super::final_two_line::{FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording};
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "두 줄");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let legacy = store.workspace_path(workspace, "recordings.json").unwrap();
+    let path = store.workspace_path(workspace, "final-two-line-recordings.json").unwrap();
+    let gate = store.workspace_path(workspace, "recordings.lock").unwrap();
+    let recipe = FinalTwoLineRecording {
+        format: FinalTwoLineFormat::Hwp,
+        source: "기존🙂".into(),
+        lines: ["첫🚀".into(), "둘째".into()],
+        local_style: "본문".into(),
+        english_style: "Body".into(),
+        direction: FinalTwoLineDirection::Ltr,
+    };
+    let hwpx = FinalTwoLineRecording { format: FinalTwoLineFormat::Hwpx, ..recipe.clone() };
+    let command = json!({
+        "kind":"replace","section":0,"paragraph":0,"start":0,"end":1,
+        "paragraph_before":"a","replacement":"b"
+    });
+    let old_snapshot = |schema| serde_json::to_vec(&json!({"schema":schema,"workspace":workspace,"definitions":[
+        {"name":"동명","recipe":{"variables":{},"commands":[command.clone()]}}
+    ]})).unwrap();
+    fs::write(&legacy, old_snapshot(1)).unwrap();
+    store.save_final_two_line_recording(workspace, "동명", &recipe).unwrap();
+    for schema in 1..=LATEST_RECORDING_SCHEMA {
+        let before = old_snapshot(schema);
+        fs::write(&legacy, &before).unwrap();
+        assert!(store.load_recording(workspace, "동명").unwrap().is_some());
+        store.save_final_two_line_recording(workspace, "동명", &recipe).unwrap();
+        assert_eq!(fs::read(&legacy).unwrap(), before);
+    }
+    let old_bytes = fs::read(&legacy).unwrap();
+    let previous = fs::read(&path).unwrap();
+    let lock = lock_writers(&gate).unwrap();
+    assert!(matches!(store.save_final_two_line_recording(workspace, "HWPX", &hwpx), Err(MacroStoreError::Busy)));
+    assert_eq!(store.load_final_two_line_recording(other, "동명").unwrap(), None);
+    store.save_final_two_line_recording(other, "동명", &hwpx).unwrap();
+    drop(lock);
+
+    let blocker = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE).open(&path).unwrap();
+    assert!(matches!(store.save_final_two_line_recording(workspace, "HWPX", &hwpx),
+        Err(MacroStoreError::Io(error)) if matches!(error.raw_os_error(), Some(5 | 32))));
+    assert_eq!(fs::read(&path).unwrap(), previous);
+    drop(blocker);
+    store.save_final_two_line_recording(workspace, "HWPX", &hwpx).unwrap();
+    let reopened = MacroStore::open(scratch.path()).unwrap();
+    assert_eq!(reopened.load_final_two_line_recording(workspace, "동명").unwrap(), Some(recipe.clone()));
+    assert_eq!(reopened.load_final_two_line_recording(workspace, "HWPX").unwrap(), Some(hwpx.clone()));
+    assert!(matches!(reopened.save_final_two_line_recording(workspace, "동명", &hwpx), Err(MacroStoreError::NameInUse)));
+
+    let corrupt = b"{broken";
+    fs::write(&path, corrupt).unwrap();
+    assert!(matches!(reopened.save_final_two_line_recording(workspace, "동명", &recipe), Err(MacroStoreError::CorruptSnapshot)));
+    assert_eq!(fs::read(&path).unwrap(), corrupt);
+    assert_eq!(fs::read(&legacy).unwrap(), old_bytes);
+    assert_eq!(reopened.load_final_two_line_recording(other, "동명").unwrap(), Some(hwpx));
+}

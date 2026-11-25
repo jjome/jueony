@@ -29,6 +29,68 @@ fn sample() -> Document {
 }
 
 #[test]
+fn percent_line_spacing_moves_wrapped_lines_and_roundtrips() {
+    let text = "줄 간격 한글🙂 ".repeat(21);
+    let mut source = new_document(NewDocument::default()).unwrap();
+    let start = TextPosition { paragraph: FIRST, byte: 0 };
+    let end = TextPosition { byte: text.len(), ..start };
+    source.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: &text,
+    }).unwrap();
+    source.set_body_character_format(TextRange { paragraph: FIRST, bytes: 0.."줄".len() },
+        CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) }).unwrap();
+    for format in FORMATS {
+        let mut fixture = rhwp::DocumentCore::from_bytes(&source.encode(format).unwrap()).unwrap();
+        fixture.apply_para_format_native(0, 0, r#"{"keepWithNext":true,"keepLines":true}"#).unwrap();
+        let original = match format {
+            DocumentFormat::Hwp => fixture.export_hwp_native().unwrap(),
+            DocumentFormat::Hwpx => fixture.export_hwpx_native().unwrap(),
+        };
+        let mut document = open_document(&original).unwrap();
+        let before = document.caret_rect(end).unwrap();
+        assert!(before.y > document.caret_rect(start).unwrap().y);
+        let original_spacing = document.body_percent_line_spacing(FIRST).unwrap();
+        let shape = document.body_character_format_at(start).unwrap();
+        let checkpoint = document.checkpoint().unwrap();
+        assert_eq!(document.set_body_percent_line_spacing(FIRST, 301), Err(EditDocumentError::InvalidRange));
+        assert!(document.set_body_percent_line_spacing(FIRST, 250).unwrap().changed, "{format:?}");
+        let moved = document.caret_rect(end).unwrap();
+        assert!(moved.y > before.y, "{format:?}: {before:?} -> {moved:?}");
+        println!("{format:?}: {original_spacing}% -> 250%, last caret Y {:.2} -> {:.2} DIP", before.y, moved.y);
+        let edited = document.encode(format).unwrap();
+        let decoded = rhwp::DocumentCore::from_bytes(&edited).unwrap();
+        let model = decoded.document();
+        let stored = &model.doc_info.para_shapes[usize::from(model.sections[0].paragraphs[0].para_shape_id)];
+        assert_eq!((stored.line_spacing, stored.line_spacing_v2), (250, 250));
+        assert_eq!(stored.attr1 & (3 << 17), 3 << 17);
+        let mut reopened = open_document(&edited).unwrap();
+        assert_eq!(reopened.body_percent_line_spacing(FIRST), Ok(250));
+        assert_eq!(reopened.caret_rect(end).unwrap(), moved);
+        assert_eq!(reopened.paragraph_text(FIRST), Ok(text.as_str()));
+        assert_eq!(reopened.body_character_format_at(start), Ok(shape));
+        assert!(!reopened.set_body_percent_line_spacing(FIRST, 250).unwrap().changed);
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(document.body_percent_line_spacing(FIRST), Ok(original_spacing));
+        assert_eq!(document.caret_rect(end).unwrap(), before);
+        assert_eq!(document.encode(format).unwrap(), open_document(&original).unwrap().encode(format).unwrap());
+        let mut complex = open_document(&sample().encode(format).unwrap()).unwrap();
+        let baseline = complex.encode(format).unwrap();
+        assert_eq!(complex.set_body_percent_line_spacing(FIRST, 250), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(complex.encode(format).unwrap(), baseline);
+
+        fixture.apply_para_format_native(0, 0, r#"{"lineSpacingType":"Fixed","lineSpacing":1000}"#).unwrap();
+        let fixed = match format {
+            DocumentFormat::Hwp => fixture.export_hwp_native().unwrap(),
+            DocumentFormat::Hwpx => fixture.export_hwpx_native().unwrap(),
+        };
+        let mut fixed = open_document(&fixed).unwrap();
+        let baseline = fixed.encode(format).unwrap();
+        assert_eq!(fixed.set_body_percent_line_spacing(FIRST, 250), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(fixed.encode(format).unwrap(), baseline);
+    }
+}
+
+#[test]
 fn native_six_alignments_survive_hwp_and_hwpx_and_keep_other_text_and_styles() {
     use ParagraphAlignment::{Center, Distribute, Justify, Left, Right, Split};
 

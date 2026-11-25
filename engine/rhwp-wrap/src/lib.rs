@@ -1539,6 +1539,11 @@ impl Document {
         self.inner.body_paragraph_geometry(paragraph)
     }
 
+    /// Reads supported percentage-based line spacing (100–300%).
+    pub fn body_percent_line_spacing(&self, paragraph: BodyParagraph) -> Result<i32, EditDocumentError> {
+        self.inner.body_percent_line_spacing(paragraph)
+    }
+
     pub fn paragraph_numbering_definition_count(&self) -> u16 {
         self.inner.paragraph_numbering_definition_count()
     }
@@ -1632,6 +1637,13 @@ impl Document {
         &mut self, paragraph: BodyParagraph, geometry: ParagraphGeometry,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_paragraph_geometry(paragraph, geometry)
+    }
+
+    /// Updates percentage spacing for one plain paragraph in a single-page, single-column document.
+    pub fn set_body_percent_line_spacing(
+        &mut self, paragraph: BodyParagraph, percent: i32,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_percent_line_spacing(paragraph, percent)
     }
 
     pub fn set_body_paragraph_alignment(

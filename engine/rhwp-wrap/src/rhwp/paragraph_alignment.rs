@@ -8,7 +8,7 @@ use ::rhwp::model::{
 use ::rhwp::serializer::doc_info::{
     serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
 };
-use ::rhwp::DocumentCore;
+use ::rhwp::{DocumentCore, model::style::LineSpacingType};
 
 use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state, document_resource_state_with_doc_info,
@@ -1163,6 +1163,52 @@ impl EngineDocument {
         self.apply_body_paragraph_shape(target, &mods, &properties)
     }
 
+    pub(crate) fn body_percent_line_spacing(&self, target: BodyParagraph) -> Result<i32, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        if shape.line_spacing_type != LineSpacingType::Percent || shape.attr3 & 0xf != 0
+            || !(100..=300).contains(&shape.line_spacing)
+            || (shape.line_spacing_v2 != 0 && shape.line_spacing_v2 != shape.line_spacing as u32)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(shape.line_spacing)
+    }
+
+    pub(crate) fn set_body_percent_line_spacing(
+        &mut self, target: BodyParagraph, percent: i32,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if !(100..=300).contains(&percent) { return Err(EditDocumentError::InvalidRange); }
+        self.body_percent_line_spacing(target)?;
+        let document = self.core.document();
+        // The core reflows only the target. Following stored line anchors may
+        // overlap its new extent, so admit only a single plain paragraph.
+        if document.sections.len() != 1 || document.sections[target.section].paragraphs.len() != 1
+            || self.core.page_count() != 1 || self.section_columns(target.section).map(|(count, _)| count) != Ok(1)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let (_, original) = supported_shape(&self.core, target)?;
+        let mods = ParaShapeMods { line_spacing: Some(percent), ..ParaShapeMods::default() };
+        let mut desired = mods.apply_to(original);
+        desired.line_spacing_v2 = percent as u32;
+        if original.line_spacing == percent { return Ok(applied(target, false)); }
+        let properties = format!(r#"{{"lineSpacing":{percent}}}"#);
+        self.apply_body_paragraph_shape_with(target, &mods, None, |core| {
+            // Select the fully synchronized model before invoking the native
+            // reflow. Never edit an existing resource shared by other styles.
+            let info = &mut core.document_mut().doc_info;
+            let index = info.para_shapes.iter().position(|shape| shape == &desired).unwrap_or(info.para_shapes.len());
+            let id = u16::try_from(index).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            if index == info.para_shapes.len() {
+                info.para_shapes.push(desired);
+                info.raw_stream_dirty = true;
+            }
+            core.set_para_shape_id_native(target.section, target.paragraph, id).map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_para_format_native(target.section, target.paragraph, &properties)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
     fn apply_body_paragraph_shape(
         &mut self, target: BodyParagraph, mods: &ParaShapeMods, properties: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -1177,7 +1223,8 @@ impl EngineDocument {
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let (source_id, current_shape) = supported_shape(&self.core, target)?;
-        let desired = mods.apply_to(current_shape);
+        let mut desired = mods.apply_to(current_shape);
+        if let Some(percent) = mods.line_spacing { desired.line_spacing_v2 = percent as u32; }
         if &desired == current_shape {
             return Ok(applied(target, false));
         }
@@ -1260,7 +1307,9 @@ impl EngineDocument {
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             if (shift_following && core.page_count() != 1)
                 || !same_target_shape(shape, &desired)
-                || !matches_section(&mut expected, &document.sections[target.section], target.paragraph, mods.indent.is_some())
+                || (mods.line_spacing.is_some() && core.page_count() != 1)
+                || !matches_section(&mut expected, &document.sections[target.section], target.paragraph,
+                    mods.indent.is_some() || mods.line_spacing.is_some())
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info

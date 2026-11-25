@@ -360,6 +360,89 @@ fn assert_reference_binding_cannot_open_connection() {
 }
 
 #[test]
+#[ignore = "requires Windows loopback access"]
+fn approved_hwpx_cell_keeps_exact_wire_coordinates_after_source_recheck() {
+    use crate::{CellParagraph, CellTextRange, DocumentSourceLocation, Paragraph, ReplaceCellText, TextPosition, open,
+        model_runtime::ModelReferenceData,
+        temporary_references::{TemporaryReferenceError, TemporaryReferences},
+        workspaces::{WorkspaceCommand, WorkspaceStore}};
+
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 인용" }).unwrap();
+    let file = scratch.path().join("same.hwpx");
+    let model = selected("openai-synthetic");
+    let title = "동일 금액 표";
+    let number = "47000";
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let authored = editor.paste_body(blank, at, at, title).unwrap().version;
+    let mut version = editor.insert_table(authored, TextPosition { byte: title.len(), ..at }, 1, 2).unwrap();
+    let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
+    let left = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    let right = CellParagraph { column: 1, ..left };
+    for paragraph in [left, right] {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: number,
+        }).unwrap().version;
+    }
+    let initial = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    std::fs::write(&file, &initial).unwrap();
+    let mut refs = TemporaryReferences::new(&mut store).unwrap();
+    let id = refs.attach(&mut store, &file).unwrap();
+    let hits = refs.find(&mut store, &[id], number).unwrap().citations;
+    assert_eq!(hits.iter().map(|hit| hit.location()).collect::<Vec<_>>(),
+        [DocumentSourceLocation::Cell(left), DocumentSourceLocation::Cell(right)]);
+    let stale = refs.capture_review(&mut store, &model, &hits[1..]).unwrap().approve();
+
+    let version = editor.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: left, bytes: 0..number.len() }, replacement: "47000 개정",
+    }).unwrap().version;
+    let replacement = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    assert_ne!(replacement, initial);
+    std::fs::write(&file, &replacement).unwrap();
+    assert!(matches!(refs.consume_approval(&mut store, &model, stale), Err(TemporaryReferenceError::SourceChanged)));
+
+    let mut refs = TemporaryReferences::new(&mut store).unwrap();
+    let id = refs.attach(&mut store, &file).unwrap();
+    let hits = refs.find(&mut store, &[id], number).unwrap().citations;
+    assert_eq!(hits.iter().map(|hit| hit.location()).collect::<Vec<_>>(),
+        [DocumentSourceLocation::Cell(left), DocumentSourceLocation::Cell(right)]);
+    let review = refs.capture_review(&mut store, &model, &hits[1..]).unwrap().approve();
+    let data = ModelReferenceData::from_approved(refs.consume_approval(&mut store, &model, review).unwrap());
+    let (port, server) = mock(move |observed, mut stream| {
+        assert_eq!(observed.line, "POST /v1/responses HTTP/1.1");
+        let messages = observed.body["input"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], "user");
+        let parts = messages[0]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["text"], "선택한 셀의 금액 확인");
+        let wire: Value = serde_json::from_str(parts[1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(wire, json!({"type":"jueony_reference_data","citations":[{
+            "label":"same.hwpx",
+            "location":{"kind":"cell","section":0,"anchor_paragraph":1,"table_control":table.control,
+                "row":0,"column":1,"paragraph":0},
+            "bytes":{"start":0,"end":number.len()},"excerpt":number,
+        }]}));
+        let body = completion(json!([{"type":"message","role":"assistant","status":"completed",
+            "content":[{"type":"output_text","text":"합성 수신 확인"}]}]));
+        reply(&mut stream, "200 OK", "", body.as_bytes()).unwrap();
+    });
+    let consent = NetworkConsent::from_user_approval(&model);
+    let request = GenerationRequest { selection: &model, prompt: "선택한 셀의 금액 확인", consent: Some(&consent) };
+    let outcome = OpenAiResponses::loopback(port).generate_with_references(
+        request, data, &key(), &Cancellation::default(), TIMEOUT,
+    );
+    server.join().unwrap();
+    assert_eq!(outcome.unwrap().text, "합성 수신 확인");
+    assert_eq!(std::fs::read(file).unwrap(), replacement);
+    assert_released();
+}
+
+#[test]
 fn consent_and_cancellation_preflight_never_open_a_connection() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let listener = listener();

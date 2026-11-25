@@ -193,8 +193,8 @@ fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
             _ => return Err(ModelFailure::InvalidResponse),
         }
     }
-    if text.trim().is_empty() {
-        return Err(ModelFailure::InvalidResponse);
+    if super::is_blank_model_text(&text) {
+        return Err(ModelFailure::EmptyResponse);
     }
     Ok(text)
 }
@@ -247,9 +247,12 @@ mod preflight_tests {
             {"type": "thinking", "thinking": "hidden"},
             {"type": "redacted_thinking", "data": "opaque"},
             {"type": "text", "text": "한글 "},
-            {"type": "text", "text": "응답"},
+            {"type": "text", "text": "응답 👩\u{200d}💻"},
         ]));
-        assert_eq!(decode_text(plaintext.as_bytes()), Ok("한글 응답".to_owned()));
+        assert_eq!(decode_text(plaintext.as_bytes()), Ok("한글 응답 👩\u{200d}💻".to_owned()));
+        let invisible = json!([{"type":"text","text":" \u{200b}\u{2060}\u{feff}"}]);
+        assert_eq!(decode_text(response("end_turn", invisible.clone()).as_bytes()), Err(ModelFailure::EmptyResponse));
+        assert_eq!(decode_text(response("refusal", invisible).as_bytes()), Err(ModelFailure::Refused));
         for (reason, failure) in [
             ("max_tokens", ModelFailure::Incomplete),
             ("pause_turn", ModelFailure::Incomplete),

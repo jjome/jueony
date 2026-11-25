@@ -3,6 +3,39 @@ use crate::agent_review::{AgentReviewText, AgentToolCall, REPLACE_BODY_TOOL, Win
 use crate::document_tabs::DocumentTabId;
 use jueony_editor_native::{DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, Jueony, PageLayout, TextRange};
 
+pub(crate) struct NativeCitationProof {
+    source: SelectedWorkspaceCitation,
+    tab: u64,
+}
+
+impl NativeCitationProof {
+    pub(crate) fn after_model_confirmation(
+        mut source: SelectedWorkspaceCitation, tab: u64, before: u64, after: u64,
+    ) -> Result<Self, Box<dyn Error>> {
+        if source.workspace_revision != before {
+            return Err("인용 승인 중 업무 상태가 바뀌었습니다.".into());
+        }
+        source.workspace_revision = after;
+        let proof = Self { source, tab };
+        drop(proof.hold()?);
+        Ok(proof)
+    }
+
+    pub(crate) fn matches_tab(&self, tab: Option<u64>) -> bool { tab == Some(self.tab) }
+
+    pub(crate) fn hold(&self) -> Result<(LinkedDocumentHold, std::fs::File), Box<dyn Error>> {
+        let mut store = WorkspaceStore::open(&self.source.profile)?;
+        let original = check_reference_source(&mut store, &self.source)?;
+        let workspace = store.guard_workspace_activation(self.source.workspace.get(), self.source.workspace_revision)?;
+        Ok((original, workspace))
+    }
+}
+
+pub(crate) fn valid_replacement(replacement: &str) -> bool {
+    !replacement.trim().is_empty() && replacement.chars().count() <= 1024
+        && !replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
+}
+
 /// Selected-body replacement requested explicitly by the user. The reference
 /// data sent to the model is separate from this local, one-use edit state.
 pub(crate) struct CitationBodyEdit {
@@ -30,9 +63,7 @@ impl CitationBodyEdit {
         mut self, store: &mut WorkspaceStore, replacement: String,
     ) -> Result<(ProposedCitationBodyEdit, AgentReviewText), Box<dyn Error>> {
         let _held = check_reference_source(store, &self.source)?;
-        if replacement.trim().is_empty() || replacement.chars().count() > 1024
-            || replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
-        {
+        if !valid_replacement(&replacement) {
             return Err("한 문단의 일반 본문만 바꿀 수 있습니다.".into());
         }
         let comparison = self.review.receive(vec![AgentToolCall {

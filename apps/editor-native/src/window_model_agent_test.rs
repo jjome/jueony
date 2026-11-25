@@ -1,4 +1,7 @@
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_citation_rewrite_test.rs"]
+mod window_citation_rewrite_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_a001_model_test.rs"]
 mod window_a001_model_test;
 #[cfg(feature = "model-loopback-tests")]

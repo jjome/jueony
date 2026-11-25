@@ -202,6 +202,7 @@ pub(crate) enum MenuCommand {
     AgentCreateBasicNumbering = 1673,
     AgentClearParagraphNumbering = 1675,
     AgentParagraphTabs = 1676,
+    ModelCitationRewrite = 1677,
     AgentCreateBasicBullet = 1674,
     ModelJoinTables = 1798,
     ImportDocxCopy = 1801,
@@ -513,6 +514,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelReplacePrimaryChar, w!("OpenAI 병합 셀 한 글자 교체 제안…")),
         (MenuCommand::ModelReplacePrimary, w!("OpenAI 가로 병합 셀 문구 교체 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
+        (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
 ];
 
@@ -732,6 +734,7 @@ mod tests {
             (1673, MenuCommand::AgentCreateBasicNumbering),
             (1675, MenuCommand::AgentClearParagraphNumbering),
             (1676, MenuCommand::AgentParagraphTabs),
+            (1677, MenuCommand::ModelCitationRewrite),
             (1674, MenuCommand::AgentCreateBasicBullet),
             (1798, MenuCommand::ModelJoinTables),
             (1801, MenuCommand::ImportDocxCopy),

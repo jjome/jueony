@@ -529,6 +529,7 @@ pub(crate) enum AgentToolPortError {
     Cancelled,
     RoundLimit,
     StaleRound,
+    StaleCitation,
     UnknownTool,
     InvalidRequestId,
     DuplicateRequest,
@@ -545,6 +546,7 @@ impl fmt::Display for AgentToolPortError {
             Self::Cancelled => output.write_str("AI 제안 적용을 취소했습니다."),
             Self::RoundLimit => output.write_str("AI 도구 검토 횟수 제한에 도달했습니다."),
             Self::StaleRound => output.write_str("현재 검토 중인 AI 제안이 아닙니다."),
+            Self::StaleCitation => output.write_str("확인한 인용 원본 또는 업무가 변경되었습니다. 다시 선택하세요."),
             Self::UnknownTool | Self::InvalidRequestId | Self::DuplicateRequest => {
                 output.write_str("AI 응답에 유효하지 않은 도구 요청이 있습니다.")
             }
@@ -553,6 +555,7 @@ impl fmt::Display for AgentToolPortError {
 }
 
 pub(crate) struct WindowAgentReview {
+    citation: Option<crate::reference_approval::citation_edit::NativeCitationProof>,
     port: AgentToolPort,
     round: AgentToolRound,
     editor: Arc<()>,
@@ -589,7 +592,15 @@ impl WindowAgentReview {
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
         let caret_byte = selection.bytes.start;
-        Ok(Self { port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+        Ok(Self { citation: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+    }
+
+    pub(crate) fn bind_citation(&mut self, proof: crate::reference_approval::citation_edit::NativeCitationProof) {
+        self.citation = Some(proof);
+    }
+
+    pub(crate) fn matches_citation_tab(&self, tab: Option<u64>) -> bool {
+        self.citation.as_ref().is_none_or(|proof| proof.matches_tab(tab))
     }
 
     pub(crate) fn selected_text(&self) -> &str {
@@ -607,6 +618,14 @@ impl WindowAgentReview {
     pub(crate) fn receive(
         &mut self, calls: Vec<AgentToolCall>,
     ) -> Result<AgentReviewText, AgentToolPortError> {
+        if let Some(proof) = &self.citation {
+            drop(proof.hold().map_err(|_| AgentToolPortError::StaleCitation)?);
+            if !matches!(calls.as_slice(), [call] if call.slot == 0
+                && crate::reference_approval::citation_edit::valid_replacement(&call.replacement))
+            {
+                return Err(AgentToolPortError::UnknownTool);
+            }
+        }
         self.port.receive(&self.round, calls)?;
         self.preview_text()
     }
@@ -687,6 +706,8 @@ impl WindowAgentReview {
         format: DocumentFormat, displayed: u32,
         validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<jueony_editor_native::DocumentPage, DocumentError>,
     ) -> Result<(EditReceipt, Option<jueony_editor_native::DocumentPage>), AgentToolPortError> {
+        let _citation = self.citation.as_ref().map(|proof| proof.hold())
+            .transpose().map_err(|_| AgentToolPortError::StaleCitation)?;
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
         let approval = self.port.take_confirmation(&self.round)?;
         let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };

@@ -43,6 +43,10 @@ impl ChatModelContext {
         (provider, model)
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.store.state().revision()
+    }
+
     /// Commits the reviewed choice against the snapshot from before the modal dialogs.
     pub(crate) fn confirm(
         &mut self, selection: ModelSelection,

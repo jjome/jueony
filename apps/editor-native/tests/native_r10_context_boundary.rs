@@ -615,7 +615,7 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
     let model = ModelSelection::openai("synthetic-citation-edit".into()).unwrap();
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
-        for case in ["approval-cancel", "replacement", "detach", "tab", "revision", "success"] {
+        for case in ["approval-cancel", "replacement", "detach", "tab", "revision", "success", "model-save", "external-after-model-save"] {
             let tmp = tempfile::tempdir().unwrap();
             let profile = tmp.path().join("profile");
             let folder = tmp.path().join("linked");
@@ -648,6 +648,38 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
             let version = editor.open_file(target.clone()).unwrap();
             let start = DOCUMENT.find("APPROVED_SELECTION").unwrap();
             let range = TextRange { paragraph: PARAGRAPH, bytes: start..start + "APPROVED_SELECTION".len() };
+            if matches!(case, "model-save" | "external-after-model-save") {
+                use agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+                use reference_approval::citation_edit::NativeCitationProof;
+                let mut chat = chat_record::ChatModelContext::open(&profile).unwrap().unwrap();
+                review_native::<std::io::Error>(&mut store, &source, &model, |review| Ok(Some(review.approve())))
+                    .unwrap().unwrap();
+                let before = chat.revision();
+                chat.confirm(model.clone()).unwrap();
+                let after = chat.revision();
+                assert!(after > before);
+                if case == "external-after-model-save" {
+                    store.refresh().unwrap();
+                    store.apply(WorkspaceCommand::CreateWorkspace { name: "external" }).unwrap();
+                    assert!(NativeCitationProof::after_model_confirmation(source, tab.get(), before, after).is_err());
+                    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                } else {
+                    let proof = NativeCitationProof::after_model_confirmation(source, tab.get(), before, after).unwrap();
+                    let mut review = WindowAgentReview::capture(&editor, version, range.clone(), None).unwrap();
+                    review.bind_citation(proof);
+                    assert!(!review.matches_citation_tab(Some(other_tab.get())));
+                    assert_eq!(review.receive(vec![AgentToolCall { id: "synthetic".into(),
+                        name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "확인한 변경".into() }]).unwrap().changed, 1);
+                    review.confirm().unwrap();
+                    let (receipt, _) = review.apply(&mut editor, version, Some(range), format, 0, preview::validate_page).unwrap();
+                    let undone = editor.undo(receipt.version).unwrap();
+                    assert_eq!(editor.paragraph(undone, PARAGRAPH), Ok(DOCUMENT));
+                }
+                assert_eq!(fs::read(&target).unwrap(), expected);
+                assert_eq!(fs::read(&path).unwrap(), source_bytes);
+                println!("{ext}/{case}: verified");
+                continue;
+            }
             let (pending, _) = CitationBodyEdit::approve_transfer::<std::io::Error>(
                 &mut store, source, &model, &editor, tab, version, range.clone(),
                 |review| Ok(Some(review.approve())),

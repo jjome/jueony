@@ -1388,6 +1388,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn cell_alignment(
+        &self, document: &EngineDocument<E>, cell: CellParagraph,
+    ) -> Result<ParagraphAlignment, DocumentError> {
+        self.engine.cell_alignment(&document.document, cell)
+    }
+
+    pub(crate) fn set_cell_alignment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_cell_alignment(document, cell, alignment).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_cell_padding(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1161,6 +1161,17 @@ impl Host {
         self.editing.center_cell_paragraph(document, version, cell)
     }
 
+    pub(crate) fn cell_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
+        self.editing.cell_alignment(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_cell_alignment(
+        &mut self, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_alignment(document, version, cell, alignment)
+    }
+
     pub(crate) fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.editing.table_cell_padding(self.current_document(version)?, cell)
     }

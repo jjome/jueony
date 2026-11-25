@@ -885,6 +885,14 @@ impl DocumentEngine for RhwpWrap {
         document.center_cell_paragraph(engine_cell(cell)).map_err(edit_error)
     }
 
+    fn cell_alignment(&self, document: &Document, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
+        document.cell_alignment(engine_cell(cell)).map(app_paragraph_alignment).map_err(edit_error)
+    }
+
+    fn set_cell_alignment(&self, document: &mut Document, cell: CellParagraph, alignment: ParagraphAlignment) -> Result<bool, DocumentError> {
+        document.set_cell_alignment(engine_cell(cell), engine_paragraph_alignment(alignment)).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
     }

@@ -1349,7 +1349,7 @@ impl WindowState {
                     else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
                     else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::CellAlignment { "셀 문단 가운데 정렬 제안에는 OpenAI 모델을 선택하세요." }
+                    else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::CellBold { "셀 글자 굵기 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI 모델을 선택하세요." }
@@ -1626,7 +1626,7 @@ impl WindowState {
             else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::CellAlignment { "셀 문단 가운데 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::CellBold { "셀 글자 굵기 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }

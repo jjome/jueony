@@ -707,6 +707,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn cell_alignment(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_alignment(&self, _document: &mut Self::Document, _cell: CellParagraph, _alignment: ParagraphAlignment) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_cell_padding(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         Err(DocumentError::Unsupported)
     }

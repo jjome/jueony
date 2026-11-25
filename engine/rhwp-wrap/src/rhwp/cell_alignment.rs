@@ -10,22 +10,42 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
-use crate::{CellParagraph, EditDocumentError};
+use crate::{CellParagraph, EditDocumentError, ParagraphAlignment};
 
 impl EngineDocument {
     pub(crate) fn cell_centered(&self, cell: CellParagraph) -> Result<bool, EditDocumentError> {
+        self.cell_alignment(cell).map(|alignment| alignment == ParagraphAlignment::Center)
+    }
+
+    pub(crate) fn cell_alignment(&self, cell: CellParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.simple_cell_bold_source(cell)?;
         if simple_grid_page(&self.core, cell.table, 2, 2)?.is_none() {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let paragraph = resolve_cell_paragraph(&self.core, cell)?.paragraph;
         self.core.document().doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
-            .map(|shape| shape.alignment == Alignment::Center)
+            .map(|shape| match shape.alignment {
+                Alignment::Justify => ParagraphAlignment::Justify,
+                Alignment::Left => ParagraphAlignment::Left,
+                Alignment::Right => ParagraphAlignment::Right,
+                Alignment::Center => ParagraphAlignment::Center,
+                Alignment::Distribute => ParagraphAlignment::Distribute,
+                Alignment::Split => ParagraphAlignment::Split,
+            })
             .ok_or(EditDocumentError::UnsupportedContent)
     }
 
     pub(crate) fn center_cell_paragraph(&mut self, target: CellParagraph) -> Result<bool, EditDocumentError> {
-        if self.cell_centered(target)? {
+        self.set_cell_alignment(target, ParagraphAlignment::Center)
+    }
+
+    pub(crate) fn set_cell_alignment(
+        &mut self, target: CellParagraph, requested_alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        if !matches!(requested_alignment, ParagraphAlignment::Left | ParagraphAlignment::Center | ParagraphAlignment::Right) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if self.cell_alignment(target)? == requested_alignment {
             return Ok(false);
         }
         let page = simple_grid_page(&self.core, target.table, 2, 2)?
@@ -36,7 +56,8 @@ impl EngineDocument {
         let document = self.core.document();
         let info = &document.doc_info;
         let mut plan = Document { doc_info: info.clone(), ..Document::default() };
-        let mods = ParaShapeMods { alignment: Some(Alignment::Center), ..ParaShapeMods::default() };
+        let (alignment, properties) = super::paragraph_alignment::native_alignment(requested_alignment);
+        let mods = ParaShapeMods { alignment: Some(alignment), ..ParaShapeMods::default() };
         let requested = mods.apply_to(&info.para_shapes[usize::from(paragraph_id)]);
         let mapped = plan.find_or_create_para_shape(paragraph_id, &mods);
         if plan.doc_info.para_shapes.get(usize::from(mapped)) != Some(&requested) {
@@ -57,7 +78,7 @@ impl EngineDocument {
         }
         self.atomic_edit(|core| {
             core.apply_para_format_in_cell_native(anchor.section, anchor.paragraph,
-                target.table.control, cell_index, 0, r#"{"alignment":"center"}"#)
+                target.table.control, cell_index, 0, properties)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let actual = resolve_cell_paragraph(core, target)?;
             if actual.index != cell_index || actual.paragraph.para_shape_id != mapped {
@@ -132,6 +153,19 @@ mod tests {
             }
             editor.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(editor.cell_centered(cell), Ok(false));
+            assert_eq!(editor.set_cell_alignment(cell, ParagraphAlignment::Split), Err(EditDocumentError::UnsupportedContent));
+            assert!(editor.encode(format).unwrap() == baseline);
+            for alignment in [ParagraphAlignment::Left, ParagraphAlignment::Right] {
+                assert_eq!(editor.set_cell_alignment(cell, alignment), Ok(true), "{format:?}/{alignment:?}");
+                let reopened = open_document(&editor.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.cell_alignment(cell), Ok(alignment));
+                assert_eq!(reopened.cell_alignment(neighbor), original_document.cell_alignment(neighbor));
+                for coordinate in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    assert_eq!(reopened.table_cell_size(table, coordinate), original_document.table_cell_size(table, coordinate));
+                    assert_eq!(reopened.table_cell_padding(table, coordinate), original_document.table_cell_padding(table, coordinate));
+                }
+                editor.restore_checkpoint(&checkpoint).unwrap();
+            }
         }
     }
 }

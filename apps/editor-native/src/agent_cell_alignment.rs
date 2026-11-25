@@ -1,23 +1,25 @@
-use jueony_editor_native::{DocumentVersion, Jueony};
+use jueony_editor_native::{DocumentVersion, Jueony, ParagraphAlignment};
 
 use super::agent_cell_width::{Selection, sizes};
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 pub(crate) struct CellAlignmentReview {
     owner: SplitPrimaryTarget,
+    alignment: ParagraphAlignment,
 }
 
 impl CellAlignmentReview {
-    pub(crate) fn prepare(editor: &Jueony, selection: Selection) -> Result<(Self, AgentReviewText), AgentEditError> {
+    pub(crate) fn prepare(editor: &Jueony, selection: Selection, alignment: ParagraphAlignment) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let original_sizes = sizes(editor, selection)?;
-        if editor.cell_centered(version, cell).map_err(document_error)? {
+        let original = editor.cell_alignment(version, cell).map_err(document_error)?;
+        if original == alignment {
             return Err(AgentEditError::InvalidRange);
         }
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         preflight_document(editor, version, format, |copy, version| {
-            let changed = copy.center_cell_paragraph(version, cell).map_err(document_error)?;
-            if !copy.cell_centered(changed, cell).map_err(document_error)?
+            let changed = copy.set_cell_alignment(version, cell, alignment).map_err(document_error)?;
+            if copy.cell_alignment(changed, cell).map_err(document_error)? != alignment
                 || sizes(copy, Selection { version: changed, ..selection })? != original_sizes
             {
                 return Err(AgentEditError::PreflightReadback);
@@ -27,16 +29,24 @@ impl CellAlignmentReview {
             copy.save_new_file(changed, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |before, version, reopened, saved| {
             verify_copy(before, version, reopened, saved)?;
-            if before.cell_centered(version, cell).map_err(document_error)?
-                != reopened.cell_centered(saved, cell).map_err(document_error)?
+            if before.cell_alignment(version, cell).map_err(document_error)?
+                != reopened.cell_alignment(saved, cell).map_err(document_error)?
             {
                 return Err(AgentEditError::PreflightReadback);
             }
             Ok(())
         })?;
         let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, value);
-        Ok((Self { owner }, AgentReviewText {
-            before: describe("가운데 정렬 아님"), after: describe("가운데 정렬"), changed: 1,
+        let label = |value| match value {
+            ParagraphAlignment::Left => "왼쪽",
+            ParagraphAlignment::Center => "가운데",
+            ParagraphAlignment::Right => "오른쪽",
+            ParagraphAlignment::Justify => "양쪽",
+            ParagraphAlignment::Distribute => "배분",
+            ParagraphAlignment::Split => "나눔",
+        };
+        Ok((Self { owner, alignment }, AgentReviewText {
+            before: describe(label(original)), after: describe(label(alignment)), changed: 1,
         }))
     }
 
@@ -52,7 +62,7 @@ impl CellAlignmentReview {
             return Ok(version);
         }
         self.owner.verify(editor, version, page, Some(cell), format)?;
-        editor.center_cell_paragraph(version, cell).map_err(document_error)
+        editor.set_cell_alignment(version, cell, self.alignment).map_err(document_error)
     }
 }
 
@@ -91,20 +101,21 @@ fn a033_cell_alignment_rejects_late_lock_and_source_replacement() {
         let current = editor.open_file(path.clone()).unwrap();
         editor.bind_workspace_edit_policy(current, Some(profile.clone()), path.clone());
         let selection = Selection { version: current, page: 0, cell, format };
+        let before = editor.cell_alignment(current, cell);
         let relative = FolderRelativePath::parse(std::path::Path::new(&file)).unwrap();
 
-        let (review, _) = CellAlignmentReview::prepare(&editor, selection).unwrap();
+        let (review, _) = CellAlignmentReview::prepare(&editor, selection, ParagraphAlignment::Right).unwrap();
         policy.protect_file(&relative, true).unwrap();
         assert!(review.apply_after_confirmation(true, &mut editor, selection).is_err());
         policy.protect_file(&relative, false).unwrap();
-        assert_eq!(editor.cell_centered(current, cell), Ok(false));
+        assert_eq!(editor.cell_alignment(current, cell), before);
         assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
 
-        let (review, _) = CellAlignmentReview::prepare(&editor, selection).unwrap();
+        let (review, _) = CellAlignmentReview::prepare(&editor, selection, ParagraphAlignment::Left).unwrap();
         std::fs::rename(&path, root.join(format!("old.{extension}"))).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(review.apply_after_confirmation(true, &mut editor, selection), Err(AgentEditError::SourceChanged));
-        assert_eq!(editor.cell_centered(current, cell), Ok(false));
+        assert_eq!(editor.cell_alignment(current, cell), before);
         assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }

@@ -4,8 +4,8 @@ use super::super::super::window_institution_policy_test::set_institutional_polic
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
 
-const TOOL: &str = "center_simple_cell_paragraph";
-const PROMPT: &str = "로컬에서 확정한 셀 문단 가운데 정렬 변경을 제안하세요.";
+const TOOL: &str = "align_simple_cell_paragraph";
+const PROMPT: &str = "로컬에서 확정한 셀 문단 가로 정렬 변경을 제안하세요.";
 
 #[test]
 fn native_openai_a033_cell_alignment_release_menu() {
@@ -46,8 +46,8 @@ fn native_openai_a033_cell_alignment_release_menu() {
             ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("color", DocumentFormat::Hwpx, "hwpx"),
             ("alignment", DocumentFormat::Hwpx, "hwpx"), ("missing", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
-            ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
-            ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
+            ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"), ("apply-left", DocumentFormat::Hwpx, "hwpx"), ("apply-right", DocumentFormat::Hwpx, "hwpx"),
+            ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"), ("apply-left", DocumentFormat::Hwp, "hwp"), ("apply-right", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
             let path = scratch.path().join(format!("{case}.{ext}"));
@@ -55,7 +55,13 @@ fn native_openai_a033_cell_alignment_release_menu() {
             assert!(state.create_document_tab(owner, Some(path.clone())));
             window_tabs_test::click_table_cell(&window, 0, 0, false);
             let command = MenuCommand::ModelCellAlignment;
-            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 셀 가운데 정렬 제안", Some("가운데"), None);
+            use jueony_editor_native::ParagraphAlignment;
+            let (choice, alignment) = match case {
+                "apply-left" => ("왼쪽", ParagraphAlignment::Left),
+                "apply-right" => ("오른쪽", ParagraphAlignment::Right),
+                _ => ("가운데", ParagraphAlignment::Center),
+            };
+            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 셀 가로 정렬 제안", Some(choice), None);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
             if case == "deny" {
@@ -117,7 +123,7 @@ fn native_openai_a033_cell_alignment_release_menu() {
                 assert_eq!(stamp(), before);
                 continue;
             }
-            let apply = case == "apply";
+            let apply = case.starts_with("apply");
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
@@ -129,7 +135,7 @@ fn native_openai_a033_cell_alignment_release_menu() {
                 let [_, old, proposed] = OBSERVED.take().unwrap();
 
                 assert!(old.contains(&format!("{case}.{ext}")));
-                assert!(proposed.ends_with("가운데 정렬"));
+                assert!(proposed.ends_with(choice));
             }
             if apply {
                 assert_eq!(stamp().revision, before.revision + 1);
@@ -146,9 +152,9 @@ fn native_openai_a033_cell_alignment_release_menu() {
                         for column in 0..2 {
                             let target = jueony_editor_native::CellParagraph { row, column, ..cell };
                             if row == 0 && column == 0 {
-                                assert_eq!(editor.cell_centered(version, target), Ok(phase == "changed"));
+                                assert_eq!(editor.cell_alignment(version, target), if phase == "changed" { Ok(alignment) } else { editor.cell_alignment(initial, target) });
                             } else {
-                                assert_eq!(editor.cell_centered(version, target), editor.cell_centered(initial, target));
+                                assert_eq!(editor.cell_alignment(version, target), editor.cell_alignment(initial, target));
                             }
                             assert_eq!(editor.table_cell_size(version, target), editor.table_cell_size(initial, target));
                             assert_eq!(editor.table_cell_padding(version, target), editor.table_cell_padding(initial, target));

@@ -1583,6 +1583,16 @@ impl Jueony {
         self.host.center_cell_paragraph(version, cell)
     }
 
+    pub fn cell_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
+        self.host.cell_alignment(version, cell)
+    }
+
+    pub fn set_cell_alignment(
+        &mut self, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_alignment(version, cell, alignment)
+    }
+
     pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.host.table_cell_padding(version, cell)
     }

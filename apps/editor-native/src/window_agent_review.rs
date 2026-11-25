@@ -481,18 +481,25 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return Err("현재 문서의 편집 잠금을 확인하세요.".into());
         }
-        let (target, review, comparison) = self.preview.borrow().prepare_agent_cell_alignment()
-            .map_err(|error| error.to_string())?;
-        let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 가운데 정렬 제안",
-            "변경할 값으로 가운데를 입력하세요.", "");
+        let (target, _) = self.preview.borrow().table_cell_size_target()
+            .ok_or("일반 본문 표의 셀 하나를 선택하세요.")?;
+        let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 가로 정렬 제안",
+            "왼쪽, 가운데, 오른쪽 중 하나를 입력하세요.", "");
         let Some(choice) = choice.map_err(|error| error.to_string())? else { return Ok(None) };
-        if choice.trim() != "가운데" {
-            return Err("가운데를 입력하세요.".into());
-        }
+        use jueony_editor_native::ParagraphAlignment;
+        let alignment = match choice.trim() {
+            "왼쪽" => ParagraphAlignment::Left,
+            "가운데" => ParagraphAlignment::Center,
+            "오른쪽" => ParagraphAlignment::Right,
+            _ => return Err("왼쪽, 가운데, 오른쪽 중 하나를 입력하세요.".into()),
+        };
         if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
-        self.preview.borrow().verify_agent_cell_alignment(&target, &review).map_err(|error| error.to_string())?;
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|error| format!("{error:?}"))?;
+        let (target, review, comparison) = preview.prepare_agent_cell_alignment(alignment)
+            .map_err(|error| error.to_string())?;
         Ok(Some((tab, target, review, comparison)))
     }
 

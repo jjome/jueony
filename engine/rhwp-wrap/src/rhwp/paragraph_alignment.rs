@@ -1463,7 +1463,7 @@ pub(super) fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool
     record_digest(&without_raw) == record_digest(desired)
 }
 
-fn native_alignment(alignment: ParagraphAlignment) -> (Alignment, &'static str) {
+pub(super) fn native_alignment(alignment: ParagraphAlignment) -> (Alignment, &'static str) {
     match alignment {
         ParagraphAlignment::Justify => (Alignment::Justify, r#"{"alignment":"justify"}"#),
         ParagraphAlignment::Left => (Alignment::Left, r#"{"alignment":"left"}"#),

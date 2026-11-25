@@ -188,10 +188,6 @@ fn split_rtl_text_before_ltr_bookmark_keeps_direction_and_logical_order() {
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let mut doc = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
         let before = doc.encode(format).unwrap();
-        if let Some(directory) = std::env::var_os("JUEONY_N046_FIXTURE_OUTPUT") {
-            let name = match format { DocumentFormat::Hwp => "boundary.hwp", DocumentFormat::Hwpx => "boundary.hwpx" };
-            std::fs::write(std::path::Path::new(&directory).join(name), &before).unwrap();
-        }
         let checkpoint = doc.checkpoint().unwrap();
         let bookmark = doc.body_bookmarks().unwrap().into_iter().next().unwrap();
         let verify = |doc: &EngineDocument, expected: &[(&str, ParagraphTextDirection, u32)], bookmark_index| {

@@ -6,10 +6,14 @@ HWP·HWPX 모두 분리된 두 문단은 RTL, 뒤 문단은 LTR을 유지했다.
 
 소형 도메인 하니스는 같은 편집기 세션에서 공개 `split_paragraph`가 하나의 리비전만 만들고 `undo` 한 번이 원래 인코딩 전체를 되돌리는 것을 확인했다. 추가 Undo는 `HistoryUnavailable`이었다. 변경 및 복원 스냅샷을 같은 형식으로 각각 재열었고 디스크 원본 바이트는 그대로였다.
 
-256패치 엔진 `2d33cc40da36477e`를 읽기 전용으로 재사용했다. `build/rhwp-wrap/n046-direction-boundary`의 `run.ps1`은 `wrapper.exe --test-threads=1 --nocapture paragraph_direction_tests`를 실행한다. `JUEONY_N046_FIXTURE_OUTPUT`에 전용 출력 폴더를 지정하면 도메인 입력 `boundary.hwp` 및 `boundary.hwpx`를 함께 만든다. `domain.ps1`은 기존 정규 릴리스 라이브러리의 SHA-256을 확인한 뒤 소형 하니스만 링크한다. 두 링크의 산출물은 전용 경로에 있다.
+256패치 엔진 `2d33cc40da36477e`를 읽기 전용으로 재사용했다. `build/rhwp-wrap/n046-direction-boundary`의 `run.ps1`은 `wrapper.exe --test-threads=1 --nocapture paragraph_direction_tests`를 실행한다. 정규 표적은 메모리에서만 검증한다. 최초 도메인 실행은 합성 입력 두 형식을 별도로 추출해 사용했다. 같은 시료가 필요하면 무시 경로의 `generate-fixtures.ps1`을 별도로 실행한다. 이 생성기는 래퍼 소스를 무시 경로의 새 하위 디렉터리에 복사하고 복사본에서만 같은 합성 입력을 각각 새 파일로 내보낸다. `domain.ps1 -FixtureDirectory <generated-directory>`는 기존 정규 릴리스 라이브러리의 SHA-256을 확인한 뒤 소형 하니스만 링크한다. 두 링크의 산출물은 전용 경로에 있다.
 
 래퍼 3건, 도메인 양형식 통과. 실제 Win32 키 입력·RTL 시각 이동과 외부 한글은 미실행이다.
 
 probe-final.log SHA-256 ba88e75ae649a656ac09c458a9af1274723b8bfd7b52f061a9b6a4d200fd1da5.
 
 domain.log SHA-256 c3830acebcf9c7449896729279b367f39d94784c64c6753761832c9e95efeb2b.
+
+파일 출력 제거 후 동일 단언을 가진 메모리 전용 래퍼 표적 3건이 통과했다. memory-only.log SHA-256 3f59ce724fb6a897ae31fd704d16b7b536cfd71fdc875c93eaa70bd633045c1c.
+
+별도 생성기의 양형식 시료 SHA-256은 최초 추출분과 일치했다. 그 시료로 도메인 하니스를 다시 실행해 양형식이 통과했다. domain-generated.log SHA-256 3fb66a7764c36c460e3633b5d2cc05278d77de8b6f5c7d07a6f522abe4f31e29.

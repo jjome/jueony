@@ -454,7 +454,7 @@ impl Preview {
     pub(crate) fn table_row_split_target(&self) -> Option<TableCellTarget> {
         let target = self.single_table_cell_target()?;
         let page = self.page()?;
-        if self.preferred_format() != DocumentFormat::Hwpx || target.cell.row != 1
+        if !matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) || target.cell.row != 1
             || page.tables.len() != 1 || !page.merged_cells.is_empty() || page.table_cells.len() != 4
             || ![(0, 0), (0, 1), (1, 0), (1, 1)].iter().all(|&(row, column)| {
                 page.table_cells.iter().any(|cell| cell.table == target.cell.table && cell.row == row && cell.column == column)

@@ -23,6 +23,9 @@ impl Preview {
     pub(crate) fn prepare_agent_table_row_split(&self, tab: Option<u64>)
         -> Result<TableRowSplitReview, AgentEditError>
     {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return Err(AgentEditError::ProtectedRange);
+        }
         let review = TableRowSplitReview {
             tab: tab.ok_or(AgentEditError::ChangedContext)?,
             target: self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?,

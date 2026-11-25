@@ -59,7 +59,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let target = self.preview.borrow().table_row_split_target();
         let Some(target) = target else {
-            return self.set_notice(hwnd, "나눌 HWPX 표의 둘째 행 셀을 선택하세요.");
+            return self.set_notice(hwnd, "나눌 HWP 또는 HWPX 표의 둘째 행 셀을 선택하세요.");
         };
         self.file_prompt.set(true);
         let answer = unsafe {
@@ -641,52 +641,56 @@ mod tests {
             }
         }
 
-        on_test_desktop("A048TableSplit", |_| {
+        super::super::window_tabs_test::on_worker_desktop("native_a048_menu_confirms_cancels_and_reopens", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
             state.enable_document_tabs(hwnd).unwrap();
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
-            let scratch = tempfile::tempdir().unwrap();
-            let input = scratch.path().join("source.hwpx");
-            let bytes = include_bytes!("../tests/fixtures/a048-exact-split.hwpx");
-            std::fs::write(&input, bytes).unwrap();
-            state.open_document_path(hwnd, input.clone());
+            let source = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
             let menu = MenuCommand::SplitTableAtRow;
             let version = || state.preview.borrow().page_with_version().unwrap().0;
-            let original = version();
-            click_table_cell(&window, 0, 1, false);
-            assert!(!edit_menu_enabled(hwnd, menu));
-            command(hwnd, menu);
-            assert_eq!(version(), original);
-            click_table_cell(&window, 1, 1, false);
-            let moved = state.preview.borrow().table_row_split_target().unwrap();
-            click_table_cell(&window, 1, 0, false);
-            assert_eq!(state.preview.borrow_mut().split_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
-            assert!(edit_menu_enabled(hwnd, menu));
-            unsafe { assert_ne!(SetTimer(Some(hwnd), 4801, 15, Some(confirmation)), 0); }
-            command(hwnd, menu);
-            assert_eq!(version(), original);
-            unsafe { assert_ne!(SetTimer(Some(hwnd), 4802, 15, Some(confirmation)), 0); }
-            command(hwnd, menu);
-            assert_eq!(version().revision, original.revision + 1, "{:?}", state.preview.borrow().notice());
-            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
-            assert!(!edit_menu_enabled(hwnd, menu));
-            let output = scratch.path().join("split.hwpx");
-            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-            let mut reader = jueony_editor_native::open();
-            let saved = reader.open_file(output).unwrap();
-            let rear = reader.tables(saved, Paragraph { section: 0, index: 2 }).unwrap()[0];
-            assert_eq!(reader.cell_paragraph(saved, CellParagraph {
-                table: rear, row: 0, column: 0, paragraph: 0,
-            }), Ok("뒤🦀"));
-            shortcut(state, hwnd, VK_Z.0, true, false);
-            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
-            let undone = version();
-            shortcut(state, hwnd, VK_Z.0, true, false);
-            assert_eq!(version(), undone);
-            assert_eq!(std::fs::read(input).unwrap(), bytes.as_slice());
+            for (format, suffix) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+                let input = scratch.path().join(format!("source.{suffix}"));
+                let bytes = source.encode(format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let original = version();
+                click_table_cell(&window, 0, 1, false);
+                assert!(!edit_menu_enabled(hwnd, menu));
+                command(hwnd, menu);
+                assert_eq!(version(), original);
+                click_table_cell(&window, 1, 1, false);
+                let moved = state.preview.borrow().table_row_split_target().unwrap();
+                click_table_cell(&window, 1, 0, false);
+                assert_eq!(state.preview.borrow_mut().split_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
+                assert!(edit_menu_enabled(hwnd, menu));
+                unsafe { assert_ne!(SetTimer(Some(hwnd), 4801, 15, Some(confirmation)), 0); }
+                command(hwnd, menu);
+                assert_eq!(version(), original);
+                unsafe { assert_ne!(SetTimer(Some(hwnd), 4802, 15, Some(confirmation)), 0); }
+                command(hwnd, menu);
+                assert_eq!(version().revision, original.revision + 1, "{:?}", state.preview.borrow().notice());
+                assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
+                assert!(!edit_menu_enabled(hwnd, menu));
+                let output = scratch.path().join(format!("split.{suffix}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(output).unwrap();
+                let rear = reader.tables(saved, Paragraph { section: 0, index: 2 }).unwrap()[0];
+                assert_eq!(reader.cell_paragraph(saved, CellParagraph {
+                    table: rear, row: 0, column: 0, paragraph: 0,
+                }), Ok("뒤🦀"));
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
+                let undone = version();
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(version(), undone);
+                assert_eq!(std::fs::read(input).unwrap(), bytes.as_slice());
+            }
 
             for (ext, source) in [
                 ("hwp", include_bytes!("../tests/fixtures/g098-vertical-row.hwp").as_slice()),

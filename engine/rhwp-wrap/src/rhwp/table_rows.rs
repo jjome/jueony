@@ -299,7 +299,9 @@ impl EngineDocument {
         let section = &model.sections[anchor.section];
         let before = copy_section_model(section);
         let heights = table.get_raw_row_heights();
-        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+        let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
+        if (!hwp && self.opened_format != Some(crate::DocumentFormat::Hwpx))
+            || (hwp && (!can_preserve_table_header(table) || table.cells.iter().any(|cell| cell.editable_in_form())))
             || (table.row_count, table.col_count) != (2, 2)
             || model.sections.len() != 1 || !model.bin_data_content.is_empty()
             || !model.doc_info.bin_data_list.is_empty()
@@ -393,6 +395,9 @@ impl EngineDocument {
             let (front, back) = (page_rect(front.bbox), page_rect(back.bbox));
             if front.y + front.height > back.y + 0.02 {
                 return Err(EditFailed);
+            }
+            if hwp {
+                verify_split_hwp(core, address, rear)?;
             }
             Ok(rear)
         })
@@ -701,6 +706,81 @@ fn verify_joined_hwp(
     Ok(())
 }
 
+fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
+    use ::rhwp::parser::{record::Record, tags};
+
+    let failed = EditDocumentError::EditFailed;
+    let live = core.document();
+    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| failed)?;
+    if !output.content_loss().is_empty() {
+        return Err(failed);
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed)?;
+    let model = saved.core.document();
+    let [section] = model.sections.as_slice() else { return Err(failed) };
+    let raw = section.raw_stream.as_deref().ok_or(failed)?;
+    let records = Record::read_all(raw).map_err(|_| failed)?;
+    if document_resource_state(model) != document_resource_state(live)
+        || !raw_section_can_rebuild(section, &copy_section_model(section))
+        || records.iter().filter(|record| record.tag_id == tags::HWPTAG_TABLE).count() != 2
+        || saved.core.page_count() != 1
+    {
+        return Err(failed);
+    }
+
+    // Compare the full section model. The HWP writer completes only the known
+    // short headers here and omits the new empty separator's transient line.
+    // The comparison copy never changes the live model or the serialized file.
+    let mut expected = copy_section_model(&live.sections[front.anchor.section]);
+    for address in [front, rear] {
+        let Control::Table(table) = &mut expected.paragraphs[address.anchor.paragraph].controls[address.control]
+            else { return Err(failed) };
+        let reopened = body_table(&saved.core, address).ok_or(failed)?;
+        if table.raw_ctrl_data.len() == 38 && reopened.raw_ctrl_data.len() == 42
+            && reopened.raw_ctrl_data.starts_with(&table.raw_ctrl_data)
+            && reopened.raw_ctrl_data[38..] == [0; 4]
+        {
+            table.raw_ctrl_data.resize(42, 0);
+        }
+    }
+    let separator = &mut expected.paragraphs[front.anchor.paragraph + 1];
+    if separator.line_segs.len() != 1 || separator.raw_header_extra != [1, 0, 0, 0, 1, 0, 0, 0, 0, 0] {
+        return Err(failed);
+    }
+    separator.line_segs.clear();
+    separator.raw_header_extra[4] = 0;
+    let host = &expected.paragraphs[rear.anchor.paragraph];
+    if host.raw_header_extra != [1, 0, 0, 0, 1, 0, 0, 0, 0, 0] {
+        return Err(failed);
+    }
+    for index in [front.anchor.paragraph + 1, rear.anchor.paragraph] {
+        expected.paragraphs[index].raw_header_extra.resize(12, 0);
+    }
+    if ::rhwp::model::raw_provenance::section_model_digest(section)
+        != ::rhwp::model::raw_provenance::section_model_digest(&expected)
+    {
+        return Err(failed);
+    }
+
+    let reopened = saved.project_page(0, true).map_err(|_| failed)?;
+    let tree = core.build_page_render_tree(0).map_err(|_| failed)?;
+    let mut projected = reopened.clone();
+    projected.size = page_rect(tree.root.bbox);
+    projected.text.clear();
+    projected.tables.clear();
+    projected.table_cells.clear();
+    projected.merged_cells.clear();
+    projected.paragraph_backgrounds.clear();
+    projected.paragraph_borders.clear();
+    let mut picture_budget = 0;
+    let size = projected.size;
+    super::collect_preview(&tree.root, core, &mut projected, Some(size), true, &mut picture_budget);
+    if projected != reopened {
+        return Err(failed);
+    }
+    Ok(())
+}
+
 fn table_metadata(table: &Table) -> [u8; 32] {
     let mut metadata = table.clone();
     metadata.cells.clear();
@@ -979,15 +1059,13 @@ mod tests {
                 assert_eq!(document.split_table_at_row(address, row), Err(EditDocumentError::InvalidRange));
             }
             assert_eq!(document.encode(format).unwrap(), original);
-            if format == DocumentFormat::Hwpx {
-                assert_eq!(document.split_table_at_row(address, 1).unwrap().anchor.paragraph, 2);
-            } else {
-                assert_eq!(document.split_table_at_row(address, 1), Err(EditDocumentError::UnsupportedContent));
-                assert_eq!(document.encode(format).unwrap(), original);
-                document.core.split_table_native(0, 0, address.control, 1).unwrap();
-            }
+            assert_eq!(document.split_table_at_row(address, 1).unwrap_or_else(|error| panic!("{format:?}: {error:?}")).anchor.paragraph, 2);
+            let live_layout = document.layout(PageRange(0..1)).unwrap();
             let edited = document.encode(format).unwrap();
             let reopened = EngineDocument::open(&edited).unwrap();
+            if format == DocumentFormat::Hwp {
+                assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), live_layout);
+            }
             let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();
             assert!(gap.text.is_empty() && gap.controls.is_empty());
             let mut ids = Vec::new();

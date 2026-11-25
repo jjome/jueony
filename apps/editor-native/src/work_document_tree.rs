@@ -284,6 +284,33 @@ impl WorkDocumentTree {
         Ok(Some((token, row.path, kind, held)))
     }
 
+    pub(crate) fn publish_renamed_row(
+        &self, token: isize, destination: FolderRelativePath,
+    ) -> Result<(), WorkTreeError> {
+        let row = self.row(token)?;
+        if row.kind != FolderEntryKind::File || self.rows.borrow().selected_file.as_ref()
+            .is_none_or(|selected| selected.token != token)
+        {
+            return Err(WorkTreeError::StaleItem);
+        }
+        let item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));
+        let mut info = TVITEMW { mask: TVIF_PARAM, hItem: HTREEITEM(item), ..Default::default() };
+        if item == 0 || self.send(TVM_GETITEMW, WPARAM(0), LPARAM((&mut info as *mut TVITEMW) as isize)) == 0
+            || info.lParam.0 != token
+        {
+            return Err(WorkTreeError::StaleItem);
+        }
+        let name = destination.as_path().file_name().and_then(|name| name.to_str()).ok_or(WorkTreeError::StaleItem)?;
+        let mut text: Vec<_> = name.encode_utf16().chain([0]).collect();
+        info.mask = TVIF_TEXT;
+        info.pszText = PWSTR(text.as_mut_ptr());
+        if self.send(TVM_SETITEMW, WPARAM(0), LPARAM((&info as *const TVITEMW) as isize)) == 0 {
+            return Err(WorkTreeError::StaleItem);
+        }
+        self.rows.borrow_mut().items.get_mut(&token).ok_or(WorkTreeError::StaleItem)?.path = destination;
+        Ok(())
+    }
+
     pub(crate) fn activate(&self, store: &WorkspaceStore) -> Result<WorkTreeEvent, WorkTreeError> {
         let scope = self.scope(store)?;
         let item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));

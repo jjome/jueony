@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::work_document_tree::WorkTreeEvent;
-use jueony_editor_native::workspaces::{OpenedWorkspaceFile, WorkspaceMutations, WorkTreeProtection};
+use jueony_editor_native::workspaces::{FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, WorkTreeItemKind, WorkspaceId, WorkspaceMutations, WorkTreeProtection};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Controls::{NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, TVN_ITEMEXPANDINGW, TVN_SELCHANGEDW};
 use windows::Win32::UI::WindowsAndMessaging::GetMessagePos;
@@ -45,12 +45,21 @@ impl WindowState {
         };
         let Some((token, path, kind, held)) = row else { return Ok(()) };
         let service = WorkspaceMutations::for_workspace(root, store.directory(), workspace.id())?;
-        let selected = service.select_protection_item(path, kind)?;
+        let selected = service.select_protection_item(path.clone(), kind)?;
+        let identity = held.as_ref().map(OpenedWorkspaceFile::identity).transpose()?;
         drop(held);
         let status = service.item_protection(&selected)?;
-        let action = protection_popup::show(owner, point, status.directly_locked, status.protected_ancestor.as_deref())?;
-        let Some(protect) = action else { return Ok(()) };
+        let action = protection_popup::show(owner, point, status.directly_locked, status.protected_ancestor.as_deref(),
+            matches!(kind, WorkTreeItemKind::Document))?;
+        let Some(action) = action else { return Ok(()) };
         if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let protect = match action {
+            protection_popup::Action::Protect(protect) => protect,
+            protection_popup::Action::Rename => {
+                let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
+                return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
+            }
+        };
         let fresh = session()?.ok_or("업무가 바뀌었습니다.")?;
         let store = fresh.store();
         let tree = self.chat_pane.work_tree.borrow();
@@ -63,6 +72,55 @@ impl WindowState {
         self.update_tab_name();
         self.set_notice(owner, protection_label(&status));
         Ok(())
+    }
+
+    fn rename_work_tree_document(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        path: FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let name = path.as_path().file_name().and_then(|name| name.to_str()).ok_or("문서 이름을 읽을 수 없습니다.")?;
+        let Some(new_name) = crate::story_dialog::edit_single_line(owner, "작업 문서 이름 변경", "확장자를 포함한 새 이름", name)?
+            else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let mut fresh = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = fresh.store_mut();
+        if store.state().active_workspace() != Some(workspace) || store.state().revision() != revision {
+            return Err("업무가 바뀌었습니다.".into());
+        }
+        let held = {
+            let tree = self.chat_pane.work_tree.borrow();
+            let (_, _, _, file) = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?.protection_row(store)?
+                .filter(|(current, relative, ..)| *current == token && *relative == path)
+                .ok_or("선택한 작업 항목이 바뀌었습니다.")?;
+            file.ok_or("선택한 작업 문서가 바뀌었습니다.")?
+        };
+        if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
+        if self.work_document_is_open(held.path()) {
+            return Err("열린 문서의 저장 경로를 안전하게 바꿀 수 없습니다. 문서 탭을 닫은 뒤 다시 시도하세요.".into());
+        }
+        let prepared = store.prepare_document_rename(workspace, path.clone(), &new_name)?;
+        let destination = FolderRelativePath::parse(&path.as_path().parent().ok_or("상위 폴더가 없습니다.")?.join(new_name))?;
+        drop(held);
+        store.commit_document_rename(prepared)?;
+        let tree = self.chat_pane.work_tree.borrow();
+        let updated = tree.as_ref().is_some_and(|tree| {
+            if tree.publish_renamed_row(token, destination).is_ok() { return true; }
+            let _ = tree.reload(store);
+            false
+        });
+        drop(tree);
+        self.set_notice(owner, if updated { "작업 문서 이름을 변경했습니다." }
+            else { "이름은 변경됐지만 목록 선택을 복원하지 못했습니다. 작업 문서 목록을 새로 고치세요." });
+        Ok(())
+    }
+
+    fn work_document_is_open(&self, source: &Path) -> bool {
+        let matches = |preview: &Preview| preview.file_path().is_some_and(|path| {
+            path == source || path.canonicalize().is_ok_and(|canonical| canonical == source)
+        });
+        matches(&self.preview.borrow()) || self.tabs.borrow().as_ref().is_some_and(|tabs| {
+            tabs.session.entries().iter().any(|tab| tabs.session.parked_preview(tab.id).is_some_and(matches))
+        })
     }
 
     pub(super) fn reload_work_document_tree(&self, session: Option<&WorkspaceSession>) {
@@ -105,8 +163,9 @@ impl WindowState {
             if !self.file_prompt.replace(true) {
                 let result = self.work_tree_protection_menu(owner, point);
                 self.file_prompt.set(false);
+                if unsafe { IsWindow(Some(owner)).as_bool() } { self.tsf_update(owner); }
                 if let Err(error) = result {
-                    self.set_notice(owner, format!("수정 금지 상태를 확인하거나 변경할 수 없습니다. {error}"));
+                    self.set_notice(owner, format!("작업 문서 명령을 완료할 수 없습니다. {error}"));
                 }
             }
             return Some(LRESULT(1));
@@ -190,7 +249,7 @@ fn protection_label(status: &WorkTreeProtection) -> String {
 mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
-    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
+    use jueony_editor_native::workspaces::WorkspaceCommand;
     use windows::Win32::UI::Controls::{TVE_EXPAND, TVGN_CARET, TVGN_CHILD, TVGN_ROOT, TVM_EXPAND,
         TVM_GETNEXTITEM, TVM_SELECTITEM};
 
@@ -282,6 +341,139 @@ mod tests {
             assert_eq!(std::fs::read(&first_path).unwrap(), sources[0]);
             assert_eq!(std::fs::read(&second_path).unwrap(), sources[1]);
             unsafe { SendMessageW(owner, WM_CLOSE, None, None); }
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        });
+    }
+    struct RenameReply {
+        name: String,
+        protect: Option<(PathBuf, WorkspaceId, FolderRelativePath)>,
+        cancel: bool,
+        attempts: u32,
+    }
+
+    thread_local! {
+        static RENAME_REPLY: Cell<Option<RenameReply>> = const { Cell::new(None) };
+    }
+
+    unsafe extern "system" fn answer_rename(owner: HWND, _: u32, timer: usize, _: u32) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GW_ENABLEDPOPUP, GetDlgItem, GetWindow, IDCANCEL, IDOK, PostQuitMessage, SetDlgItemTextW,
+        };
+        let Some(mut reply) = RENAME_REPLY.take() else { return };
+        let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok()
+            .filter(|&dialog| dialog != owner && unsafe { GetDlgItem(Some(dialog), 610) }.is_ok());
+        let Some(dialog) = dialog else {
+            reply.attempts += 1;
+            if reply.attempts < 120 { RENAME_REPLY.set(Some(reply)); }
+            else { unsafe { let _ = KillTimer(Some(owner), timer); PostQuitMessage(1); } }
+            return;
+        };
+        if let Some((profile, workspace, relative)) = reply.protect {
+            let store = WorkspaceStore::open(&profile).unwrap();
+            let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            WorkspaceMutations::for_workspace(root, &profile, workspace).unwrap().protect_file(&relative, true).unwrap();
+        }
+        let value: Vec<_> = reply.name.encode_utf16().chain([0]).collect();
+        let command = if reply.cancel { IDCANCEL } else { IDOK };
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            SetDlgItemTextW(dialog, 610, PCWSTR(value.as_ptr())).unwrap();
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
+        }
+    }
+
+    #[test]
+    fn nr24_rename_work_tree_dialog_owns_selection_and_preserves_open_tabs() {
+        window_tabs_test::on_worker_desktop("nr24_rename_work_tree_dialog", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let name = format!("문서.{ext}");
+                let renamed = format!("변경.{ext}");
+                let occupied = format!("기존.{ext}");
+                let prior = root.join(&name);
+                let published = root.join(&renamed);
+                let mut editor = open();
+                let blank = editor.create_document().unwrap();
+                let bytes = editor.encode_document(blank, format).unwrap();
+                std::fs::write(&prior, &bytes).unwrap();
+                std::fs::write(root.join(&occupied), &bytes).unwrap();
+
+                let window = Window::create().unwrap();
+                let state = &window.state;
+                let owner = window.hwnd;
+                state.enable_document_tabs(owner).unwrap();
+                let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+                window.draw_initial_frame().unwrap();
+                state.toggle_workspace_pane(owner);
+                let control = state.chat_pane.work_tree.borrow().as_ref().unwrap().hwnd();
+                let message = |msg, word, arg| unsafe { SendMessageW(control, msg, Some(WPARAM(word)), Some(LPARAM(arg))).0 };
+                let top = message(TVM_GETNEXTITEM, TVGN_ROOT as usize, 0);
+                assert_ne!(message(TVM_EXPAND, TVE_EXPAND.0 as usize, top), 0);
+                let first = message(TVM_GETNEXTITEM, TVGN_CHILD as usize, top);
+                let row = message(TVM_GETNEXTITEM, windows::Win32::UI::Controls::TVGN_NEXT as usize, first);
+                assert_ne!(message(TVM_SELECTITEM, TVGN_CARET as usize, row), 0);
+                let run = |new_name: &str, cancel: bool, late_protection: bool| {
+                    let (token, path, _, held) = state.chat_pane.work_tree.borrow().as_ref().unwrap()
+                        .protection_row(&store).unwrap().unwrap();
+                    let held = held.unwrap();
+                    let identity = held.identity().unwrap();
+                    drop(held);
+                    let protect = late_protection.then(|| (profile.clone(), workspace, path.clone()));
+                    RENAME_REPLY.set(Some(RenameReply { name: new_name.into(), protect, cancel, attempts: 0 }));
+                    let timer = unsafe { SetTimer(Some(owner), 177, 25, Some(answer_rename)) };
+                    assert_ne!(timer, 0);
+                    let result = state.rename_work_tree_document(owner, token, workspace, store.state().revision(), path, identity);
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert!(RENAME_REPLY.take().is_none(), "{new_name}, cancel={cancel}, late={late_protection}: {result:?}");
+                    result
+                };
+                run(&renamed, true, false).unwrap();
+                assert!(run(&occupied, false, false).is_err());
+                assert!(run(&renamed, false, true).is_err());
+                assert_eq!(std::fs::read(&prior).unwrap(), bytes);
+                assert_eq!(std::fs::read(root.join(&occupied)).unwrap(), bytes);
+                assert!(!published.exists());
+
+                let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                let relative = FolderRelativePath::parse(Path::new(&name)).unwrap();
+                WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap()
+                    .protect_file(&relative, false).unwrap();
+                run(&renamed, false, false).unwrap();
+                assert!(!prior.exists());
+                assert_eq!(std::fs::read(&published).unwrap(), bytes);
+                assert_eq!(message(TVM_GETNEXTITEM, TVGN_CARET as usize, 0), row);
+
+                let WorkTreeEvent::Open(selected) = state.chat_pane.work_tree.borrow().as_ref().unwrap()
+                    .activate(&store).unwrap() else { panic!("renamed row was not activated") };
+                assert_eq!(selected.path(), published.canonicalize().unwrap());
+                drop(selected);
+                assert!(state.create_document_tab(owner, Some(published.clone())));
+                state.preview.borrow_mut().committed_unit('A' as u16);
+                let changed = state.preview.borrow().text_snapshot().unwrap().version;
+                let next = format!("재변경.{ext}");
+                assert!(run(&next, false, false).unwrap_err().to_string().contains("열린 문서"));
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, changed);
+                assert!(state.preview.borrow().has_unsaved_changes());
+                assert!(state.create_document_tab(owner, None));
+                assert!(run(&next, false, false).unwrap_err().to_string().contains("열린 문서"));
+                assert_eq!(std::fs::read(&published).unwrap(), bytes);
+                assert!(!root.join(next).exists());
+                drop(window);
+                // The owner posts WM_QUIT on destruction; isolate the next fixture's modal loop.
+                use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
+                let mut message = MSG::default();
+                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+                std::fs::remove_file(root.join(occupied)).unwrap();
+                std::fs::remove_file(published).unwrap();
+            }
             crate::profile_directory::MACRO_TEST_PROFILE.set(None);
         });
     }

@@ -635,34 +635,7 @@ fn native_root_cell_input_field_read_dialog_preserves_owner_and_direction() {
             let tab = state.active_document_tab().unwrap();
             let mut previous = None;
             for column in [0, 1] {
-                let resolver = layout.cell_view_resolver(laid_out).unwrap();
-                let cell = CellCoordinate { row: 0, column };
-                let (page, bounds) = resolver.block(&path, cell, cell).unwrap();
-                let bounds = bounds[0];
-                let (width, height) = state.document_viewport(hwnd).unwrap();
-                let client = state.document_client_size(hwnd).unwrap();
-                let (sheet, page_view) = {
-                    let preview = state.preview.borrow();
-                    (preview.sheet(), state.view.get().page(width, height, preview.sheet()))
-                };
-                let pixels = f64::from(dpi(hwnd)) / 96.0;
-                let (left, top) = (f64::from(page_view.left), f64::from(page_view.top));
-                let zoom = f64::from(page_view.zoom);
-                let origin_x = ((left + bounds.x * zoom) * pixels).ceil() as u16;
-                let origin_y = ((top + bounds.y * zoom) * pixels).ceil() as u16 + state.tab_height.get() as u16;
-                let point = (1..(bounds.height * zoom * pixels).ceil() as u16).find_map(|dy| {
-                    (1..100).find_map(|dx| {
-                        let packed = LPARAM((((origin_y + dy) as isize) << 16) | (origin_x + dx) as isize);
-                        let (x, y) = ClientPoint::from_mouse_parameter(packed.0)
-                            .on_page_below((client.width, client.height), dpi(hwnd), state.view.get(), sheet, state.tab_height.get())?;
-                        let (field, _) = resolver.input_field_hit(page, x, y)?;
-                        (field.address.paragraph.column == column).then_some(packed)
-                    })
-                }).unwrap();
-                unsafe {
-                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
-                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
-                }
+                click_cell_input_field(&window, &layout, laid_out, &path, column);
                 let (owner, value) = {
                     let preview = state.preview.borrow();
                     let (owner, value) = preview.cell_input_field_view().unwrap();
@@ -701,4 +674,165 @@ fn native_root_cell_input_field_read_dialog_preserves_owner_and_direction() {
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     });
+}
+
+fn click_cell_input_field(
+    window: &Window, editor: &jueony_editor_native::Jueony, version: DocumentVersion,
+    path: &CellTablePath, column: u16,
+) {
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    let resolver = editor.cell_view_resolver(version).unwrap();
+    let cell = CellCoordinate { row: 0, column };
+    let (page, bounds) = resolver.block(path, cell, cell).unwrap();
+    let bounds = bounds[0];
+    let (width, height) = state.document_viewport(hwnd).unwrap();
+    let client = state.document_client_size(hwnd).unwrap();
+    let (sheet, page_view) = {
+        let preview = state.preview.borrow();
+        (preview.sheet(), state.view.get().page(width, height, preview.sheet()))
+    };
+    let pixels = f64::from(dpi(hwnd)) / 96.0;
+    let (left, top) = (f64::from(page_view.left), f64::from(page_view.top));
+    let zoom = f64::from(page_view.zoom);
+    let origin_x = ((left + bounds.x * zoom) * pixels).ceil() as u16;
+    let origin_y = ((top + bounds.y * zoom) * pixels).ceil() as u16 + state.tab_height.get() as u16;
+    let point = (1..(bounds.height * zoom * pixels).ceil() as u16).find_map(|dy| {
+        (1..100).find_map(|dx| {
+            let packed = LPARAM((((origin_y + dy) as isize) << 16) | (origin_x + dx) as isize);
+            let (x, y) = ClientPoint::from_mouse_parameter(packed.0)
+                .on_page_below((client.width, client.height), dpi(hwnd), state.view.get(), sheet, state.tab_height.get())?;
+            let (field, _) = resolver.input_field_hit(page, x, y)?;
+            (field.address.paragraph.column == column).then_some(packed)
+        })
+    }).unwrap();
+    unsafe {
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
+
+#[test]
+fn native_root_cell_input_field_view_reopens_in_both_formats() {
+    const ROOT: &str = "JUEONY_N016_CELL_VIEW_RESTART_ROOT";
+    const TEST: &str = "window::window_input_field_test::cell_input_field_test::native_root_cell_input_field_view_reopens_in_both_formats";
+    window_tabs_test::on_worker_desktop(TEST, || {
+        if let Some(root) = std::env::var_os(ROOT) {
+            exercise_cell_field_view_restart(std::path::Path::new(&root), true);
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        exercise_cell_field_view_restart(root.path(), false);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+            .env(ROOT, root.path()).output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{} {}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+    });
+}
+
+fn exercise_cell_field_view_restart(root: &std::path::Path, reopened: bool) {
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+    let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+    if !reopened {
+        for name in ["원래 업무", "다른 업무"] {
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap();
+        }
+    }
+    let workspace = workspaces.state().workspaces()[0].id();
+    let other = workspaces.state().workspaces()[1].id();
+    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    let views = profile.ensure().unwrap();
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+
+    let read = |range| super::super::window_footnote_test::exercise_story_modal_selection(
+        &window, MenuCommand::EditBodyInputField, range, false,
+    );
+
+    for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+        let path = root.join(format!("cell.{ext}"));
+        let bytes = if reopened {
+            std::fs::read(&path).unwrap()
+        } else {
+            let mut writer = jueony_editor_native::open();
+            let source = writer.open_document(&fixture(VALUE)).unwrap();
+            let bytes = writer.encode_document(source, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            bytes
+        };
+        let mut control = jueony_editor_native::open();
+        let saved_model = control.open_document(&bytes).unwrap();
+        let owner_path = CellTablePath::new(control.tables(saved_model, TABLE).unwrap()[0], &[]).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
+        let click = |column| {
+            click_cell_input_field(&window, &control, saved_model, &owner_path, column);
+            state.preview.borrow().cell_input_field_view().unwrap().0
+        };
+        if !reopened {
+            assert_eq!(super::visit_input_field(&window, Some((3, 0))), (3, 0));
+            let owner = click(1);
+            assert_eq!(read(Some((3, 0))), (3, 0));
+            assert_eq!(state.open_cell_input_field_view(&owner).unwrap().range, Some((7, 0)));
+            assert!(store.load_input_field_view().unwrap().value().is_some());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            continue;
+        }
+
+        assert!(state.preview.borrow().cell_view_active());
+        assert!(state.preview.borrow().cell_input_field_view().is_none());
+        assert!(store.load_input_field_view().unwrap().value().is_some());
+        let owner = click(1);
+        assert_eq!(read(None), (3, 0));
+
+        let copy = root.join(format!("copy.{ext}"));
+        std::fs::write(&copy, &bytes).unwrap();
+        state.open_document_path(hwnd, copy);
+        let copied = click(1);
+        assert_eq!(state.open_cell_input_field_view(&copied).unwrap().range, None);
+        assert!(state.open_cell_input_field_view(&owner).is_none());
+        assert_ne!(read(None), (3, 0));
+
+        workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let unrelated = click(1);
+        assert_eq!(state.open_cell_input_field_view(&unrelated).unwrap().range, None);
+        assert_ne!(read(None), (3, 0));
+
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let neighbor = click(0);
+        assert_ne!(read(None), (3, 0));
+        let stale = state.open_cell_input_field_view(&neighbor).unwrap();
+        let owner = click(1);
+        state.persist_cell_input_field_view(stale, &neighbor, (7, 0));
+        assert!(state.open_cell_input_field_view(&neighbor).is_none());
+        assert_ne!(state.open_cell_input_field_view(&owner).unwrap().range, Some((7, 0)));
+        assert_eq!(read(Some((3, 0))), (3, 0));
+        assert_eq!(state.open_cell_input_field_view(&owner).unwrap().range, Some((7, 0)));
+
+        let mut writer = jueony_editor_native::open();
+        let dirty = writer.open_document(&fixture("나😀가다")).unwrap();
+        let changed_bytes = writer.encode_document(dirty, format).unwrap();
+        std::fs::write(&path, &changed_bytes).unwrap();
+        assert!(state.open_cell_input_field_view(&owner).is_none());
+        state.open_document_path(hwnd, path.clone());
+        let changed_model = writer.open_document(&changed_bytes).unwrap();
+        let changed_path = CellTablePath::new(writer.tables(changed_model, TABLE).unwrap()[0], &[]).unwrap();
+        click_cell_input_field(&window, &writer, changed_model, &changed_path, 1);
+        let changed = state.preview.borrow().cell_input_field_view().unwrap().0;
+        assert_eq!(state.open_cell_input_field_view(&changed).unwrap().range, None);
+        assert_ne!(read(None), (3, 0));
+        assert_eq!(std::fs::read(&path).unwrap(), changed_bytes);
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
 }

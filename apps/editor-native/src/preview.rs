@@ -2539,6 +2539,16 @@ impl Preview {
         Some((focus.clone(), field.value))
     }
 
+    pub(crate) fn selected_cell_input_field(
+        &self, opened: &CellInputFieldFocus,
+    ) -> Option<jueony_editor_native::field_editing::CellInputField<'_>> {
+        let current = self.active_cell_view()?.input_field.as_ref()?;
+        if !Arc::ptr_eq(&opened.token, &current.token) {
+            return None;
+        }
+        self.editor.cell_input_field(self.version, current.address).ok()
+    }
+
     pub(crate) fn clear_cell_input_field_focus(&mut self) {
         if let Some(focus) = self.cell_view.as_mut() {
             focus.input_field = None;
@@ -2548,9 +2558,9 @@ impl Preview {
     pub(crate) fn capture_cell_input_field_view(
         &mut self, opened: &CellInputFieldFocus, original: &str, range: (usize, usize),
     ) -> bool {
-        let Some((current, value)) = self.cell_input_field_view() else { return false };
-        if !Arc::ptr_eq(&opened.token, &current.token) || value != original
-            || !value.is_char_boundary(range.0) || !value.is_char_boundary(range.1)
+        let Some(field) = self.selected_cell_input_field(opened) else { return false };
+        if field.value != original
+            || !field.value.is_char_boundary(range.0) || !field.value.is_char_boundary(range.1)
         {
             return false;
         }

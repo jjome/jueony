@@ -1667,6 +1667,36 @@ impl Host {
         file.save_with_history(version, &bytes, record)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn bound_history_stamp(&self, version: DocumentVersion) -> Result<Option<[u8; 32]>, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        file.verify_source()?;
+        Ok(file.history_stamp())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn save_with_automatic_history<R>(
+        &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
+        record: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,
+    ) -> Result<(SaveReceipt, R), FileError> {
+        if let Some(path) = new_path {
+            let document = self.current_document(version).map_err(FileError::Document)?;
+            let mut target = FileBinding::new_target(path)?;
+            let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
+            let receipt = target.save(version, &bytes)?;
+            let result = record(&receipt, &bytes, None, target.history_stamp());
+            self.files.insert(version.document, target);
+            return Ok((receipt, result));
+        }
+        let bytes = self.encode_bound_save(version)?;
+        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
+        let before = file.history_stamp();
+        let receipt = file.save(version, &bytes)?;
+        let result = record(&receipt, &bytes, before, file.history_stamp());
+        Ok((receipt, result))
+    }
+
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
         let mut target = FileBinding::new_target(path)?;

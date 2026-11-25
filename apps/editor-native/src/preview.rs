@@ -4521,6 +4521,32 @@ impl Preview {
         Ok(())
     }
 
+    pub const HISTORY_SAVE_WARNING: &str = "문서를 저장했지만 업무 문서 이력을 기록하지 못했습니다.";
+
+    pub fn save_workspace_file(
+        &mut self, new_path: Option<PathBuf>, directory: &Path,
+        workspace: jueony_editor_native::workspaces::WorkspaceId,
+    ) -> Result<(), FileError> {
+        let Ok(mut store) = jueony_editor_native::workspaces::WorkspaceStore::open(directory) else {
+            match new_path {
+                Some(path) => self.save_new_file(path)?,
+                None => self.save_file()?,
+            }
+            self.show_notice(Self::HISTORY_SAVE_WARNING);
+            return Ok(());
+        };
+        let copy = new_path.is_some();
+        let (receipt, history) = self.editor.save_document_with_automatic_history(self.version, new_path, &mut store, workspace)?;
+        if copy {
+            self.bind_workspace_edit_policy(receipt.version, &receipt.path);
+        }
+        self.mark_saved(receipt);
+        if history.is_err() {
+            self.show_notice(Self::HISTORY_SAVE_WARNING);
+        }
+        Ok(())
+    }
+
     pub fn save_new_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let receipt = self.editor.save_new_file(self.version, path)?;
         self.bind_workspace_edit_policy(receipt.version, &receipt.path);

@@ -2021,6 +2021,49 @@ impl Jueony {
         Ok(WorkspaceSaveOutcome { receipt, history })
     }
 
+    /// Resolves the permanent ID of the current verified binding for timeline lookup.
+    #[cfg(windows)]
+    pub fn workspace_history_document_id(
+        &self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        workspace: crate::workspaces::WorkspaceId,
+    ) -> std::io::Result<Option<String>> {
+        use crate::automatic_history::{Registry, authorize};
+        use std::io::Error;
+        let file_error = |error: FileError| Error::other(format!("{error:?}"));
+        let _parent = authorize(store, workspace, self.host.bound_save_path(version).map_err(file_error)?)?;
+        let registry = Registry::open(store, workspace)?;
+        match self.host.bound_history_stamp(version).map_err(file_error)? {
+            Some(stamp) => registry.lookup(stamp),
+            None => Ok(None),
+        }
+    }
+
+    /// Returns a verified disk receipt and the independent automatic history event.
+    #[cfg(windows)]
+    pub fn save_document_with_automatic_history(
+        &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
+        store: &mut crate::workspaces::WorkspaceStore, workspace: crate::workspaces::WorkspaceId,
+    ) -> Result<(SaveReceipt, std::io::Result<String>), FileError> {
+        use crate::automatic_history::{Registry, authorize, save_event};
+        let selected = match &new_path {
+            Some(path) => path,
+            None => self.host.bound_save_path(version)?,
+        };
+        let authorization = authorize(store, workspace, selected);
+        self.host.save_with_automatic_history(version, new_path, |receipt, bytes, before, after| {
+            let _parent = authorization?;
+            let _current_parent = authorize(store, workspace, &receipt.path)?;
+            let registry = Registry::open(store, workspace)?;
+            let after = after.ok_or_else(|| std::io::Error::other("missing verified file stamp"))?;
+            let document = registry.advance(before, after)?;
+            let event = save_event()?;
+            crate::document_history::WorkspaceHistory::open(store, workspace)
+                .and_then(|history| history.record_verified(&document, &event, receipt, bytes))
+                .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+            Ok(event)
+        })
+    }
+
     pub fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         self.host.save_new_file(version, path)
     }

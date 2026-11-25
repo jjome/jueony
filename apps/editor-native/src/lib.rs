@@ -58,6 +58,8 @@ pub mod workspaces;
 mod native_storage;
 #[cfg(windows)]
 pub mod document_history;
+#[cfg(windows)]
+mod automatic_history;
 
 pub use contracts::{DocumentError, DocumentFormat};
 pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};

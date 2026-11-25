@@ -186,6 +186,18 @@ impl DocumentFile {
         Self::open_selected(path, false)
     }
 
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn history_stamp(&self) -> Option<[u8; 32]> {
+        self.fingerprint.map(|fingerprint| {
+            let mut digest = Sha256::new();
+            digest.update(fingerprint.identity.volume_serial.to_le_bytes());
+            digest.update(fingerprint.identity.file_id);
+            digest.update(fingerprint.hash);
+            digest.finalize().into()
+        })
+    }
+
     pub fn has_existing_target(&self) -> bool {
         self.fingerprint.is_some()
     }

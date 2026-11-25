@@ -104,6 +104,11 @@ impl FileBinding {
         &self.file.path
     }
 
+    #[cfg(windows)]
+    pub(crate) fn history_stamp(&self) -> Option<[u8; 32]> {
+        self.file.history_stamp()
+    }
+
     pub(crate) fn verify_source(&self) -> Result<(), FileError> {
         self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
     }

@@ -233,11 +233,11 @@ impl DocumentFileSession<'_> {
     pub(super) fn save(&self, new_path: Option<PathBuf>) -> std::result::Result<FileSaveOutcome, FileError> {
         if let Some(path) = new_path {
             self.persist_view();
-            self.with_save_policy(&path, true, |target| self.preview.borrow_mut().save_new_file(target.to_owned()))?;
+            self.with_save_policy(&path, true)?;
             self.replace_view(false, None);
         } else if self.preview.borrow().has_unsaved_changes() {
             let path = self.preview.borrow().file_path().ok_or(FileError::NoFileBinding)?.to_owned();
-            self.with_save_policy(&path, false, |_| self.preview.borrow_mut().save_file())?;
+            self.with_save_policy(&path, false)?;
         } else {
             self.persist_view();
             return Ok(FileSaveOutcome::Unchanged);
@@ -247,9 +247,13 @@ impl DocumentFileSession<'_> {
     }
 
     fn with_save_policy(
-        &self, path: &Path, new_file: bool, save: impl FnOnce(&Path) -> std::result::Result<(), FileError>,
+        &self, path: &Path, new_file: bool,
     ) -> std::result::Result<(), FileError> {
         use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
+        let save = |path: &Path| {
+            let mut preview = self.preview.borrow_mut();
+            if new_file { preview.save_new_file(path.to_owned()) } else { preview.save_file() }
+        };
         let denied = |_| FileError::PermissionDenied;
         let directory = if let Some(directory) = super::workspace_session_fixture() {
             Some(directory)
@@ -286,10 +290,14 @@ impl DocumentFileSession<'_> {
         // Preserve the existing file adapter's error once policy has allowed it.
         if new_file {
             let ticket = service.prepare_copy(relative).map_err(|_| FileError::PermissionDenied)?;
-            service.commit_copy(ticket, |target| Ok(save(target))).map_err(|_| FileError::PermissionDenied)?
+            service.commit_copy(ticket, |target| {
+                Ok(self.preview.borrow_mut().save_workspace_file(Some(target.to_owned()), &directory, owner))
+            }).map_err(|_| FileError::PermissionDenied)?
         } else {
             let ticket = service.prepare_edit(relative).map_err(|_| FileError::PermissionDenied)?;
-            service.commit_existing(ticket, || Ok(save(path))).map_err(|_| FileError::PermissionDenied)?
+            service.commit_existing(ticket, || {
+                Ok(self.preview.borrow_mut().save_workspace_file(None, &directory, owner))
+            }).map_err(|_| FileError::PermissionDenied)?
         }
     }
 

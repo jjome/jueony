@@ -445,15 +445,29 @@ mod tests {
                 assert_eq!(std::fs::read(path.clone()).unwrap(), bytes);
             }
 
+            let mut source = open();
+            let seeded = source.open_document(include_bytes!("../tests/fixtures/inherited-story.hwpx")).unwrap();
+            let inherited_path = scratch.path().join(format!("inherited.{ext}"));
+            let inherited_format = match format {
+                DocumentFormat::Hwp => jueony_editor_native::DocumentFormat::Hwp,
+                DocumentFormat::Hwpx => jueony_editor_native::DocumentFormat::Hwpx,
+            };
+            std::fs::write(&inherited_path, source.encode_document(seeded, inherited_format).unwrap()).unwrap();
             let mut view = Preview::new().unwrap();
-            view.open_file(path.clone()).unwrap();
-            let original_section = view.header_footer_target();
-            view.create_header_footer(original_section, HeaderFooterKind::Header).unwrap();
+            view.open_file(inherited_path).unwrap();
+            let kind = HeaderFooterKind::Header;
+            let first = view.editor.direct_page_header_footer(view.version, 0, kind).unwrap().unwrap();
+            assert_eq!(first.anchor.section, 0);
+            let text = view.editor.header_footer_text(view.version, first).unwrap();
+            assert!(!text.is_empty());
+            assert_eq!(view.editor.direct_page_header_footer(view.version, 1, kind), Ok(None));
             assert!(view.browse_page(PageDirection::Next).unwrap());
             view.return_from_story(at);
-            let inherited = view.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap().1;
-            assert_eq!(inherited.anchor.section, 0);
-            assert!(matches!(view.prepare_header_footer_creation(tab, HeaderFooterKind::Header), Err(DocumentError::Unsupported)));
+            assert_eq!(view.editor.caret_rect(view.version, at).unwrap().page_index, 1);
+            let (version, inherited, text) = view.header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!((version, inherited), (view.version, first));
+            assert_eq!(view.editor.header_footer_text(version, first), Ok(text.as_str()));
+            assert!(matches!(view.prepare_header_footer_creation(tab, kind), Err(DocumentError::Unsupported)));
             assert!(view.editor.header_footers(view.version, 1).unwrap().is_empty());
         }
     }

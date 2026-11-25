@@ -470,7 +470,7 @@ fn preflight_document(
     verify_bound_source(editor, current)
 }
 
-fn verify_bound_source(editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
+pub(crate) fn verify_bound_source(editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
     match editor.view_source(version) {
         Ok(_) | Err(FileError::NoFileBinding) => Ok(()),
         Err(FileError::ExternalChange | FileError::NotFound) => Err(AgentEditError::SourceChanged),

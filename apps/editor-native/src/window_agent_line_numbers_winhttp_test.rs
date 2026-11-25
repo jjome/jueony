@@ -43,6 +43,14 @@ fn native_openai_a025_header_footer_text_menu() {
     on_test_desktop("OpenAiStoryText", |desktop| exercise_header_footer_format_wire(desktop, StoryEdit::Replace));
 }
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a025_rejects_same_bytes_source_replacement_after_approval() {
+    on_test_desktop("OpenAiStoryTextSource", |desktop| {
+        exercise_header_footer_format_wire_cases(desktop, StoryEdit::Replace, true);
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StoryEdit { Center, Bold, Replace }
 
@@ -88,6 +96,10 @@ unsafe extern "system" fn enter_story_replacement(owner: HWND, _: u32, timer: us
 }
 
 fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
+    exercise_header_footer_format_wire_cases(desktop, operation, false);
+}
+
+fn exercise_header_footer_format_wire_cases(desktop: usize, operation: StoryEdit, source_replacement: bool) {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{DocumentFormat, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
     let (task, command, tool, prompt) = match operation {
@@ -100,12 +112,13 @@ fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
     use windows::Win32::Foundation::HANDLE;
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+    let scratch = tempfile::tempdir().unwrap();
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
     let window = Window::create().unwrap();
     let state = &window.state;
     let owner = window.hwnd;
     state.enable_document_tabs(owner).unwrap();
     unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-    let scratch = tempfile::tempdir().unwrap();
     let (fallback, _) = mpsc::channel();
     FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
     state.model_preferences.borrow_mut().push(ModelPreferences {
@@ -131,7 +144,7 @@ fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
 
     for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let bytes = fixture.encode_document(original, format).unwrap();
-        if replace {
+        if replace && !source_replacement {
             let mut mixed = jueony_editor_native::open();
             let version = mixed.open_document(&fixture.encode_document(original, DocumentFormat::Hwpx).unwrap()).unwrap();
             let footer = mixed.direct_page_header_footer(version, 0, HeaderFooterKind::Footer).unwrap().unwrap();
@@ -151,7 +164,12 @@ fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
             assert_eq!(std::fs::read(path).unwrap(), mixed_bytes);
             println!("{task} {ext} mixed styles: verified");
         }
-        for scenario in ["deny-send", "wrong-value", "wrong-slot", "decline", "stale-revision", "stale-tab", "wrap", "apply-header", "apply-footer"] {
+        let scenarios: &[_] = if source_replacement {
+            &["same-bytes-source"]
+        } else {
+            &["deny-send", "wrong-value", "wrong-slot", "decline", "stale-revision", "stale-tab", "wrap", "apply-header", "apply-footer"]
+        };
+        for &scenario in scenarios {
             if !replace && scenario == "wrap" { continue; }
             let path = scratch.path().join(format!("{scenario}.{ext}"));
             std::fs::write(&path, &bytes).unwrap();
@@ -216,7 +234,7 @@ fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
                 assert!(state.create_document_tab(owner, Some(twin)));
             }
             let apply = scenario.starts_with("apply-");
-            let accept = apply || scenario == "wrap";
+            let accept = apply || matches!(scenario, "wrap" | "same-bytes-source");
             REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
             let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
@@ -239,8 +257,26 @@ fn exercise_header_footer_format_wire(desktop: usize, operation: StoryEdit) {
             let mut msg = MSG::default();
             let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
             assert_eq!(queued, accept);
+            if scenario == "same-bytes-source" {
+                let old_path = path.with_extension("old");
+                let twin = scratch.path().join(format!("replacement.{ext}"));
+                std::fs::write(&twin, &bytes).unwrap();
+                std::fs::rename(&path, &old_path).unwrap();
+                std::fs::rename(twin, &path).unwrap();
+                assert_eq!(std::fs::read(&old_path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert!(state.preview.borrow().view_source().is_err());
+            }
             if queued {
                 unsafe { DispatchMessageW(&msg); }
+            }
+            if scenario == "same-bytes-source" {
+                let mut preview = state.preview.borrow_mut();
+                assert_eq!(preview.body_insertion().unwrap().0.revision, revision, "{ext}: replaced source accepted");
+                assert_eq!(preview.header_footer_for_edit(kind).unwrap().unwrap().2, "LOCAL_HEADER");
+                assert_eq!(preview.header_footer_for_edit(HeaderFooterKind::Footer).unwrap().unwrap().2, "LOCAL_FOOTER");
+                assert_eq!(preview.test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                assert!(!state.model_session.has_review());
             }
             if apply {
                 assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, revision + 1);

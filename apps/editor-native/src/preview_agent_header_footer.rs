@@ -74,6 +74,9 @@ impl Preview {
         let ApprovedHeaderFooterText(review) = approved;
         self.check_header_footer_text_review(active_tab, &review)?;
         let HeaderFooterTextReview { target, replacement, .. } = review;
+        // A file replacement can leave the open document's version and story unchanged.
+        crate::agent_review::verify_bound_source(&self.editor, target.version)
+            .map_err(|_| DocumentError::StaleVersion)?;
         let (bytes, replacement) = super::story_difference(&target.original, &replacement);
         let updated = self.editor.replace_single_line_header_footer_text(jueony_editor_native::ReplaceHeaderFooterText {
             version: target.version, address: target.address, bytes, replacement,

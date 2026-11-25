@@ -582,6 +582,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, DocumentError>;
 
+    fn replace_single_line_header_footer_text(
+        &self, _document: &mut Self::Document, _address: HeaderFooterAddress, _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn tables(
         &self,
         document: &Self::Document,

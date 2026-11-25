@@ -868,6 +868,11 @@ impl Host {
         self.editing.replace_header_footer_text(doc, request)
     }
 
+    pub(crate) fn replace_single_line_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_single_line_header_footer_text(doc, request)
+    }
+
     pub(crate) fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_delete_table_strip(document, cell, by_row))
     }

@@ -1672,6 +1672,13 @@ impl DocumentEngine for RhwpWrap {
             .map_err(footer_error).map(|edit| edit.changed)
     }
 
+    fn replace_single_line_header_footer_text(
+        &self, document: &mut Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_single_line_header_footer_text(engine_footer(address), bytes, replacement)
+            .map_err(footer_error).map(|edit| edit.changed)
+    }
+
     fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {
         document.cell_paragraph_text(engine_cell(address)).map_err(read_error)
     }

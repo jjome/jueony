@@ -323,8 +323,13 @@ impl EngineDocument {
         address: HeaderFooterAddress,
         bytes: Range<usize>,
         replacement: &str,
+        single_line: bool,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
-        let paragraph = plain_paragraph(&self.core, address)?;
+        let paragraph = if single_line {
+            supported_story_character_shape(&self.core, address)?.0
+        } else {
+            plain_paragraph(&self.core, address)?
+        };
         let (before, selected) = replacement_source(&paragraph.text, &bytes, replacement).map_err(|error| match error {
             EditDocumentError::InvalidRange => HeaderFooterError::InvalidRange,
             _ => HeaderFooterError::UnsupportedContent,
@@ -339,6 +344,11 @@ impl EngineDocument {
         let new_end = start + replacement.chars().count();
         let mut expected_text = paragraph.text.clone();
         expected_text.replace_range(bytes, replacement);
+        if single_line && (expected_text.trim().is_empty()
+            || expected_text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')))
+        {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
 
         let document = self.core.document();
         let section_index = address.anchor.section;
@@ -363,6 +373,9 @@ impl EngineDocument {
             if updated.text != expected_text
                 || styles.get(..start) != before_styles.get(..start)
                 || styles.get(new_end..) != before_styles.get(end..)
+                || (single_line && (!updated.char_shapes.iter().map(|run| (run.start_pos, run.char_shape_id))
+                    .eq(before.char_shapes.iter().map(|run| (run.start_pos, run.char_shape_id)))
+                    || !story_renders_in_one_line(core, address)))
                 || !paragraph_properties_preserved(before, updated)
             {
                 return Err(EditDocumentError::EditFailed);

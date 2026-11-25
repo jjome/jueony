@@ -39,3 +39,22 @@ cargo test --release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu 
 | acl-sandbox.log | c214e3a220174906fed5d14780f26ff52320edbe4be8211ab1165653355fe129 |
 | acl-approved-control.log | 8ceb57568469e0c827597f789e629dcc5d53ccd67e41fff7bdFbef9a74b3aafc |
 | acl-approved-test.log | be989069a1c23fcbb4d518845f2b8a922e34bd559226c5beca2e9a7a623b18f4 |
+
+## 승인된 Windows의 업무 묶음 재실행
+
+동일 EXE와 새 합성 TEMP·AppData 경로에서 승인된 일반 Windows 실행으로 workspace --test-threads=1을 실행했다. **33 통과, 0 실패, 0 기본 제외, 162 필터 제외, 종료 0**. ACL 표적도 묶음 안에서 통과했다. 앞의 기본 샌드박스 결과는 해당 환경의 결과로 유지한다. 원시 build/task17/9a797b58/workspace-approved.log SHA-256 398d324f02934c0be26ade1fe7db642eae852ed4bbb369d9d013d672b4c9c557. 재빌드는 없었다.
+
+## 다음 통합 확인점 준비
+
+준비 시점 로컬 main은 2665eb426a6e23828fa98d37c1d9efc74d1a02ba, 트리 6de6648ff6ab3f856c2c394fb8c41ef7cb3dbf31이다. 요청한 5be504219db455b46e6063541726069e2ce79cb1 이후 이 확인점의 변경은 ACL 근거 문서 한 개였고 제품·스크립트·시료는 동일했다. build/task17/2665eb42/source.tar의 커밋 ID와 SHA-256 bac29ecd2c68ce222045147b168a47f3488959a334576dbabcea3774ed62eae7을 대조했다. 256개 패치의 이름·해시, 준비 ID 2d33cc40da36477e와 복사한 엔진 매니페스트를 검증했다.
+
+build/task17/2665eb42/run-checkpoint.ps1의 PowerShell 구문 검사를 통과했다. 작업별 새 로그 디렉터리에 명령·출력·종료 코드·출력 지문을 기록하게 준비했다. release·locked·offline·jobs 1 옵션으로 작업 17의 기존 Cargo 출력 캐시를 순차 재사용한다. 새 기준의 명령은 다음 빌드 순번 확보 전까지 미실행이다.
+
+| -Mode | 검증 범위 |
+| --- | --- |
+| check | 기본 기능 Cargo check --all-targets |
+| workspace | 업무·ACL 라이브러리 묶음. ACL 표적은 승인된 일반 환경에서 수행 |
+| edit-policy | native_workspace_edit_policy 통합 테스트 |
+| win32-tree | 격리 Win32 트리의 HWP·HWPX 및 오래된 행 단일 표적 |
+| linked-file | 연결 파일 변경·교체·업무 전환·해제 뒤 낡은 인용 거절 |
+| registered-excel | 등록 XLSX의 셀 주소와 오래된 승인 거절 |

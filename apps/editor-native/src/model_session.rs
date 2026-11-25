@@ -52,6 +52,7 @@ pub(crate) enum PendingDocumentEdit {
     StyleCreate(crate::agent_review::style_create::CreateStyleReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
+    NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -167,7 +168,7 @@ impl ModelSession {
             | PendingDocumentEdit::RectangleMerge(..)
             | PendingDocumentEdit::RepeatTitles(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) => Ok(()),
+            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

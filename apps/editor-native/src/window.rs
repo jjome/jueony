@@ -340,6 +340,7 @@ enum ModelCommand {
     StyleCreate,
     NextStyle,
     ParagraphOutline,
+    NumberingClone,
     Subdivision { rows: u16, columns: u16 },
     ReplacePrimary,
     ReplacePrimaryChar,
@@ -932,6 +933,7 @@ impl WindowState {
             MenuCommand::ModelNextStyle => self.run_model_command(hwnd, ModelCommand::NextStyle, None),
             MenuCommand::ModelStyleCreate => self.run_model_command(hwnd, ModelCommand::StyleCreate, None),
             MenuCommand::ModelParagraphOutline => self.run_model_command(hwnd, ModelCommand::ParagraphOutline, None),
+            MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
             MenuCommand::ModelSectionTabs => self.run_model_command(hwnd, ModelCommand::SectionTabs, None),
             MenuCommand::ModelPageHide => self.run_model_command(hwnd, ModelCommand::PageHide, None),
@@ -1057,7 +1059,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1103,6 +1105,7 @@ impl WindowState {
         let style_create = command == ModelCommand::StyleCreate;
         let next_style = command == ModelCommand::NextStyle;
         let outline = command == ModelCommand::ParagraphOutline;
+        let numbering_clone = command == ModelCommand::NumberingClone;
         let join_tables = command == ModelCommand::JoinTables;
         let rectangle_merge = command == ModelCommand::RectangleMerge;
         let repeat_titles = command == ModelCommand::RepeatTitles;
@@ -1110,7 +1113,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1184,6 +1187,12 @@ impl WindowState {
             } else if outline {
                 match self.capture_agent_outline(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::Outline(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if numbering_clone {
+                match self.capture_agent_numbering_clone(hwnd) {
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::NumberingClone(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1376,6 +1385,13 @@ impl WindowState {
                 || !self.next_style_scope().is_ok_and(|scope| self.preview.borrow().check_outline_review(target, scope).is_ok())
             {
                 return self.set_notice(hwnd, "확인한 개요, 문서, 업무 또는 고정 전송 문구가 바뀌었습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::NumberingClone(target)) = &openai_edit {
+            if prompt != jueony_editor_native::model_runtime::OpenAiResponses::NUMBERING_CLONE_PROMPT
+                || !self.next_style_scope().is_ok_and(|scope| self.preview.borrow().check_numbering_clone_review(target, scope).is_ok())
+            {
+                return self.set_notice(hwnd, "확인한 번호 모양, 문서, 업무 또는 고정 전송 문구가 바뀌었습니다.");
             }
         }
         if let Some(OpenAiEditRequest::NextStyle(target)) = &openai_edit {
@@ -1731,6 +1747,7 @@ impl WindowState {
                 self.review_agent_style_create(hwnd, target, comparison);
             }
             Ok(Ok(ModelOutput::OpenAiOutline(target))) => self.review_agent_outline(hwnd, target),
+            Ok(Ok(ModelOutput::OpenAiNumberingClone(target))) => self.review_agent_numbering_clone(hwnd, target),
             Ok(Ok(ModelOutput::OpenAiStyleRename(target, comparison))) => {
                 self.review_agent_style_rename(hwnd, target, comparison);
             }

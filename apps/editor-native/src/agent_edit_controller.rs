@@ -288,6 +288,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_numbering_clone(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::numbering_clone::NumberingCloneReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_numbering_clone_review(&target, scope).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::NumberingClone(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_header_footer_text(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::preview::HeaderFooterTextReview,
@@ -422,6 +433,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::NumberingClone(target) => next_style_scope()
+                .and_then(|scope| preview.apply_numbering_clone_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())

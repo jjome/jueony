@@ -6,6 +6,13 @@ use super::{HWND, Preview, ProfileArea, WindowState, WorkspaceId, WorkspaceStore
 
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
 
+pub(super) fn parse_numbering_clone_choice(input: &str, sources: &[u16]) -> Option<(u16, u8)> {
+    let (source, level) = input.split_once(':')?;
+    let source = source.trim().parse::<u16>().ok()?;
+    let level = level.trim().parse::<u8>().ok()?;
+    (sources.contains(&source) && (1..=7).contains(&level)).then(|| (source, level - 1))
+}
+
 pub(super) struct FormattingTarget {
     body: BodyFormattingTarget,
     tab: Option<DocumentTabId>,
@@ -106,12 +113,7 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "문단 번호 모양 복제 창을 열 수 없습니다."),
         };
-        let parsed = input.split_once(':').and_then(|(source, level)| {
-            let source = source.trim().parse::<u16>().ok()?;
-            let level = level.trim().parse::<u8>().ok()?;
-            (sources.contains(&source) && (1..=7).contains(&level)).then(|| (source, level - 1))
-        });
-        let Some((source, level)) = parsed else {
+        let Some((source, level)) = parse_numbering_clone_choice(&input, &sources) else {
             return self.set_notice(hwnd, "복제 가능한 번호 ID와 수준을 확인하세요.");
         };
         self.run_formatting_edit(hwnd, scope, |preview| match preview.clone_basic_numbering(paragraph, source, level) {

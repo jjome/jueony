@@ -45,7 +45,20 @@ impl NumberingCloneReview {
 
     pub(crate) fn approve(self) -> ApprovedNumberingClone { ApprovedNumberingClone(self) }
 
-    fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
+    pub(crate) fn check(
+        &self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        let review = self;
+        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if version != review.version { return Err(AgentEditError::StaleRevision); }
+        if scope != review.scope { return Err(AgentEditError::ChangedContext); }
+        if paragraph != review.paragraph { return Err(AgentEditError::OutsideScope); }
+        verify_bound_source(editor, version)
+    }
+
+    pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let paragraph = self.paragraph;
         preflight_document(editor, self.version, self.format, |copy, before| {
             let count = copy.paragraph_numbering_definition_count(before).map_err(document_error)?;
@@ -84,12 +97,7 @@ impl ApprovedNumberingClone {
         self, editor: &mut Jueony, version: DocumentVersion, paragraph: Paragraph, scope: NextStyleScope,
     ) -> Result<(DocumentVersion, u16), AgentEditError> {
         let review = self.0;
-        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if version != review.version { return Err(AgentEditError::StaleRevision); }
-        if scope != review.scope { return Err(AgentEditError::ChangedContext); }
-        if paragraph != review.paragraph { return Err(AgentEditError::OutsideScope); }
+        review.check(editor, version, paragraph, scope)?;
         review.preflight(editor)?;
         editor.clone_basic_numbering(version, paragraph, review.source, review.level).map_err(document_error)
     }

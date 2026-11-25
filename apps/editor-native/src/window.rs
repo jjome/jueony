@@ -5295,19 +5295,55 @@ impl WindowState {
 
     fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
         let session = self.document_file_session();
-        let target = if let Some(format) = session.save_dialog_format(new_path) {
-            match file_dialog::save_new_document(hwnd, format) {
-                Ok(Some(path)) => Some(path),
+        let outcome = match session.save_dialog_format(new_path) {
+            Some(format) if !new_path => {
+                let tab = self.active_document_tab();
+                let version = self.preview.borrow().document_version();
+                let profile = || match workspace_session_fixture() {
+                    Some(directory) => Ok(Some(directory)),
+                    None => ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.existing(),
+                };
+                let profile = match profile() {
+                    Ok(profile) => profile,
+                    Err(error) => {
+                        show_file_error(hwnd, &error.to_string());
+                        return false;
+                    }
+                };
+                let result = file_dialog::save_first_workspace_document(hwnd, format, profile.as_deref(), |path| {
+                    let preview = self.preview.borrow();
+                    if self.active_document_tab() != tab || !preview.is_current_version(version)
+                        || preview.file_path().is_some()
+                    {
+                        return None;
+                    }
+                    drop(preview);
+                    Some(session.save(Some(path)))
+                });
+                match result {
+                    Ok(Some(Some(saved))) => saved,
+                    Ok(None) => return false,
+                    Ok(Some(None)) => {
+                        show_file_error(hwnd, "저장 중 문서 탭 또는 내용이 변경되었습니다. 다시 저장하세요.");
+                        return false;
+                    }
+                    Err(error) => {
+                        show_file_error(hwnd, &error.to_string());
+                        return false;
+                    }
+                }
+            }
+            Some(format) => match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) => session.save(Some(path)),
                 Ok(None) => return false,
                 Err(error) => {
                     show_file_error(hwnd, &error.to_string());
                     return false;
                 }
-            }
-        } else {
-            None
+            },
+            None => session.save(None),
         };
-        match session.save(target) {
+        match outcome {
             Ok(FileSaveOutcome::Unchanged) => true,
             Ok(FileSaveOutcome::Written) => {
                 self.refresh_file_view(hwnd);

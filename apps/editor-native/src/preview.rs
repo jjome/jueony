@@ -4269,6 +4269,10 @@ impl Preview {
         AgentEditCapture::capture(&self.editor, self.version, TextRange { paragraph: self.caret.paragraph, bytes })
     }
 
+    pub(crate) fn document_version(&self) -> DocumentVersion {
+        self.version
+    }
+
     pub fn is_current_version(&self, version: DocumentVersion) -> bool {
         self.version == version
     }

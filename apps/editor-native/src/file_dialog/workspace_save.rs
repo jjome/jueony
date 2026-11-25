@@ -32,7 +32,6 @@ impl StartScope {
 
 /// Shows the initial-save dialog for an unbound document and scopes the eventual write.
 /// Callers must keep their own document/tab revision check in the write callback.
-#[allow(dead_code)] // The Win32 save call site is integrated separately.
 pub(crate) fn save_first_workspace_document<T>(
     owner: HWND, format: DocumentFormat, workspace_profile: Option<&Path>,
     write: impl FnOnce(PathBuf) -> T,

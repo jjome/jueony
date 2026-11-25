@@ -229,7 +229,6 @@ fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result
 }
 
 mod workspace_save;
-#[allow(unused_imports)] // The Win32 save call site is integrated separately.
 pub(crate) use workspace_save::save_first_workspace_document;
 
 pub(crate) fn save_new_document(

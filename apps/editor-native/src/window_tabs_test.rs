@@ -335,6 +335,55 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_first_general_save_uses_active_workspace_root_and_cancel_preserves_tab() {
+    use crate::file_dialog::modal_test::{DOCUMENT_SAVE_FORMAT_REQUEST, WORKSPACE_FIRST_SAVE_REQUEST};
+    use crate::profile_directory::MACRO_TEST_PROFILE;
+    use jueony_editor_native::{DocumentFormat, Paragraph};
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    on_worker_desktop("native_first_general_save_uses_active_workspace_root_and_cancel_preserves_tab", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+        let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let root = scratch.path().join(extension);
+            std::fs::create_dir(&root).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: extension }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            assert!(state.preview.borrow_mut().insert_character('한'));
+            let version = state.preview.borrow().document_version();
+            let tab = state.active_document_tab();
+            let preferred = state.preview.borrow().preferred_format();
+            let target = root.join(format!("첫 저장.{extension}"));
+            let save = |cancel| {
+                DOCUMENT_SAVE_FORMAT_REQUEST.set(Some((preferred, format)));
+                WORKSPACE_FIRST_SAVE_REQUEST.set(Some((target.clone(), cancel)));
+                state.run_file_command(hwnd, FileCommand::Save);
+            };
+            save(true);
+            assert!(!target.exists());
+            assert!(state.preview.borrow().file_path().is_none());
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(state.active_document_tab(), tab);
+            save(false);
+            assert_eq!(state.active_document_tab(), tab);
+            assert!(state.preview.borrow().file_path().is_some());
+            let mut editor = jueony_editor_native::open();
+            let document = editor.open_file(target).unwrap();
+            assert_eq!(editor.paragraph(document, Paragraph { section: 0, index: 0 }).unwrap(), "한");
+        }
+        MACRO_TEST_PROFILE.replace(None);
+    });
+}
+
+
+#[test]
 fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats() {
     use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
     use jueony_editor_native::{FileError, Paragraph};

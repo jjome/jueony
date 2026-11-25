@@ -34,7 +34,7 @@ use windows::{
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
                 LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
-                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetTimer, KillTimer, SetWindowLongPtrW,
+                LB_RESETCONTENT, LB_SETCURSEL, LB_SETSEL, SendMessageW, SetDlgItemTextW, SetTimer, KillTimer, SetWindowLongPtrW,
                 WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WM_TIMER, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
@@ -130,6 +130,8 @@ pub(crate) fn select_workspace_citation(
         files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
             .filter(|file| path_format(file.path()).is_some() || is_excel(file.path())).map(|file| file.id()).collect(),
         selected_file: Cell::new(None),
+        registered_rows: RefCell::new(Vec::new()),
+        selected_registered: RefCell::new(Vec::new()),
         cursor: RefCell::new(None),
         selected: RefCell::new(None),
         attach: Cell::new(false),
@@ -154,7 +156,7 @@ pub(crate) fn select_workspace_citation(
         {
             return office::select_registered_excel(owner, store, workspace, revision, id);
         }
-        return linked_file::select(owner, store, workspace, revision, id);
+        return linked_file::select(owner, store, workspace, revision, &browser.selected_registered.into_inner());
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
     if paths.iter().all(|path| is_office(path.as_path())) {
@@ -354,6 +356,8 @@ struct Browser<'a> {
     roots: Vec<FolderId>,
     files: Vec<LinkedFileId>,
     selected_file: Cell<Option<LinkedFileId>>,
+    registered_rows: RefCell<Vec<LinkedFileId>>,
+    selected_registered: RefCell<Vec<LinkedFileId>>,
     pdf: bool,
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
@@ -397,6 +401,7 @@ impl Browser<'_> {
 
     fn list(&self, window: HWND, root: FolderId, relative: FolderRelativePath) -> windows::core::Result<()> {
         self.selected_file.set(None);
+        self.registered_rows.borrow_mut().clear();
         let (entries, notice) = match self.store.list_folder(self.workspace, root, &relative) {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
@@ -429,14 +434,25 @@ impl Browser<'_> {
     }
 
     fn show_file(&self, window: HWND, id: LinkedFileId) -> windows::core::Result<()> {
-        let file = self.store.state().workspace(self.workspace).and_then(|workspace|
-            workspace.linked_reference_files().iter().find(|file| file.id() == id)).ok_or_else(display_error)?;
+        let files = self.store.state().workspace(self.workspace).ok_or_else(display_error)?.linked_reference_files();
+        let file = files.iter().find(|file| file.id() == id).ok_or_else(display_error)?;
         self.cursor.replace(None);
         self.selected_file.set(Some(id));
-        set_rows(window, FILES, std::iter::empty())?;
         set_text(window, FOLDER_PATH, &display_path(file.path()))?;
         set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, true)])?;
-        set_text(window, STATUS, "연결된 원본 파일 한 개를 검색합니다.")
+        let mut rows = self.registered_rows.borrow_mut();
+        rows.clear();
+        if is_excel(file.path()) {
+            set_rows(window, FILES, std::iter::empty())?;
+            return set_text(window, STATUS, "연결된 Excel 원본 한 개를 검색합니다.");
+        }
+        let native: Vec<_> = files.iter().filter(|file| path_format(file.path()).is_some()).collect();
+        rows.extend(native.iter().map(|file| file.id()));
+        set_rows(window, FILES, native.iter().map(|file|
+            format!("{} · {}", visible_text(file.display_name()), display_path(file.path()))))?;
+        let prior = rows.iter().position(|&row| row == id).ok_or_else(display_error)?;
+        send(window, FILES, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(prior as isize)))?;
+        set_text(window, STATUS, "연결된 HWP·HWPX를 한 개 또는 두 개 선택하세요.")
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
@@ -458,7 +474,26 @@ impl Browser<'_> {
             }
             return Ok(false);
         }
-        if self.selected_file.get().is_some() { return Ok(id == CHOOSE && notification == 0); }
+        if self.selected_file.get().is_some() {
+            let rows = self.registered_rows.borrow();
+            if rows.is_empty() { return Ok(id == CHOOSE && notification == 0); }
+            if !matches!((id, notification), (FILES, LBN_SELCHANGE) | (CHOOSE, 0)) { return Ok(false); }
+            let mut selected = Vec::new();
+            for (row, &registered) in rows.iter().enumerate() {
+                match send(window, FILES, LB_GETSEL, Some(WPARAM(row)), None)? {
+                    0 => {}
+                    1 => selected.push(registered),
+                    _ => return Err(display_error()),
+                }
+            }
+            let enabled = (1..=2).contains(&selected.len());
+            set_buttons(window, [(CHOOSE, enabled)])?;
+            if enabled && id == CHOOSE {
+                self.selected_registered.replace(selected);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
         let held = self.cursor.borrow();
         let Some(cursor) = held.as_ref() else { return Ok(false) };
         if id != FILES && (notification != 0 || !matches!(id, CHOOSE | PARENT | OPEN_FOLDER)) {

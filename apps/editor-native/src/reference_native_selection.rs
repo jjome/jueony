@@ -94,9 +94,24 @@ impl NativeSources {
             }
         }
         self.check_scope(store)?;
+        self.find_indexed(query, question)
+    }
+
+    fn find_indexed(&self, query: &str, question: bool) -> Result<ReferenceMatches, String> {
         let selected: Vec<_> = self.slots.iter().filter_map(|source| source.reference).collect();
         if question { self.index.find_question(self.workspace, &selected, query) }
         else { self.index.find(self.workspace, &selected, query) }.map_err(|error| error.to_string())
+    }
+
+    fn withdraw(&mut self, position: usize) -> Result<(), String> {
+        let source = &mut self.slots[position];
+        if let Some(id) = source.reference {
+            self.index.remove(self.workspace, id).map_err(|error| error.to_string())?;
+        }
+        source.reference = None;
+        source.digest = None;
+        source.identity = None;
+        Ok(())
     }
 
     pub(super) fn unavailable_count(&self) -> usize {

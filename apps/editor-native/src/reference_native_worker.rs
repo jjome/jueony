@@ -72,7 +72,7 @@ pub(in super::super) struct PreparedSearch {
     generation: u64,
     sources: NativeSources,
     matches: ReferenceMatches,
-    hold: LinkedDocumentHold,
+    holds: Vec<LinkedDocumentHold>,
 }
 
 impl PendingSearch {
@@ -82,8 +82,9 @@ impl PendingSearch {
         reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
     ) -> Result<Self, String> {
-        if sources.slots.len() != 1 {
-            return Err("작업 스레드 검색에는 연결된 참고 자료 한 개를 선택하세요.".into());
+        let count = sources.slots.len();
+        if !(1..=2).contains(&count) || (stable.is_some() && count != 1) {
+            return Err("작업 스레드 검색에는 연결된 참고 자료를 두 개까지 선택하세요.".into());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -91,7 +92,7 @@ impl PendingSearch {
         thread::Builder::new().name("linked-reference-search".into()).spawn(move || {
             let result = (|| {
                 let mut store = WorkspaceStore::open(&sources.profile).map_err(|error| error.to_string())?;
-                let matches = sources.search(&mut store, &|store, scope, folder, path| {
+                let mut matches = sources.search(&mut store, &|store, scope, folder, path| {
                     if stop.load(Ordering::Acquire) {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
@@ -106,18 +107,37 @@ impl PendingSearch {
                     }
                     snapshot
                 }, &query, question)?;
-                if stop.load(Ordering::Acquire) {
-                    return Err(ReferenceError::StaleCitation.to_string());
+                let mut holds = Vec::with_capacity(count);
+                let mut withdrawn = false;
+                for position in 0..count {
+                    if stop.load(Ordering::Acquire) {
+                        return Err(ReferenceError::StaleCitation.to_string());
+                    }
+                    sources.check_scope(&mut store)?;
+                    let source = &sources.slots[position];
+                    if count == 2 && source.reference.is_none() {
+                        continue;
+                    }
+                    let verified = store.read_linked_original_held(sources.workspace, sources.folder, &source.path)
+                        .map_err(|error| error.to_string()).and_then(|(bytes, identity, hold)| {
+                            let digest = Sha256::digest(bytes).into();
+                            if source.identity != Some(identity) || source.digest != Some(digest) {
+                                return Err(ReferenceError::StaleCitation.to_string());
+                            }
+                            Ok(hold)
+                        });
+                    match verified {
+                        Ok(hold) => holds.push(hold),
+                        Err(error) if count == 1 => return Err(error),
+                        Err(_) => {
+                            sources.withdraw(position)?;
+                            withdrawn = true;
+                        }
+                    }
                 }
-                let source = &sources.slots[0];
-                let (bytes, identity, hold) = store.read_linked_original_held(sources.workspace, sources.folder, &source.path)
-                    .map_err(|error| error.to_string())?;
-                let digest: [u8; 32] = Sha256::digest(bytes).into();
-                if source.identity != Some(identity) || source.digest != Some(digest) {
-                    return Err(ReferenceError::StaleCitation.to_string());
-                }
+                if withdrawn { matches = sources.find_indexed(&query, question)?; }
                 sources.check_scope(&mut store)?;
-                Ok(PreparedSearch { generation, sources, matches, hold })
+                Ok(PreparedSearch { generation, sources, matches, holds })
             })();
             if !stop.load(Ordering::Acquire) {
                 let _ = sender.send(result);
@@ -143,8 +163,91 @@ impl PendingSearch {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    use std::os::windows::fs::OpenOptionsExt;
     use jueony_editor_native::{Paragraph, TextPosition, workspaces::{WorkspaceChange, WorkspaceCommand}};
     use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, PostThreadMessageW, WM_APP};
+
+    fn finish(pending: &PendingSearch) -> Result<PreparedSearch, String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(result) = pending.try_finish() { return result; }
+            assert!(Instant::now() < deadline, "worker did not finish");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn linked_worker_preserves_two_file_order_and_withdraws_only_unverified_source() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("linked");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 두 자료" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &root).unwrap();
+        let paths = ["second.hwpx", "first.hwp"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let second = root.join("second.hwpx");
+        let first = root.join("first.hwp");
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let document = editor.paste_body(blank, at, at, "합성 근거 47000").unwrap().version;
+        let hwpx = editor.encode_document(document, DocumentFormat::Hwpx).unwrap();
+        let hwp = editor.encode_document(document, DocumentFormat::Hwp).unwrap();
+        std::fs::write(&second, &hwpx).unwrap();
+        std::fs::write(&first, &hwp).unwrap();
+        let sources = NativeSources::new(&store, workspace, store.state().revision(), folder, paths.to_vec()).unwrap();
+        let start = |sources, generation| PendingSearch::start(sources, generation, "47000".into(), false, None,
+            WorkspaceStore::read_linked_original_snapshot).unwrap();
+        let (sources, initial, holds) = finish(&start(sources, 1)).unwrap().confirm(&mut store, 1).unwrap();
+        let labels: Vec<_> = initial.citations.iter().map(|citation| sources.read(citation).unwrap().0).collect();
+        assert_eq!(labels, ["second.hwpx", "first.hwp"]);
+        assert_eq!(holds.len(), 2);
+        assert!(std::fs::write(&second, &hwpx).is_err());
+        assert!(std::fs::rename(&first, root.join("held.hwp")).is_err());
+        drop(holds);
+
+        std::fs::rename(&second, root.join("old.hwpx")).unwrap();
+        std::fs::write(&second, &hwpx).unwrap();
+        let (sources, updated, holds) = finish(&start(sources, 2)).unwrap().confirm(&mut store, 2).unwrap();
+        assert_eq!(updated.citations[0].reference(), initial.citations[0].reference());
+        assert!(sources.read(&initial.citations[0]).is_err());
+        assert_eq!(updated.citations[1], initial.citations[1]);
+        drop(holds);
+
+        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&first).unwrap();
+        let (sources, surviving, holds) = finish(&start(sources, 3)).unwrap().confirm(&mut store, 3).unwrap();
+        assert_eq!(surviving.citations, [updated.citations[0].clone()]);
+        assert_eq!(sources.unavailable_count(), 1);
+        drop((holds, locked));
+        std::fs::remove_file(&second).unwrap();
+        let (sources, surviving, holds) = finish(&start(sources, 4)).unwrap().confirm(&mut store, 4).unwrap();
+        assert_eq!(sources.read(&surviving.citations[0]).unwrap().0, "first.hwp");
+        assert_eq!(sources.unavailable_count(), 1);
+        drop(holds);
+
+        std::fs::write(&second, &hwpx).unwrap();
+        let changed = second.clone();
+        let order = paths.clone();
+        let pending = PendingSearch::start(sources, 5, "47000".into(), false, None, move |store, owner, folder, path| {
+            let snapshot = store.read_linked_original_snapshot(owner, folder, path);
+            if path == &order[0] {
+                std::fs::rename(&changed, changed.with_extension("parked")).unwrap();
+                std::fs::write(&changed, &hwpx).unwrap();
+            }
+            snapshot
+        }).unwrap();
+        let (sources, surviving, holds) = finish(&pending).unwrap().confirm(&mut store, 5).unwrap();
+        assert_eq!(surviving.citations.len(), 1);
+        assert_eq!(sources.read(&surviving.citations[0]).unwrap().0, "first.hwp");
+        assert_eq!(holds.len(), 1);
+        drop(holds);
+
+        let pending = start(sources, 6);
+        assert!(finish(&pending).unwrap().confirm(&mut store, 7).is_err());
+        std::fs::write(&first, &hwp).unwrap();
+    }
 
     #[test]
     fn linked_worker_keeps_message_queue_live_and_rejects_stale_completion() {
@@ -182,14 +285,6 @@ mod tests {
             }).unwrap();
             reading.recv_timeout(Duration::from_secs(5)).unwrap();
             (pending, release, done)
-        };
-        let finish = |pending: &PendingSearch| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                if let Some(result) = pending.try_finish() { break result; }
-                assert!(Instant::now() < deadline, "worker did not finish");
-                thread::sleep(Duration::from_millis(1));
-            }
         };
         let (pending, release, _) = launch(&store, 1);
         assert!(pending.try_finish().is_none());
@@ -245,11 +340,11 @@ impl Drop for PendingSearch {
 impl PreparedSearch {
     pub(in super::super) fn confirm(
         self, store: &mut WorkspaceStore, generation: u64,
-    ) -> Result<(NativeSources, ReferenceMatches, LinkedDocumentHold), String> {
+    ) -> Result<(NativeSources, ReferenceMatches, Vec<LinkedDocumentHold>), String> {
         if generation != self.generation {
             return Err(ReferenceError::StaleCitation.to_string());
         }
         self.sources.check_scope(store)?;
-        Ok((self.sources, self.matches, self.hold))
+        Ok((self.sources, self.matches, self.holds))
     }
 }

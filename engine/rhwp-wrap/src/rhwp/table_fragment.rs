@@ -280,6 +280,94 @@ mod tests {
     use super::*;
     use crate::{CellCharacterFormat, DocumentEdit, TablePageBreak, TextRange};
     const WIDTH: PageLength = PageLength(21_500);
+
+    #[test]
+    fn g114_native_table_removal_preservation_probe() {
+        use crate::rhwp::preservation::{copy_section_model, document_resource_state, other_section_state};
+        use ::rhwp::model::raw_provenance::section_model_digest;
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut baseline = canonical_blank(format).unwrap();
+            let mut at = START;
+            for (index, text) in ["앞 문단🙂", "", "뒤 문단"].into_iter().enumerate() {
+                baseline.apply(DocumentEdit::ReplaceText {
+                    range: TextRange { paragraph: at.paragraph, bytes: 0..0 },
+                    replacement: text,
+                }).unwrap();
+                if index < 2 {
+                    at = baseline.apply(DocumentEdit::SplitParagraph {
+                        at: TextPosition { paragraph: at.paragraph, byte: text.len() },
+                    }).unwrap().insertion_end.unwrap();
+                }
+            }
+            let blank = TextPosition { paragraph: BodyParagraph { paragraph: 1, ..FIRST }, byte: 0 };
+            let mut source = open_document(&baseline.encode(format).unwrap()).unwrap();
+            let table = source.insert_table_with_width(blank, 2, 2, WIDTH).unwrap().table;
+            for (slot, text) in SLOTS.into_iter().zip(["한🙂", "둘", "셋", "넷"]) {
+                source.replace_cell_text(CellTextRange {
+                    paragraph: cell(table, slot), bytes: 0..0,
+                }, text).unwrap();
+            }
+            let source_bytes = source.encode(format).unwrap();
+            let source = open_document(&source_bytes).unwrap();
+            let fragment = source.extract_plain_table_fragment(table).unwrap();
+            let mut scratch = open_document(&source_bytes).unwrap();
+            scratch.inner.core.delete_table_control_native(
+                table.anchor.section, table.anchor.paragraph, table.control,
+            ).unwrap();
+            // Match the typed host-mask repair already used by table-to-text.
+            scratch.inner.core.document_mut().sections[0].paragraphs[table.anchor.paragraph]
+                .control_mask &= !0x800;
+            let reopened = open_document(&scratch.encode(format).unwrap()).unwrap();
+            let actual = reopened.inner.core.document();
+            let before = source.inner.core.document();
+            let mut expected = copy_section_model(&before.sections[0]);
+            let host = &mut expected.paragraphs[table.anchor.paragraph];
+            host.controls.remove(table.control);
+            if table.control < host.ctrl_data_records.len() { host.ctrl_data_records.remove(table.control); }
+            host.char_count -= 8;
+            host.control_mask &= !0x800;
+            // A host with neither text nor controls no longer has a text record.
+            host.has_para_text = false;
+            for (expected, actual) in expected.paragraphs.iter_mut().zip(&actual.sections[0].paragraphs) {
+                expected.line_segs.clone_from(&actual.line_segs);
+                expected.layout_only_fill_lines = actual.layout_only_fill_lines;
+                expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+            }
+            assert!(reopened.tables_in_paragraph(blank.paragraph).unwrap().is_empty());
+            assert_eq!(reopened.paragraph_text(FIRST), Ok("앞 문단🙂"));
+            assert_eq!(reopened.paragraph_text(blank.paragraph), Ok(""));
+            let texts = |section: &::rhwp::model::document::Section| {
+                section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(texts(&actual.sections[0]), texts(&before.sections[0]));
+            assert!(texts(&actual.sections[0]).iter().any(|text| text == "뒤 문단"));
+            assert!(other_section_state(actual, 0) == other_section_state(before, 0));
+            assert!(document_resource_state(actual) == document_resource_state(before));
+            assert_eq!(source.extract_plain_table_fragment(table), Ok(fragment));
+            let mut changed_fields = Vec::new();
+            for (index, (before, after)) in expected.paragraphs.iter().zip(&actual.sections[0].paragraphs).enumerate() {
+                let before = serde_json::to_value(before).unwrap();
+                let after = serde_json::to_value(after).unwrap();
+                for (key, value) in before.as_object().unwrap() {
+                    if after.get(key) != Some(value) {
+                        changed_fields.push((index, key.clone()));
+                    }
+                }
+            }
+            let matches = section_model_digest(&actual.sections[0]) == section_model_digest(&expected);
+            println!("{format:?}: section matches={matches}, changed fields={changed_fields:?}");
+            if format == DocumentFormat::Hwp {
+                assert!(matches);
+            } else {
+                assert!(!matches);
+                assert!(changed_fields.iter().any(|(index, field)| {
+                    *index != table.anchor.paragraph && field == "raw_header_extra"
+                }));
+            }
+        }
+    }
+
     #[test]
     fn g114_typed_table_fragment_rebuilds_into_a_separate_blank_paragraph() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {

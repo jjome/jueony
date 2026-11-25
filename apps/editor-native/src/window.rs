@@ -1857,8 +1857,11 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::TableRowSplit(review)) = &openai_edit {
-            if let Err(error) = self.preview.borrow().check_agent_table_row_split(self.active_document_tab().map(|id| id.get()), review) {
-                return self.set_notice(hwnd, error.to_string());
+            let current = self.next_style_scope().and_then(|scope| {
+                self.preview.borrow().check_agent_table_row_split(scope, review).map_err(|error| error.to_string())
+            });
+            if let Err(error) = current {
+                return self.set_notice(hwnd, error);
             }
         }
         if let Some(OpenAiEditRequest::SectionColumns(review)) = &openai_edit {
@@ -2327,7 +2330,9 @@ impl WindowState {
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiTableRowSplit(review))) => {
-                let staged = self.model_session.prepare_table_row_split(&self.preview.borrow(), self.active_document_tab().map(|id| id.get()), review);
+                let staged = self.next_style_scope().and_then(|scope| {
+                    self.model_session.prepare_table_row_split(&self.preview.borrow(), scope, review)
+                });
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiSectionColumns(review))) => {

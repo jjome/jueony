@@ -10,12 +10,13 @@ const PROMPT: &str = "로컬에서 지정한 다음 표 붙이기를 제안하�
 #[test]
 fn native_openai_a049_join_release_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a049_join_release_menu", || {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);

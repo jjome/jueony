@@ -6,8 +6,8 @@ impl WindowState {
         -> std::result::Result<Option<TableRowSplitReview>, crate::agent_review::AgentEditError>
     {
         use windows::Win32::UI::WindowsAndMessaging::IDYES;
-        let tab = self.active_document_tab();
-        let review = self.preview.borrow().prepare_agent_table_row_split(tab.map(|id| id.get()))?;
+        let scope = self.next_style_scope().map_err(|_| crate::agent_review::AgentEditError::ChangedContext)?;
+        let review = self.preview.borrow().prepare_agent_table_row_split(scope)?;
         let message = format!("{}\n\n선택한 행 위를 제안 대상으로 확인할까요?", review.comparison().after);
         let message: Vec<_> = message.encode_utf16().chain([0]).collect();
         if unsafe {
@@ -16,7 +16,8 @@ impl WindowState {
         } != IDYES {
             return Ok(None);
         }
-        self.preview.borrow().check_agent_table_row_split(self.active_document_tab().map(|id| id.get()), &review)?;
+        let scope = self.next_style_scope().map_err(|_| crate::agent_review::AgentEditError::ChangedContext)?;
+        self.preview.borrow().check_agent_table_row_split(scope, &review)?;
         Ok(Some(review))
     }
 }

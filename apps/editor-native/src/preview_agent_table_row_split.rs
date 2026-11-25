@@ -1,8 +1,9 @@
 use super::*;
-use crate::agent_review::{AgentReviewText, document_error, verify_bound_source};
+use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
 
 pub(crate) struct TableRowSplitReview {
-    tab: u64,
+    scope: NextStyleScope,
+    format: DocumentFormat,
     target: TableCellTarget,
 }
 
@@ -20,20 +21,21 @@ impl TableRowSplitReview {
 }
 
 impl Preview {
-    pub(crate) fn prepare_agent_table_row_split(&self, tab: Option<u64>)
+    pub(crate) fn prepare_agent_table_row_split(&self, scope: NextStyleScope)
         -> Result<TableRowSplitReview, AgentEditError>
     {
-        if self.preferred_format() != DocumentFormat::Hwpx {
+        let format = self.preferred_format();
+        if !matches!(format, DocumentFormat::Hwp | DocumentFormat::Hwpx) {
             return Err(AgentEditError::ProtectedRange);
         }
         let review = TableRowSplitReview {
-            tab: tab.ok_or(AgentEditError::ChangedContext)?,
+            scope,
+            format,
             target: self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?,
         };
-        self.check_agent_table_row_split(tab, &review)?;
+        self.check_agent_table_row_split(scope, &review)?;
         let target = &review.target;
         let mut copy = jueony_editor_native::open();
-        let format = DocumentFormat::Hwpx;
         let bytes = self.editor.encode_document(target.version, format).map_err(|_| AgentEditError::PreflightSave)?;
         let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
         let front = target.cell.table;
@@ -48,10 +50,10 @@ impl Preview {
         Ok(review)
     }
 
-    pub(crate) fn check_agent_table_row_split(&self, tab: Option<u64>, review: &TableRowSplitReview)
+    pub(crate) fn check_agent_table_row_split(&self, scope: NextStyleScope, review: &TableRowSplitReview)
         -> Result<(), AgentEditError>
     {
-        if tab != Some(review.tab) {
+        if scope.0.is_none() || scope != review.scope || self.preferred_format() != review.format {
             return Err(AgentEditError::ChangedContext);
         }
         self.verify_table_cell_target(&review.target).map_err(document_error)?;
@@ -62,10 +64,10 @@ impl Preview {
         verify_bound_source(&self.editor, review.target.version)
     }
 
-    pub(crate) fn apply_agent_table_row_split(&mut self, tab: Option<u64>, review: TableRowSplitReview)
+    pub(crate) fn apply_agent_table_row_split(&mut self, scope: NextStyleScope, review: TableRowSplitReview)
         -> Result<bool, AgentEditError>
     {
-        self.check_agent_table_row_split(tab, &review)?;
+        self.check_agent_table_row_split(scope, &review)?;
         self.split_selected_table_at_row(review.target).map_err(document_error)?;
         Ok(true)
     }

@@ -2621,6 +2621,39 @@ impl Preview {
         self.show_notice("같은 표의 끝 셀을 선택한 뒤 셀 병합을 실행하세요.");
     }
 
+    fn agent_rectangle_merge_context(&self, tab: u64) -> Result<crate::agent_review::RectangleMergeContext, AgentEditError> {
+        let Some((table, TableSpanEdit::Merge { start: (0, 0), end })) = self.table_span_request(false) else {
+            return Err(AgentEditError::ChangedContext);
+        };
+        if self.page().map(|page| page.index) != Some(0) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(crate::agent_review::RectangleMergeContext {
+            tab, version: self.version, format: self.preferred_format(), end,
+            owner: CellParagraph { table, row: 0, column: 0, paragraph: 0 },
+        })
+    }
+
+    pub(crate) fn capture_agent_rectangle_merge(&self, tab: u64) -> Result<crate::agent_review::RectangleMergeTarget, AgentEditError> {
+        crate::agent_review::RectangleMergeTarget::capture(&self.editor, self.agent_rectangle_merge_context(tab)?)
+    }
+
+    pub(crate) fn propose_agent_rectangle_merge(&self, tab: u64, target: crate::agent_review::RectangleMergeTarget)
+        -> Result<(crate::agent_review::RectangleMergeReview, crate::agent_review::AgentReviewText), AgentEditError>
+    {
+        target.propose(&self.editor, self.agent_rectangle_merge_context(tab)?)
+    }
+
+    pub(crate) fn apply_agent_rectangle_merge(&mut self, tab: u64, approved: crate::agent_review::ApprovedRectangleMerge)
+        -> Result<(), AgentEditError>
+    {
+        let context = self.agent_rectangle_merge_context(tab)?;
+        let version = approved.apply(&mut self.editor, context)?;
+        let caret = TextPosition { paragraph: context.owner.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
     fn table_span_request(&self, split: bool) -> Option<(TableAddress, TableSpanEdit)> {
         if split {
             let (version, cell) = self.merged_cell?;

@@ -1,0 +1,199 @@
+use jueony_editor_native::{CellParagraph, DocumentFormat, DocumentPage, DocumentVersion, Jueony, PageRect, TableSpanEdit};
+
+use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
+
+const MERGE: TableSpanEdit = TableSpanEdit::Merge { start: (0, 0), end: (1, 1) };
+const CELLS: [(u16, u16); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RectangleMergeContext {
+    pub(crate) tab: u64,
+    pub(crate) version: DocumentVersion,
+    pub(crate) owner: CellParagraph,
+    pub(crate) end: (u16, u16),
+    pub(crate) format: DocumentFormat,
+}
+
+pub(crate) struct RectangleMergeTarget {
+    seal: SplitPrimaryTarget,
+    context: RectangleMergeContext,
+}
+
+pub(crate) struct RectangleMergeReview(RectangleMergeTarget);
+pub(crate) struct ApprovedRectangleMerge(RectangleMergeTarget);
+
+impl RectangleMergeTarget {
+    pub(crate) fn capture(editor: &Jueony, context: RectangleMergeContext) -> Result<Self, AgentEditError> {
+        checked_page(editor, context)?;
+        let seal = SplitPrimaryTarget::seal(editor, context.version, 0, context.owner, context.format)?;
+        Ok(Self { seal, context })
+    }
+
+    fn verify(&self, editor: &Jueony, context: RectangleMergeContext) -> Result<(), AgentEditError> {
+        if context != self.context {
+            return Err(AgentEditError::ChangedContext);
+        }
+        self.seal.verify(editor, context.version, 0, Some(context.owner), context.format)
+    }
+
+    pub(crate) fn propose(self, editor: &Jueony, context: RectangleMergeContext)
+        -> Result<(RectangleMergeReview, AgentReviewText), AgentEditError>
+    {
+        self.verify(editor, context)?;
+        let (original, bounds) = checked_page(editor, context)?;
+        let table = context.owner.table;
+        let mut words = Vec::with_capacity(4);
+        for (row, column) in CELLS {
+            let cell = CellParagraph { row, column, ..context.owner };
+            let text = editor.cell_paragraph(context.version, cell).map_err(document_error)?;
+            if text.is_empty() || text.chars().count() > 64 || text.chars().any(char::is_control)
+                || editor.cell_paragraph(context.version, CellParagraph { paragraph: 1, ..cell }).is_ok()
+            {
+                return Err(AgentEditError::ProtectedRange);
+            }
+            words.push(text.to_owned());
+        }
+        if !visible_words_match(&original, bounds, &words) {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        preflight_document(editor, context.version, context.format,
+            |copy, version| {
+                let edited = copy.edit_table_span(version, table, MERGE).map_err(document_error)?;
+                let layout = copy.page_layout(edited, 0..1).map_err(document_error)?;
+                let [changed] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
+                if layout.total_pages != 1
+                    || !changed.merged_cells.iter().any(|cell| {
+                        cell.table == table && (cell.row, cell.column) == (0, 0) && cell.bounds == bounds
+                    })
+                    || changed.table_cells.iter().any(|cell| cell.table == table)
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                if !visible_words_match(changed, bounds, &words) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let strip = |mut page: DocumentPage| {
+                    page.text.retain(|run| !contains(bounds, run.bounds));
+                    page.table_cells.retain(|cell| cell.table != table);
+                    page.merged_cells.retain(|cell| cell.table != table);
+                    page
+                };
+                if strip(original.clone()) != strip(changed.clone()) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(edited)
+            },
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            verify_copy,
+        )?;
+        Ok((RectangleMergeReview(self), AgentReviewText {
+            before: format!("1쪽 · 1~2행 × 1~2열\n{}", words.join("\n")),
+            after: "왼쪽 위 대표 셀 하나에 네 문단을 순서대로 유지합니다.".into(),
+            changed: 1,
+        }))
+    }
+}
+
+impl RectangleMergeReview {
+    pub(crate) fn approve(self) -> ApprovedRectangleMerge { ApprovedRectangleMerge(self.0) }
+}
+
+impl ApprovedRectangleMerge {
+    pub(crate) fn apply(self, editor: &mut Jueony, live: RectangleMergeContext) -> Result<DocumentVersion, AgentEditError> {
+        self.0.verify(editor, live)?;
+        editor.edit_table_span(live.version, live.owner.table, MERGE).map_err(document_error)
+    }
+}
+
+fn visible_words_match(page: &DocumentPage, bounds: PageRect, words: &[String]) -> bool {
+    let mut runs: Vec<_> = page.text.iter().filter(|run| contains(bounds, run.bounds)).collect();
+    runs.sort_by(|a, b| a.baseline_y.total_cmp(&b.baseline_y).then(a.bounds.x.total_cmp(&b.bounds.x)));
+    runs.iter().map(|run| run.text.as_str()).eq(words.iter().map(String::as_str))
+}
+
+fn contains(outer: PageRect, inner: PageRect) -> bool {
+    let slack = 0.02;
+    inner.x >= outer.x - slack && inner.y >= outer.y - slack
+        && inner.x + inner.width <= outer.x + outer.width + slack
+        && inner.y + inner.height <= outer.y + outer.height + slack
+}
+
+fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(DocumentPage, PageRect), AgentEditError> {
+    let table = context.owner.table;
+    if (context.owner.row, context.owner.column, context.owner.paragraph, context.end) != (0, 0, 0, (1, 1))
+        || !editor.can_edit_table_span(context.version, table, MERGE)
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    let layout = editor.page_layout(context.version, 0..1).map_err(document_error)?;
+    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == table).collect();
+    let [first, _, _, last] = cells.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    if layout.total_pages != 1 || !cells.iter().map(|cell| (cell.row, cell.column)).eq(CELLS)
+        || page.merged_cells.iter().any(|cell| cell.table == table)
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    let bounds = PageRect { x: first.bounds.x, y: first.bounds.y,
+        width: last.bounds.x + last.bounds.width - first.bounds.x,
+        height: last.bounds.y + last.bounds.height - first.bounds.y };
+    let intersects = |rect: &PageRect| rect.x < bounds.x + bounds.width - 0.02
+        && rect.x + rect.width > bounds.x + 0.02 && rect.y < bounds.y + bounds.height - 0.02
+        && rect.y + rect.height > bounds.y + 0.02;
+    if !page.pictures.is_empty() || !page.equations.is_empty() || !page.text_boxes.is_empty()
+        || page.basic_rectangle.is_some()
+        || page.tables.iter().filter(|rect| intersects(rect)).count() != 1
+        || page.text.iter().any(|run| intersects(&run.bounds) && !contains(bounds, run.bounds))
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    Ok((page.clone(), bounds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition, open};
+
+    #[test]
+    fn a005_internal_rectangle_review_keeps_order_and_rejects_changed_tab() {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let body = editor.paste_body(blank, at, at, "\n후속 본문").unwrap().version;
+        let table = editor.insert_table_with_width(body, at, 2, 2, PageLength(24000)).unwrap();
+        let mut seed = table.version;
+        let owner = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
+        for ((row, column), text) in CELLS.into_iter().zip(["AA", "AB", "BA", "BB"]) {
+            let cell = CellParagraph { row, column, ..owner };
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: text,
+            }).unwrap().version;
+        }
+        for row in 0..2 {
+            let cell = CellParagraph { row, ..owner };
+            let (width, _) = editor.table_cell_size(seed, cell).unwrap();
+            seed = editor.set_table_cell_size(seed, cell, (width, PageLength(5000))).unwrap();
+        }
+
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let version = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
+            let ctx = RectangleMergeContext { tab: 1, version, owner, end: (1, 1), format };
+            assert!(RectangleMergeTarget::capture(&editor, RectangleMergeContext { end: (0, 1), ..ctx }).is_err());
+            let before = editor.encode_document(version, format).unwrap();
+            let propose = |editor: &Jueony| RectangleMergeTarget::capture(editor, ctx).unwrap().propose(editor, ctx).unwrap();
+            let (review, text) = propose(&editor);
+            assert!(text.before.ends_with("AA\nAB\nBA\nBB"));
+            assert_eq!(review.approve().apply(&mut editor, RectangleMergeContext { tab: 2, ..ctx }), Err(AgentEditError::ChangedContext));
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            let (review, _) = propose(&editor);
+            let merged = review.approve().apply(&mut editor, ctx).unwrap();
+            let page = editor.page_layout(merged, 0..1).unwrap().pages.remove(0);
+            assert_eq!(page.merged_cells.len(), 1);
+            assert!(page.text.iter().any(|run| run.text == "후속 본문"));
+            assert!(RectangleMergeTarget::capture(&editor, RectangleMergeContext { version: merged, ..ctx }).is_err());
+            let restored = editor.undo(merged).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), before);
+        }
+    }
+}

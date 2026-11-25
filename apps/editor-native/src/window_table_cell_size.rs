@@ -27,7 +27,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let proposed = self.preview.borrow().next_table_join_target();
         let Some((target, rear)) = proposed else {
-            return self.set_notice(hwnd, "붙일 수 있는 다음 표가 있는 HWPX 본문 표의 셀을 선택하세요.");
+            return self.set_notice(hwnd, "붙일 수 있는 다음 표가 있는 일반 본문 표의 셀을 선택하세요.");
         };
         let end = rear.anchor.index + 1;
         let prompt: Vec<u16> = format!("본문 문단 {}의 표에 문단 {end}의 다음 표를 붙일까요?\n사이의 빈 구분 문단 {}이 제거됩니다.", end - 2, end - 1)

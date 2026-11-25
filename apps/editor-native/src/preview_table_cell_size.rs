@@ -275,6 +275,9 @@ impl Preview {
     }
 
     pub(crate) fn capture_agent_join_tables(&self) -> Result<crate::agent_review::JoinTablesTarget, AgentEditError> {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return Err(AgentEditError::ProtectedRange);
+        }
         let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ProtectedRange)?;
         crate::agent_review::JoinTablesTarget::capture(&self.editor, agent_join_context(&target, next))
     }
@@ -282,11 +285,17 @@ impl Preview {
     pub(crate) fn propose_agent_join_tables(
         &self, sealed: crate::agent_review::JoinTablesTarget,
     ) -> Result<(crate::agent_review::JoinTablesReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return Err(AgentEditError::ProtectedRange);
+        }
         let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ChangedContext)?;
         sealed.propose(&self.editor, agent_join_context(&target, next))
     }
 
     pub(crate) fn apply_agent_join_tables(&mut self, review: crate::agent_review::ApprovedJoinTables) -> Result<(), AgentEditError> {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return Err(AgentEditError::ProtectedRange);
+        }
         let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ChangedContext)?;
         review.checked_target(&self.editor, agent_join_context(&target, next))?;
         self.join_selected_with_next(target, next).map_err(AgentEditError::Engine)

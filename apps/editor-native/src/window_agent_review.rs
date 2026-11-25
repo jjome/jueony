@@ -812,7 +812,10 @@ impl WindowState {
 
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
         match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
-            self.file_prompt.get() || self.tsf_is_composing()
+            // OnEndComposition can queue a text commit before the document reflects it.
+            self.file_prompt.get() || !self.tsf.try_borrow().is_ok_and(|slot| {
+                slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
+            })
         }, || self.next_style_scope(), || {
             use crate::profile_directory::{ProfileArea, ProfileDirectory};
             if let Some(directory) = super::workspace_session_fixture() {

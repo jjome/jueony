@@ -358,3 +358,158 @@ fn g019_cancelled_native_modal_rebinds_input_to_the_active_tab() {
         assert_eq!(snapshot(&window), first);
     });
 }
+
+#[test]
+fn g019_agent_approval_does_not_apply_during_tsf_composition() {
+    use crate::{agent_review::AddBookmarkCall, profile_directory::MACRO_TEST_PROFILE};
+    use jueony_editor_native::{TablePageBreak, TablePagination};
+    use std::time::{Duration, Instant};
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetWindow,
+        IDOK, PostQuitMessage};
+
+    thread_local! {
+        static APPROVAL: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    unsafe extern "system" fn approve(owner: HWND, _: u32, timer: usize, _: u32) {
+        let button = unsafe { GetWindow(owner, GW_ENABLEDPOPUP).ok() }.filter(|dialog| *dialog != owner)
+            .and_then(|dialog| unsafe { GetDlgItem(Some(dialog), IDOK.0).ok() });
+        if let Some(button) = button {
+            APPROVAL.set(None);
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(button, BM_CLICK, None, None);
+            }
+        } else if APPROVAL.get().is_some_and(|deadline| Instant::now() >= deadline) {
+            unsafe { PostQuitMessage(1) };
+        }
+    }
+
+    window_tabs_test::on_worker_desktop("g019_agent_approval_does_not_apply_during_tsf_composition", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = show_window();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let mut engine = open();
+        let body = Paragraph { section: 0, index: 0 };
+        let blank = engine.create_document().unwrap();
+        let source = engine.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "원문",
+        }).unwrap();
+        let source = engine.insert_table(source, TextPosition { paragraph: body, byte: "원문".len() }, 2, 2).unwrap();
+        let table = engine.tables(source, Paragraph { index: 1, ..body }).unwrap()[0];
+        let left = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let right = CellParagraph { column: 1, ..left };
+        let mut source = source;
+        for (paragraph, replacement) in [(left, "원문"), (right, "옆 셀")] {
+            source = engine.replace_cell_text(ReplaceCellText {
+                version: source, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let source = engine.set_table_pagination(source, table, TablePagination {
+            page_break: TablePageBreak::Row, header_rows: 1, repeat_header: false,
+        }).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = engine.encode_document(source, format).unwrap();
+            let opened = engine.open_document(&bytes).unwrap();
+            let caret = |paragraph| engine.cell_caret_rect(opened, CellTextPosition { paragraph, byte: 0 }).unwrap();
+            for in_cell in [false, true] {
+                let path = scratch.path().join(format!("agent-{in_cell}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                let tab = state.active_document_tab().unwrap();
+                if in_cell { click_caret(&window, caret(left)); }
+                let before = snapshot(&window);
+                assert_eq!(before.text, "원문");
+                let stage = || {
+                    let preview = state.preview.borrow();
+                    if in_cell {
+                        let target = preview.capture_agent_repeat_titles(tab.get()).unwrap();
+                        state.model_session.prepare_repeat_titles(&preview, tab.get(), target)
+                    } else {
+                        let target = preview.capture_agent_bookmark().unwrap();
+                        state.model_session.prepare_bookmark_review(&preview, target, vec![AddBookmarkCall {
+                            slot: 0, name: "합성 확인".into(),
+                        }])
+                    }
+                };
+                let approved_message = || {
+                    let staged = stage().unwrap();
+                    APPROVAL.set(Some(Instant::now() + Duration::from_secs(8)));
+                    let timer = unsafe { SetTimer(Some(hwnd), 0x519, 20, Some(approve)) };
+                    assert_ne!(timer, 0);
+                    state.confirm_staged_agent_review(hwnd, Ok(staged));
+                    assert!(APPROVAL.get().is_none(), "approval modal not accepted");
+                    let mut result = MSG::default();
+                    assert!(unsafe { PeekMessageW(&mut result, Some(hwnd), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+                    result
+                };
+                let approved = approved_message();
+                assert_eq!(snapshot(&window), before);
+                let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                assert!(service.start().unwrap());
+                service.set_text(0, 1, "ㅎ").unwrap();
+                service.set_text(0, 1, "하").unwrap();
+                service.set_text(0, 1, "한").unwrap();
+                let staging = state.tsf.borrow().as_ref().unwrap().staging_view();
+
+                let command = if in_cell { MenuCommand::ModelRepeatTitles } else { MenuCommand::ModelBookmark };
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
+                assert!(state.preview.borrow().notice().unwrap_or_default().contains("한글 입력 조합"));
+                assert!(!state.model_session.has_request());
+                assert!(state.model_session.has_review());
+                // The same visible cell/tab must remain the owner until TSF releases its composition.
+                if in_cell { click_caret(&window, caret(right)); } else { key(&window, VK_TAB.0, true, false); }
+                assert_eq!(state.active_document_tab(), Some(tab));
+                unsafe { DispatchMessageW(&approved); }
+                assert!(!state.model_session.has_review());
+                assert!(state.preview.borrow().notice().unwrap_or_default().contains("적용을 취소"));
+                assert!(state.tsf_is_composing());
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view(), staging);
+                assert_eq!(snapshot(&window), before);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+                service.end().unwrap();
+                assert!(dispatch_tsf_updates(&window) > 0);
+                let committed = snapshot(&window);
+                assert_eq!(committed.text, "한문");
+                assert_eq!(committed.version.revision, before.version.revision + 1);
+                unsafe { DispatchMessageW(&approved); }
+                assert_eq!(snapshot(&window), committed);
+
+                // Undo removes the only committed edit, with no entry for the cancelled approval.
+                key(&window, b'Z' as u16, true, false);
+                if in_cell { click_caret(&window, caret(left)); }
+                assert_eq!(snapshot(&window).text, "원문");
+                let undone = snapshot(&window);
+                key(&window, b'Z' as u16, true, false);
+                assert_eq!(snapshot(&window).version, undone.version);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+                let pending_commit = approved_message();
+                assert!(service.start().unwrap());
+                service.set_text(0, 1, "한").unwrap();
+                service.end().unwrap();
+                assert!(!state.tsf_is_composing());
+                assert!(!state.tsf.borrow().as_ref().unwrap().document_change_ready());
+                let staging = state.tsf.borrow().as_ref().unwrap().staging_view();
+                assert_eq!(snapshot(&window), undone);
+                unsafe { DispatchMessageW(&pending_commit); }
+                assert_eq!(snapshot(&window), undone, "Agent must not overtake the queued TSF commit: {:?}",
+                    state.preview.borrow().notice());
+                assert!(!state.model_session.has_review());
+                assert!(state.preview.borrow().notice().unwrap_or_default().contains("적용을 취소"));
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view(), staging);
+                assert!(dispatch_tsf_updates(&window) > 0);
+                assert_eq!(snapshot(&window).text, "한문");
+                assert_eq!(snapshot(&window).version.revision, undone.version.revision + 1);
+                key(&window, b'Z' as u16, true, false);
+                assert_eq!(snapshot(&window).text, "원문");
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("{ext}/{} request blocked, queued approval consumed; TSF and Undo verified", if in_cell { "cell" } else { "body" });
+            }
+        }
+    });
+}

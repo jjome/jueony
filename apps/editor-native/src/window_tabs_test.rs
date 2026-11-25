@@ -8,7 +8,7 @@ thread_local! {
 #[path = "../tests/support/word_fixture.rs"]
 mod docx_import_fixture;
 
-fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<String> {
+pub(super) fn answer_text_import_review(owner: HWND, title: &'static str, accept: bool) -> std::thread::JoinHandle<String> {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetDlgItem, GetWindow,
         GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG,
@@ -16,7 +16,7 @@ fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<Stri
     };
     windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-    struct Probe { owner: HWND, button: i32, text: Option<String> }
+    struct Probe { owner: HWND, title: &'static str, button: i32, text: Option<String> }
     fn text(hwnd: HWND) -> String {
         let mut buffer = [0_u16; 4096];
         let mut count = 0;
@@ -28,7 +28,7 @@ fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<Stri
     unsafe extern "system" fn visit(dialog: HWND, context: LPARAM) -> windows::core::BOOL {
         let probe = unsafe { &mut *(context.0 as *mut Probe) };
         if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner)
-            || text(dialog) != "Word 텍스트 사본 검토" {
+            || text(dialog) != probe.title {
             return true.into();
         }
         let Ok(button) = (unsafe { GetDlgItem(Some(dialog), probe.button) }) else { return true.into() };
@@ -54,7 +54,7 @@ fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<Stri
     let desktop = unsafe { GetThreadDesktop(owner_thread) }.0.addr();
     let owner = owner.0.addr();
     std::thread::spawn(move || {
-        let mut probe = Probe { owner: HWND(owner as _), button: if accept { IDYES.0 } else { IDNO.0 }, text: None };
+        let mut probe = Probe { owner: HWND(owner as _), title, button: if accept { IDYES.0 } else { IDNO.0 }, text: None };
         if unsafe { SetThreadDesktop(HANDLE(desktop as _)) }.as_bool() {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while std::time::Instant::now() < deadline {
@@ -63,7 +63,7 @@ fn answer_docx_review(owner: HWND, accept: bool) -> std::thread::JoinHandle<Stri
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
         }
-        eprintln!("The isolated DOCX review child could not answer its owned HWND");
+        eprintln!("The isolated import review child could not answer its owned HWND: {title}");
         std::process::exit(1);
     })
 }
@@ -114,7 +114,7 @@ fn docx_import_shell_selection_approval_and_file_races() {
         };
         choose(true, None);
         assert!(!target.exists());
-        let reject = answer_docx_review(hwnd, false);
+        let reject = answer_text_import_review(hwnd, "Word 텍스트 사본 검토", false);
         choose(false, None);
         let review = reject.join().unwrap();
         assert!(review.contains("원본 SHA-256"));
@@ -143,7 +143,7 @@ fn docx_import_shell_selection_approval_and_file_races() {
         assert_eq!(state.active_document_tab(), Some(active));
         std::fs::remove_file(&target).unwrap();
 
-        let accept = answer_docx_review(hwnd, true);
+        let accept = answer_text_import_review(hwnd, "Word 텍스트 사본 검토", true);
         choose(false, None);
         assert_eq!(accept.join().unwrap(), review);
         assert_ne!(state.active_document_tab(), Some(active));

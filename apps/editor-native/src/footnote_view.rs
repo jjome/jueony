@@ -195,7 +195,7 @@ impl ViewPreferencesStore {
             stage.persist(target)
         } else {
             stage.persist_noclobber(target)
-        }.map_err(|error| error.error)?;
+        }.map_err(|error| ViewPreferencesError::Publish(error.error))?;
         Ok(())
     }
 }
@@ -205,6 +205,40 @@ mod tests {
     use super::*;
     use crate::{DocumentFormat, ReplaceText, TextRange};
     use crate::note_editing::ReplaceBodyNoteText;
+
+    #[cfg(windows)]
+    #[test]
+    fn scoped_selection_publish_failure_preserves_existing_bytes() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "보기" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic source").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let extension = "cell-input-field.json";
+        let first = store.load_scoped_selection(extension, |_: &u32| true).unwrap();
+        store.save_scoped_selection(extension, &first, 1u32).unwrap();
+        let saved = store.load_scoped_selection(extension, |_: &u32| true).unwrap();
+        let bytes = std::fs::read(&saved.target).unwrap();
+
+        // Permit the store's snapshot reads, but deny deletion or replacement.
+        let handle = std::fs::OpenOptions::new().read(true).share_mode(1)
+            .open(&saved.target).unwrap();
+        let failure = store.save_scoped_selection(extension, &saved, 2u32).unwrap_err();
+        assert!(matches!(&failure, ViewPreferencesError::Publish(error)
+            if matches!(error.raw_os_error(), Some(5 | 32))), "{failure:?}");
+        eprintln!("isolated publication failure: {failure:?}");
+        assert_eq!(std::fs::read(&saved.target).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic source");
+        drop(handle);
+
+        store.save_scoped_selection(extension, &saved, 2u32).unwrap();
+        let reopened = store.load_scoped_selection(extension, |_: &u32| true).unwrap();
+        assert_eq!(reopened.value(), Some(2));
+    }
 
     #[test]
     fn endnote_view_scope_and_kind_cannot_alias_footnote_storage() {

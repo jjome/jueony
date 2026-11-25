@@ -78,11 +78,23 @@ pub(crate) fn open_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialo
     Ok(path)
 }
 
-pub(crate) fn save_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+pub(crate) fn save_text_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];
     let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("새 HWPX 텍스트 사본 저장"))?;
     show_new_document_dialog(&dialog, owner)
+}
+
+pub(crate) fn open_pdf_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("가져올 PDF 선택", &[COMDLG_FILTERSPEC {
+        pszName: w!("PDF 문서 (*.pdf)"), pszSpec: w!("*.pdf"),
+    }])?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = modal_test::PDF_SOURCE_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
 }
 
 pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

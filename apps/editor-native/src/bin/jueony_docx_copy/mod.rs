@@ -3,9 +3,7 @@ use jueony_editor_native::docx_copy::{self, DocxCopyError};
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) use docx_copy::extension;
-
-fn cli_error(error: DocxCopyError) -> CliError {
+pub(super) fn cli_error(error: DocxCopyError) -> CliError {
     match error {
         DocxCopyError::InvalidSource => CliError::InvalidSource,
         DocxCopyError::InvalidDocumentTarget => CliError::InvalidDocumentTarget,
@@ -14,10 +12,6 @@ fn cli_error(error: DocxCopyError) -> CliError {
         DocxCopyError::Edit(error) => CliError::Edit(error),
         DocxCopyError::SaveCopy(error) => CliError::SaveCopy(error),
     }
-}
-
-pub(super) fn read_source(source: &Path, format: &str, limit: usize) -> Result<Vec<u8>, CliError> {
-    docx_copy::read_source(source, format, limit).map_err(cli_error)
 }
 
 pub(super) fn review(source: &Path) -> Result<Value, CliError> {

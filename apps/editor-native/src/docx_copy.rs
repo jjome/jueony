@@ -10,7 +10,7 @@ pub enum DocxCopyError {
     SaveCopy(FileError),
 }
 
-fn file_path(path: &Path, failure: DocxCopyError) -> Result<std::path::PathBuf, DocxCopyError> {
+pub(crate) fn file_path(path: &Path, failure: DocxCopyError) -> Result<std::path::PathBuf, DocxCopyError> {
     use std::{os::windows::ffi::OsStrExt, path::{Component, Prefix}};
     let resolved = std::path::absolute(path).map_err(|_| failure)?;
     if path.components().chain(resolved.components()).any(|component| match component {

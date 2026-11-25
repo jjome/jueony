@@ -59,6 +59,7 @@ use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphPro
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents_with_flat_table};
+use jueony_editor_native::document_compare::{ComparisonSelection, ComparisonSide};
 use crate::clipboard::{ClipboardCommand, ClipboardError, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
@@ -4275,6 +4276,31 @@ impl Preview {
 
     pub fn is_current_version(&self, version: DocumentVersion) -> bool {
         self.version == version
+    }
+
+    pub(crate) fn follow_comparison(
+        &mut self, comparison: &DocumentComparison, other: &Jueony, selection: ComparisonSelection,
+    ) -> Option<BodyCaretRect> {
+        if comparison.before_version() != self.version {
+            return None;
+        }
+        let target = comparison.resolve_destination(&self.editor, other, ComparisonSide::Before, selection).ok()??;
+        match target.location {
+            DocumentSourceLocation::Body(paragraph) => {
+                let caret = TextPosition { paragraph, byte: 0 };
+                let rect = self.editor.caret_rect(self.version, caret).ok()?;
+                self.set_body_selection(caret, caret, true)?;
+                Some(rect)
+            }
+            DocumentSourceLocation::Cell(paragraph) => {
+                let caret = CellTextPosition { paragraph, byte: 0 };
+                let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
+                let page = document_page(&self.editor, self.version, rect.page_index).ok()?;
+                self.set_cell_selection(caret, 0)?;
+                self.page = Some(page);
+                Some(rect)
+            }
+        }
     }
 
     pub(crate) fn compare_body(&self, other: &Jueony, version: DocumentVersion) -> Result<DocumentComparison, DocumentCompareError> {

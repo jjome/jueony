@@ -150,7 +150,7 @@ use crate::{
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
-    comparison_text::comparison_text,
+    comparison_text::{comparison_targets, comparison_text},
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindScope},
@@ -3295,11 +3295,18 @@ impl WindowState {
     }
 
     fn compare_document(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let tab = self.active_document_tab();
         let path = match file_dialog::open_document(hwnd) {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, "비교를 시작한 문서가 바뀌었습니다.");
+        }
         let mut other = jueony_editor_native::open();
         let version = match other.open_file(path) {
             Ok(version) => version,
@@ -3311,9 +3318,26 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let (before, after) = comparison_text(&compared);
-        if let Err(error) = show_document_comparison(hwnd, &before, &after) {
-            self.set_notice(hwnd, error.to_string());
+        let targets = comparison_targets(&compared);
+        let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
+        let index = match show_document_comparison(hwnd, &before, &after, &labels) {
+            Ok(Some(index)) => index,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != tab || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
+            || self.active_document_tab() != tab
+        {
+            return self.set_notice(hwnd, "비교를 시작한 문서의 위치를 확인할 수 없습니다.");
         }
+        let Some(&(selection, _)) = targets.get(index) else { return };
+        let rect = self.preview.borrow_mut().follow_comparison(&compared, &other, selection);
+        let Some(rect) = rect else {
+            return self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
+        };
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+        invalidate(hwnd);
     }
 
     fn inspect_selected_equation(&self, hwnd: HWND) {

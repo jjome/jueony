@@ -12,6 +12,7 @@ use windows::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
+                LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
                 DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
@@ -41,6 +42,7 @@ const DISPLAY_TEXT: u16 = 106;
 const REVIEW_DESTINATION: u16 = 107;
 const EDIT_BEFORE: u16 = 108;
 const EDIT_AFTER: u16 = 109;
+const COMPARISON_TARGET: u16 = 110;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 
@@ -292,13 +294,21 @@ fn confirm_text_change(
     run_dialog(owner, &state, title, 272, controls)
 }
 
-pub(crate) fn show_document_comparison(owner: HWND, before: &str, after: &str) -> Result<(), ModelDialogError> {
+pub(crate) fn show_document_comparison(
+    owner: HWND, before: &str, after: &str, targets: &[&str],
+) -> Result<Option<usize>, ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let state = DialogState::new(Stage::Comparison { before, after });
-    run_dialog(owner, &state, "문서 본문·일반 표 비교", 272, &COMPARISON_CONTROLS)?;
-    Ok(())
+    let state = DialogState::new(Stage::Comparison { before, after, targets });
+    let mut controls = COMPARISON_CONTROLS.to_vec();
+    if !targets.is_empty() {
+        controls[0].geometry[1] = 330;
+        controls.extend(COMPARISON_TARGET_CONTROLS);
+    }
+    run_dialog(owner, &state, "문서 본문·일반 표 비교",
+        if targets.is_empty() { 272 } else { 354 }, &controls)?;
+    Ok(state.comparison_target.get())
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -347,13 +357,14 @@ enum Stage<'a> {
     },
     Review(&'a Draft),
     AgentEdit { before: &'a str, after: &'a str },
-    Comparison { before: &'a str, after: &'a str },
+    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
     Response { model: &'a str, text: &'a str },
 }
 
 struct DialogState<'a> {
     stage: Stage<'a>,
     request: RefCell<Option<Draft>>,
+    comparison_target: Cell<Option<usize>>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
 }
@@ -367,7 +378,8 @@ struct PromptKeys {
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), failure: Cell::new(None), prompt_keys: Cell::default() }
+        Self { stage, request: RefCell::new(None), comparison_target: Cell::new(None),
+            failure: Cell::new(None), prompt_keys: Cell::default() }
     }
 }
 
@@ -452,7 +464,16 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
-        Stage::Response { .. } | Stage::Comparison { .. } => return 0,
+        Stage::Comparison { targets, .. } => {
+            let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(COMPARISON_TARGET)) }) else { return 1 };
+            let index = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0;
+            let Ok(index) = usize::try_from(index) else { return 1 };
+            if index >= targets.len() {
+                return 1;
+            }
+            state.comparison_target.set(Some(index));
+        }
+        Stage::Response { .. } => return 0,
     }
     finish_dialog(window, ACTION as isize);
     1
@@ -542,12 +563,24 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
             verify_review(window, draft)?;
         }
-        Stage::AgentEdit { before, after } | Stage::Comparison { before, after } => {
+        Stage::AgentEdit { before, after } | Stage::Comparison { before, after, .. } => {
             limit(window, EDIT_BEFORE, MAX_RESPONSE_UNITS);
             limit(window, EDIT_AFTER, MAX_RESPONSE_UNITS);
             set_text(window, EDIT_BEFORE, before)?;
             set_text(window, EDIT_AFTER, after)?;
             verify_agent_edit(window, before, after)?;
+            if let Stage::Comparison { targets, .. } = stage {
+                if !targets.is_empty() {
+                    let list = unsafe { GetDlgItem(Some(window), i32::from(COMPARISON_TARGET)) }.map_err(native_error)?;
+                    for (index, label) in targets.iter().enumerate() {
+                        let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
+                        let result = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
+                        if result.0 != index as isize {
+                            return Err(ModelDialogError::TextUnavailable);
+                        }
+                    }
+                }
+            }
         }
         Stage::Response { model, text } => {
             display_text(window, model, text, MAX_RESPONSE_UNITS)?;
@@ -713,6 +746,7 @@ const SINGLE_LINE: u32 = WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
 const MULTILINE: u32 =
     WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32;
 
+#[derive(Clone, Copy)]
 struct Control {
     id: u16,
     class: u16,
@@ -791,6 +825,13 @@ const COMPARISON_CONTROLS: [Control; 5] = [
     control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
     control(LABEL, STATIC, [12, 126, 354, 11], 0, "선택한 문서 본문"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+];
+
+const COMPARISON_TARGET_CONTROLS: [Control; 3] = [
+    control(LABEL, STATIC, [12, 244, 202, 11], 0, "현재 문서의 이동 위치 (최대 256개)"),
+    control(COMPARISON_TARGET, 0x0083, [12, 258, 354, 65],
+        (WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0) | LBS_NOTIFY as u32, ""),
+    control(ACTION, BUTTON, [202, 330, 90, 15], WS_TABSTOP.0, "현재 문서로 이동"),
 ];
 
 const AGENT_CANDIDATE_CONTROLS: [Control; 6] = [

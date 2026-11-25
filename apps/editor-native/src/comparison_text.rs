@@ -1,10 +1,38 @@
 use std::fmt::Write;
 
 use jueony_editor_native::{ParagraphAlignment, document_compare::{
-    ComparedParagraph, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
+    ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
+
+pub(crate) fn comparison_targets(comparison: &DocumentComparison) -> Vec<(ComparisonSelection, String)> {
+    const MAX_TARGETS: usize = 256;
+    let paragraph_label = |at: jueony_editor_native::Paragraph| format!("{}구역 {}문단", at.section + 1, at.index + 1);
+    let body = comparison.hunks().iter().enumerate()
+        .filter(|(_, hunk)| hunk.kind != ParagraphChangeKind::Equal)
+        .enumerate()
+        .flat_map(|(index, (hunk, change))| {
+            comparison.before_paragraphs()[change.before.clone()].iter().enumerate()
+                .map(move |(paragraph_offset, paragraph)| (
+                    ComparisonSelection::Body { hunk, paragraph_offset },
+                    format!("본문 변경 {} · {}", index + 1, paragraph_label(paragraph.address)),
+                ))
+        });
+    let cells = comparison.flat_table().into_iter().flat_map(|table| match table {
+        FlatTableComparison::Matched { changes, .. } => changes.as_slice(),
+        _ => &[],
+    }).enumerate().map(|(change, cell)| (
+        ComparisonSelection::FlatTableCell { change },
+        format!("표 셀 변경 · {} · {}행 {}열", paragraph_label(cell.address.table.anchor),
+            cell.address.row + 1, cell.address.column + 1),
+    ));
+    let alignment = comparison.paragraph_alignment_changes().iter().enumerate().map(|(change, row)| (
+        ComparisonSelection::ParagraphAlignment { change },
+        format!("문단 정렬 변경 · {}", paragraph_label(row.before_address)),
+    ));
+    body.chain(cells).chain(alignment).take(MAX_TARGETS).collect()
+}
 
 /// Builds bounded read-only comparison columns for the same ordered set of changes.
 pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, String) {
@@ -200,6 +228,10 @@ mod tests {
         assert!(right.contains("1. 추가\n1구역 1문단"));
         assert!(left.ends_with("본문 문단 정렬 변경\n1. 1구역 1문단 · 왼쪽 정렬\n"), "{left}");
         assert!(right.ends_with("본문 문단 정렬 변경\n1. 1구역 2문단 · 오른쪽 정렬\n"), "{right}");
+        assert_eq!(comparison_targets(&report), vec![(
+            ComparisonSelection::ParagraphAlignment { change: 0 },
+            "문단 정렬 변경 · 1구역 1문단".into(),
+        )]);
         assert!(editor.encode_document(before, DocumentFormat::Hwp).unwrap() == before_bytes);
         assert!(editor.encode_document(after, DocumentFormat::Hwpx).unwrap() == after_bytes);
         assert_eq!(editor.undo(before), Err(DocumentError::HistoryUnavailable));
@@ -242,16 +274,28 @@ mod tests {
         let right = after.encode_document(revised, DocumentFormat::Hwpx).unwrap();
         let right = after.open_document(&right).unwrap();
         let result = jueony_editor_native::document_compare::compare_documents(&before, left, &after, right).unwrap();
-        let (left, right) = comparison_text(&result);
-        assert!(left.contains("1구역 1문단\n이전 결재 📝"));
-        assert!(right.contains("1구역 1문단\n새 결재 📝"));
-        assert!(!left.contains("새 결재"));
-        assert!(!right.contains("이전 결재"));
+        let (before_text, after_text) = comparison_text(&result);
+        assert!(before_text.contains("1구역 1문단\n이전 결재 📝"));
+        assert!(after_text.contains("1구역 1문단\n새 결재 📝"));
+        assert!(!before_text.contains("새 결재"));
+        assert!(!after_text.contains("이전 결재"));
+        let targets = comparison_targets(&result);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].1, "본문 변경 1 · 1구역 1문단");
+        let target = result.resolve_destination(&before, &after,
+            jueony_editor_native::document_compare::ComparisonSide::Before, targets[0].0).unwrap().unwrap();
+        assert_eq!(target.version, left);
+        assert_eq!(target.location, jueony_editor_native::DocumentSourceLocation::Body(at));
+        before.replace_text(ReplaceText {
+            version: left, range: TextRange { paragraph: at, bytes: 0..0 }, replacement: "다시 ",
+        }).unwrap();
+        assert!(result.resolve_destination(&before, &after,
+            jueony_editor_native::document_compare::ComparisonSide::Before, targets[0].0).is_err());
     }
 
     #[test]
     fn b135_flat_two_by_two_mixed_formats_preserve_sources_and_close() {
-        use jueony_editor_native::{CellParagraph, CellTextRange, DocumentError, ReplaceCellText, TextPosition};
+        use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, DocumentError, ReplaceCellText, TextPosition};
         use jueony_editor_native::document_compare::{ComparisonSide, DocumentCompareError, compare_documents_with_flat_table};
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = open();
@@ -280,6 +324,18 @@ mod tests {
         assert!(before.contains("2행 1열\n(빈 셀 텍스트)"));
         assert!(after.contains("2행 1열\n새 값 📝"));
         assert!(!after.contains("1행 1열\n"));
+        let targets = comparison_targets(&report);
+        assert_eq!(targets, vec![(ComparisonSelection::FlatTableCell { change: 0 },
+            "표 셀 변경 · 1구역 1문단 · 2행 1열".into())]);
+        let target = report.resolve_destination(&editor, &editor, ComparisonSide::Before, targets[0].0).unwrap().unwrap();
+        assert_eq!(target.version, left);
+        assert_eq!(target.location, jueony_editor_native::DocumentSourceLocation::Cell(cell));
+        let caret = CellTextPosition { paragraph: cell, byte: 0 };
+        assert_eq!(editor.cell_caret_rect(left, caret).unwrap().page_index, 0);
+        let target = report.resolve_destination(&editor, &editor, ComparisonSide::After, targets[0].0).unwrap().unwrap();
+        assert_eq!(target.version, right);
+        assert_eq!(target.location, jueony_editor_native::DocumentSourceLocation::Cell(cell));
+        assert_eq!(editor.cell_caret_rect(right, caret).unwrap().page_index, 0);
         assert_eq!(report.validate_current(&editor, &editor), Ok(()));
         let protected = editor.open_document(&protect_first_cell(&originals[1])).unwrap();
         assert!(matches!(compare_documents_with_flat_table(&editor, left, &editor, protected).unwrap().flat_table(),
@@ -299,7 +355,7 @@ mod tests {
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
         }
         editor.close_document(right).unwrap();
-        assert_eq!(report.validate_current(&editor, &editor), Err(DocumentCompareError::Unreadable {
+        assert_eq!(report.resolve_destination(&editor, &editor, ComparisonSide::Before, targets[0].0), Err(DocumentCompareError::Unreadable {
             side: ComparisonSide::After, error: DocumentError::DocumentNotFound,
         }));
     }

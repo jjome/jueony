@@ -1282,7 +1282,8 @@ impl WindowState {
             | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
-                let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                    else if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
                     else if header_footer_text { "머리말·꼬리말 치환 제안에는 OpenAI 모델을 선택하세요." }
                     else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI 모델을 선택하세요." }
                     else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI 모델을 선택하세요." }
@@ -1504,7 +1505,8 @@ impl WindowState {
         } else {
             None
         };
-        let unsupported_openai_model = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+        let unsupported_openai_model = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if header_footer_text { "머리말·꼬리말 치환 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }

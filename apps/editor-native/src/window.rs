@@ -163,7 +163,7 @@ use crate::{
         ApprovedModelRequest, confirm_cell_macro_edit, confirm_form_copy, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
         show_document_comparison, show_model_response,
     },
-    model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
+    model_job::{ModelJob, ModelOutput, delete_saved_key, load_saved_key, provider_label, remember_key},
     model_session::{ModelCompletion, ModelSession},
     n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
@@ -925,6 +925,10 @@ impl WindowState {
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::DeleteOpenAiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::OpenAiResponses),
+            MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
+            MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),
+            MenuCommand::DeleteHyperClovaKey => self.confirm_saved_key_deletion(hwnd, ProviderId::HyperClovaChatCompletions),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
@@ -1002,6 +1006,43 @@ impl WindowState {
         self.file_prompt.set(false);
         self.refresh_requested_chat_pane(hwnd);
         self.tsf_update(hwnd);
+    }
+
+    fn confirm_saved_key_deletion(&self, hwnd: HWND, provider: ProviderId) {
+        if self.file_prompt.get() {
+            return;
+        }
+        let busy = || self.model_session.has_request() || self.model_session.has_review();
+        let busy_notice = "진행 중인 AI 요청 또는 편집 검토가 끝난 뒤 저장 키를 삭제하세요.";
+        if busy() {
+            return self.set_notice(hwnd, busy_notice);
+        }
+        let label = provider_label(provider);
+        let question: Vec<u16> = format!("{label}에 저장된 모델 키를 이 Windows 프로필에서 삭제할까요?")
+            .encode_utf16().chain([0]).collect();
+        self.file_prompt.set(true);
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("저장 모델 키 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        };
+        self.file_prompt.set(false);
+        if answer.0 == 0 {
+            return self.set_notice(hwnd, "저장 키 삭제 확인 창을 열 수 없습니다.");
+        }
+        if answer != IDYES {
+            return self.set_notice(hwnd, "저장 키 삭제를 취소했습니다.");
+        }
+        if busy() {
+            return self.set_notice(hwnd, busy_notice);
+        }
+        match delete_saved_key(provider) {
+            Ok(true) => {
+                self.model_preferences.borrow_mut().retain(|saved| saved.provider != provider);
+                self.set_notice(hwnd, format!("{label} 저장 키를 삭제했습니다."));
+            }
+            Ok(false) => self.set_notice(hwnd, format!("{label}에 저장된 키가 없습니다.")),
+            Err(error) => self.set_notice(hwnd, format!("{label} 저장 키를 삭제하지 못했습니다. {error}")),
+        }
     }
 
     fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {

@@ -1,0 +1,21 @@
+# G079 제공자별 저장 모델 키 삭제
+
+기준 `d65914531fb1d20dea7ba95c06dd57f797852eb8`. AI 메뉴의 1804–1807로 OpenAI, Claude, Gemini, HyperCLOVA X를 각각 선택한다. 삭제 확인에는 제공자와 Windows 프로필 범위를 표시하며 기본 버튼은 아니요다. 진행 중인 AI 요청이나 편집 검토가 있으면 해당 상태를 유지하고 삭제를 보류한다. 확인 이후에도 같은 조건을 확인하며, 이미 열린 앱 모달에는 중첩 진입하지 않는다.
+
+키를 읽거나 복호화하지 않고, 확인을 받은 후에만 기존 프로필 위치를 해석하고 선택 슬롯에 `CredentialStore::delete`를 호출한다. 취소, 저장 키 없음, 삭제 실패는 별도 안내를 표시한다. 삭제 성공 시 해당 제공자의 메모리 내 최근 요청 캐시도 제거한다. 이 캐시에 있던 비채팅 모델 추천값도 함께 비워진다. 기존 업무 채팅 모델·기록 및 다른 제공자의 키나 캐시는 건드리지 않는다. 삭제 메뉴에서 네트워크 요청을 시작하는 경로가 없다.
+
+## 검증
+
+Windows GNU Rust 1.93.1과 기존 공식 256패치 캐시로 변경된 일반 앱 `src/main.rs`의 `rustc --emit=metadata`가 종료 0이었다. 기존 합성 DPAPI 하니스에서 저장 모듈 8건이 통과했다. 저장 모듈 소스가 하니스 기준 `6f4e55d3`부터 변경되지 않았음을 Git으로 대조했다. 삭제 대상 격리, 키가 없을 때 반환값, 슬롯의 잘못된 파일, 타 제공자 보호를 검사한 저장 모듈 근거다. 제품 확인창 버튼 조작과 진행 중 요청·검토, 채팅 상태 보존은 소스로 확인했다. 대화형 메뉴, 앱 링크, 운영 프로필, 실제 키, 외부 연결은 미실행이다.
+
+```powershell
+& ./build/g079-delete/metadata.ps1
+$p = (New-Item -ItemType Directory -Force build/g079-delete/profile).FullName
+$env:TEMP = $p
+$env:TMP = $p
+$env:APPDATA = $p
+$env:LOCALAPPDATA = $p
+& ./build/nr20-blank/runtime-tests.exe 'model_runtime::model_credentials::tests::' --test-threads=1
+```
+
+로그는 `build/g079-delete/`에 있다. `metadata.log` SHA-256 `a76a6ffd79cebaed8d97fbc3d2bab13097c2924f374fbe67c9bacacec9db2ae6`. `dpapi.log` SHA-256 `aec9895230a28f074c832989c44beede39b31175ebdea6a9cf47e3eaa6232a05`.

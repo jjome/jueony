@@ -137,24 +137,40 @@ fn credential_files() -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>
 }
 
 mod deletion {
-    use std::{sync::mpsc, time::Duration};
+    use std::{sync::mpsc, time::{Duration, Instant}};
 
     use super::*;
     use crate::profile_directory::MACRO_TEST_PROFILE;
     use jueony_editor_native::model_runtime::{
         Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, NetworkConsent, ProviderPort,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, SW_SHOWNOACTIVATE, SendMessageW};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SendMessageW};
 
     thread_local! {
-        static CONFIRM: Cell<Option<bool>> = const { Cell::new(None) };
+        static CONFIRM: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
     }
 
     unsafe extern "system" fn answer_confirmation(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("저장 모델 키 삭제")) }) else {
+        let Some((accept, deadline)) = CONFIRM.get() else { return };
+        let dialog = owned_popup(owner).filter(|&popup| {
+            let mut title = [0u16; 128];
+            let len = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+            title[..len].iter().copied().eq("저장 모델 키 삭제".encode_utf16())
+        });
+        if Instant::now() >= deadline {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                if let Some(dialog) = dialog {
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDNO.0 as usize)), None);
+                } else {
+                    PostQuitMessage(1);
+                }
+            }
             return;
-        };
-        let Some(accept) = CONFIRM.take() else { return };
+        }
+        let Some(dialog) = dialog else { return };
+        CONFIRM.set(None);
         unsafe {
             let _ = KillTimer(Some(owner), timer);
             let button = if accept { IDYES } else { IDNO };
@@ -175,7 +191,10 @@ mod deletion {
     #[test]
     #[ignore = "requires an inactive Win32 desktop and synthetic DPAPI"]
     fn saved_key_menu_keeps_other_provider_and_pending_request() {
-        on_test_desktop("DeleteProviderCredential", |_| {
+        on_test_desktop("DeleteProviderCredential", |desktop| {
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let desktop = HANDLE(desktop as *mut std::ffi::c_void);
+            assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "SetThreadDesktop: {}", Error::from_thread());
             let scratch = tempfile::tempdir().unwrap();
             MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
             let window = Window::create().unwrap();
@@ -195,7 +214,7 @@ mod deletion {
                 SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
             };
             let resolve = |command, accept| {
-                CONFIRM.set(Some(accept));
+                CONFIRM.set(Some((accept, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(hwnd), 125, 15, Some(answer_confirmation)) };
                 assert_ne!(timer, 0);
                 menu(command);

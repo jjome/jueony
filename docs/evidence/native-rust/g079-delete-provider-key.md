@@ -28,3 +28,6 @@ $env:LOCALAPPDATA = $p
 
 `build/g079-delete/tests-metadata.ps1`로 시험 기능 라이브러리를 준비한 뒤 `tests-recheck.ps1`로 `rustc --test --emit=metadata`를 실행했다. 최종 로그는 `build/g079-delete/tests-final.log`다. 신규 Win32 시험 EXE 링크와 실제 대화상자 조작, IME 재현은 후속 범위다.
 최종 시험 메타데이터 검사는 종료 코드 0이었다. 로그 SHA-256 a79bbd6709a0bfe4a17ab9fb4dad6ca7ab74ea96d24aae1a3da3a48374c59e6f.
+
+삭제 회귀는 전용 스레드의 `SetThreadDesktop` 성공을 먼저 확인한 뒤 창을 생성한다. 확인창 응답은 테스트 HWND가 직접 소유하고 제목이 정확히 일치하는 팝업으로 제한한다. 5초가 지나면 일치하는 팝업에 아니요를 보내거나 격리된 테스트 스레드에 종료 메시지를 게시한다. 어느 경우에도 만료된 응답은 승인하지 않으며, 응답 플래그가 남아 테스트가 실패한다. 제품 삭제 경로는 사용자의 명시적인 예 응답을 요구한다.
+격리 보호 적용 후 같은 메타데이터 타입 검사는 종료 코드 0이었다. 로그 build/g079-delete/tests-desktop-isolation.log, SHA-256 a79bbd6709a0bfe4a17ab9fb4dad6ca7ab74ea96d24aae1a3da3a48374c59e6f.

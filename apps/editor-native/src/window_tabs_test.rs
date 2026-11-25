@@ -1088,7 +1088,12 @@ fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
         let neighbor = Paragraph { index: 1, ..paragraph };
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph, byte: 0 };
-        let text = editor.paste_body(blank, at, at, "한🙂글\n사용자 번호").unwrap().version;
+        let text = editor.paste_body(blank, at, at, "한🙂글\n사용자 번호이웃 구역").unwrap().version;
+        let split = editor.insert_section_break(text, TextPosition { paragraph: neighbor, byte: "사용자 번호".len() }).unwrap();
+        let remote = split.caret.paragraph;
+        assert_eq!(remote.section, 1);
+        let (text, remote_style) = editor.create_paragraph_style(split.version, 0, "이웃 구역 합성 스타일").unwrap();
+        let text = editor.set_paragraph_style(text, remote, remote_style).unwrap();
         let text = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
         let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
         let fixture = editor.set_paragraph_numbering(text, neighbor, numbering).unwrap();
@@ -1144,6 +1149,9 @@ fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
                 assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
                 assert_eq!(editor.paragraph(saved, neighbor), Ok("사용자 번호"));
                 assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(numbering));
+                assert_eq!(editor.paragraph(saved, remote), Ok("이웃 구역"));
+                assert_eq!(editor.paragraph_style(saved, remote), Ok(remote_style));
+                assert_eq!(editor.paragraph_outline(saved, remote), editor.paragraph_outline(source, remote));
                 assert_eq!(editor.paragraph_numbering_definition_count(saved), editor.paragraph_numbering_definition_count(source));
             };
             verify(&mut editor, "applied", Some(1));

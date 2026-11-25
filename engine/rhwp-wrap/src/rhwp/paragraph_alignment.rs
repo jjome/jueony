@@ -1971,6 +1971,11 @@ mod tests {
             assert!(again.set_body_paragraph_outline(BODY, None).unwrap().changed);
             let mut reopened = EngineDocument::open(&again.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.body_paragraph_outline(BODY), Ok(before));
+            let mut protected = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+            protected.core.document_mut().header.distribution = true;
+            let preserved = section_model_digest(&protected.core.document().sections[0]);
+            assert_eq!(protected.set_body_paragraph_outline(BODY, Some(1)), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(section_model_digest(&protected.core.document().sections[0]), preserved);
             reopened.set_body_paragraph_numbering(BODY, Some(ParagraphNumbering { definition_id: 1, level: 0 })).unwrap();
             assert_eq!(reopened.set_body_paragraph_outline(BODY, Some(1)), Err(EditDocumentError::UnsupportedContent));
         }

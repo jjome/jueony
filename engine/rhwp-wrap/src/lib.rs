@@ -1774,6 +1774,11 @@ impl Document {
         self.inner.delete_empty_table_row(table, row)
     }
 
+    /// Deletes a provably empty column before the rightmost column of a flat body table.
+    pub fn delete_empty_table_column(&mut self, table: TableAddress, column: u16) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.delete_empty_table_column(table, column)
+    }
+
     pub fn can_join_table_with_next(&self, front: TableAddress, rear: TableAddress) -> bool {
         self.inner.check_table_join(front, rear).is_ok()
     }

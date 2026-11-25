@@ -71,10 +71,13 @@ fn native_openai_a030_body_paragraph_format() {
         let neighbor = Paragraph { index: 1, ..BODY };
         let neighbor_alignment = seed.paragraph_alignment(source, neighbor).unwrap();
         let neighbor_geometry = seed.paragraph_geometry(source, neighbor).unwrap();
+        let columns = seed.set_section_columns(source, 0, 2, jueony_editor_native::PageLength(800)).unwrap();
+        let column_bytes = [seed.encode_document(columns, DocumentFormat::Hwp).unwrap(),
+            seed.encode_document(columns, DocumentFormat::Hwpx).unwrap()];
 
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock"] {
-                let bytes = &regular_bytes[index];
+            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock"] {
+                let bytes = if scenario == "complex-columns" { &column_bytes[index] } else { &regular_bytes[index] };
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -100,6 +103,8 @@ fn native_openai_a030_body_paragraph_format() {
                         "space-after" => Some("6 9"),
                         "indent" => Some("7 10"),
                         "hanging" => Some("7 -3"),
+                        "margins" | "complex-columns" => Some("8 12 6"),
+                        "invalid-margin" => Some("8 12 1000"),
                         "invalid-negative" => Some("6 -1"),
                         "invalid-limit" => Some("5 1000"),
                         "invalid-indent" => Some("7 -1000"),
@@ -110,7 +115,7 @@ fn native_openai_a030_body_paragraph_format() {
                     super::super::super::window_tabs_test::answer_single_line_dialog(
                         &window, MenuCommand::ModelBodyParagraphFormat, "본문 문단 서식", input);
                 };
-                if matches!(scenario, "input-cancel" | "selection") || scenario.starts_with("invalid-") {
+                if matches!(scenario, "input-cancel" | "selection" | "complex-columns") || scenario.starts_with("invalid-") {
                     invoke();
                     assert!(state.model_session.test_worker().is_none());
                     assert_eq!(version(), before);
@@ -150,7 +155,7 @@ fn native_openai_a030_body_paragraph_format() {
                 }
                 if scenario == "stale-source" { std::fs::write(&path, b"external change").unwrap(); }
                 let rejected = matches!(scenario, "stale-selection" | "stale-source" | "forged");
-                let approved = matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "stale-tab" | "stale-workspace" | "lock");
+                let approved = matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -167,6 +172,7 @@ fn native_openai_a030_body_paragraph_format() {
                         "space-after" | "lock" => "문단 뒤 간격 9pt",
                         "indent" => "첫 줄 위치 10pt",
                         "hanging" => "첫 줄 위치 -3pt",
+                        "margins" => "왼쪽 12pt / 오른쪽 6pt",
                         _ => "가운데",
                     }));
                 }
@@ -218,6 +224,14 @@ fn native_openai_a030_body_paragraph_format() {
                             (true, "space-after") => geometry.spacing_after = 1800,
                             (true, "indent") => geometry.indent = 2000,
                             (true, "hanging") => geometry.indent = -600,
+                            (true, "margins") => {
+                                geometry.margin_left = 2400;
+                                geometry.margin_right = 1200;
+                                let mut baseline = jueony_editor_native::open();
+                                let original = baseline.open_document(bytes).unwrap();
+                                let (old, new) = (baseline.caret_rect(original, at(0)).unwrap(), opened.caret_rect(saved, at(0)).unwrap());
+                                assert!((new.x - old.x - 16.0).abs() < 1.0, "{ext}: {old:?} -> {new:?}");
+                            }
                             _ => {}
                         }
                         assert_eq!(opened.page_layout(saved, 0..1).unwrap().pages[0].text, layout());

@@ -937,12 +937,12 @@ impl WindowState {
         use crate::agent_review::body_paragraph_format::ParagraphFormatChoice;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "정렬 1 왼쪽·2 가운데·3 오른쪽 / 4 뒤 6pt / 번호 pt: 5 앞·6 뒤·7 첫 줄";
+        let label = "정렬 1/2/3(좌/중/우), 4 뒤 6pt, 5/6/7 앞/뒤/첫 줄 pt, 8 왼쪽pt 오른쪽pt";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
         let choice = ParagraphFormatChoice::from_input(&input)
-            .ok_or("입력 형식과 범위를 확인하세요. 예: 5 8 (문단 앞 8pt), 7 -3 (첫 줄 내어쓰기 3pt)")?;
+            .ok_or("입력과 범위를 확인하세요. 예: 5 8 (앞 8pt), 7 -3 (내어쓰기 3pt), 8 12 6 (좌우 12/6pt)")?;
         let preview = self.preview.borrow();
         if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
             return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());

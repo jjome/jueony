@@ -7,6 +7,7 @@ pub(crate) enum ParagraphFormatChoice {
     SpaceBefore(i32),
     SpaceAfter(i32),
     Indent(i32),
+    Margins { left: i32, right: i32 },
 }
 
 impl ParagraphFormatChoice {
@@ -22,6 +23,13 @@ impl ParagraphFormatChoice {
         let mut fields = input.split_whitespace();
         let option = fields.next()?;
         let points: i32 = fields.next()?.parse().ok()?;
+        if option == "8" {
+            let right: i32 = fields.next()?.parse().ok()?;
+            if fields.next().is_some() || !(0..=999).contains(&points) || !(0..=999).contains(&right) {
+                return None;
+            }
+            return Some(Self::Margins { left: points * 200, right: right * 200 });
+        }
         if fields.next().is_some() { return None; }
         match option {
             "5" if (0..=999).contains(&points) => Some(Self::SpaceBefore(points * 200)),
@@ -79,6 +87,10 @@ impl BodyParagraphFormatReview {
             ParagraphFormatChoice::SpaceBefore(value) => after.1.spacing_before = value,
             ParagraphFormatChoice::SpaceAfter(value) => after.1.spacing_after = value,
             ParagraphFormatChoice::Indent(value) => after.1.indent = value,
+            ParagraphFormatChoice::Margins { left, right } => {
+                after.1.margin_left = left;
+                after.1.margin_right = right;
+            }
         }
         if before == after { return Err(AgentEditError::OutsideScope); }
         let review = Self { owner: editor.review_identity(), context, choice, before, after };
@@ -96,6 +108,8 @@ impl BodyParagraphFormatReview {
             ParagraphFormatChoice::SpaceBefore(_) => format!("문단 앞 간격 {}pt", f64::from(geometry.spacing_before) / 200.0),
             ParagraphFormatChoice::SpaceAfter(_) => format!("문단 뒤 간격 {}pt", f64::from(geometry.spacing_after) / 200.0),
             ParagraphFormatChoice::Indent(_) => format!("첫 줄 위치 {}pt", f64::from(geometry.indent) / 200.0),
+            ParagraphFormatChoice::Margins { .. } => format!("왼쪽 {}pt / 오른쪽 {}pt",
+                f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0),
         };
         let paragraph = self.context.caret.paragraph;
         let target = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
@@ -114,6 +128,11 @@ impl BodyParagraphFormatReview {
         if self.context != *context || context.scope.0.is_none() { return Err(AgentEditError::ChangedContext); }
         editor.check_document_edit_policy(context.version).map_err(document_error)?;
         editor.check_body_format_source(context.version, context.caret).map_err(document_error)?;
+        if matches!(self.choice, ParagraphFormatChoice::Margins { .. })
+            && editor.section_columns(context.version, context.caret.paragraph.section).map_err(document_error)?.0 != 1
+        {
+            return Err(AgentEditError::OutsideScope);
+        }
         if read_format(editor, context.version, context.caret.paragraph)? != self.before {
             return Err(AgentEditError::ChangedContext);
         }
@@ -137,8 +156,7 @@ impl BodyParagraphFormatReview {
         let edit = |copy: &mut Jueony, version| {
             match self.choice {
                 ParagraphFormatChoice::Align(alignment) => copy.set_paragraph_alignment(version, paragraph, alignment),
-                ParagraphFormatChoice::SpaceBefore(_) | ParagraphFormatChoice::SpaceAfter(_) | ParagraphFormatChoice::Indent(_) =>
-                    copy.set_paragraph_geometry(version, paragraph, self.after.1),
+                _ => copy.set_paragraph_geometry(version, paragraph, self.after.1),
             }.map_err(document_error)
         };
         preflight_document(editor, context.version, context.format, |copy, version| {

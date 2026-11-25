@@ -2878,6 +2878,22 @@ impl Preview {
         Ok((checked, report))
     }
 
+    pub(crate) fn caption_audit_editor(&self) -> Arc<()> { self.editor.review_identity() }
+
+    pub(crate) fn caption_audit_point(
+        &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
+        editor: &Arc<()>, caption: &(u32, rhwp_wrap::ProjectedRightCaption),
+    ) -> Option<(f32, f32)> {
+        if checked.version != self.version || !Arc::ptr_eq(editor, &self.editor.review_identity())
+            || self.page()?.index != caption.0
+            || !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding))
+        {
+            return None;
+        }
+        let report = jueony_editor_native::layout_audit::projected_cells::audit(&self.editor, checked).ok()?;
+        report.right_captions.contains(caption).then_some((caption.1.bounds.x as f32, caption.1.bounds.y as f32))
+    }
+
     pub(crate) fn follow_cell_audit(
         &mut self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
         issue: &jueony_editor_native::layout_audit::projected_cells::Issue,

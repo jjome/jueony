@@ -25,6 +25,10 @@ pub(super) fn choose(hwnd: HWND, report: &Report) -> windows::core::Result<Optio
             cell.owner.ancestors.len());
         labels.push(label.encode_utf16().chain([0]).collect::<Vec<_>>());
     }
+    for (page, _) in &report.right_captions {
+        labels.push(format!("{}쪽 · 오른쪽 표 캡션이 종이 밖으로 넘침", page + 1)
+            .encode_utf16().chain([0]).collect());
+    }
     let template = template(if report.limited { "표 셀 검사 (일부만 검사됨)" } else { "표 셀 검사" });
     let module = unsafe { GetModuleHandleW(PCWSTR::null()) }?;
     let result = unsafe { DialogBoxIndirectParamW(
@@ -113,6 +117,7 @@ mod tests {
     struct AuditClick {
         state: *const super::super::WindowState,
         reopen: Option<PathBuf>,
+        replace_binding: Option<PathBuf>,
         label: Option<String>,
     }
 
@@ -153,7 +158,7 @@ mod tests {
                     assert_eq!(agent_report.cells.len(), 1);
                     for stale in [false, true] {
                         AUDIT_CLICK.replace(Some(AuditClick {
-                            state: state.as_ref(), reopen: stale.then(|| path.clone()), label: None,
+                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, label: None,
                         }));
                         assert_ne!(unsafe { SetTimer(Some(hwnd), 417, 25, Some(click_audit_row)) }, 0);
                         command(MenuCommand::AuditCells);
@@ -177,6 +182,68 @@ mod tests {
         });
     }
 
+    #[test]
+    fn native_g125_right_caption_menu_reveals_visible_start_without_edit() {
+        use super::super::{MenuCommand, Window};
+        use jueony_editor_native::DocumentFormat;
+        mod caption_fixture {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/right_caption_audit_fixture.rs"));
+        }
+        super::super::on_test_desktop("AuditRightCaption", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let audit = || unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::AuditCells as usize)), None) };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (gap, positive) in [(850, false), (3500, true)] {
+                    let version = editor.open_document(&caption_fixture::right_caption(gap)).unwrap();
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let path = dir.path().join(format!("caption-{gap}.{ext}"));
+                    std::fs::write(&path, &bytes).unwrap();
+                    state.open_document_path(hwnd, path.clone());
+                    let before = state.preview.borrow().page_with_version().unwrap().0;
+                    let (_, report) = state.preview.borrow().current_cell_audit().unwrap();
+                    assert_eq!(report.right_captions.len(), usize::from(positive));
+                    assert!(report.issues.is_empty());
+                    if positive {
+                        for stale in [false, true] {
+                            use jueony_editor_native::view_preferences::{ViewPreferences, ZoomPercent};
+                            state.view.set(crate::page::View::from_preference(
+                                ViewPreferences::Percent(ZoomPercent::new(300).unwrap())));
+                            let scroll_before = state.view.get().saved_scroll();
+                            AUDIT_CLICK.replace(Some(AuditClick {
+                                state: state.as_ref(), reopen: None,
+                                replace_binding: stale.then(|| path.clone()), label: None,
+                            }));
+                            assert_ne!(unsafe { SetTimer(Some(hwnd), 418, 25, Some(click_audit_row)) }, 0);
+                            audit();
+                            let _ = unsafe { KillTimer(Some(hwnd), 418) };
+                            assert_eq!(AUDIT_CLICK.take().unwrap().label.as_deref(),
+                                Some("1쪽 · 오른쪽 표 캡션이 종이 밖으로 넘침"));
+                            let expected = if stale { "현재 문서에서 검사 위치를 확인할 수 없습니다." }
+                                else { "오른쪽 표 캡션의 시작 위치로 이동했습니다." };
+                            assert_eq!(state.preview.borrow().notice(), Some(expected));
+                            assert!(!state.preview.borrow().cell_view_active());
+                            assert_eq!(state.view.get().saved_scroll() == scroll_before, stale);
+                        }
+                    } else {
+                        audit();
+                        assert_eq!(state.preview.borrow().notice(), Some("이 쪽에서 표 셀 문제가 없습니다."));
+                    }
+                    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+                    assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("{ext}/{gap}: caption menu result, source and Undo verified");
+                }
+            }
+        });
+    }
+
     unsafe extern "system" fn click_audit_row(owner: HWND, _: u32, timer: usize, _: u32) {
         let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
         if dialog == owner { return; }
@@ -190,6 +257,12 @@ mod tests {
         AUDIT_CLICK.with_borrow_mut(|driver| {
             let driver = driver.as_mut().unwrap();
             if length >= 0 { driver.label = Some(String::from_utf16_lossy(&label[..length as usize])); }
+            if let Some(path) = driver.replace_binding.take() {
+                let mut displaced = path.as_os_str().to_owned();
+                displaced.push(".displaced");
+                std::fs::rename(&path, &displaced).unwrap();
+                std::fs::copy(displaced, path).unwrap();
+            }
             if let Some(path) = driver.reopen.take() {
                 unsafe { &*driver.state }.preview.borrow_mut().open_file(path).unwrap();
             }
@@ -214,7 +287,7 @@ mod tests {
                 },
                 kind: Kind::TextOutside { paragraph: 0, characters: 0..1, bounds },
             }).collect();
-            let report = Report { issues, limited: false };
+            let report = Report { issues, ..Report::default() };
             assert_ne!(unsafe { SetTimer(Some(owner), 1, 10, Some(select_second)) }, 0);
             let result = choose(owner, &report);
             let _ = unsafe { KillTimer(Some(owner), 1) };

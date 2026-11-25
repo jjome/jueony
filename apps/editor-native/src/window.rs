@@ -3798,17 +3798,37 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
+        let editor = self.preview.borrow().caption_audit_editor();
         let audit = self.preview.borrow().current_cell_audit();
         let (checked, report) = match audit {
             Ok(audit) => audit,
             Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
         };
-        if report.issues.is_empty() {
+        if report.issues.is_empty() && report.right_captions.is_empty() {
             return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
         }
         match audit_dialog::choose(hwnd, &report) {
             Ok(Some(index)) => {
-                if tab != self.active_document_tab() || !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
+                if tab != self.active_document_tab() {
+                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                }
+                if let Some(caption) = index.checked_sub(report.issues.len()).and_then(|row| report.right_captions.get(row)) {
+                    let target = self.preview.borrow().caption_audit_point(&checked, &editor, caption);
+                    let Some(((x, y), size)) = target.zip(self.document_client_size(hwnd)) else {
+                        return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                    };
+                    let scale = 96.0 / dpi(hwnd) as f32;
+                    let width = size.width as f32 * scale;
+                    let height = size.height.saturating_sub(self.tab_height.get()) as f32 * scale;
+                    let mut view = self.view.get();
+                    if !view.reveal_page_point(x, y, width, height, self.preview.borrow().sheet()) {
+                        return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                    }
+                    self.view.set(view);
+                    self.set_notice(hwnd, "오른쪽 표 캡션의 시작 위치로 이동했습니다.");
+                    return;
+                }
+                if !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
                     return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
                 }
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

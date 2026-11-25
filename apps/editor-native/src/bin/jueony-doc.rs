@@ -392,6 +392,11 @@ mod cli {
         let mut result = audit_json(format, count, &report);
         result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
         result["projected_cell_scan_limited"] = json!(projected.limited);
+        result["right_table_caption_issues"] = json!(projected.right_captions.iter().map(|(page, caption)| json!({
+            "page": page + 1, "section": caption.anchor.section, "paragraph": caption.anchor.paragraph,
+            "control": caption.control, "kind": "table_caption_outside_paper",
+            "first_visible_run_bounds": projected_bounds_json(caption.bounds),
+        })).collect::<Vec<_>>());
         Ok(result)
     }
 
@@ -616,6 +621,37 @@ mod cli {
                 assert_eq!(export_pdf(&source, &target, None), Err(CliError::InvalidTarget));
             }
             assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+        }
+
+        #[test]
+        fn g125_cli_reports_right_caption_geometry_without_text() {
+            mod fixture {
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/right_caption_audit_fixture.rs"));
+            }
+            use jueony_editor_native::DocumentFormat;
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (gap, expected) in [(850, 0), (3500, 1)] {
+                    let version = editor.open_document(&fixture::right_caption(gap)).unwrap();
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let file = dir.path().join(format!("caption-{gap}.{ext}"));
+                    fs::write(&file, &bytes).unwrap();
+                    let mut output = Vec::new();
+                    run_with(&["audit".into(), file.as_os_str().to_owned(), "1".into()], &mut output).unwrap();
+                    let report: Value = serde_json::from_slice(&output).unwrap();
+                    let issues = report["right_table_caption_issues"].as_array().unwrap();
+                    assert_eq!(issues.len(), expected, "{ext}/{gap}: {report}");
+                    if let [issue] = issues.as_slice() {
+                        assert_eq!(issue["page"], 1);
+                        assert_eq!(issue["paragraph"], 1);
+                        assert_eq!(issue["kind"], "table_caption_outside_paper");
+                        assert!(issue["first_visible_run_bounds"].is_object());
+                    }
+                    assert!(!String::from_utf8(output).unwrap().contains("Caption proof"));
+                    assert_eq!(fs::read(file).unwrap(), bytes);
+                }
+            }
         }
 
         #[test]

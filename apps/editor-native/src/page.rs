@@ -126,6 +126,19 @@ impl View {
         self.scroll_y = (self.scroll_y + steps_y * SCROLL_STEP).clamp(0.0, max_y);
     }
 
+    /// Bring a verified page-local point into view without changing the selection.
+    pub fn reveal_page_point(&mut self, x: f32, y: f32, width: f32, height: f32, sheet: Sheet) -> bool {
+        let page = self.page(width, height, sheet);
+        self.scroll(
+            (page.left + x * page.zoom - width * 0.5) / SCROLL_STEP,
+            (page.top + y * page.zoom - (height - STATUS_HEIGHT) * 0.5) / SCROLL_STEP,
+            width, height, sheet,
+        );
+        let revealed = self.page(width, height, sheet);
+        (0.0..width).contains(&(revealed.left + x * revealed.zoom))
+            && (0.0..height - STATUS_HEIGHT).contains(&(revealed.top + y * revealed.zoom))
+    }
+
     pub fn saved_scroll(self) -> Option<DocumentScroll> {
         DocumentScroll::new(self.scroll_x, self.scroll_y).ok()
     }

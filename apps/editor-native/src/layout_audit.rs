@@ -444,13 +444,14 @@ pub mod projected_cells {
 
     #[derive(Default, Debug, PartialEq)]
     pub struct Report {
+        pub right_captions: Vec<(u32, rhwp_wrap::ProjectedRightCaption)>,
         pub issues: Vec<Issue>,
         pub limited: bool,
     }
 
     impl Report {
         fn push(&mut self, page_index: u32, cell: &ProjectedTableCell, kind: Kind) {
-            if self.issues.len() == MAX_ISSUES {
+            if self.issues.len() + self.right_captions.len() >= MAX_ISSUES {
                 self.limited = true;
             } else {
                 self.issues.push(Issue { page_index, cell: cell.into(), kind });
@@ -472,7 +473,21 @@ pub mod projected_cells {
         for index in checked.pages.clone() {
             let pages = editor.project_table_cells(checked.version, index..index + 1)?;
             match pages.as_slice() {
-                [page] if page.index == index => inspect(page, &mut result, &mut pairs, &mut runs),
+                [page] if page.index == index => {
+                    inspect(page, &mut result, &mut pairs, &mut runs);
+                    for caption in &page.right_captions {
+                        if page.right_captions.iter().filter(|other|
+                            other.anchor == caption.anchor && other.control == caption.control).count() != 1
+                        {
+                            continue;
+                        }
+                        if result.issues.len() + result.right_captions.len() >= MAX_ISSUES {
+                            result.limited = true;
+                            break;
+                        }
+                        result.right_captions.push((index, caption.clone()));
+                    }
+                }
                 _ => return Err(DocumentError::EngineFailure),
             }
         }
@@ -779,6 +794,42 @@ pub mod projected_cells {
         }
 
         #[test]
+        fn g125_right_caption_paper_boundary() {
+            mod fixture {
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/right_caption_audit_fixture.rs"));
+            }
+            use crate::{DocumentFormat, Paragraph};
+            let mut editor = crate::open();
+            let cut = editor.open_document(&fixture::right_caption_with_page_cut()).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let bytes = editor.encode_document(cut, format).unwrap();
+                let version = editor.open_document(&bytes).unwrap();
+                let pages = editor.page_layout(version, 0..0).unwrap().total_pages;
+                let checked = super::super::audit_layout(&editor, version, 0..pages.min(4)).unwrap();
+                assert!(audit(&editor, &checked).unwrap().right_captions.is_empty());
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            }
+            for (gap, expected) in [(850, 0), (3500, 1)] {
+                let seed = editor.open_document(&fixture::right_caption(gap)).unwrap();
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    let bytes = editor.encode_document(seed, format).unwrap();
+                    let version = editor.open_document(&bytes).unwrap();
+                    let before = editor.encode_document(version, format).unwrap();
+                    let checked = super::super::audit_layout(&editor, version, 0..1).unwrap();
+                    let report = audit(&editor, &checked).unwrap();
+                    assert_eq!(report.right_captions.len(), expected, "{format:?}/{gap}: {report:?}");
+                    if let [(page, caption)] = report.right_captions.as_slice() {
+                        let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
+                        assert_eq!((*page, caption.anchor.paragraph, caption.control), (0, table.anchor.index, table.control));
+                    }
+                    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                    assert!(editor.encode_document(version, format).unwrap() == before, "audit changed the in-memory document");
+                    println!("{format:?}/{gap}: right caption warnings {expected}");
+                }
+            }
+        }
+
+        #[test]
         fn ordinary_runs_reject_duplicate_addresses_and_fragments() {
             let mut original = cell(&[], 0, rect(0.0, 0.0, 10.0, 10.0));
             original.text.push(ProjectedCellText {
@@ -791,7 +842,7 @@ pub mod projected_cells {
             fragment.page_fragment = true;
             let mut other = original.clone();
             other.owner.anchor.paragraph = 5;
-            let page = TableCellPage { index: 1, cells: vec![original, duplicate, fragment, other] };
+            let page = TableCellPage { index: 1, right_captions: Vec::new(), cells: vec![original, duplicate, fragment, other] };
             let mut result = Report::default();
             let (mut pairs, mut runs) = (MAX_CELL_PAIR_CHECKS, MAX_RUN_CHECKS);
             inspect(&page, &mut result, &mut pairs, &mut runs);
@@ -845,7 +896,7 @@ pub mod projected_cells {
             let mut fragment = cell(&right, 0, rect(0.0, 0.0, 10.0, 5.0));
             fragment.page_fragment = true;
             fragment.text = merged.text.clone();
-            let page = TableCellPage { index: 3, cells: vec![
+            let page = TableCellPage { index: 3, right_captions: Vec::new(), cells: vec![
                 merged, cell(&left, 0, rect(0.0, 0.0, 10.0, 5.0)),
                 cell(&left, 1, rect(0.0, 4.0, 10.0, 4.0)), fragment,
                 cell(&[], 1, rect(0.0, 10.0, 20.0, 8.0)),

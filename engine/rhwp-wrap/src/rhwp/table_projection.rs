@@ -41,10 +41,19 @@ pub struct ProjectedTableCell {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedRightCaption {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    /// A verified single caption run, starting at its first visible character.
+    pub bounds: crate::Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct TableCellPage {
     pub index: u32,
     /// Render order, including distinct visible fragments of the same model cell.
     pub cells: Vec<ProjectedTableCell>,
+    pub right_captions: Vec<ProjectedRightCaption>,
 }
 
 impl EngineDocument {
@@ -55,8 +64,9 @@ impl EngineDocument {
         }
         range.0.map(|index| {
             let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
-            let mut page = TableCellPage { index, cells: Vec::new() };
+            let mut page = TableCellPage { index, cells: Vec::new(), right_captions: Vec::new() };
             self.collect_table_cells(&tree.root, index, false, None, &mut page.cells);
+            collect_right_captions(self, &tree.root, page_rect(tree.root.bbox), false, &page.cells, &mut page.right_captions);
             Ok(page)
         }).collect()
     }
@@ -230,5 +240,132 @@ fn collect_text(
     }
     for child in &node.children {
         collect_text(child, owner, model_cell, paragraphs, text);
+    }
+}
+
+// A right caption can share model indices with header/footer content. The body
+// branch, caption tag and cell context must agree before a run is actionable.
+fn collect_right_captions(
+    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, in_body: bool,
+    cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+) {
+    use ::rhwp::model::shape::CaptionDirection;
+    use ::rhwp::renderer::render_tree::CaptionControlKind;
+    if !node.visible || node.editor_only { return; }
+    let in_body = match &node.node_type {
+        RenderNodeType::Body { .. } => true,
+        RenderNodeType::MasterPage | RenderNodeType::Header | RenderNodeType::Footer
+        | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_)
+        | RenderNodeType::Table(_) | RenderNodeType::TableCell(_) => return,
+        _ => in_body,
+    };
+    if let RenderNodeType::TextLine(line) = &node.node_type {
+        if !in_body { return; }
+        let candidate = (|| {
+            let tag = line.caption_owner?;
+            if tag.control_kind != CaptionControlKind::Table || tag.caption_ordinal != 0 { return None; }
+            let anchor = BodyParagraph { section: tag.sec_idx, paragraph: tag.para_idx };
+            let host = engine.core.document().sections.get(anchor.section)?.paragraphs.get(anchor.paragraph)?;
+            let table = table_at(host, tag.control_idx)?;
+            if table.repeat_header || table.page_break != ::rhwp::model::table::TablePageBreak::None {
+                return None;
+            }
+            if table.cells.iter().any(|cell| cell.paragraphs.iter().any(|paragraph|
+                paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))))
+            {
+                return None;
+            }
+            let caption = table.caption.as_ref()?;
+            if caption.direction != CaptionDirection::Right { return None; }
+            let [paragraph] = caption.paragraphs.as_slice() else { return None };
+            if !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace) { return None; }
+
+            // Require the full, flat source grid on the audited page.
+            let mut seen = std::collections::HashSet::new();
+            for cell in cells.iter().filter(|cell| cell.owner.anchor == anchor
+                && cell.owner.control == tag.control_idx && cell.owner.ancestors.is_empty())
+            {
+                if cell.page_fragment || cell.rows.len() != 1 || cell.columns.len() != 1
+                    || !seen.insert(cell.model_cell)
+                { return None; }
+            }
+            if seen.len() != table.cells.len() || seen.is_empty() { return None; }
+
+            let mut runs = node.children.iter().filter(|child| child.visible && !child.editor_only);
+            let child = runs.next()?;
+            if runs.next().is_some() { return None; }
+            let RenderNodeType::TextRun(run) = &child.node_type else { return None };
+            let context = run.cell_context.as_ref()?;
+            let [step] = context.path.as_slice() else { return None };
+            if context.in_textbox || context.parent_para_index != anchor.paragraph
+                || step.control_index != tag.control_idx || step.cell_index != super::objects::TABLE_CAPTION_CELL
+                || step.cell_para_index != 0 || run.char_start != Some(0)
+                || run.text.is_empty() || run.text != paragraph.text || run.is_vertical
+                || run.rotation != 0.0 || run.display_text.as_deref().is_some_and(|display| display != run.text)
+            { return None; }
+            let bounds = page_rect(child.bbox);
+            if ![paper.width, paper.height, bounds.x, bounds.y, bounds.width, bounds.height]
+                .into_iter().all(f64::is_finite)
+                || bounds.width <= 0.0 || bounds.height <= 0.0 || bounds.x < 0.0
+                || bounds.x >= paper.width || bounds.y < 0.0 || bounds.y >= paper.height
+                || bounds.x + bounds.width <= paper.width + 0.01
+            { return None; }
+            Some(ProjectedRightCaption { anchor, control: tag.control_idx, bounds })
+        })();
+        captions.extend(candidate);
+        return;
+    }
+    for child in &node.children {
+        collect_right_captions(engine, child, paper, in_body, cells, captions);
+    }
+}
+
+#[cfg(test)]
+mod right_caption_tests {
+    use super::*;
+    use crate::DocumentFormat;
+    use ::rhwp::model::shape::CaptionDirection;
+
+    #[test]
+    fn same_address_caption_is_refused_in_header_footer_and_cut_cell_projections() {
+        let bytes = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = crate::open_document(bytes).unwrap();
+            let table = seed.inner.core.document_mut().sections[0].paragraphs[1].controls.iter_mut()
+                .find_map(|control| match control { Control::Table(table) => Some(table), _ => None }).unwrap();
+            let caption = table.caption.as_mut().unwrap();
+            caption.direction = CaptionDirection::Right;
+            caption.spacing = 3500;
+            caption.paragraphs.remove(0);
+            let paragraph = &mut caption.paragraphs[0];
+            paragraph.delete_text_at(0, paragraph.text.chars().count());
+            paragraph.insert_text_at(0, "Caption proof");
+            let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let page = document.project_table_cells(PageRange(0..1)).unwrap().remove(0);
+            assert_eq!(page.right_captions.len(), 1, "{format:?}");
+            let root = document.inner.core.build_page_render_tree(0).unwrap().root;
+            let paper = page_rect(root.bbox);
+            for as_footer in [false, true] {
+                let mut outside = root.clone();
+                assert!(replace_body_branch(&mut outside, as_footer));
+                let mut warnings = Vec::new();
+                collect_right_captions(&document.inner, &outside, paper, false, &page.cells, &mut warnings);
+                assert!(warnings.is_empty());
+            }
+            let mut fragments = page.cells.clone();
+            for cell in &mut fragments { cell.page_fragment = true; }
+            let mut warnings = Vec::new();
+            collect_right_captions(&document.inner, &root, paper, false, &fragments, &mut warnings);
+            assert!(warnings.is_empty());
+            println!("{format:?}: genuine body proof rejected with identical header/footer tags and cut cells");
+        }
+    }
+
+    fn replace_body_branch(node: &mut RenderNode, as_footer: bool) -> bool {
+        if matches!(node.node_type, RenderNodeType::Body { .. }) {
+            node.node_type = if as_footer { RenderNodeType::Footer } else { RenderNodeType::Header };
+            return true;
+        }
+        node.children.iter_mut().any(|child| replace_body_branch(child, as_footer))
     }
 }

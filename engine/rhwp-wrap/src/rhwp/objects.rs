@@ -12,7 +12,7 @@ use super::preservation::{
 use super::{body_paragraph, has_unmapped_annotations, intersect_rects, page_rect, replacement_source, EngineDocument};
 use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageBasicRectangle, PageEquation, PageLength, PageTextBox, Rect, RectangleResizeAxis};
 
-const TABLE_CAPTION_CELL: usize = 65_534;
+pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 
 pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),

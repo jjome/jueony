@@ -156,6 +156,18 @@ impl OpenAiResponses {
         Self::loopback(port).generate_subdivision(request, key, cancellation, timeout)
     }
 
+    pub const RECTANGLE_MERGE_PROMPT: &'static str = "로컬에서 확인한 사각 셀 병합을 제안하세요.";
+
+    pub fn generate_rectangle_merge(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::RECTANGLE_MERGE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "merge_table_cells",
+            "Propose the locally verified rectangular table merge at slot 0.")
+    }
+
     pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
 
     pub fn generate_join_tables(

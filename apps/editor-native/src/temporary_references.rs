@@ -11,7 +11,7 @@ use crate::pdf_reference::PdfReferenceError;
 
 #[path = "temporary_pdf_references.rs"]
 mod pdf;
-pub use pdf::{MixedReferenceCitation, MixedReferenceId, MixedReferenceMatches};
+pub use pdf::{MixedReferenceCitation, MixedReferenceId, MixedReferenceMatches, RegisteredPdfOcr};
 #[path = "temporary_pdf_approval.rs"]
 mod pdf_approval;
 pub use pdf_approval::{ApprovedPdfReferences, PdfReferenceExcerpt, PdfReferenceReview};

@@ -283,6 +283,50 @@ fn stale() -> TemporaryReferenceError {
     TemporaryReferenceError::Index(ReferenceError::StaleCitation)
 }
 
+pub(super) fn select_registered_pdf_ocr(
+    owner: HWND, store: &mut WorkspaceStore, revision: u64, id: LinkedFileId,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use crate::pdf_ocr_copy_dialog::{self, ImportError};
+    use ReferenceSelectionDialogError::{Ocr, Temporary, WrongFormat};
+    let mut references = TemporaryReferences::new(store).map_err(Temporary)?;
+    if store.state().revision() != revision { return Err(Temporary(TemporaryReferenceError::WrongChat)); }
+    let capture = references.capture_registered_pdf_ocr(store, id).map_err(Temporary)?;
+    let Some(input) = crate::story_dialog::edit_single_line(owner, "참고 PDF OCR 쪽과 언어",
+        "쪽 번호와 설치된 OCR 언어를 입력하세요 (예: 1 ko).", "").map_err(|error| Ocr(error.to_string()))? else { return Ok(None) };
+    let mut fields = input.split_whitespace();
+    let (Some(page), Some(language), None) = (fields.next(), fields.next(), fields.next()) else {
+        return Err(Ocr("쪽 번호와 설치된 OCR 언어를 입력하세요.".into()));
+    };
+    let Some(review) = pdf_ocr_copy_dialog::review_reference(owner, capture.path(), capture.bytes(), page, language)
+        .map_err(|error| Ocr(match error {
+            ImportError::Window(message) => message.into(),
+            ImportError::Worker(message) => message,
+        }))? else { return Ok(None) };
+    let label = format!("[OCR {}] {}", review.language, display_path(Path::new(
+        capture.path().file_name().unwrap_or_default())));
+    let reference = references.attach_registered_pdf_ocr(store, capture, review).map_err(Temporary)?;
+    let store = RefCell::new(store);
+    let find = |query: &str, _| {
+        let hits = references.find_mixed(&mut store.borrow_mut(), &[reference], query).map_err(|error| error.to_string())?;
+        let rows = hits.citations.into_iter().map(|citation| {
+            let at = citation.pdf().expect("registered PDF citation").page();
+            (format!("{label} · {at}쪽"), SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Pdf(citation) }))
+        }).collect();
+        Ok((rows, hits.has_more, 0))
+    };
+    let preview = |hit: &SearchCitation| match hit {
+        SearchCitation::Office(OfficeHit { hit: Hit::Pdf(citation), .. }) =>
+            references.read_mixed(&mut store.borrow_mut(), citation).map(str::to_owned).map_err(|error| error.to_string()),
+        _ => Err(WrongFormat.to_string()),
+    };
+    match search_citation(owner, 1, false, false, Some(&find), &preview, None, None)? {
+        Some(SearchCitation::Office(OfficeHit { hit: Hit::Pdf(citation), .. })) =>
+            Ok(Some(SelectedReference::Pdf { references, citation })),
+        Some(_) => Err(WrongFormat),
+        None => Ok(None),
+    }
+}
+
 pub(super) fn select_registered_excel(
     owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, id: LinkedFileId,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::pdf_reference::{PdfCitation, PdfReferenceIndex, PopplerPdfExtractor};
-use crate::workspaces::{FolderId, FolderRelativePath};
+use crate::{pdf_ocr_copy::{MAX_OCR_PDF_BYTES, OcrPage}, workspaces::{FolderId, FolderRelativePath, LinkedFileId, LinkedFileIdentity}};
 
 const MAX_PDFS: usize = 64;
 const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -10,6 +10,27 @@ const MAX_MIXED_MATCHES: usize = 64;
 pub(super) struct PdfAttachments {
     next: u64,
     documents: BTreeMap<u64, (Source, PdfReferenceIndex, Option<(FolderId, FolderRelativePath)>)>,
+    ocr: BTreeMap<u64, OcrOrigin>,
+}
+
+struct OcrOrigin {
+    id: LinkedFileId,
+    revision: u64,
+    identity: LinkedFileIdentity,
+    label: String,
+}
+
+/// A read-only snapshot of one PDF registration in the active chat.
+pub struct RegisteredPdfOcr {
+    session: u64,
+    origin: OcrOrigin,
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl RegisteredPdfOcr {
+    pub fn path(&self) -> &Path { &self.path }
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -70,10 +91,68 @@ pub struct MixedReferenceMatches {
 impl TemporaryReferences {
     pub(super) fn pdf_label(&self, id: MixedReferenceId) -> Result<&str, TemporaryReferenceError> {
         let AttachmentKind::Pdf(key) = id.kind else { return Err(unknown_reference()) };
+        if let Some(origin) = self.pdfs.ocr.get(&key) { return Ok(&origin.label); }
         let (source, _, _) = self.pdfs.documents.get(&key).ok_or_else(stale_citation)?;
         source.path.file_name().and_then(|name| name.to_str())
             .filter(|label| label.len() <= 512 && !label.chars().any(char::is_control))
             .ok_or(TemporaryReferenceError::InvalidPath)
+    }
+
+    pub fn capture_registered_pdf_ocr(
+        &self, store: &mut WorkspaceStore, id: LinkedFileId,
+    ) -> Result<RegisteredPdfOcr, TemporaryReferenceError> {
+        let session = self.checked_index(store)?.identity();
+        let revision = store.state().revision();
+        let file = store.state().workspace(self.workspace).and_then(|scope| scope.linked_reference_files().iter()
+            .find(|file| file.id() == id)).ok_or(TemporaryReferenceError::InvalidPath)?;
+        let path = file.path().to_owned();
+        let label = file.display_name().to_owned();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+            return Err(TemporaryReferenceError::InvalidPath);
+        }
+        let (bytes, identity) = store.read_reference_file(self.workspace, id).map_err(TemporaryReferenceError::Workspace)?;
+        if store.state().revision() != revision { return Err(TemporaryReferenceError::WrongChat); }
+        if bytes.len() > MAX_OCR_PDF_BYTES {
+            return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
+        }
+        if !bytes.starts_with(b"%PDF-") {
+            return Err(TemporaryReferenceError::Pdf(PdfReferenceError::InvalidPdf));
+        }
+        Ok(RegisteredPdfOcr { session, origin: OcrOrigin { id, revision, identity, label }, path, bytes })
+    }
+
+    pub fn attach_registered_pdf_ocr(
+        &mut self, store: &mut WorkspaceStore, captured: RegisteredPdfOcr, reviewed: OcrPage,
+    ) -> Result<MixedReferenceId, TemporaryReferenceError> {
+        let session = self.checked_index(store)?.identity();
+        if session != captured.session || store.state().revision() != captured.origin.revision {
+            return Err(TemporaryReferenceError::WrongChat);
+        }
+        let (current, identity, _hold) = store.read_reference_file_held(self.workspace, captured.origin.id)
+            .map_err(TemporaryReferenceError::Workspace)?;
+        if store.state().revision() != captured.origin.revision || identity != captured.origin.identity
+            || current != captured.bytes || !reviewed.verifies(&current)
+        {
+            return Err(TemporaryReferenceError::SourceChanged);
+        }
+        if self.pdfs.documents.len() >= MAX_PDFS { return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached)); }
+        let pdf = PdfReferenceIndex::from_ocr_page(&current, reviewed.page, reviewed.recognized_text)
+            .map_err(TemporaryReferenceError::Pdf)?;
+        let text_used: usize = self.pdfs.documents.values().map(|(_, index, _)| index.text_bytes()).sum();
+        if pdf.text_bytes() > MAX_PDF_TEXT_BYTES - text_used {
+            return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
+        }
+        let mut origin = captured.origin;
+        let filename = captured.path.file_name().and_then(|name| name.to_str()).ok_or(TemporaryReferenceError::InvalidPath)?;
+        origin.label = format!("[OCR {}] {} ({filename})", reviewed.language, origin.label);
+        if origin.label.len() > 512 || origin.label.chars().any(char::is_control) {
+            return Err(TemporaryReferenceError::InvalidPath);
+        }
+        let key = self.pdfs.next;
+        self.pdfs.next = key.checked_add(1).ok_or(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached))?;
+        self.pdfs.ocr.insert(key, origin);
+        self.pdfs.documents.insert(key, (Source { path: captured.path, fingerprint: Sha256::digest(&current).into() }, pdf, None));
+        Ok(MixedReferenceId { session, kind: AttachmentKind::Pdf(key) })
     }
 
     pub fn attach_pdf(
@@ -162,7 +241,10 @@ impl TemporaryReferences {
         check_session(index, id)?;
         match id.kind {
             AttachmentKind::Native(id) => self.remove(store, id),
-            AttachmentKind::Pdf(id) => self.pdfs.documents.remove(&id).map(|_| ()).ok_or_else(unknown_reference),
+            AttachmentKind::Pdf(id) => {
+                self.pdfs.ocr.remove(&id);
+                self.pdfs.documents.remove(&id).map(|_| ()).ok_or_else(unknown_reference)
+            }
         }
     }
 
@@ -187,7 +269,7 @@ impl TemporaryReferences {
                 }
                 AttachmentKind::Pdf(key) => {
                     let (source, pdf, linked) = self.pdfs.documents.get(&key).ok_or_else(unknown_reference)?;
-                    self.verified_pdf(store, source, linked.as_ref())?;
+                    self.verified_pdf(store, key, source, linked.as_ref())?;
                     let matches = pdf.find(query).map_err(TemporaryReferenceError::Pdf)?;
                     (matches.citations.into_iter().map(CitationKind::Pdf).collect(), matches.has_more)
                 }
@@ -213,7 +295,7 @@ impl TemporaryReferences {
             }
             (AttachmentKind::Pdf(id), CitationKind::Pdf(citation)) => {
                 let (source, pdf, linked) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
-                let bytes = self.verified_pdf(store, source, linked.as_ref())?;
+                let bytes = self.verified_pdf(store, *id, source, linked.as_ref())?;
                 pdf.read(&bytes, citation).map_err(TemporaryReferenceError::Pdf)
             }
             _ => Err(stale_citation()),
@@ -229,7 +311,7 @@ impl TemporaryReferences {
             (AttachmentKind::Native(_), CitationKind::Native(citation)) => self.load_citation(store, citation),
             (AttachmentKind::Pdf(id), CitationKind::Pdf(citation)) => {
                 let (source, pdf, linked) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
-                let bytes = self.verified_pdf(store, source, linked.as_ref())?;
+                let bytes = self.verified_pdf(store, *id, source, linked.as_ref())?;
                 pdf.read(&bytes, citation).map_err(TemporaryReferenceError::Pdf)?;
                 Ok(bytes)
             }
@@ -238,8 +320,18 @@ impl TemporaryReferences {
     }
 
     fn verified_pdf(
-        &self, store: &WorkspaceStore, source: &Source, linked: Option<&(FolderId, FolderRelativePath)>,
+        &self, store: &mut WorkspaceStore, key: u64, source: &Source, linked: Option<&(FolderId, FolderRelativePath)>,
     ) -> Result<Vec<u8>, TemporaryReferenceError> {
+        if let Some(origin) = self.pdfs.ocr.get(&key) {
+            if store.state().revision() != origin.revision { return Err(TemporaryReferenceError::WrongChat); }
+            let (bytes, identity) = store.read_reference_file(self.workspace, origin.id)
+                .map_err(TemporaryReferenceError::Workspace)?;
+            if identity != origin.identity || store.state().revision() != origin.revision {
+                return Err(TemporaryReferenceError::SourceChanged);
+            }
+            check_fingerprint(source, &bytes)?;
+            return Ok(bytes);
+        }
         let Some((folder, path)) = linked else { return verified_source(source) };
         let bytes = store.read_linked_document(self.workspace, *folder, path)
             .map_err(TemporaryReferenceError::LinkedRead)?;

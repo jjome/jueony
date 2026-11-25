@@ -161,6 +161,17 @@ pub struct PdfMatches {
 }
 
 impl PdfReferenceIndex {
+    pub(crate) fn from_ocr_page(source: &[u8], page: u32, text: String) -> Result<Self, PdfReferenceError> {
+        let page = page as usize;
+        if !(1..=MAX_PAGES).contains(&page) {
+            return Err(PdfReferenceError::LimitReached);
+        }
+        let fingerprint = pdf_fingerprint(source)?;
+        let mut pages = vec![String::new(); page];
+        pages[page - 1] = text;
+        Ok(Self { fingerprint, pages })
+    }
+
     pub(crate) fn text_bytes(&self) -> usize {
         self.pages.iter().map(String::len).sum()
     }

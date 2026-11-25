@@ -77,6 +77,7 @@ pub(crate) enum ReferenceSelectionDialogError {
     NoWorkspace,
     InsufficientEvidence,
     WrongFormat,
+    Ocr(String),
     Reference(ReferenceError),
     Temporary(TemporaryReferenceError),
     Picker(Box<dyn std::error::Error>),
@@ -90,6 +91,7 @@ impl fmt::Display for ReferenceSelectionDialogError {
             Self::NoWorkspace => output.write_str("참고 자료를 검색할 업무를 먼저 선택하세요."),
             Self::InsufficientEvidence => output.write_str("자료 부족으로 인용을 선택하지 않았습니다. AI 요청을 보내지 않았습니다."),
             Self::WrongFormat => output.write_str("선택한 파일의 확장자와 참고 자료 형식을 확인하세요."),
+            Self::Ocr(error) => write!(output, "PDF OCR: {error}"),
             Self::Reference(error) => write!(output, "{error}"),
             Self::Temporary(error) => write!(output, "{error}"),
             Self::Picker(error) => write!(output, "{error}"),
@@ -128,7 +130,8 @@ pub(crate) fn select_workspace_citation(
         pdf: pdf.is_some(),
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
         files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
-            .filter(|file| path_format(file.path()).is_some() || is_excel(file.path())).map(|file| file.id()).collect(),
+            .filter(|file| path_format(file.path()).is_some() || is_excel(file.path()) || is_pdf(file.path()))
+            .map(|file| file.id()).collect(),
         selected_file: Cell::new(None),
         registered_rows: RefCell::new(Vec::new()),
         selected_registered: RefCell::new(Vec::new()),
@@ -151,9 +154,12 @@ pub(crate) fn select_workspace_citation(
         return select_temporary(owner, store, &path, revision);
     }
     if let Some(id) = browser.selected_file.get() {
-        if store.state().workspace(workspace).is_some_and(|scope| scope.linked_reference_files().iter()
-            .any(|file| file.id() == id && is_excel(file.path())))
-        {
+        let file = store.state().workspace(workspace).and_then(|scope| scope.linked_reference_files().iter()
+            .find(|file| file.id() == id)).ok_or(WrongFormat)?;
+        if is_pdf(file.path()) {
+            return office::select_registered_pdf_ocr(owner, store, revision, id);
+        }
+        if is_excel(file.path()) {
             return office::select_registered_excel(owner, store, workspace, revision, id);
         }
         return linked_file::select(owner, store, workspace, revision, &browser.selected_registered.into_inner());
@@ -483,6 +489,10 @@ impl Browser<'_> {
         if is_excel(file.path()) {
             set_rows(window, FILES, std::iter::empty())?;
             return set_text(window, STATUS, "연결된 Excel 원본 한 개를 검색합니다.");
+        }
+        if is_pdf(file.path()) {
+            set_rows(window, FILES, std::iter::empty())?;
+            return set_text(window, STATUS, "연결된 PDF 한 쪽을 로컬 OCR로 읽고 검토합니다.");
         }
         let native: Vec<_> = files.iter().filter(|file| path_format(file.path()).is_some()).collect();
         rows.extend(native.iter().map(|file| file.id()));

@@ -1,6 +1,7 @@
 use crate::docx_copy::{DocxCopyError as CopyError, file_path};
 use crate::{Paragraph, TextPosition, docx_copy::{extension, read_source}, open};
 use serde_json::{Value, json};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{ffi::OsStr, ops::ControlFlow, path::Path};
 use windows::{
@@ -14,6 +15,7 @@ use windows::{
 mod raster;
 
 const RASTER_DPI: u32 = 144;
+pub(crate) const MAX_OCR_PDF_BYTES: usize = 16 * 1024 * 1024;
 const LOSSES: &[&str] = &[
     "Windows OCR can omit or misread text and misorder columns. Review the recognized text before approving.",
     "Only the selected page is recognized. Images, formatting, tables, links and annotations are omitted.",
@@ -48,9 +50,49 @@ struct Reviewed {
     text: String,
 }
 
+/// The packaged OCR worker's review report. Validate it against the source
+/// snapshot before using any recognized text as a reference.
+#[derive(Deserialize)]
+pub struct OcrPage {
+    pub page: u32,
+    pub language: String,
+    pub source_sha256: String,
+    pub text_sha256: String,
+    pub plan_sha256: String,
+    pub recognized_text: String,
+}
+
+impl OcrPage {
+    pub(crate) fn verifies(&self, bytes: &[u8]) -> bool {
+        let text = &self.recognized_text;
+        if self.page == 0 || self.language.is_empty() || self.language.len() > 32
+            || !self.language.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            || text.trim().is_empty() || text.len() > 128 * 1024 || text.lines().count() > 256
+            || text.chars().any(|ch| ch.is_control() && ch != '\n')
+        {
+            return false;
+        }
+        let source_hash = Sha256::digest(bytes);
+        let text_hash = Sha256::digest(text.as_bytes());
+        self.source_sha256 == format!("{source_hash:x}") && self.text_sha256 == format!("{text_hash:x}")
+            && self.plan_sha256 == plan_digest(&source_hash, self.page, &self.language, &text_hash)
+    }
+}
+
+fn plan_digest(source: &[u8], page: u32, language: &str, text: &[u8]) -> String {
+    let mut plan = Sha256::new();
+    plan.update(b"jueony-pdf-page-ocr-v1");
+    plan.update(source);
+    plan.update(page.to_le_bytes());
+    plan.update((language.len() as u32).to_le_bytes());
+    plan.update(language.as_bytes());
+    plan.update(text);
+    format!("{:x}", plan.finalize())
+}
+
 impl Reviewed {
     fn load(request: Request<'_>) -> Result<Self, CopyError> {
-        let bytes = read_source(request.source, "pdf", 16 * 1024 * 1024)?;
+        let bytes = read_source(request.source, "pdf", MAX_OCR_PDF_BYTES)?;
         let source_hash = Sha256::digest(&bytes);
         let mut recognized = None;
         raster::render_pages(&bytes, request.page - 1..request.page, RASTER_DPI, |page| {
@@ -62,17 +104,11 @@ impl Reviewed {
         })?;
         let (language, text) = recognized.ok_or(CopyError::Import("The selected PDF page could not be rasterized for OCR."))??;
         let text_hash = Sha256::digest(text.as_bytes());
-        let mut plan = Sha256::new();
-        plan.update(b"jueony-pdf-page-ocr-v1");
-        plan.update(source_hash);
-        plan.update(request.page.to_le_bytes());
-        plan.update((language.len() as u32).to_le_bytes());
-        plan.update(language.as_bytes());
-        plan.update(text_hash);
+        let plan_hash = plan_digest(&source_hash, request.page, &language, &text_hash);
         Ok(Self {
             source_hash: format!("{source_hash:x}"),
             text_hash: format!("{text_hash:x}"),
-            plan_hash: format!("{:x}", plan.finalize()),
+            plan_hash,
             page: request.page, language, text,
         })
     }

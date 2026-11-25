@@ -7,6 +7,134 @@ use jueony_editor_native::{
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+struct PendingReadJob {
+    job: Option<ModelJob>,
+    approval: ModelPlanApproval,
+    span: (Paragraph, std::ops::Range<usize>),
+}
+
+impl PendingReadJob {
+    fn poll(
+        &mut self, run: &mut DocumentReadLoop, editor: &jueony_editor_native::Jueony,
+        cancelled: &AtomicBool, tab: u64, span: &(Paragraph, std::ops::Range<usize>),
+    ) -> std::result::Result<Option<Progress>, ReadLoopError> {
+        if &self.span != span { cancelled.store(true, Ordering::Release); }
+        if let Err(error) = run.prepare_model_plan(editor, cancelled, tab, self.approval) {
+            if let Some(job) = &self.job { job.cancel(); }
+            return Err(error);
+        }
+        let job = self.job.as_ref().ok_or(ReadLoopError::Closed)?;
+        if !job.is_finished() { return Ok(None); }
+        let result = self.job.take().unwrap().finish().unwrap_or(Err(ModelFailure::InvalidResponse));
+        run.step_with_model_plan(editor, cancelled, tab, self.approval, |_| match result? {
+            ModelOutput::Text(result) if result.text == "confirm" => Ok(ReadAction::Confirm),
+            _ => Err(ModelFailure::InvalidResponse),
+        }).map(Some)
+    }
+}
+
+impl Drop for PendingReadJob {
+    fn drop(&mut self) {
+        if let Some(job) = &self.job { job.cancel(); }
+    }
+}
+
+#[test]
+#[ignore = "requires Windows localhost WinHTTP"]
+fn n032_pending_worker_is_polled_without_waiting_in_the_foreground() {
+    use jueony_editor_native::Jueony;
+    let scratch = tempfile::tempdir().unwrap();
+    let selection = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
+    let policy = scratch.path().join("allow.json");
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":selection.name(),"destination":selection.destination(),"uploads":["prompt","selected_body"]
+    }]}).to_string()).unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let span = (paragraph, 1..5);
+    let mut seed = jueony_editor_native::open();
+    let blank = seed.create_document().unwrap();
+    let filled = seed.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
+    }).unwrap();
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let bytes = seed.encode_document(filled, format).unwrap();
+        for case in ["replan", "cancel", "different-selection", "different-tab", "revision"] {
+            let file = scratch.path().join(format!("{case}.{ext}"));
+            std::fs::write(&file, &bytes).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_file(file.clone()).unwrap();
+            let mut run = DocumentReadLoop::new(ApprovedDocumentContext::from_user_approval(&editor, version, vec![]).unwrap());
+            let cancelled = AtomicBool::new(false);
+            run.step(&editor, &cancelled, |_| ReadAction::List { section: 0, offset: 0 }).unwrap();
+            run.step(&editor, &cancelled, |_| ReadAction::Read { paragraph, start: 1, count: 4 }).unwrap();
+            let start = |run: &mut DocumentReadLoop, editor: &Jueony, tab, current: &(Paragraph, std::ops::Range<usize>), approval, port| {
+                if current != &span { cancelled.store(true, Ordering::Release); }
+                let observed = run.prepare_model_plan(editor, &cancelled, tab, approval)?;
+                let Observation::Read { paragraph, text, characters, .. } = observed else { panic!("missing approved text") };
+                assert_eq!((*paragraph, characters.clone()), span);
+                let grant = NetworkConsent::from_user_approval(&selection);
+                let request = GenerationRequest { selection: &selection, prompt: text, consent: Some(&grant) };
+                check_configured_request(Some(&policy), &request, true, false).unwrap();
+                let job = ModelJob::spawn_with(OpenAiResponses::loopback(port), selection.clone(), text.clone(),
+                    grant, Arc::new(ApiKey::new("synthetic-only".into()).unwrap()), None).unwrap();
+                Ok::<_, ReadLoopError>(PendingReadJob { job: Some(job), approval, span: span.clone() })
+            };
+            let mut replies = vec![("503 Service Unavailable", Vec::new())];
+            if case == "replan" {
+                replies.push(("200 OK", json!({"status":"completed","output":[{
+                    "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"confirm"}]
+                }]}).to_string().into_bytes()));
+            }
+            let (release, gate) = mpsc::channel();
+            let (port, observed, server) = openai_server_with_statuses(replies, false, Some(gate));
+            let mut pending = start(&mut run, &editor, 7, &span, ModelPlanApproval::Initial, port).unwrap();
+            let first = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&first).unwrap()["input"], "ABCD");
+            assert_eq!(pending.poll(&mut run, &editor, &cancelled, 7, &span), Ok(None));
+            if case == "replan" {
+                let wait = |pending: &mut PendingReadJob, run: &mut DocumentReadLoop| {
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    loop {
+                        if let Some(result) = pending.poll(run, &editor, &cancelled, 7, &span).unwrap() { return result; }
+                        assert!(Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                };
+                release.send(()).unwrap();
+                assert_eq!(wait(&mut pending, &mut run), Progress::RetryPending);
+                assert!(matches!(start(&mut run, &editor, 7, &span, ModelPlanApproval::Initial, port),
+                    Err(ReadLoopError::ReplanApprovalRequired)));
+                pending = start(&mut run, &editor, 7, &span, ModelPlanApproval::Replan, port).unwrap();
+                assert_eq!(observed.recv_timeout(Duration::from_secs(3)).unwrap(), first);
+                assert_eq!(pending.poll(&mut run, &editor, &cancelled, 7, &span), Ok(None));
+                release.send(()).unwrap();
+                assert_eq!(wait(&mut pending, &mut run), Progress::Confirmed);
+            } else {
+                if case == "cancel" { cancelled.store(true, Ordering::Release); }
+                if case == "revision" {
+                    editor.replace_text(ReplaceText {
+                        version, range: TextRange { paragraph, bytes: 0..1 }, replacement: "x",
+                    }).unwrap();
+                }
+                let tab = if case == "different-tab" { 8 } else { 7 };
+                let changed_span = (paragraph, 2..5);
+                let current = if case == "different-selection" { &changed_span } else { &span };
+                let result = pending.poll(&mut run, &editor, &cancelled, tab, current);
+                assert!(matches!(result, Err(ReadLoopError::Cancelled | ReadLoopError::TabChanged | ReadLoopError::Context(_))));
+                let signal = pending.job.as_ref().unwrap().cancellation();
+                assert!(signal.is_cancelled());
+                drop(pending);
+                release.send(()).unwrap();
+                assert!(matches!(run.prepare_model_plan(&editor, &cancelled, tab, ModelPlanApproval::Replan), Err(ReadLoopError::Closed)));
+            }
+            server.join().unwrap();
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+            println!("{ext}/{case}: verified");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires Windows localhost WinHTTP"]
 fn n032_explicit_replan_uses_only_the_approved_local_span() {

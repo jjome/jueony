@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 67.5%** · 기능별 실행 작업 완료 166/246 · 부분 72
+**전체 구현 완료율 67.9%** · 기능별 실행 작업 완료 167/246 · 부분 71
 
 검증 82/246 · 부분 155 · Agent 66/121 · 부분 20
 
@@ -25,7 +25,7 @@
 | [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 10/21 · 부분 6 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 9/11 · 부분 2 | 5/11 · 부분 6 | 1/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 2/6 | [NR-23](#nr-23) |
-| [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
+| [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 33/43 · 부분 10 | 11/43 · 부분 32 | 20/35 · 부분 3 | [NR-05](#nr-05) |
@@ -383,7 +383,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G070](<features/05-files-storage-recovery.md#g070>) 숨김 끝 문단의 실제 페이지 소유 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [양형식 숨김 문단의 실제 쪽 소유와 재열기](evidence/native-rust/nr-17-g070-terminal-page-owner.md) |
 | [G071](<features/05-files-storage-recovery.md#g071>) 겹침 금지 HWP 후속 표의 저장 앵커 소유 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-17-g071-following-table.md) |
 | [G072](<features/05-files-storage-recovery.md#g072>) HWP 메모 carrier의 본문 소유 분리 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [HWP 점 메모 저장과 본문 배제](evidence/native-rust/nr-17-g072-memo-carrier.md) |
-| [G073](<features/05-files-storage-recovery.md#g073>) 표 바깥 여백의 HWP/HWPX 모델·저장 일치 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [두 형식 표 바깥 여백의 고정 저장 검수](evidence/native-rust/nr-17-g073-table-outer-margin.md) |
+| [G073](<features/05-files-storage-recovery.md#g073>) 표 바깥 여백의 HWP/HWPX 모델·저장 일치 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | — | [두 형식 표 바깥 여백의 고정 저장 검수](evidence/native-rust/nr-17-g073-table-outer-margin.md) · [HWP·HWPX 바깥 여백 선택·네 방향 수정·재열기](evidence/native-rust/nr-12-g073-outer-margin-menu.md) |
 | [G090](<features/05-files-storage-recovery.md#g090>) HWP 단순 겹침 표 tail의 저장 snapshot 원점 기록 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | — | [HWP 개체 전용 표와 빈 문단 원점](evidence/native-rust/nr-17-g090-object-only-blank-origin.md) |
 | [G092](<features/05-files-storage-recovery.md#g092>) HWP 글상자 알려진 세로 정렬과 raw list 비트 동기화 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [HWP 글상자 리스트 비트와 교차 변환 손실 차단](evidence/native-rust/nr-15-g092-reserved-alignment-content-loss.md) |
 | [G096](<features/05-files-storage-recovery.md#g096>) HWP 겹침 표 뒤 단일 본문 글줄의 저장 원점 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | — | [HWP 후속 한 줄 원점과 파일 보존](evidence/native-rust/nr-17-g096-single-line-origin.md) |

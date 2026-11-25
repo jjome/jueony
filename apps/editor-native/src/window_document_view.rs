@@ -6,7 +6,6 @@ use jueony_editor_native::view_preferences::{
     CellDocumentFingerprint, ViewPreferencesError, footnote_view::BodyNoteViewSnapshot,
     input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
     text_box_view::{TextBoxView, TextBoxViewSnapshot},
-    rectangle_view::RectangleViewSnapshot,
 };
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -17,7 +16,6 @@ use super::*;
 pub(super) struct DocumentViewBinding {
     store: ViewPreferencesStore,
     snapshot: VersionedViewPreferences,
-    rectangle: Option<RectangleViewSnapshot>,
     source: PathBuf,
     canonical: PathBuf,
     workspace: WorkspaceId,
@@ -260,7 +258,6 @@ impl DocumentFileSession<'_> {
         let (canonical, fingerprint) = preview.view_source().ok()?;
         let store = ViewPreferencesStore::open_document(&profile.ensure().ok()?, workspace, &canonical).ok()?;
         let snapshot = store.load().ok()?;
-        let rectangle = store.load_rectangle_view().ok();
         let mut view = self.startup_view.get();
         if let Some(state) = snapshot.document_state().filter(|_| restore) {
             view = View::from_preference(state.view);
@@ -274,22 +271,16 @@ impl DocumentFileSession<'_> {
                 (snapshot.cell_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_cell_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.rectangle_selection(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_rectangle_view(fingerprint, selection);
             }
             if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
-        if restore && snapshot.document_state().is_none_or(|state| state.selection.is_none())
-            && snapshot.picture_selection().is_none() && snapshot.cell_selection().is_none()
-        {
-            if let (Some(saved), Ok(fingerprint)) = (
-                rectangle.as_ref().and_then(RectangleViewSnapshot::value),
-                store.cell_fingerprint_for_content(fingerprint),
-            ) {
-                preview.restore_rectangle_view(fingerprint, saved);
-            }
-        }
-        Some((DocumentViewBinding { store, snapshot, rectangle, source, canonical, workspace }, view))
+        Some((DocumentViewBinding { store, snapshot, source, canonical, workspace }, view))
     }
 
     fn replace_view(&self, restore: bool, viewport: Option<(f32, f32)>) {
@@ -331,29 +322,22 @@ impl DocumentFileSession<'_> {
         let view = self.view.get();
         let rectangle = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_view(fingerprint));
-        let rectangle_scope_is_current = binding.rectangle.is_some() && self.profile.borrow().as_ref()
-            .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
-            .and_then(|directory| WorkspaceStore::open(&directory).ok())
-            .and_then(|store| store.state().active_workspace()) == Some(binding.workspace);
-        if rectangle.is_some() && !rectangle_scope_is_current {
-            return;
-        }
-        if let Some(expected) = binding.rectangle.as_ref().filter(|_| rectangle_scope_is_current) {
-            if let Some(rectangle) = rectangle {
-                let state = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection: None };
-                if binding.store.save_rectangle_view(expected, rectangle).is_ok() {
-                    binding.rectangle = binding.store.load_rectangle_view().ok();
-                    if let Ok(committed) = binding.store.save_document_state(&binding.snapshot, state) {
-                        binding.snapshot = committed;
-                    }
-                }
+        if rectangle.is_some() || binding.snapshot.rectangle_selection().is_some() {
+            let active = self.profile.borrow().as_ref()
+                .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
+                .and_then(|directory| WorkspaceStore::open(&directory).ok())
+                .and_then(|store| store.state().active_workspace());
+            if active != Some(binding.workspace) {
                 return;
             }
-            if fingerprint.is_some() && expected.value().is_some()
-                && binding.store.clear_rectangle_view(expected).is_ok()
-            {
-                binding.rectangle = binding.store.load_rectangle_view().ok();
+        }
+        if let Some(rectangle) = rectangle {
+            if let Ok(committed) = binding.store.save_document_rectangle_state(
+                &binding.snapshot, view.preference(), view.saved_scroll(), rectangle,
+            ) {
+                binding.snapshot = committed;
             }
+            return;
         }
         let picture = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_picture_view(fingerprint));
@@ -386,6 +370,7 @@ impl DocumentFileSession<'_> {
         let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()
+            && binding.snapshot.rectangle_selection().is_none()
         {
             return;
         }

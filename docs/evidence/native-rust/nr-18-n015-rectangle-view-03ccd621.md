@@ -23,3 +23,11 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 무시 경로 `build/rhwp-wrap/n015-rectangle-hwnd-996a0f81`의 `window.ps1`은 `window::window_tabs_test::root_rectangle_boundary_keeps_only_live_single_selection` 하나를 `--exact --nocapture --test-threads=1`로 실행한다. 최종 로그 `window-final.log`는 1건 통과다. 실제 두 형식의 HWND 클릭과 Ctrl+클릭, 포커스, 탭 전환 및 정상 종료 뒤 새 프로세스에서의 같은 업무 복원, 다른 업무 거절과 원래 업무 복귀, 같은 경로에 놓은 다른 문서 거절 및 합성 원본 보존을 확인했다. `page-probe.ps1`의 실제 엔진 표적 1건도 통과했다. 양형식 저장 시료에서 잘못된 페이지를 가진 직렬화 지문을 거절했다. 잘못된 페이지 표적은 독립 저장 포트에서 실행했다.
 
 HWND 실행 파일 SHA-256 `3b3f93b33d343d69d0987bd3a04b4145cc089750ec69cec4cfeb57b270ea87b3`, 로그 SHA-256 `a5f340884b5599a1c2f8fb38ed8b41313955bde835810e883938dca61c1e75db`. 혼합·다중 선택, 설치 본체의 Known Folder 및 두 파일 중 하나만 쓰기에 실패하는 실제 권한 환경은 미검증이다.
+
+## 단일 레코드 원자 게시
+
+이 후속은 위 Win32 후보의 보조 파일 설계를 대체한다. 미배포 `.rectangle.json`은 읽거나 게시하지 않는다. 기본 문서 보기 레코드에 스키마 6의 사각형 선택을 추가하고 보기·스크롤·선택을 기존 잠금과 스냅샷 대조를 거쳐 한 번에 게시한다. 스키마 1–5는 이전 형식 그대로 읽는다. 스키마 6은 본문·셀·PNG·스토리 선택과 함께 있는 사각형 레코드를 거절한다. 사각형이 없는 이전 레코드의 기존 복원 순서를 유지한다. 사각형을 쓰거나 교체할 때 활성 업무가 기존 보기 바인딩과 맞지 않으면 저장하지 않는다.
+
+격리 Windows GNU의 단일 라이브러리 표적을 기존 256패치 엔진과 래퍼 캐시에 연결해 `view_preferences --nocapture --test-threads=1`로 실행했다. 19건 통과, 1건은 부모의 합성 자식 프로세스에서 실행되는 표적으로 일반 목록에서 제외됐다. HWP/HWPX 각각에서 재조회한 구형 본문 선택을 시드하고 공유 핸들로 파일 교체를 막았다. 본문→사각형과 사각형→본문의 양방향 실패에서 원래 레코드 바이트와 마지막 유효 선택·배율이 보존됐다. 오래된 스냅샷, 다른 업무와 파일 지문, 틀린 쪽과 소유 주소는 거절됐다.
+
+같은 소스의 별도 HWND 표적은 HWP/HWPX 새 프로세스 사각형 재열기와 타 업무·외부 교체본 거절을 통과했다. 동일 바이너리의 기존 PNG 복원 표적도 통과했다. 재현 및 결과는 무시 경로 `build/rhwp-wrap/n015-rectangle-atomic`의 `storage.ps1`, `window.ps1`, `storage.log`, `window.log`, `png.log`, `memory.log`에 있다. 링크 시작 가용 메모리는 저장 표적 4,052,402,176바이트, HWND 표적 5,021,880,320바이트였다. 전체 빌드, 정규 설치본, 혼합 선택은 미실행이다.

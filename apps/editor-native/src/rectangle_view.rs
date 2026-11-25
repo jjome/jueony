@@ -1,11 +1,6 @@
-use super::{
-    CellDocumentFingerprint, ViewPreferencesError, ViewPreferencesStore,
-    footnote_view::ScopedSelectionSnapshot,
-};
+use super::{CellDocumentFingerprint, ViewPreferencesError};
 use crate::{BodyObjectAddress, DocumentVersion, Jueony, PageLength, Paragraph};
 use serde::{Deserialize, Serialize};
-
-const EXTENSION: &str = "rectangle.json";
 
 /// One direct body Rectangle from a clean, saved document.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -21,6 +16,10 @@ pub struct StoredRectangleSelection {
 }
 
 impl StoredRectangleSelection {
+    pub(super) fn scope(self) -> [u8; 32] {
+        self.fingerprint.scope
+    }
+
     pub fn page(self) -> u32 {
         self.page
     }
@@ -64,43 +63,12 @@ impl StoredRectangleSelection {
     }
 }
 
-pub struct RectangleViewSnapshot(ScopedSelectionSnapshot<Option<StoredRectangleSelection>>);
-
-impl RectangleViewSnapshot {
-    pub fn value(&self) -> Option<StoredRectangleSelection> {
-        self.0.value().flatten()
-    }
-}
-
-impl ViewPreferencesStore {
-    pub fn load_rectangle_view(&self) -> Result<RectangleViewSnapshot, ViewPreferencesError> {
-        self.load_scoped_selection(EXTENSION, |selection: &Option<StoredRectangleSelection>| {
-            selection.is_none_or(|selection| selection.fingerprint.scope == self.cell_scope())
-        }).map(RectangleViewSnapshot)
-    }
-
-    pub fn save_rectangle_view(
-        &self, expected: &RectangleViewSnapshot, selection: StoredRectangleSelection,
-    ) -> Result<(), ViewPreferencesError> {
-        if selection.fingerprint.scope != self.cell_scope() {
-            return Err(ViewPreferencesError::Conflict);
-        }
-        self.save_scoped_selection(EXTENSION, &expected.0, Some(selection))
-    }
-
-    pub fn clear_rectangle_view(&self, expected: &RectangleViewSnapshot) -> Result<(), ViewPreferencesError> {
-        if expected.value().is_none() {
-            return Ok(());
-        }
-        self.save_scoped_selection(EXTENSION, &expected.0, None)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_preferences::{DocumentViewState, StoredBodySelection, ViewPreferences, ViewPreferencesStore};
     use crate::{DocumentFormat, open, workspaces::{WorkspaceCommand, WorkspaceStore}};
-    use std::fs;
+    use std::{fs, os::windows::fs::OpenOptionsExt};
 
     #[test]
     fn rectangle_view_preserves_exact_owner_and_rejects_stale_file_or_workspace() {
@@ -128,14 +96,42 @@ mod tests {
             let page = editor.page_layout(version, 0..1).unwrap();
             let rectangle = page.pages[0].basic_rectangle.unwrap();
             let stored = StoredRectangleSelection::capture(fingerprint, &editor, version, 0, rectangle.owner).unwrap();
-            let empty = store.load_rectangle_view().unwrap();
-            store.save_rectangle_view(&empty, stored).unwrap();
-            assert!(matches!(store.save_rectangle_view(&empty, stored), Err(ViewPreferencesError::Conflict)));
+            let empty = store.load().unwrap();
+            let caret = crate::TextPosition { paragraph: rectangle.owner.anchor, byte: 0 };
+            let body = StoredBodySelection::capture(
+                super::super::DocumentContentFingerprint::of(&bytes), caret, caret,
+                |paragraph| editor.paragraph(version, paragraph).ok(),
+            ).unwrap();
+            let old_state = DocumentViewState {
+                view: ViewPreferences::ActualSize, scroll: None, selection: Some(body),
+            };
+            let old = store.save_document_state(&empty, old_state).unwrap();
+            assert_eq!(store.load().unwrap().document_state(), Some(old_state));
+            assert_eq!(store.load().unwrap().rectangle_selection(), None);
+            let locked = || fs::OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
+            let old_bytes = fs::read(&store.target).unwrap();
+            let handle = locked();
+            assert!(store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored).is_err());
+            assert_eq!(fs::read(&store.target).unwrap(), old_bytes);
+            assert_eq!(store.load().unwrap().document_state(), Some(old_state));
+            drop(handle);
+
+            let committed = store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored).unwrap();
+            assert!(matches!(store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored), Err(ViewPreferencesError::Conflict)));
+            let rectangle_bytes = fs::read(&store.target).unwrap();
+            let handle = locked();
+            assert!(store.save_document_state(&committed, old_state).is_err());
+            assert_eq!(fs::read(&store.target).unwrap(), rectangle_bytes);
+            let preserved = store.load().unwrap();
+            assert_eq!(preserved.rectangle_selection(), Some(stored));
+            assert_eq!(preserved.document_state().unwrap().selection, None);
+            assert_eq!(preserved.document_state().unwrap().view, ViewPreferences::FitWidth);
+            drop(handle);
 
             let mut reopened = open();
             let current = reopened.open_document(&fs::read(&path).unwrap()).unwrap();
             let read = ViewPreferencesStore::open_document(root, first, &path).unwrap();
-            let saved = read.load_rectangle_view().unwrap().value().unwrap();
+            let saved = read.load().unwrap().rectangle_selection().unwrap();
             assert_eq!(saved.restore(fingerprint, &reopened, current).unwrap(),
                 reopened.rectangle_selection(current, 0, rectangle.owner).unwrap());
             let wrong_page = StoredRectangleSelection { page: u32::MAX, ..saved };
@@ -143,16 +139,16 @@ mod tests {
             let wrong_owner = StoredRectangleSelection { control: u32::MAX, ..saved };
             assert!(matches!(wrong_owner.restore(fingerprint, &reopened, current), Err(ViewPreferencesError::DocumentChanged)));
             let other = ViewPreferencesStore::open_document(root, second, &path).unwrap();
-            let other_snapshot = other.load_rectangle_view().unwrap();
-            assert_eq!(other_snapshot.value(), None);
-            assert!(matches!(other.save_rectangle_view(&other_snapshot, stored), Err(ViewPreferencesError::Conflict)));
+            let other_snapshot = other.load().unwrap();
+            assert_eq!(other_snapshot.rectangle_selection(), None);
+            assert!(matches!(other.save_document_rectangle_state(&other_snapshot, ViewPreferences::FitWidth, None, stored), Err(ViewPreferencesError::Conflict)));
             assert_eq!(fs::read(&path).unwrap(), bytes);
 
             fs::write(&path, &replacement).unwrap();
             let stale = reopened.open_document(&replacement).unwrap();
             let new_fingerprint = read.cell_document_fingerprint(&replacement).unwrap();
             assert!(matches!(saved.restore(new_fingerprint, &reopened, stale), Err(ViewPreferencesError::DocumentChanged)));
-            assert_eq!(read.load_rectangle_view().unwrap().value(), Some(saved));
+            assert_eq!(read.load().unwrap().rectangle_selection(), Some(saved));
             assert_eq!(fs::read(path).unwrap(), replacement);
         }
     }

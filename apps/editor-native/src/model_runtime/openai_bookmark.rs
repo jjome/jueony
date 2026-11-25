@@ -336,6 +336,17 @@ impl OpenAiResponses {
     }
 
     pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
+    pub const OUTLINE_PROMPT: &str = "로컬 슬롯의 구역 개요 수준 변경을 제안하세요.";
+
+    pub fn generate_outline(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::OUTLINE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_paragraph_outline",
+            "Propose the locally specified paragraph outline change at slot 0.")
+    }
 
     pub fn generate_next_style(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,

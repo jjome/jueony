@@ -56,7 +56,7 @@ impl OutlineReview {
 
     pub(crate) fn approve(self) -> ApprovedOutline { ApprovedOutline(self) }
 
-    fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
+    pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let paragraph = self.at.paragraph;
         let check = |before: &Jueony, old, after: &Jueony, new| -> Result<(), AgentEditError> {
             if style_links(before, old)? != style_links(after, new)?
@@ -152,11 +152,11 @@ fn synthetic_a011_outline_approval_roundtrips_and_preserves_other_section() {
     }
 }
 
-impl ApprovedOutline {
-    pub(crate) fn apply(self, editor: &mut Jueony, version: DocumentVersion, at: TextPosition, scope: NextStyleScope)
-        -> Result<DocumentVersion, AgentEditError>
+impl OutlineReview {
+    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, at: TextPosition, scope: NextStyleScope)
+        -> Result<(), AgentEditError>
     {
-        let review = self.0;
+        let review = self;
         if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
             return Err(AgentEditError::StaleDocument);
         }
@@ -164,6 +164,16 @@ impl ApprovedOutline {
         if scope != review.scope { return Err(AgentEditError::ChangedContext); }
         if at != review.at { return Err(AgentEditError::OutsideScope); }
         review.capture.validate_context(editor, version)?;
+        verify_bound_source(editor, version)
+    }
+}
+
+impl ApprovedOutline {
+    pub(crate) fn apply(self, editor: &mut Jueony, version: DocumentVersion, at: TextPosition, scope: NextStyleScope)
+        -> Result<DocumentVersion, AgentEditError>
+    {
+        let review = self.0;
+        review.check(editor, version, at, scope)?;
         review.preflight(editor)?;
         editor.set_paragraph_outline(version, at.paragraph, review.level).map_err(document_error)
     }

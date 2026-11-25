@@ -150,8 +150,13 @@ function Assert-X64Executable([string]$Path, [int]$Subsystem) {
     }
 }
 
-function Get-PayloadNames([bool]$HasCli, [bool]$HasWorkspaceCli) {
+function Get-PayloadNames([bool]$HasCli, [bool]$HasWorkspaceCli, [string]$CargoLock) {
     $names = @('Cargo.lock', 'engine-source.json', 'native-build.json', $editorName) + $licenseNames
+    $lock = Get-RegularItem $CargoLock
+    if ($lock.Length -gt 4MB) { throw 'Cargo.lock exceeds the package metadata limit.' }
+    if ([IO.File]::ReadAllText($lock.FullName) -cmatch '(?m)^name = "gix"\r?$') {
+        $names += 'NATIVE-GIX-NOTICES.md'
+    }
     if ($HasCli) { $names += $cliName }
     if ($HasWorkspaceCli) { $names += $workspaceCliName }
     [Array]::Sort($names, [StringComparer]::Ordinal)
@@ -175,7 +180,7 @@ function Assert-Package([string]$Path, [string]$TrustedDigest) {
         ($manifest.Contains('includesWorkspaceCommandLine') -and $manifest['includesWorkspaceCommandLine'] -isnot [bool])) {
         throw 'Invalid native package schema or target.'
     }
-    $names = @(Get-PayloadNames $manifest['includesCommandLine'] ([bool]$manifest['includesWorkspaceCommandLine']))
+    $names = @(Get-PayloadNames $manifest['includesCommandLine'] ([bool]$manifest['includesWorkspaceCommandLine']) (Join-Path $root 'Cargo.lock'))
     $members = @(Get-ChildItem -LiteralPath $root -Force)
     if ($members.Count -ne ($names.Count + 1) -or $manifest['files'].Count -ne $names.Count) {
         throw 'Package file inventory differs from the declared payload.'
@@ -232,6 +237,7 @@ $inputs = @{
     $editorName = Join-Path $release $editorName
     'LICENSE.txt' = Join-Path $repo 'LICENSE.txt'
     'THIRD_PARTY_NOTICES.md' = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
+    'NATIVE-GIX-NOTICES.md' = Join-Path $repo 'NATIVE-GIX-NOTICES.md'
     'rhwp-LICENSE.txt' = Join-Path $engine 'LICENSE'
     'rhwp-THIRD_PARTY_LICENSES.md' = Join-Path $engine 'THIRD_PARTY_LICENSES.md'
     'Rust-COPYRIGHT-library.html' = $RustCopyright
@@ -241,7 +247,7 @@ $inputs = @{
 }
 if ($IncludeCommandLine) { $inputs[$cliName] = Join-Path $release $cliName }
 if ($IncludeWorkspaceCommandLine) { $inputs[$workspaceCliName] = Join-Path $release $workspaceCliName }
-$names = @(Get-PayloadNames $IncludeCommandLine.IsPresent $IncludeWorkspaceCommandLine.IsPresent)
+$names = @(Get-PayloadNames $IncludeCommandLine.IsPresent $IncludeWorkspaceCommandLine.IsPresent $inputs['Cargo.lock'])
 $records = @(
     foreach ($name in $names) {
         $sourceFile = Get-RegularItem $inputs[$name]

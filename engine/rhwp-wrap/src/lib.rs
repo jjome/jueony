@@ -1547,7 +1547,7 @@ impl Document {
         self.inner.body_paragraph_geometry(paragraph)
     }
 
-    /// Reads supported percentage-based line spacing (100–300%).
+    /// Reads percentage line spacing for a target eligible for the single-paragraph edit.
     pub fn body_percent_line_spacing(&self, paragraph: BodyParagraph) -> Result<i32, EditDocumentError> {
         self.inner.body_percent_line_spacing(paragraph)
     }

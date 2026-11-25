@@ -8,6 +8,7 @@ pub(crate) enum ParagraphFormatChoice {
     SpaceAfter(i32),
     Indent(i32),
     Margins { left: i32, right: i32 },
+    LineSpacing(i32),
 }
 
 impl ParagraphFormatChoice {
@@ -35,6 +36,7 @@ impl ParagraphFormatChoice {
             "5" if (0..=999).contains(&points) => Some(Self::SpaceBefore(points * 200)),
             "6" if (0..=999).contains(&points) => Some(Self::SpaceAfter(points * 200)),
             "7" if (-999..=999).contains(&points) => Some(Self::Indent(points * 200)),
+            "9" if (100..=300).contains(&points) => Some(Self::LineSpacing(points)),
             _ => None,
         }
     }
@@ -52,15 +54,27 @@ pub(crate) struct BodyParagraphFormatReview {
     owner: Arc<()>,
     context: ParagraphFormatContext,
     choice: ParagraphFormatChoice,
-    before: (ParagraphAlignment, ParagraphGeometry),
-    after: (ParagraphAlignment, ParagraphGeometry),
+    before: ParagraphFormatValues,
+    after: ParagraphFormatValues,
 }
 
-fn read_format(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph)
-    -> Result<(ParagraphAlignment, ParagraphGeometry), AgentEditError>
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ParagraphFormatValues {
+    alignment: ParagraphAlignment,
+    geometry: ParagraphGeometry,
+    line_spacing: Option<i32>,
+}
+
+fn read_format(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, choice: ParagraphFormatChoice)
+    -> Result<ParagraphFormatValues, AgentEditError>
 {
-    Ok((editor.paragraph_alignment(version, paragraph).map_err(document_error)?,
-        editor.paragraph_geometry(version, paragraph).map_err(document_error)?))
+    let line_spacing = matches!(choice, ParagraphFormatChoice::LineSpacing(_))
+        .then(|| editor.body_percent_line_spacing(version, paragraph)).transpose().map_err(document_error)?;
+    Ok(ParagraphFormatValues {
+        alignment: editor.paragraph_alignment(version, paragraph).map_err(document_error)?,
+        geometry: editor.paragraph_geometry(version, paragraph).map_err(document_error)?,
+        line_spacing,
+    })
 }
 
 fn read_text_and_shapes(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph)
@@ -80,17 +94,18 @@ impl BodyParagraphFormatReview {
     pub(crate) fn prepare(editor: &Jueony, context: ParagraphFormatContext, choice: ParagraphFormatChoice)
         -> Result<Self, AgentEditError>
     {
-        let before = read_format(editor, context.version, context.caret.paragraph)?;
+        let before = read_format(editor, context.version, context.caret.paragraph, choice)?;
         let mut after = before;
         match choice {
-            ParagraphFormatChoice::Align(alignment) => after.0 = alignment,
-            ParagraphFormatChoice::SpaceBefore(value) => after.1.spacing_before = value,
-            ParagraphFormatChoice::SpaceAfter(value) => after.1.spacing_after = value,
-            ParagraphFormatChoice::Indent(value) => after.1.indent = value,
+            ParagraphFormatChoice::Align(alignment) => after.alignment = alignment,
+            ParagraphFormatChoice::SpaceBefore(value) => after.geometry.spacing_before = value,
+            ParagraphFormatChoice::SpaceAfter(value) => after.geometry.spacing_after = value,
+            ParagraphFormatChoice::Indent(value) => after.geometry.indent = value,
             ParagraphFormatChoice::Margins { left, right } => {
-                after.1.margin_left = left;
-                after.1.margin_right = right;
+                after.geometry.margin_left = left;
+                after.geometry.margin_right = right;
             }
+            ParagraphFormatChoice::LineSpacing(percent) => after.line_spacing = Some(percent),
         }
         if before == after { return Err(AgentEditError::OutsideScope); }
         let review = Self { owner: editor.review_identity(), context, choice, before, after };
@@ -100,7 +115,7 @@ impl BodyParagraphFormatReview {
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         use ParagraphAlignment::*;
-        let describe = |(alignment, geometry): (ParagraphAlignment, ParagraphGeometry)| match self.choice {
+        let describe = |ParagraphFormatValues { alignment, geometry, line_spacing }| match self.choice {
             ParagraphFormatChoice::Align(_) => match alignment {
                 Justify => "양쪽", Left => "왼쪽", Right => "오른쪽", Center => "가운데",
                 Distribute => "배분", Split => "나눔",
@@ -110,6 +125,7 @@ impl BodyParagraphFormatReview {
             ParagraphFormatChoice::Indent(_) => format!("첫 줄 위치 {}pt", f64::from(geometry.indent) / 200.0),
             ParagraphFormatChoice::Margins { .. } => format!("왼쪽 {}pt / 오른쪽 {}pt",
                 f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0),
+            ParagraphFormatChoice::LineSpacing(_) => format!("줄 간격 {}%", line_spacing.expect("reviewed line spacing")),
         };
         let paragraph = self.context.caret.paragraph;
         let target = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
@@ -133,7 +149,7 @@ impl BodyParagraphFormatReview {
         {
             return Err(AgentEditError::OutsideScope);
         }
-        if read_format(editor, context.version, context.caret.paragraph)? != self.before {
+        if read_format(editor, context.version, context.caret.paragraph, self.choice)? != self.before {
             return Err(AgentEditError::ChangedContext);
         }
         verify_bound_source(editor, context.version)
@@ -146,7 +162,7 @@ impl BodyParagraphFormatReview {
         let paragraph = context.caret.paragraph;
         let original = read_text_and_shapes(editor, context.version, paragraph)?;
         let verify = |copy: &Jueony, version| {
-            if read_format(copy, version, paragraph)? != self.after
+            if read_format(copy, version, paragraph, self.choice)? != self.after
                 || read_text_and_shapes(copy, version, paragraph)? != original
             {
                 return Err(AgentEditError::PreflightReadback);
@@ -156,7 +172,8 @@ impl BodyParagraphFormatReview {
         let edit = |copy: &mut Jueony, version| {
             match self.choice {
                 ParagraphFormatChoice::Align(alignment) => copy.set_paragraph_alignment(version, paragraph, alignment),
-                _ => copy.set_paragraph_geometry(version, paragraph, self.after.1),
+                ParagraphFormatChoice::LineSpacing(percent) => copy.set_body_percent_line_spacing(version, paragraph, percent),
+                _ => copy.set_paragraph_geometry(version, paragraph, self.after.geometry),
             }.map_err(document_error)
         };
         preflight_document(editor, context.version, context.format, |copy, version| {
@@ -167,7 +184,7 @@ impl BodyParagraphFormatReview {
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |before, old, copy, new| {
             verify_copy(before, old, copy, new)?;
-            if read_format(before, old, paragraph)? != read_format(copy, new, paragraph)?
+            if read_format(before, old, paragraph, self.choice)? != read_format(copy, new, paragraph, self.choice)?
                 || read_text_and_shapes(copy, new, paragraph)? != original
             {
                 return Err(AgentEditError::PreflightReadback);

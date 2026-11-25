@@ -219,6 +219,17 @@ impl Host {
         self.editing.set_paragraph_alignment(doc, version, paragraph, alignment)
     }
 
+    pub(crate) fn body_percent_line_spacing(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<i32, DocumentError> {
+        self.editing.body_percent_line_spacing(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_body_percent_line_spacing(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, percent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_percent_line_spacing(doc, version, paragraph, percent)
+    }
+
     pub(crate) fn paragraph_geometry(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
         self.editing.paragraph_geometry(self.current_document(version)?, paragraph)
     }

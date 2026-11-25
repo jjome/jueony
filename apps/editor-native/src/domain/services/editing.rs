@@ -223,6 +223,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_percent_line_spacing(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<i32, DocumentError> {
+        self.engine.body_percent_line_spacing(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_body_percent_line_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, percent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_body_percent_line_spacing(doc, paragraph, percent).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_geometry(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphGeometry, DocumentError> {

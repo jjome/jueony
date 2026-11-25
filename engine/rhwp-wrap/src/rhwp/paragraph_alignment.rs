@@ -1171,6 +1171,13 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let document = self.core.document();
+        // Reflow only updates the target; following stored anchors can overlap.
+        if document.sections.len() != 1 || document.sections[target.section].paragraphs.len() != 1
+            || self.core.page_count() != 1 || self.section_columns(target.section).map(|(count, _)| count) != Ok(1)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         Ok(shape.line_spacing)
     }
 
@@ -1179,14 +1186,6 @@ impl EngineDocument {
     ) -> Result<AppliedEdit, EditDocumentError> {
         if !(100..=300).contains(&percent) { return Err(EditDocumentError::InvalidRange); }
         self.body_percent_line_spacing(target)?;
-        let document = self.core.document();
-        // The core reflows only the target. Following stored line anchors may
-        // overlap its new extent, so admit only a single plain paragraph.
-        if document.sections.len() != 1 || document.sections[target.section].paragraphs.len() != 1
-            || self.core.page_count() != 1 || self.section_columns(target.section).map(|(count, _)| count) != Ok(1)
-        {
-            return Err(EditDocumentError::UnsupportedContent);
-        }
         let (_, original) = supported_shape(&self.core, target)?;
         let mods = ParaShapeMods { line_spacing: Some(percent), ..ParaShapeMods::default() };
         let mut desired = mods.apply_to(original);

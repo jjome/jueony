@@ -664,6 +664,17 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn body_percent_line_spacing(&self, document: &Document, paragraph: Paragraph) -> Result<i32, DocumentError> {
+        document.body_percent_line_spacing(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_body_percent_line_spacing(
+        &self, document: &mut Document, paragraph: Paragraph, percent: i32,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_percent_line_spacing(body_paragraph(paragraph), percent)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_geometry(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
         document.body_paragraph_geometry(body_paragraph(paragraph)).map(|geometry| ParagraphGeometry {
                 margin_left: geometry.margin_left,

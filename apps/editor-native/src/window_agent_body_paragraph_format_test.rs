@@ -74,10 +74,26 @@ fn native_openai_a030_body_paragraph_format() {
         let columns = seed.set_section_columns(source, 0, 2, jueony_editor_native::PageLength(800)).unwrap();
         let column_bytes = [seed.encode_document(columns, DocumentFormat::Hwp).unwrap(),
             seed.encode_document(columns, DocumentFormat::Hwpx).unwrap()];
+        let long_text = format!("{text}{}", " 줄 간격 합성 글 ".repeat(25));
+        let blank = seed.create_document().unwrap();
+        let blank = seed.open_document(&seed.encode_document(blank, DocumentFormat::Hwpx).unwrap()).unwrap();
+        let single = seed.paste_body(blank, at(0), at(0), &long_text).unwrap().version;
+        let single = seed.set_body_character_format(FormatBodyText {
+            version: single, range: target.clone(),
+            format: CharacterFormat { weight: None, slant: Some(FontSlant::Italic) },
+        }).unwrap();
+        let single = seed.set_body_underline(single, TextRange { paragraph: BODY, bytes: 0.."가".len() }, true).unwrap();
+        let single_bytes = [seed.encode_document(single, DocumentFormat::Hwp).unwrap(),
+            seed.encode_document(single, DocumentFormat::Hwpx).unwrap()];
+        let single_geometry = seed.paragraph_geometry(single, BODY).unwrap();
+        let single_alignment = seed.paragraph_alignment(single, BODY).unwrap();
+        let single_spacing = seed.body_percent_line_spacing(single, BODY).unwrap();
 
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock"] {
-                let bytes = if scenario == "complex-columns" { &column_bytes[index] } else { &regular_bytes[index] };
+            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock", "line-min", "line-max", "line-lock", "line-composition", "invalid-line-low", "invalid-line-high", "line-multiple"] {
+                let single_case = matches!(scenario, "line-min" | "line-max" | "line-lock" | "line-composition" | "invalid-line-low" | "invalid-line-high");
+                let bytes = if single_case { &single_bytes[index] } else if scenario == "complex-columns" { &column_bytes[index] } else { &regular_bytes[index] };
+                let text = if single_case { &long_text } else { &text };
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -86,7 +102,7 @@ fn native_openai_a030_body_paragraph_format() {
                     preview.find_body(target_text, crate::find_dialog::FindDirection::Backward).unwrap();
                     if scenario != "selection" {
                         preview.move_horizontal(Left, false);
-                        assert_eq!(preview.text_snapshot().unwrap().text, text);
+                        assert_eq!(&preview.text_snapshot().unwrap().text, text);
                     }
                     preview.text_snapshot().unwrap().version
                 };
@@ -110,12 +126,16 @@ fn native_openai_a030_body_paragraph_format() {
                         "invalid-indent" => Some("7 -1000"),
                         "invalid-extra" => Some("5 8 9"),
                         "lock" => Some("6 9"),
+                        "line-min" => Some("9 100"),
+                        "line-max" | "line-lock" | "line-composition" | "line-multiple" => Some("9 300"),
+                        "invalid-line-low" => Some("9 99"),
+                        "invalid-line-high" => Some("9 301"),
                         _ => Some("2"),
                     };
                     super::super::super::window_tabs_test::answer_single_line_dialog(
                         &window, MenuCommand::ModelBodyParagraphFormat, "본문 문단 서식", input);
                 };
-                if matches!(scenario, "input-cancel" | "selection" | "complex-columns") || scenario.starts_with("invalid-") {
+                if matches!(scenario, "input-cancel" | "selection" | "complex-columns" | "line-multiple") || scenario.starts_with("invalid-") {
                     invoke();
                     assert!(state.model_session.test_worker().is_none());
                     assert_eq!(version(), before);
@@ -155,7 +175,7 @@ fn native_openai_a030_body_paragraph_format() {
                 }
                 if scenario == "stale-source" { std::fs::write(&path, b"external change").unwrap(); }
                 let rejected = matches!(scenario, "stale-selection" | "stale-source" | "forged");
-                let approved = matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock");
+                let approved = single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -173,6 +193,8 @@ fn native_openai_a030_body_paragraph_format() {
                         "indent" => "첫 줄 위치 10pt",
                         "hanging" => "첫 줄 위치 -3pt",
                         "margins" => "왼쪽 12pt / 오른쪽 6pt",
+                        "line-min" => "줄 간격 100%",
+                        "line-max" | "line-lock" | "line-composition" => "줄 간격 300%",
                         _ => "가운데",
                     }));
                 }
@@ -192,10 +214,17 @@ fn native_openai_a030_body_paragraph_format() {
                     unsafe { DispatchMessageW(&message); }
                     assert_eq!(version(), before);
                     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: current_workspace }).unwrap();
-                } else if scenario == "lock" {
+                } else if matches!(scenario, "lock" | "line-lock" | "line-composition") {
                     state.attach_tsf(owner);
                     let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
-                    service.with_write_lock(|| unsafe { DispatchMessageW(&message); });
+                    if scenario == "line-composition" {
+                        assert!(service.start().unwrap());
+                        unsafe { DispatchMessageW(&message); }
+                        assert!(state.tsf_is_composing());
+                        service.end().unwrap();
+                    } else {
+                        service.with_write_lock(|| unsafe { DispatchMessageW(&message); });
+                    }
                     assert_eq!(version(), before);
                     assert_eq!(layout(), original_layout);
                 } else if approved {
@@ -216,8 +245,23 @@ fn native_openai_a030_body_paragraph_format() {
                         let mut opened = jueony_editor_native::open();
                         let saved = opened.open_file(output).unwrap();
                         assert_eq!(opened.paragraph(saved, BODY), Ok(text.as_str()));
-                        assert_eq!(opened.paragraph(saved, Paragraph { index: 1, ..BODY }), Ok("이웃"));
-                        let mut geometry = initial_geometry;
+                        let mut geometry = if single_case { single_geometry } else { initial_geometry };
+                        if single_case {
+                            let percent = if !changed { single_spacing } else if scenario == "line-min" { 100 } else { 300 };
+                            assert_eq!(opened.body_percent_line_spacing(saved, BODY), Ok(percent));
+                            let mut baseline = jueony_editor_native::open();
+                            let original = baseline.open_document(bytes).unwrap();
+                            let original_y = baseline.caret_rect(original, at(text.len())).unwrap().y;
+                            let saved_y = opened.caret_rect(saved, at(text.len())).unwrap().y;
+                            if !changed { assert_eq!(saved_y, original_y); }
+                            else if scenario == "line-min" { assert!(saved_y < original_y); }
+                            else { assert!(saved_y > original_y); }
+                            println!("{ext} {phase} {percent}%: last caret Y {original_y:.2} -> {saved_y:.2} DIP");
+                        } else {
+                            assert_eq!(opened.paragraph(saved, neighbor), Ok("이웃"));
+                            assert_eq!(opened.paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
+                            assert_eq!(opened.paragraph_alignment(saved, neighbor), Ok(neighbor_alignment));
+                        }
                         match (changed, scenario) {
                             (true, "spacing") => geometry.spacing_after = 1200,
                             (true, "space-before") => geometry.spacing_before = 1600,
@@ -239,12 +283,11 @@ fn native_openai_a030_body_paragraph_format() {
                             (true, "center") => ParagraphAlignment::Center,
                             (true, "left") => ParagraphAlignment::Left,
                             (true, "right") => ParagraphAlignment::Right,
+                            _ if single_case => single_alignment,
                             _ => initial_alignment,
                         };
                         assert_eq!(opened.paragraph_geometry(saved, BODY), Ok(geometry));
                         assert_eq!(opened.paragraph_alignment(saved, BODY), Ok(alignment));
-                        assert_eq!(opened.paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
-                        assert_eq!(opened.paragraph_alignment(saved, neighbor), Ok(neighbor_alignment));
                         for (byte, _) in text.char_indices() {
                             let selected = target.bytes.contains(&byte);
                             let format = opened.body_character_format_at(saved, at(byte)).unwrap();

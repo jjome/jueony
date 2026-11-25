@@ -259,6 +259,16 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError>;
 
+    fn body_percent_line_spacing(&self, _: &Self::Document, _: Paragraph) -> Result<i32, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_percent_line_spacing(
+        &self, _: &mut Self::Document, _: Paragraph, _: i32,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_geometry(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
         Err(DocumentError::Unsupported)
     }

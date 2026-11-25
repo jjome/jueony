@@ -348,6 +348,17 @@ impl Jueony {
         self.host.set_paragraph_alignment(version, paragraph, alignment)
     }
 
+    pub fn body_percent_line_spacing(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<i32, DocumentError> {
+        self.host.body_percent_line_spacing(version, paragraph)
+    }
+
+    /// Updates editable percentage line spacing in one history entry.
+    pub fn set_body_percent_line_spacing(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, percent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_percent_line_spacing(version, paragraph, percent)
+    }
+
     pub fn paragraph_geometry(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
         self.host.paragraph_geometry(version, paragraph)
     }

@@ -1748,6 +1748,14 @@ impl Host {
         self.editing.section_solid_background(self.current_document(version)?, section)
     }
 
+    pub(crate) fn set_section_solid_background_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_solid_background_with_recording(doc, version, section, color, publish)
+    }
+
     pub(crate) fn set_section_solid_background(
         &mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -495,20 +495,28 @@ impl Preview {
         recording.preview_recorded_background(&self.editor, version, at.paragraph.section)
     }
 
-    pub(crate) fn apply_background_recording(
+    pub(crate) fn apply_background_recording<P>(
         &mut self, approved: jueony_editor_native::macro_replay::ApprovedSectionBackground,
-    ) -> Result<DocumentMacro, ReplayError> {
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
         let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
-        if at.paragraph.section != approved.section() {
+        if at.paragraph.section != approved.section()
+            || (self.file_path().is_some() && self.view_source().is_err())
+        {
             return Err(ReplayError::ChangedSectionBackground);
         }
-        let mut recording = DocumentMacro::default();
-        let updated = recording.record_section_background(&mut self.editor, version, approved)?;
+        let updated = match publish {
+            Some(publish) => match approved.record(&mut self.editor, version, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, version)?,
+        };
         if updated != version {
             self.cancel_pending_input();
             self.refresh_formatted_body(updated);
         }
-        Ok(recording)
+        Ok(Ok(()))
     }
 
     pub(crate) fn current_page_gradient(
@@ -6138,10 +6146,15 @@ mod tests {
             assert_eq!(background.editor.undo(captured.0), Err(DocumentError::HistoryUnavailable));
             assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
                 crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
-            let recording = background.apply_background_recording(proposal.approve()).unwrap();
+            let mut recording = None;
+            background.apply_background_recording(proposal.approve(), Some(|recipe: &DocumentMacro| {
+                recording = Some(recipe.clone());
+                Ok::<(), ()>(())
+            })).unwrap().unwrap();
+            let recording = recording.unwrap();
             let applied = background.version;
             assert_eq!(applied.revision, captured.0.revision + 1);
-            assert!(matches!(background.apply_background_recording(stale),
+            assert!(matches!(background.apply_background_recording(stale, None::<fn(&DocumentMacro) -> Result<(), ()>>),
                 Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
             assert_eq!(background.version, applied);
             assert_eq!(background.current_solid_background(None).unwrap().1, color);
@@ -6166,7 +6179,7 @@ mod tests {
             let replay = background.preview_recorded_background(&record).unwrap();
             assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
                 crate::model_dialog::confirm_background_macro(owner.0, replay.review())).unwrap());
-            background.apply_background_recording(replay.approve()).unwrap();
+            background.apply_background_recording(replay.approve(), None::<fn(&DocumentMacro) -> Result<(), ()>>).unwrap().unwrap();
             let output = scratch.path().join(format!("background-output.{ext}"));
             background.save_new_file(output.clone()).unwrap();
             let mut reader = jueony_editor_native::open();

@@ -2125,6 +2125,13 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_solid_background(&document.document, section)
     }
 
+    pub(crate) fn set_section_solid_background_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        color: Option<[u8; 3]>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| engine.set_section_solid_background(doc, section, color), publish)
+    }
+
     pub(crate) fn set_section_solid_background(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {

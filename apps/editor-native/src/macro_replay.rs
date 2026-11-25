@@ -676,6 +676,20 @@ pub struct ApprovedSectionBackground(SectionBackgroundProposal);
 impl ApprovedSectionBackground {
     pub fn section(&self) -> usize { self.0.change.section }
 
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let change = self.0.change;
+        if editor.section_solid_background(version, change.section).map_err(document_error).map_err(ReplayError::Recipe)? != change.before {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetSectionBackground(change)] };
+        editor.set_section_solid_background_with_recording(version, change.section, change.after, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+
     /// Applies the reviewed solid background without creating a macro recording.
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         let proposal = self.0;

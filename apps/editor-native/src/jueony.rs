@@ -2119,6 +2119,13 @@ impl Jueony {
         self.host.section_solid_background(version, section)
     }
 
+    pub(crate) fn set_section_solid_background_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_solid_background_with_recording(version, section, color, publish)
+    }
+
     pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_solid_background(version, section, color)
     }

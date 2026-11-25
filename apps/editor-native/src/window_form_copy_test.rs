@@ -2616,3 +2616,78 @@ fn section_page_setup_recording_keeps_edit_and_publication_atomic() {
         set_macro_test_input(None);
     });
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn section_background_recording_rolls_back_when_publication_fails() {
+    use jueony_editor_native::macro_replay::DocumentMacro;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    on_test_desktop("BackgroundAtomic", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records_dir = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let store = MacroStore::open(&records_dir).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        let current = || window.state.preview.borrow().current_solid_background(None).unwrap();
+        let run = |record: bool, approve: bool| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 630 } else { 631 })]);
+            if record { steps.push_back(("구역 단색 배경 기록", IDOK.0 as usize)); }
+            steps.push_back(("구역 단색 배경 기록 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            run_macro_steps(&window, steps, None, true);
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            store.save(workspace, "a-background", "원본", "변경").unwrap();
+            let mut old = DocumentMacro::default();
+            old.add_replacement("원본", "변경").unwrap();
+            store.insert_recording(workspace, "z-legacy", &old).unwrap();
+            let path = records_dir.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let original_records = std::fs::read(&path).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let created = editor.create_document().unwrap();
+            let source = scratch.path().join(format!("background-source.{ext}"));
+            let bytes = editor.encode_document(created, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let before = current();
+            run(true, false);
+            assert_eq!(current(), before);
+            let gate = records_dir.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&gate).unwrap();
+            run(true, true);
+            drop(lock);
+            assert_eq!(current(), before);
+            assert_eq!(std::fs::read(&path).unwrap(), original_records);
+            assert!(store.load_recording(workspace, "a-background").unwrap().is_none());
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current(), before);
+            run(true, true);
+            let (target, color) = current();
+            assert_eq!(target.0.revision, before.0.0.revision + 1);
+            assert_eq!(color, Some([207, 229, 250]));
+            let saved = std::fs::read(&path).unwrap();
+            let output = scratch.path().join(format!("background-approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let version = editor.open_file(output).unwrap();
+            assert_eq!(editor.section_solid_background(version, 0), Ok(color));
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current().1, before.1);
+            let restored = current();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current(), restored);
+            let lock = std::fs::OpenOptions::new().write(true).share_mode(0).open(gate).unwrap();
+            run(false, true);
+            drop(lock);
+            assert_eq!(current().1, color);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+    });
+}

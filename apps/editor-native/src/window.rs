@@ -5392,6 +5392,12 @@ impl WindowState {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let record = matches!(action, MacroLibraryAction::RecordBackground(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
                         let (target, before) = self.preview.borrow().current_solid_background(None)
                             .map_err(|_| "현재 구역의 단색 배경을 읽을 수 없습니다.")?;
@@ -5402,21 +5408,30 @@ impl WindowState {
                         let color = parse_solid_background(&input)?;
                         self.preview.borrow().preview_background_recording(target, color)
                     } else {
-                        let recording = store.load_recording(workspace, definition.name())?
-                            .ok_or("이 정의에 저장된 구역 배경 기록이 없습니다.")?;
-                        self.preview.borrow().preview_recorded_background(&recording)
+                        let recording = saved.as_ref().ok_or("이 정의에 저장된 구역 배경 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_background(recording)
                     }.map_err(|_| "현재 구역과 변경 전 단색 배경을 확인하세요.")?;
                     if !crate::model_dialog::confirm_background_macro(hwnd, proposal.review())? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let recording = self.preview.borrow_mut().apply_background_recording(proposal.approve())
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_background_recording(proposal.approve(), publish)
                         .map_err(|_| "승인한 구역 배경을 적용하지 못했습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 구역 배경 변경을 취소했습니다."));
+                    }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
-                        return Ok(Some("배경을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
-                    }
                     Ok(Some(if record { "배경을 바꾸고 업무에 기록했습니다." } else { "구역 배경 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordSection(index) | MacroLibraryAction::RunSection(index) => {

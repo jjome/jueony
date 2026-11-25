@@ -456,6 +456,18 @@ impl OpenAiResponses {
             "Propose bolding the locally selected header or footer line at slot 0.")
     }
 
+    pub const BLANK_TABLE_PROMPT: &str = "로컬 슬롯의 빈 표 삽입을 제안하세요.";
+
+    pub fn generate_blank_table(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::BLANK_TABLE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "insert_blank_table",
+            "Propose inserting the locally reviewed blank table at slot 0.")
+    }
+
     pub const BODY_PARAGRAPH_INSERT_PROMPT: &str = "로컬 슬롯의 본문 여러 문단 삽입을 제안하세요.";
 
     pub fn generate_body_paragraph_insert(

@@ -21,6 +21,8 @@ pub(crate) use agent_split_primary::{SimpleCellTextTarget, SimpleCellTextReview,
 #[path = "agent_rectangle_merge.rs"]
 mod agent_rectangle_merge;
 pub(crate) use agent_rectangle_merge::{ApprovedRectangleMerge, RectangleMergeContext, RectangleMergeReview, RectangleMergeTarget};
+#[path = "agent_blank_table.rs"]
+pub(crate) mod blank_table;
 #[path = "agent_table_join.rs"]
 mod agent_table_join;
 pub(crate) use agent_table_join::{ApprovedJoinTables, JoinTablesContext, JoinTablesReview, JoinTablesTarget};

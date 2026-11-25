@@ -356,6 +356,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_blank_table(
+        &self, preview: &Preview, tab: Option<u64>, captured_tab: u64, target: crate::agent_review::blank_table::BlankTableReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            if tab != Some(captured_tab) { return Err("확인한 문서 탭이 바뀌었습니다.".into()); }
+            preview.check_agent_blank_table(&target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::BlankTable(captured_tab, target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_body_paragraph_insert(
         &self, preview: &Preview, tab: Option<u64>, captured_tab: u64, target: crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -614,6 +625,13 @@ impl ModelSession {
             PendingDocumentEdit::ApplyStyle(target) => next_style_scope()
                 .and_then(|scope| preview.apply_reviewed_paragraph_style(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
+            PendingDocumentEdit::BlankTable(captured_tab, target) => {
+                if tab != Some(captured_tab) {
+                    Err("확인한 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_blank_table(target).map_err(|error| error.to_string())
+                }
+            }
             PendingDocumentEdit::BodyParagraphInsert(captured_tab, target) => {
                 if tab != Some(captured_tab) {
                     Err("확인한 문서 탭이 바뀌었습니다.".into())

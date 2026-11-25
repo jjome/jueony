@@ -353,6 +353,7 @@ enum ModelCommand {
     HeaderFooterText,
     StyleRename,
     StyleCreate,
+    BlankTable,
     BodyParagraphInsert,
     NextStyle,
     ApplyStyle,
@@ -980,6 +981,7 @@ impl WindowState {
             MenuCommand::ModelSolidBackground => self.run_model_command(hwnd, ModelCommand::SolidBackground, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelNextStyle => self.run_model_command(hwnd, ModelCommand::NextStyle, None),
             MenuCommand::ModelApplyStyle => self.run_model_command(hwnd, ModelCommand::ApplyStyle, None),
+            MenuCommand::ModelBlankTable => self.run_model_command(hwnd, ModelCommand::BlankTable, None),
             MenuCommand::ModelBodyParagraphInsert => self.run_model_command(hwnd, ModelCommand::BodyParagraphInsert, None),
             MenuCommand::ModelStyleCreate => self.run_model_command(hwnd, ModelCommand::StyleCreate, None),
             MenuCommand::ModelParagraphOutline => self.run_model_command(hwnd, ModelCommand::ParagraphOutline, None),
@@ -1184,7 +1186,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1244,6 +1246,7 @@ impl WindowState {
         let cell_width = command == ModelCommand::CellWidth;
         let style_rename = command == ModelCommand::StyleRename;
         let style_create = command == ModelCommand::StyleCreate;
+        let blank_table = command == ModelCommand::BlankTable;
         let body_insert = command == ModelCommand::BodyParagraphInsert;
         let next_style = command == ModelCommand::NextStyle;
         let apply_style = command == ModelCommand::ApplyStyle;
@@ -1257,7 +1260,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1370,6 +1373,12 @@ impl WindowState {
             } else if apply_style {
                 match self.capture_agent_apply_style(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::ApplyStyle(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if blank_table {
+                match self.capture_agent_blank_table(hwnd) {
+                    Ok(Some((tab, target))) => Ok(OpenAiEditRequest::BlankTable(tab, target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1621,6 +1630,14 @@ impl WindowState {
             });
             if !valid {
                 return self.set_notice(hwnd, "확인한 스타일이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::BlankTable(tab, target)) = &openai_edit {
+            if self.active_document_tab().map(|tab| tab.get()) != Some(*tab)
+                || self.preview.borrow().check_agent_blank_table(target).is_err()
+                || prompt != jueony_editor_native::model_runtime::OpenAiResponses::BLANK_TABLE_PROMPT
+            {
+                return self.set_notice(hwnd, "확인한 본문 위치나 전송 문구가 바뀌어 전송하지 않았습니다.");
             }
         }
         if let Some(OpenAiEditRequest::BodyParagraphInsert(tab, target)) = &openai_edit {
@@ -2053,6 +2070,11 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiNextStyle(target))) => self.review_agent_next_style(hwnd, target),
             Ok(Ok(ModelOutput::OpenAiApplyStyle(target))) => self.review_agent_apply_style(hwnd, target),
+            Ok(Ok(ModelOutput::OpenAiBlankTable(captured_tab, target))) => {
+                let tab = self.active_document_tab().map(|tab| tab.get());
+                let staged = self.model_session.prepare_blank_table(&self.preview.borrow(), tab, captured_tab, target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
             Ok(Ok(ModelOutput::OpenAiBodyParagraphInsert(captured_tab, target))) => {
                 let tab = self.active_document_tab().map(|tab| tab.get());
                 let staged = self.model_session.prepare_body_paragraph_insert(&self.preview.borrow(), tab, captured_tab, target);

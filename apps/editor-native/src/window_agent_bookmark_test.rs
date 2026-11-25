@@ -211,6 +211,9 @@ mod apply_style_winhttp_test;
 #[path = "window_agent_body_insert_winhttp_test.rs"]
 mod window_agent_body_insert_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_blank_table_test.rs"]
+mod blank_table_test;
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_style_create_winhttp_test.rs"]
 mod style_create_winhttp_test;
 

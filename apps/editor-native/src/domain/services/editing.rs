@@ -40,7 +40,7 @@ pub(crate) struct OpenDocument<D, C> {
 
 impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
-    fn hold_edit_policy(&self) -> Result<Option<crate::workspaces::WorkspaceEditHold>, DocumentError> {
+    pub(crate) fn hold_edit_policy(&self) -> Result<Option<crate::workspaces::WorkspaceEditHold>, DocumentError> {
         let Some((profile, path)) = &self.edit_policy else { return Ok(None) };
         let profile = profile.as_ref().ok_or(DocumentError::ProtectedDocument)?;
         crate::workspaces::hold_document_edit(profile, path).map_err(|_| DocumentError::ProtectedDocument)

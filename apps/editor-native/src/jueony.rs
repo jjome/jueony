@@ -575,6 +575,11 @@ impl Jueony {
         self.host.check_body_format_source(version, source)
     }
 
+    #[cfg(windows)]
+    pub fn check_document_edit_policy(&self, version: DocumentVersion) -> Result<(), DocumentError> {
+        self.host.check_document_edit_policy(version)
+    }
+
     pub fn copy_body_format(
         &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
     ) -> Result<DocumentVersion, DocumentError> {

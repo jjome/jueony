@@ -55,6 +55,7 @@ pub(crate) enum PendingDocumentEdit {
     HeaderFooterDeletion(crate::preview::HeaderFooterDeletionReview),
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview),
+    BlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
     BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
@@ -178,6 +179,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_) | PendingDocumentEdit::SimpleCellText(_)
             | PendingDocumentEdit::RectangleMerge(..)
+            | PendingDocumentEdit::BlankTable(..)
             | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)
             | PendingDocumentEdit::TablePageBreak(..)

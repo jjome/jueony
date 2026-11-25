@@ -347,6 +347,11 @@ impl Host {
         Ok(doc)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn check_document_edit_policy(&self, version: DocumentVersion) -> Result<(), DocumentError> {
+        self.current_document(version)?.hold_edit_policy().map(drop)
+    }
+
     pub(crate) fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.paragraph(doc, paragraph)

@@ -141,6 +141,9 @@ pub struct Preview {
 #[path = "preview_cell_search.rs"]
 mod cell_search;
 
+#[path = "preview_agent_blank_table.rs"]
+mod agent_blank_table;
+
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
 mod history_restore;

@@ -39,6 +39,7 @@ pub(crate) enum ModelOutput {
     OpenAiHeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     OpenAiHeaderFooterText(crate::preview::HeaderFooterTextReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
+    OpenAiBlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
     OpenAiBodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
@@ -87,6 +88,7 @@ pub(crate) enum OpenAiEditRequest {
     HeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
+    BlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
     BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
@@ -126,6 +128,7 @@ impl OpenAiEditRequest {
             Self::HeaderFooterText(_) => OpenAiResponses::HEADER_FOOTER_TEXT_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
+            Self::BlankTable(..) => OpenAiResponses::BLANK_TABLE_PROMPT,
             Self::BodyParagraphInsert(..) => OpenAiResponses::BODY_PARAGRAPH_INSERT_PROMPT,
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
@@ -303,6 +306,9 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiLineNumbers(target)),
                 OpenAiEditRequest::StyleRename(target, comparison) => provider.generate_style_rename(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiStyleRename(target, comparison)),
+                OpenAiEditRequest::BlankTable(tab, target) =>
+                    provider.generate_blank_table(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|()| ModelOutput::OpenAiBlankTable(tab, target)),
                 OpenAiEditRequest::BodyParagraphInsert(tab, target) =>
                     provider.generate_body_paragraph_insert(request, &key, cancellation, REQUEST_TIMEOUT)
                         .map(|()| ModelOutput::OpenAiBodyParagraphInsert(tab, target)),

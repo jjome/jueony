@@ -269,6 +269,10 @@ pub(crate) struct CheckedDirectory {
 }
 
 impl CheckedDirectory {
+    pub(super) fn handles(&self) -> &[File] {
+        &self.ancestors
+    }
+
     pub(crate) fn open(path: &Path) -> Result<Self, LinkedFolderError> {
         Self::open_shared(path, FILE_SHARE_READ)
     }

@@ -23,3 +23,5 @@ pub use linked_original::{LinkedOriginal, OpenedLinkedOriginal};
 pub(crate) use linked_original::LinkedFileSnapshot;
 mod work_root;
 pub use work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
+mod mutation_service;
+pub use mutation_service::{PreparedWorkspaceCopy, PreparedWorkspaceEdit, WorkspaceMutations};

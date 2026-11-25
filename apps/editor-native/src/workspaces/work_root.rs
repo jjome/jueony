@@ -100,6 +100,22 @@ pub struct ResolvedWorkspaceDirectory {
 }
 
 impl ResolvedWorkspaceDirectory {
+    pub(super) fn target_handle(&self) -> Result<&File, LinkedFolderError> {
+        self._target.handles().last().ok_or(LinkedFolderError::InvalidRoot)
+    }
+
+    pub(super) fn mutation_scopes(&self) -> Result<Vec<LinkedFileIdentity>, LinkedFolderError> {
+        let root_index = self._root.handles().len() - 1;
+        let mut scopes = self._target.handles().get(root_index..).ok_or(LinkedFolderError::InvalidRoot)?
+            .iter().rev().map(LinkedFileIdentity::read).collect::<std::io::Result<Vec<_>>>()?;
+        let root = self._root.identity()?;
+        if scopes.last() != Some(&root) {
+            // A drive-root handle is held separately from its descendants.
+            scopes.push(root);
+        }
+        Ok(scopes)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -113,6 +129,8 @@ pub struct OpenedWorkspaceFile {
 }
 
 impl OpenedWorkspaceFile {
+    pub(super) fn directory(&self) -> &ResolvedWorkspaceDirectory { &self._directory }
+
     pub fn path(&self) -> &Path { &self.path }
 
     pub fn file(&self) -> &File { &self.file }

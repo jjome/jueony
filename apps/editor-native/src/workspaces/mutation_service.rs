@@ -1,0 +1,178 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::mutation_lock_store::{MutationLockStore, MutationLocks};
+use crate::mutation_policy::{Endpoint, Operation, Prepared};
+
+use super::{FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot};
+
+type Decision = Prepared<(), Binding>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Binding {
+    Target(PathBuf, Vec<LinkedFileIdentity>),
+    Lock(LinkedFileIdentity),
+}
+
+pub struct WorkspaceMutations<'a> {
+    root: &'a WorkspaceRoot,
+    policy_directory: PathBuf,
+    locks: MutationLockStore,
+}
+
+pub struct PreparedWorkspaceEdit {
+    relative: FolderRelativePath,
+    policy_directory: PathBuf,
+    decision: Decision,
+}
+
+pub struct PreparedWorkspaceCopy {
+    relative: FolderRelativePath,
+    policy_directory: PathBuf,
+    decision: Decision,
+}
+
+impl<'a> WorkspaceMutations<'a> {
+    /// The policy directory must be the private directory of the active workspace.
+    pub fn new(root: &'a WorkspaceRoot, policy_directory: PathBuf) -> io::Result<Self> {
+        let locks = MutationLockStore::new(policy_directory.clone())?;
+        Ok(Self { root, policy_directory, locks })
+    }
+
+    pub fn protect_file(&self, relative: &FolderRelativePath, protect: bool) -> io::Result<()> {
+        let file = self.root.open_file(relative).map_err(io::Error::other)?;
+        self.locks.set_protected(file.file(), protect)
+    }
+
+    pub fn protect_directory(&self, relative: &FolderRelativePath, protect: bool) -> io::Result<()> {
+        let directory = self.root.resolve(relative).map_err(io::Error::other)?;
+        self.locks.set_protected(directory.target_handle().map_err(io::Error::other)?, protect)
+    }
+
+    pub fn prepare_edit(&self, relative: FolderRelativePath) -> io::Result<PreparedWorkspaceEdit> {
+        let decision = self.locks.with_policy(|locks| {
+            let (_, endpoint) = self.inspect_edit(&relative, locks)?;
+            Prepared::prepare(Operation::Change(()), |_| Ok::<_, io::Error>(endpoint_once(&endpoint)))
+                .map_err(denied)
+        })?;
+        Ok(PreparedWorkspaceEdit { relative, policy_directory: self.policy_directory.clone(), decision })
+    }
+
+    /// Revalidates both the active workspace binding and policy before an in-memory edit.
+    /// The callback may inspect the checked file but must not replace it on disk.
+    pub fn apply_edit<T>(
+        &self, prepared: PreparedWorkspaceEdit, apply: impl FnOnce(&OpenedWorkspaceFile) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.check_policy_directory(&prepared.policy_directory)?;
+        self.locks.with_policy(|locks| {
+            let (file, endpoint) = self.inspect_edit(&prepared.relative, locks)?;
+            prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
+            apply(&file)
+        })
+    }
+
+    pub fn prepare_copy(&self, relative: FolderRelativePath) -> io::Result<PreparedWorkspaceCopy> {
+        let decision = self.locks.with_policy(|locks| {
+            let (_, _, endpoint) = self.inspect_copy(&relative, locks)?;
+            Prepared::prepare(Operation::CreateCopy(()), |_| Ok::<_, io::Error>(endpoint_once(&endpoint)))
+                .map_err(denied)
+        })?;
+        Ok(PreparedWorkspaceCopy { relative, policy_directory: self.policy_directory.clone(), decision })
+    }
+
+    pub fn publish_copy(&self, prepared: PreparedWorkspaceCopy, bytes: &[u8]) -> io::Result<()> {
+        self.check_policy_directory(&prepared.policy_directory)?;
+        self.locks.with_policy(|locks| {
+            let (_held, path, endpoint) = self.inspect_copy(&prepared.relative, locks)?;
+            prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
+            crate::native_storage::write_new_output(&path, bytes)
+        })
+    }
+
+    fn check_policy_directory(&self, expected: &Path) -> io::Result<()> {
+        if self.policy_directory != expected {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "active workspace changed"));
+        }
+        Ok(())
+    }
+
+    fn inspect_edit(&self, relative: &FolderRelativePath, locks: &MutationLocks)
+        -> io::Result<(OpenedWorkspaceFile, Endpoint<Binding>)> {
+        let file = self.root.open_file(relative).map_err(io::Error::other)?;
+        let mut scopes = file.directory().mutation_scopes().map_err(io::Error::other)?;
+        scopes.insert(0, LinkedFileIdentity::read(file.file())?);
+        let endpoint = endpoint(file.path(), true, scopes, locks);
+        Ok((file, endpoint))
+    }
+
+    fn inspect_copy(&self, relative: &FolderRelativePath, locks: &MutationLocks)
+        -> io::Result<(ResolvedWorkspaceDirectory, PathBuf, Endpoint<Binding>)> {
+        let relative = relative.as_path();
+        let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "copy destination requires a file name"));
+        };
+        let parent = FolderRelativePath::parse(parent).map_err(io::Error::other)?;
+        let directory = self.root.resolve(&parent).map_err(io::Error::other)?;
+        let path = directory.path().join(name);
+        let exists = match std::fs::symlink_metadata(&path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
+        let endpoint = endpoint(&path, exists, directory.mutation_scopes().map_err(io::Error::other)?, locks);
+        Ok((directory, path, endpoint))
+    }
+}
+
+fn endpoint(path: &Path, exists: bool, scopes: Vec<LinkedFileIdentity>, locks: &MutationLocks) -> Endpoint<Binding> {
+    let protected_by = locks.protecting(scopes.iter().copied()).map(Binding::Lock);
+    Endpoint { binding: Binding::Target(path.to_owned(), scopes), exists, protected_by }
+}
+
+fn endpoint_once(endpoint: &Endpoint<Binding>) -> Endpoint<Binding> {
+    Endpoint { binding: endpoint.binding.clone(), exists: endpoint.exists, protected_by: endpoint.protected_by.clone() }
+}
+
+fn denied(error: crate::mutation_policy::Denial<Binding, io::Error>) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_ancestor_lock_blocks_edit_and_copy_after_reopen() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root_path = scratch.path().join("root");
+        let policy = scratch.path().join("policy");
+        std::fs::create_dir(&policy)?;
+        std::fs::create_dir_all(root_path.join("protected/nested"))?;
+        let source = root_path.join("protected/nested/source.hwpx");
+        std::fs::write(&source, b"synthetic")?;
+        let (root, _) = WorkspaceRoot::capture(&root_path).map_err(io::Error::other)?;
+        let relative = |name: &str| FolderRelativePath::parse(Path::new(name)).map_err(io::Error::other);
+        let service = WorkspaceMutations::new(&root, policy.clone())?;
+        let edit = service.prepare_edit(relative("protected/nested/source.hwpx")?)?;
+        let blocked = service.prepare_copy(relative("protected/nested/copy.hwpx")?)?;
+        service.protect_directory(&relative("protected")?, true)?;
+        let reopened = WorkspaceMutations::new(&root, policy)?;
+        assert!(reopened.apply_edit(edit, |_| -> io::Result<()> { panic!("stale edit applied") }).is_err());
+        assert!(reopened.publish_copy(blocked, b"copy").is_err());
+        assert!(!root_path.join("protected/nested/copy.hwpx").exists());
+        let copy = reopened.prepare_copy(relative("allowed.hwpx")?)?;
+        reopened.publish_copy(copy, b"copy")?;
+        assert_eq!(std::fs::read(root_path.join("allowed.hwpx"))?, b"copy");
+        assert_eq!(std::fs::read(&source)?, b"synthetic");
+        reopened.protect_directory(&relative("protected")?, false)?;
+        let edit = reopened.prepare_edit(relative("protected/nested/source.hwpx")?)?;
+        reopened.protect_file(&relative("protected/nested/source.hwpx")?, true)?;
+        assert!(reopened.apply_edit(edit, |_| -> io::Result<()> { panic!("file lock bypassed") }).is_err());
+        reopened.protect_file(&relative("protected/nested/source.hwpx")?, false)?;
+        let edit = reopened.prepare_edit(relative("protected/nested/source.hwpx")?)?;
+        reopened.apply_edit(edit, |file| {
+            assert_eq!(file.file().metadata()?.len(), 9);
+            Ok(())
+        })
+    }
+}

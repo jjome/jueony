@@ -5,7 +5,8 @@ use super::{
 use crate::workspaces::{CheckedDirectory, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA: u32 = 1;
+const LEGACY_SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const FILE_SUFFIX: &str = "final-two-line-recordings.json";
 
@@ -27,6 +28,8 @@ pub struct FinalTwoLineRecording {
     pub local_style: String,
     pub english_style: String,
     pub direction: FinalTwoLineDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_format: Option<[u8; 32]>,
 }
 
 impl FinalTwoLineRecording {
@@ -84,20 +87,28 @@ impl MacroStore {
             return Err(MacroStoreError::TooLarge);
         }
         entries.insert(index, Entry { name: name.to_owned(), recipe: recipe.clone() });
-        self.publish(&path, previous.as_deref(), workspace, SCHEMA, &entries, decode)
+        let schema = if entries.iter().any(|entry| entry.recipe.resolved_format.is_some()) {
+            SCHEMA
+        } else {
+            LEGACY_SCHEMA
+        };
+        self.publish(&path, previous.as_deref(), workspace, schema, &entries, decode)
     }
 }
 
 fn decode(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Entry>, MacroStoreError> {
     let Some(bytes) = bytes else { return Ok(Vec::new()) };
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
-    if header.schema != SCHEMA {
+    if !(LEGACY_SCHEMA..=SCHEMA).contains(&header.schema) {
         return Err(MacroStoreError::UnsupportedSchema(header.schema));
     }
     let saved: Snapshot<Vec<Entry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
     if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
         || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
-        || saved.definitions.iter().any(|entry| !valid_name(&entry.name) || !entry.recipe.valid())
+        || saved.definitions.iter().any(|entry| {
+            !valid_name(&entry.name) || !entry.recipe.valid()
+                || (header.schema == LEGACY_SCHEMA && entry.recipe.resolved_format.is_some())
+        })
     {
         return Err(MacroStoreError::CorruptSnapshot);
     }

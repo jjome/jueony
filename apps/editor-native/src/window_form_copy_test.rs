@@ -1644,7 +1644,7 @@ fn native_final_two_line_macro_library_records_atomically() {
                 else { panic!("workspace creation") };
             macros.save_final_two_line_recording(workspace, "fixture", &FinalTwoLineRecording {
                 format: recorded, source: "fixture".into(), lines: ["a".into(), "b".into()],
-                local_style: "본문".into(), english_style: "Body".into(), direction: FinalTwoLineDirection::Default,
+                local_style: "본문".into(), english_style: "Body".into(), direction: FinalTwoLineDirection::Default, resolved_format: None,
             }).unwrap();
             let sidecar = directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", workspace.get()));
             let old = fs::read(&sidecar).unwrap();
@@ -1674,6 +1674,7 @@ fn native_final_two_line_macro_library_records_atomically() {
             let recipe = MacroStore::open(&directory).unwrap()
                 .load_final_two_line_recording(workspace, "두 줄 합성 기록").unwrap().unwrap();
             assert_eq!(recipe.lines, [" 첫🚀", "둘째"]);
+            assert!(recipe.resolved_format.is_some());
             let output = scratch.path().join(format!("saved.{ext}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let revision = editor.open_file(output).unwrap();

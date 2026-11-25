@@ -119,6 +119,21 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
             assert_ne!(insertion_shape, source_runs[5]);
             let caret = TextPosition { paragraph: target, byte: BODY.len() };
             let review = document.review_final_two_line_paste(caret, ["첫🚀", "둘째"]).unwrap();
+            let mut renumbered = EngineDocument::open(&source).unwrap();
+            let mut model = renumbered.core.document().clone();
+            let paragraph = &mut model.sections[0].paragraphs[0];
+            let new_para_id = u16::try_from(model.doc_info.para_shapes.len()).unwrap();
+            model.doc_info.para_shapes.push(model.doc_info.para_shapes[usize::from(paragraph.para_shape_id)].clone());
+            paragraph.para_shape_id = new_para_id;
+            for run in &mut paragraph.char_shapes {
+                let new_id = u32::try_from(model.doc_info.char_shapes.len()).unwrap();
+                model.doc_info.char_shapes.push(model.doc_info.char_shapes[run.char_shape_id as usize].clone());
+                run.char_shape_id = new_id;
+            }
+            renumbered.core.set_document(model);
+            let renumbered_review = renumbered.review_final_two_line_paste(caret, ["첫🚀", "둘째"]).unwrap();
+            assert_ne!(review, renumbered_review);
+            assert_eq!(review.resolved_format(), renumbered_review.resolved_format());
             document.paste_body(caret, caret, &["첫🚀", "둘째"]).unwrap();
 
             let output = document.encode(format).unwrap();

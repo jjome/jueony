@@ -984,8 +984,11 @@ fn final_two_line_store_shares_gate_and_preserves_legacy_on_failure() {
         local_style: "본문".into(),
         english_style: "Body".into(),
         direction: FinalTwoLineDirection::Ltr,
+        resolved_format: None,
     };
-    let hwpx = FinalTwoLineRecording { format: FinalTwoLineFormat::Hwpx, ..recipe.clone() };
+    let hwpx = FinalTwoLineRecording {
+        format: FinalTwoLineFormat::Hwpx, resolved_format: Some([7; 32]), ..recipe.clone()
+    };
     let command = json!({
         "kind":"replace","section":0,"paragraph":0,"start":0,"end":1,
         "paragraph_before":"a","replacement":"b"
@@ -1020,6 +1023,15 @@ fn final_two_line_store_shares_gate_and_preserves_legacy_on_failure() {
     assert_eq!(reopened.load_final_two_line_recording(workspace, "동명").unwrap(), Some(recipe.clone()));
     assert_eq!(reopened.load_final_two_line_recording(workspace, "HWPX").unwrap(), Some(hwpx.clone()));
     assert!(matches!(reopened.save_final_two_line_recording(workspace, "동명", &hwpx), Err(MacroStoreError::NameInUse)));
+
+    let mut malformed: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(malformed["schema"], 2);
+    malformed["definitions"][0]["recipe"]["resolved_format"] = json!([7]);
+    let bad_digest = serde_json::to_vec(&malformed).unwrap();
+    fs::write(&path, &bad_digest).unwrap();
+    assert!(matches!(reopened.load_final_two_line_recording(workspace, "HWPX"), Err(MacroStoreError::CorruptSnapshot)));
+    assert!(matches!(reopened.save_final_two_line_recording(workspace, "HWPX", &hwpx), Err(MacroStoreError::CorruptSnapshot)));
+    assert_eq!(fs::read(&path).unwrap(), bad_digest);
 
     let corrupt = b"{broken";
     fs::write(&path, corrupt).unwrap();

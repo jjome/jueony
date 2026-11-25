@@ -2466,8 +2466,12 @@ pub struct FinalTwoLinePasteEvidence {
     direction: u8,
     source_shapes: Vec<u32>,
     insertion_shape_bytes: Vec<u8>,
+    resolved_format: [u8; 32],
 }
 impl FinalTwoLinePasteEvidence {
+    /// Format fingerprint for this reviewed source, independent of local shape IDs.
+    pub fn resolved_format(&self) -> [u8; 32] { self.resolved_format }
+
     /// Portable review fields. Character shapes and document addresses remain local.
     pub fn source_style(&self) -> (&str, &str, &str, Option<bool>) {
         (

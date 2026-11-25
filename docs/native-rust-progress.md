@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 65.4%** · 기능별 실행 작업 완료 161/246 · 부분 77
+**전체 구현 완료율 65.9%** · 기능별 실행 작업 완료 162/246 · 부분 76
 
-검증 81/246 · 부분 156 · Agent 64/121 · 부분 20
+검증 82/246 · 부분 155 · Agent 64/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -23,7 +23,7 @@
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 4/4 | 3/4 · 부분 1 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 10/21 · 부분 6 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
-| [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 8/11 · 부분 3 | 4/11 · 부분 7 | 1/7 · 부분 4 | [NR-22](#nr-22) |
+| [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 9/11 · 부분 2 | 5/11 · 부분 6 | 1/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 2/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
@@ -342,7 +342,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [G009](<features/03-references-and-rag.md#g009>) 폴더 없이 참고 파일 첨부 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-22-reference-drop-paste.md) |
 | [G010](<features/03-references-and-rag.md#g010>) 임시 자료의 업무·채팅 격리 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | — | [Windows 구현과 검증 근거](evidence/native-rust/nr-22-folderless-reference.md) |
-| [G011](<features/03-references-and-rag.md#g011>) 자료 원본을 모델 시스템 명령과 분리 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | — | [Claude·HyperCLOVA 승인 자료 데이터](evidence/native-rust/nr-22-g011-claude-clova-reference-data.md) · [참고 승인 조립의 데이터 구획](evidence/native-rust/nr-22-n033-top1-c13a.md) · [현재 네이티브 공급자의 참고 데이터 구획과 호환 방식 공백](evidence/native-rust/nr-22-g011-provider-paths-819943.md) · [OpenAI 호환 로컬 포트·자료 역할 분리와 리디렉션 차단](evidence/native-rust/nr-22-g011-openai-compatible-loopback.md) · [로컬 모델 채팅 작업자의 사용자 승인·실행·취소](evidence/native-rust/nr-22-g011-local-chat-worker.md) · [격리 Win32 로컬 포트·모델 선택과 동의·응답·취소](evidence/native-rust/nr-22-g011-local-chat-menu.md) |
+| [G011](<features/03-references-and-rag.md#g011>) 자료 원본을 모델 시스템 명령과 분리 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | — | [Claude·HyperCLOVA 승인 자료 데이터](evidence/native-rust/nr-22-g011-claude-clova-reference-data.md) · [참고 승인 조립의 데이터 구획](evidence/native-rust/nr-22-n033-top1-c13a.md) · [현재 네이티브 공급자의 참고 데이터 구획과 호환 방식 공백](evidence/native-rust/nr-22-g011-provider-paths-819943.md) · [OpenAI 호환 로컬 포트·자료 역할 분리와 리디렉션 차단](evidence/native-rust/nr-22-g011-openai-compatible-loopback.md) · [로컬 모델 채팅 작업자의 사용자 승인·실행·취소](evidence/native-rust/nr-22-g011-local-chat-worker.md) · [격리 Win32 로컬 포트·모델 선택과 동의·응답·취소](evidence/native-rust/nr-22-g011-local-chat-menu.md) · [5개 어댑터 자료 역할 분리 및 로컬 발췌 동의 E2E](evidence/native-rust/nr-22-g011-local-citation-e2e.md) |
 | [G084](<features/03-references-and-rag.md#g084>) 명시한 자료의 메모리 문자열 검색 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | ☐ 미연결 | [선택 자료 검색과 읽기 전 소유 검증](evidence/native-rust/nr-22-g084-selected-search.md) |
 | [G085](<features/03-references-and-rag.md#g085>) 검색 코퍼스 21파일·정답 질문 22개 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-22-g085-native-corpus.md) |
 | [G126](<features/03-references-and-rag.md#g126>) PDF·Word·Excel 참고 자료 추출 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | ◐ 부분 | [PDF·DOCX·XLSX 혼합 검색 및 인용 승인](evidence/native-rust/nr-20-hyperclova-mixed-citations.md) · [자료별 선택·목적지·원본 검증](evidence/native-rust/nr-22-targeted-validation.md) · [Windows 선택형 OCR의 참고 자료 경계 및 성공·실패 검증](evidence/native-rust/nr-22-g126-ocr-boundary-2606.md) · [직접 연결한 스캔 PDF 한 쪽의 로컬 OCR 인용](evidence/native-rust/nr-22-g126-linked-ocr-6d8d.md) |

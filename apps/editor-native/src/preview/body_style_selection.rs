@@ -201,10 +201,14 @@ impl Preview {
     }
 
     pub(crate) fn current_style_rename_id(&self) -> Option<u8> {
+        self.current_body_style_id().filter(|id| *id != 0)
+    }
+
+    pub(crate) fn current_body_style_id(&self) -> Option<u8> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
             return None;
         }
-        self.editor.paragraph_style(self.version, self.caret.paragraph).ok().filter(|id| *id != 0)
+        self.editor.paragraph_style(self.version, self.caret.paragraph).ok()
     }
 
     pub(crate) fn prepare_next_style_review(
@@ -235,6 +239,28 @@ impl Preview {
     ) -> Result<(), crate::agent_review::AgentEditError> {
         self.check_next_style_review(&review, scope)?;
         let version = review.approve().apply(&mut self.editor, self.version, self.caret, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
+    pub(crate) fn capture_style_creation(
+        &self, tab: crate::document_tabs::DocumentTabId, source: u8, name: &str,
+    ) -> Result<(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
+        crate::agent_review::style_create::CreateStyleReview::capture(
+            &self.editor, self.version, tab, source, name, self.preferred_format(),
+        )
+    }
+
+    pub(crate) fn check_style_creation(
+        &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_create::CreateStyleReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        review.check(&self.editor, self.version, tab)
+    }
+
+    pub(crate) fn apply_style_creation(
+        &mut self, tab: crate::document_tabs::DocumentTabId, review: crate::agent_review::style_create::CreateStyleReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, _) = review.approve().apply(&mut self.editor, self.version, tab)?;
         self.refresh_formatted_body(version);
         Ok(())
     }

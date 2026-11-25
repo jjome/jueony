@@ -355,6 +355,18 @@ impl OpenAiResponses {
             "Propose bolding the locally selected header or footer line at slot 0.")
     }
 
+    pub const STYLE_CREATE_PROMPT: &str = "로컬 슬롯의 문단 스타일 생성을 제안하세요.";
+
+    pub fn generate_style_create(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::STYLE_CREATE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "create_paragraph_style",
+            "Propose creating the locally specified paragraph style at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

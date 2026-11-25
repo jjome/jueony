@@ -244,6 +244,16 @@ impl Jueony {
         self.host.apply_character_style(version, selection, style)
     }
 
+    /// Reads the saved paragraph and character shape IDs at this document version.
+    #[cfg(windows)]
+    pub fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {
+        self.host.picture_document(version)?.paragraph_style_shape_ids(style)
+            .map_err(|error| match error {
+                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+                _ => DocumentError::Unsupported,
+            })
+    }
+
     /// Adds one paragraph style reusing the source definition's stored shapes.
     /// Returns the revision and new document-local style ID.
     pub fn create_paragraph_style(

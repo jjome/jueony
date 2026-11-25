@@ -61,6 +61,9 @@ pub(crate) mod next_paragraph_style;
 #[path = "agent_review/style_rename_tests.rs"]
 mod style_rename_tests;
 #[cfg(windows)]
+#[path = "agent_review/style_create.rs"]
+pub(crate) mod style_create;
+#[cfg(windows)]
 #[path = "agent_review/style_rename.rs"]
 pub(crate) mod style_rename;
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]

@@ -3,6 +3,9 @@ use std::sync::Arc;
 #[path = "rectangle_resize_recording.rs"]
 mod rectangle_resize_recording;
 pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizeProposal};
+#[path = "simple_table_row_recording.rs"]
+mod simple_table_row_recording;
+pub use simple_table_row_recording::{SimpleTableRowRecipe, SimpleTableRowReview, ApprovedSimpleTableRow};
 use rectangle_resize_recording::RectangleResize;
 use sha2::{Digest, Sha256};
 

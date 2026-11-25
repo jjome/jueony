@@ -58,6 +58,9 @@ impl WindowState {
             .protection_row(store)?.filter(|(current, ..)| *current == token)
             .ok_or("선택한 작업 항목이 바뀌었습니다.")?;
         let status = service.set_item_protection(&selected, protect)?;
+        drop(_held);
+        drop(tree);
+        self.update_tab_name();
         self.set_notice(owner, protection_label(&status));
         Ok(())
     }

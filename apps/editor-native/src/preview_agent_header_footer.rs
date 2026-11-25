@@ -24,6 +24,62 @@ pub(crate) struct HeaderFooterCreationReview {
 
 pub(crate) struct ApprovedHeaderFooterCreation(HeaderFooterCreationReview);
 
+pub(crate) struct HeaderFooterDeletionReview {
+    tab: DocumentTabId,
+    target: HeaderFooterSelection,
+}
+
+pub(crate) struct ApprovedHeaderFooterDeletion(HeaderFooterDeletionReview);
+
+impl HeaderFooterDeletionReview {
+    pub(crate) fn respond(self, confirmed: bool) -> Option<ApprovedHeaderFooterDeletion> {
+        confirmed.then_some(ApprovedHeaderFooterDeletion(self))
+    }
+}
+
+impl Preview {
+    pub(crate) fn prepare_header_footer_deletion(
+        &self, tab: DocumentTabId, kind: HeaderFooterKind,
+    ) -> Result<(HeaderFooterDeletionReview, crate::agent_review::AgentReviewText), DocumentError> {
+        let target = self.header_footer_for_deletion(kind)?.ok_or(DocumentError::Unsupported)?;
+        self.check_header_footer_deletion_context(&target)?;
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let scope = format!("{}구역 · {pages} {name} · 현재 {}쪽", target.address.anchor.section + 1, u64::from(target.page) + 1);
+        let comparison = crate::agent_review::AgentReviewText {
+            before: format!("{scope}\r\n{}", if target.original.is_empty() { "(빈 내용)" } else { &target.original }),
+            after: format!("{scope} 직접 선언 삭제\r\n이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다. 이전 구역의 정의가 표시될 수 있습니다."),
+            changed: 1,
+        };
+        Ok((HeaderFooterDeletionReview { tab, target }, comparison))
+    }
+
+    fn check_header_footer_deletion_context(&self, target: &HeaderFooterSelection) -> Result<(), DocumentError> {
+        let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::InvalidRange)?;
+        if (version, caret, caret.paragraph.section) != (target.version, target.caret, target.address.anchor.section)
+            || self.editor.caret_rect(version, caret)?.page_index != target.page
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.verify_header_footer_selection(target, true)
+    }
+
+    pub(crate) fn apply_header_footer_deletion(
+        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterDeletion,
+    ) -> Result<(), DocumentError> {
+        let ApprovedHeaderFooterDeletion(review) = approved;
+        if tab != Some(review.tab) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.check_header_footer_deletion_context(&review.target)?;
+        self.delete_header_footer(review.target)
+    }
+}
+
 impl HeaderFooterCreationReview {
     pub(crate) fn respond(self, confirmed: bool) -> Option<ApprovedHeaderFooterCreation> {
         confirmed.then_some(ApprovedHeaderFooterCreation(self))

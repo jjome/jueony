@@ -295,6 +295,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_header_footer_deletion(
+        &self, preview: &Preview, tab: crate::document_tabs::DocumentTabId, kind: jueony_editor_native::HeaderFooterKind,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.prepare_header_footer_deletion(tab, kind)
+                .map_err(|_| "현재 구역에 직접 선언된 단순 한 줄 머리말 또는 꼬리말을 선택하세요.")?;
+            Ok((PendingDocumentEdit::HeaderFooterDeletion(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_header_footer_bold(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::preview::HeaderFooterBoldReview,
@@ -483,6 +493,9 @@ impl ModelSession {
             PendingDocumentEdit::HeaderFooterCreation(target) => preview
                 .apply_header_footer_creation(tab.and_then(crate::document_tabs::DocumentTabId::new), target.respond(true).unwrap())
                 .map(|()| true).map_err(story_creation_error),
+            PendingDocumentEdit::HeaderFooterDeletion(target) => preview
+                .apply_header_footer_deletion(tab.and_then(crate::document_tabs::DocumentTabId::new), target.respond(true).unwrap())
+                .map(|()| true).map_err(|_| "확인한 머리말·꼬리말이 바뀌었거나 이 정의를 삭제할 수 없습니다.".into()),
             PendingDocumentEdit::HeaderFooterAlignment(original_tab, target) => {
                 if tab != original_tab {
                     Err("확인한 머리말·꼬리말 탭이 바뀌었습니다.".into())

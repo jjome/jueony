@@ -3,6 +3,8 @@ use super::*;
 #[path = "table_calculation_dialog.rs"]
 mod dialog;
 
+const CALCULATION_STALE: &str = "선택 또는 원본이 바뀌었거나 원본을 읽을 수 없습니다. 다시 계산하세요.";
+
 impl WindowState {
     pub(super) fn run_table_formula_fill(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
@@ -44,12 +46,17 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 표 계산을 실행할 수 없습니다.");
         }
         self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에는 표 계산을 적용할 수 없습니다.");
+        }
+        let can_apply = || self.active_document_tab() == tab && self.active_document_allows_cell_edit();
         let target = self.preview.borrow().calculation_target();
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
-        let initial_formula = self.preview.borrow().adjacent_stored_sum(target);
-        let refresh = self.preview.borrow().adjacent_sum_refresh(target);
+        let initial_formula = self.preview.borrow().adjacent_stored_sum(&target);
+        let refresh = self.preview.borrow().adjacent_sum_refresh(&target);
         let summary = refresh.as_ref().map(|(cell, approval)| format!(
             "왼쪽 저장 수식 · {}행 {}열 · 필드 {}\r\n{}   저장 {} → 계산 {}",
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, approval.field_id(),
@@ -58,20 +65,23 @@ impl WindowState {
         let refresh_approved = std::cell::Cell::new(false);
         let approval = dialog::approve_calculation(hwnd, &|formula, format| {
             self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
-                .preview_calculation(target, formula, format).map_err(|error| match error {
+                .preview_calculation(&target, formula, format).map_err(|error| match error {
                 DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 계산하세요.",
                 DocumentError::InvalidTableFormula => "수식과 참조 셀을 확인하세요.",
                 _ => "선택한 셀을 계산할 수 없습니다.",
             })
         }, Some(&|formula, format, calculated| {
-            self.preview.try_borrow().ok()?.sum_preview_matches_stored(target, formula, format, calculated)
+            self.preview.try_borrow().ok()?.sum_preview_matches_stored(&target, formula, format, calculated)
         }), initial_formula.as_deref(), summary.as_deref().map(|text| (text, &refresh_approved)));
         if refresh_approved.get() && !self.file_prompt.get() && !self.tsf_is_composing() {
+            if !can_apply() {
+                return self.set_notice(hwnd, "선택 또는 원본 보호 상태가 바뀌었습니다. 다시 계산하세요.");
+            }
             if let Some((_, approval)) = refresh {
-                self.run_edit_key(hwnd, |preview| match preview.apply_adjacent_sum_refresh(target, approval) {
+                self.run_edit_key(hwnd, |preview| match preview.apply_adjacent_sum_refresh(&target, approval) {
                     Ok(true) => preview.show_notice("왼쪽 저장 수식 결과를 갱신했습니다."),
                     Ok(false) => preview.show_notice("저장된 수식 결과가 이미 같습니다."),
-                    Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
+                    Err(DocumentError::StaleVersion) => preview.show_notice(CALCULATION_STALE),
                     Err(_) => preview.show_notice("저장 수식 결과를 갱신할 수 없습니다."),
                 });
             }
@@ -85,11 +95,14 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
+        if !can_apply() {
+            return self.set_notice(hwnd, "선택 또는 원본 보호 상태가 바뀌었습니다. 다시 계산하세요.");
+        }
         self.run_edit_key(hwnd, |preview| {
-            match preview.apply_calculation(target, &approval.formula, approval.format, &approval.value) {
+            match preview.apply_calculation(&target, &approval.formula, approval.format, &approval.value) {
                 Ok(true) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
                 Ok(false) => preview.show_notice("셀의 기존 값과 계산 결과가 같습니다."),
-                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
+                Err(DocumentError::StaleVersion) => preview.show_notice(CALCULATION_STALE),
                 Err(_) => preview.show_notice("계산 결과를 적용할 수 없습니다."),
             }
         });
@@ -101,7 +114,7 @@ mod tests {
     use super::*;
     use crate::preview::CalculationFormat;
     use super::super::window_tabs_test::{click_table_cell, shortcut};
-    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision, TextPosition};
+    use jueony_editor_native::{CellParagraph, DocumentFormat, Paragraph, TableDimensions, TablePrecision, TextPosition};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -133,6 +146,34 @@ mod tests {
 
     thread_local! {
         static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+        static SOURCE_CHANGE: RefCell<Option<SourceChange>> = const { RefCell::new(None) };
+        static SOURCE_LOCK: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
+        static SAVE_ERROR_OBSERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    enum SourceChange {
+        Replace(PathBuf),
+        Lock(PathBuf),
+    }
+
+    unsafe extern "system" fn close_save_error(code: i32, word: WPARAM, data: LPARAM) -> LRESULT {
+        use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, CWPRETSTRUCT, GetClassNameW, PostMessageW, WM_INITDIALOG, WM_SHOWWINDOW};
+        if code >= 0 && !SAVE_ERROR_OBSERVED.get() {
+            let message = unsafe { &*(data.0 as *const CWPRETSTRUCT) };
+            if matches!(message.message, WM_INITDIALOG | WM_SHOWWINDOW) {
+                let mut class = [0_u16; 16];
+                let class_len = unsafe { GetClassNameW(message.hwnd, &mut class) }.max(0) as usize;
+                let mut title = [0_u16; 32];
+                let length = unsafe { GetWindowTextW(message.hwnd, &mut title) }.max(0) as usize;
+                if class[..class_len].iter().copied().eq("#32770".encode_utf16())
+                    && title[..length].iter().copied().eq("Jueony".encode_utf16())
+                    && unsafe { PostMessageW(Some(message.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+                {
+                    SAVE_ERROR_OBSERVED.set(true);
+                }
+            }
+        }
+        unsafe { CallNextHookEx(None, code, word, data) }
     }
 
     #[test]
@@ -201,6 +242,109 @@ mod tests {
                 eprintln!("The isolated desktop is still busy and will be released at worker exit.");
             }
         }).join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires permission to create an inactive Win32 desktop"]
+    fn native_g122_calculation_menu_formats_and_late_source_guard() {
+        on_test_desktop("G122CalculationMenu", |_| {
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(owner).unwrap();
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut seed = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+            let table = editor.tables(seed, anchor).unwrap()[0];
+            let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+            for (column, replacement) in [(0, "2"), (1, "old"), (2, "neighbor")] {
+                seed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+                    version: seed, range: jueony_editor_native::CellTextRange { paragraph: cell(column), bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let menu = |command: MenuCommand| {
+                unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+            };
+            let run = |mode, cancel| {
+                DRIVER.replace(Some(Driver { preview: &state.preview, mode, cancel, attempts: 0, observed: false }));
+                assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                menu(MenuCommand::CalculateTableCell);
+                let _ = unsafe { KillTimer(Some(owner), 223) };
+                assert!(DRIVER.take().is_some_and(|driver| driver.observed));
+            };
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let bytes = editor.encode_document(seed, format).unwrap();
+                let path = scratch.path().join(format!("source.{extension}"));
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(owner, path.clone());
+                for (precision, grouped, expected) in [
+                    (TablePrecision::Integer, false, "1234"), (TablePrecision::Integer, true, "1,234"),
+                    (TablePrecision::OneDecimal, false, "1234.5"), (TablePrecision::OneDecimal, true, "1,234.5"),
+                    (TablePrecision::TwoDecimals, false, "1234.46"), (TablePrecision::TwoDecimals, true, "1,234.46"),
+                ] {
+                    state.preview.borrow_mut().open_file(path.clone()).unwrap();
+                    click_table_cell(&window, 0, 1, false);
+                    let before = stamp();
+                    let mode = Mode::Format { precision, grouped, expected };
+                    run(mode, true);
+                    menu(MenuCommand::Undo);
+                    assert_eq!(stamp(), before);
+                    run(mode, false);
+                    assert_eq!(stamp().revision, before.revision + 1, "{extension}/{expected}: {:?}", state.preview.borrow().notice());
+                    if precision == TablePrecision::Integer && !grouped {
+                        use std::os::windows::fs::OpenOptionsExt;
+                        use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROCRET};
+                        let approved = stamp();
+                        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+                        SAVE_ERROR_OBSERVED.set(false);
+                        let ui_thread = unsafe { GetWindowThreadProcessId(owner, None) };
+                        let hook = unsafe { SetWindowsHookExW(WH_CALLWNDPROCRET, Some(close_save_error), None, ui_thread) }.unwrap();
+                        let saved = state.save_file(owner, false);
+                        unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+                        assert!(!saved);
+                        assert!(SAVE_ERROR_OBSERVED.get());
+                        drop(lock);
+                        assert_eq!(stamp(), approved);
+                        assert!(state.preview.borrow().has_unsaved_changes());
+                        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                        println!("{extension}: failed document save showed an error and retained the unsaved calculation");
+                    }
+                    let output = scratch.path().join(format!("result-{expected}.{extension}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let saved = editor.open_file(output).unwrap();
+                    assert_eq!(editor.cell_paragraph(saved, cell(1)), Ok(expected));
+                    assert_eq!(editor.cell_paragraph(saved, cell(0)), Ok("2"));
+                    assert_eq!(editor.cell_paragraph(saved, cell(2)), Ok("neighbor"));
+                    menu(MenuCommand::Undo);
+                    let undone = stamp();
+                    menu(MenuCommand::Undo);
+                    assert_eq!(stamp(), undone);
+                    click_table_cell(&window, 0, 1, false);
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "old");
+                }
+                for (case, action) in [("selection", None), ("sharing-lock", Some(SourceChange::Lock(path.clone()))),
+                    ("same-bytes", Some(SourceChange::Replace(path.clone())))] {
+                    state.preview.borrow_mut().open_file(path.clone()).unwrap();
+                    click_table_cell(&window, 0, 1, false);
+                    let before = stamp();
+                    SOURCE_CHANGE.replace(action);
+                    run(if case == "selection" { Mode::Stale } else { Mode::Apply }, false);
+                    assert!(SOURCE_CHANGE.take().is_none());
+                    assert_eq!(SOURCE_LOCK.take().is_some(), case == "sharing-lock");
+                    assert_eq!(state.preview.borrow().notice(), Some(CALCULATION_STALE), "{extension}/{case}");
+                    menu(MenuCommand::Undo);
+                    assert_eq!(stamp(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("{extension}/{case}: no success status, edit or Undo");
+                }
+                println!("{extension}: 6 independently formatted results, cancel, reopen and one Undo");
+            }
+        });
     }
 
     fn create_owner() -> HWND {
@@ -330,7 +474,7 @@ mod tests {
             })));
             assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
             let approval = dialog::approve_calculation(owner, &|formula, format| {
-                preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
+                preview.borrow().preview_calculation(&target, formula, format).map_err(|_| "계산할 수 없습니다.")
             }, None, None, None).unwrap();
             let _ = unsafe { KillTimer(Some(owner), 221) };
             if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
@@ -351,7 +495,7 @@ mod tests {
         let approval = open_modal(false).unwrap();
 
         let mut preview = preview.borrow_mut();
-        let apply = preview.apply_calculation(target, &approval.formula, approval.format, &approval.value);
+        let apply = preview.apply_calculation(&target, &approval.formula, approval.format, &approval.value);
         let current = preview.page_with_version().unwrap().0;
         let expected = match mode {
             Mode::Apply => "3.00",
@@ -475,7 +619,7 @@ mod tests {
                 click_table_cell(&window, 0, 2, false);
                 let before_recalculation = current();
                 assert_eq!(state.preview.borrow_mut().apply_calculation(
-                    stale, "=SUM(A1:A2)", CalculationFormat::default(), "3.00",
+                    &stale, "=SUM(A1:A2)", CalculationFormat::default(), "3.00",
                 ), Err(DocumentError::StaleVersion));
                 assert_eq!(current(), before_recalculation);
                 let before_result = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
@@ -519,7 +663,7 @@ mod tests {
                     if !supported || cancel || stale {
                         assert_eq!(current(), before);
                         if supported && stale {
-                            assert_eq!(state.preview.borrow().notice(), Some("선택이 바뀌었습니다. 다시 계산하세요."));
+                            assert_eq!(state.preview.borrow().notice(), Some(CALCULATION_STALE));
                         }
                         continue;
                     }
@@ -651,7 +795,7 @@ mod tests {
         }
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
-            Some(Mode::Format { expected, .. }) => (w!("=1234.46"), expected),
+            Some(Mode::Format { expected, .. }) => (w!("=A1+1232.46"), expected),
             _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
             _ => (w!("=SUM(A1,1)"), "3.00"),
         };
@@ -685,7 +829,9 @@ mod tests {
                 if !click(dialog::GROUP_THOUSANDS) { return false; }
                 if !set(w!("=1234,46")) { return false; }
                 press(dialog::PREVIEW.into());
-                if !label().is_some_and(|text| text == "계산할 수 없습니다.") { return false; }
+                if !label().is_some_and(|text| matches!(text.as_str(), "계산할 수 없습니다." | "수식과 참조 셀을 확인하세요.")) {
+                    return false;
+                }
                 if !set(expression) { return false; }
                 press(IDOK.0 as usize);
                 if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
@@ -715,6 +861,20 @@ mod tests {
                 }
             }
         });
+        match SOURCE_CHANGE.with_borrow_mut(Option::take) {
+            Some(SourceChange::Replace(path)) => {
+                let mut displaced = path.as_os_str().to_owned();
+                displaced.push(".displaced");
+                std::fs::rename(&path, &displaced).unwrap();
+                std::fs::copy(displaced, path).unwrap();
+            }
+            Some(SourceChange::Lock(path)) => {
+                use std::os::windows::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+                SOURCE_LOCK.replace(Some(file));
+            }
+            None => {}
+        }
         press(if observed && !cancel && !matches!(mode, Some(Mode::FormulaCancel)) {
             IDOK.0 as usize
         } else {

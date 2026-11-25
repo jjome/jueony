@@ -1361,7 +1361,14 @@ impl Document {
         bytes: Range<usize>,
         replacement: &str,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
-        self.inner.replace_header_footer_text(address, bytes, replacement)
+        self.inner.replace_header_footer_text(address, bytes, replacement, false)
+    }
+
+    /// Replaces text while retaining the exact stored character shape and one rendered line.
+    pub fn replace_single_line_header_footer_text(
+        &mut self, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
+        self.inner.replace_header_footer_text(address, bytes, replacement, true)
     }
 
     pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {

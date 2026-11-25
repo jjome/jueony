@@ -3,6 +3,60 @@ use jueony_editor_native::{DocumentError, HeaderFooterKind, HeaderFooterPages, P
 use crate::document_tabs::DocumentTabId;
 use super::{HeaderFooterSelection, Preview};
 
+#[allow(dead_code)] // Internal A025 review port.
+pub(crate) struct HeaderFooterTextReview {
+    tab: DocumentTabId,
+    target: HeaderFooterSelection,
+    replacement: String,
+}
+
+#[allow(dead_code)]
+pub(crate) struct ApprovedHeaderFooterText(HeaderFooterTextReview);
+
+#[allow(dead_code)]
+impl HeaderFooterTextReview {
+    pub(crate) fn comparison(&self) -> (&str, &str) {
+        (&self.target.original, &self.replacement)
+    }
+
+    pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedHeaderFooterText> {
+        accepted.then_some(ApprovedHeaderFooterText(self))
+    }
+}
+
+#[allow(dead_code)]
+impl Preview {
+    pub(crate) fn review_header_footer_text(
+        &self, tab: DocumentTabId, kind: HeaderFooterKind, replacement: String,
+    ) -> Result<HeaderFooterTextReview, DocumentError> {
+        let target = self.basic_header_footer_review_target(kind)?;
+        self.editor.header_footer_bold(target.version, target.address)?;
+        if replacement == target.original || replacement.trim().is_empty()
+            || replacement.chars().count() > 4000
+            || replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(HeaderFooterTextReview { tab, target, replacement })
+    }
+
+    pub(crate) fn apply_header_footer_text_review(
+        &mut self, active_tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterText,
+    ) -> Result<bool, DocumentError> {
+        let ApprovedHeaderFooterText(HeaderFooterTextReview { tab, target, replacement }) = approved;
+        if active_tab != Some(tab) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.verify_header_footer_selection(&target, true)?;
+        let (bytes, replacement) = super::story_difference(&target.original, &replacement);
+        let updated = self.editor.replace_single_line_header_footer_text(jueony_editor_native::ReplaceHeaderFooterText {
+            version: target.version, address: target.address, bytes, replacement,
+        })?;
+        self.refresh_story_page(updated);
+        Ok(updated != target.version)
+    }
+}
+
 pub(crate) struct HeaderFooterAlignmentReview {
     target: HeaderFooterSelection,
     before: ParagraphAlignment,
@@ -147,6 +201,83 @@ mod tests {
             seed.replace_header_footer_text(address, 0..0, text).unwrap();
         }
         seed
+    }
+
+    #[test]
+    fn a025_text_review_preserves_the_exact_story_and_undo_in_both_formats() {
+        let mut seed = two_section_story_fixture();
+        let footer = seed.section_header_footers(0).unwrap().into_iter()
+            .find(|address| address.kind == rhwp_wrap::HeaderFooterKind::Footer).unwrap();
+        assert_eq!(seed.bold_header_footer(footer), Ok(true));
+        let scratch = tempfile::tempdir().unwrap();
+        let tab = DocumentTabId::new(1).unwrap();
+        let foreign_tab = DocumentTabId::new(2).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode(format).unwrap();
+            let path = scratch.path().join(format!("input.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            for (kind, original, other, sibling) in [
+                (HeaderFooterKind::Header, "Header target", HeaderFooterKind::Footer, "Footer target"),
+                (HeaderFooterKind::Footer, "Footer target", HeaderFooterKind::Header, "Header target"),
+            ] {
+                let mut view = Preview::new().unwrap();
+                view.open_file(path.clone()).unwrap();
+                let version = view.version;
+                let baseline = view.editor.page_layout(version, 0..3).unwrap().pages;
+                let replacement = "새 한글 문구";
+                let capture = |view: &Preview| view.review_header_footer_text(tab, kind, replacement.into()).unwrap();
+                let review = capture(&view);
+                assert_eq!(review.comparison(), (original, replacement));
+                assert!(review.respond(false).is_none());
+                assert!(matches!(view.review_header_footer_text(tab, kind, "첫째\u{2028}둘째".into()), Err(DocumentError::InvalidRange)));
+                let foreign = capture(&view).respond(true).unwrap();
+                assert_eq!(view.apply_header_footer_text_review(Some(foreign_tab), foreign), Err(DocumentError::StaleVersion));
+                let mut forged = capture(&view);
+                forged.target.address.control = view.header_footer_for_edit(other).unwrap().unwrap().1.control;
+                assert_eq!(view.apply_header_footer_text_review(Some(tab), forged.respond(true).unwrap()), Err(DocumentError::StaleVersion));
+                let later_page = capture(&view).respond(true).unwrap();
+                assert!(view.browse_page(PageDirection::Next).unwrap());
+                assert_eq!(view.apply_header_footer_text_review(Some(tab), later_page), Err(DocumentError::StaleVersion));
+                assert!(view.browse_page(PageDirection::Previous).unwrap());
+
+                let wrapped = view.review_header_footer_text(tab, kind, "Wrap ".repeat(180)).unwrap().respond(true).unwrap();
+                assert!(view.apply_header_footer_text_review(Some(tab), wrapped).is_err());
+                assert_eq!(view.version, version);
+                assert_eq!(view.editor.page_layout(version, 0..3).unwrap().pages, baseline);
+                assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+                let stale = capture(&view).respond(true).unwrap();
+                let (_, address, _) = view.header_footer_for_edit(kind).unwrap().unwrap();
+                assert_eq!(view.apply_header_footer_text(version, address, original, "User changed it"), Ok(true));
+                assert_ne!(view.version, version);
+                assert_eq!(view.apply_header_footer_text_review(Some(tab), stale), Err(DocumentError::StaleVersion));
+                view.open_file(path.clone()).unwrap();
+                let version = view.version;
+                let accepted = capture(&view).respond(true).unwrap();
+                assert_eq!(view.apply_header_footer_text_review(Some(tab), accepted), Ok(true));
+                assert_eq!(view.version.revision, version.revision + 1);
+                let altered = view.editor.page_layout(view.version, 0..3).unwrap().pages;
+                for index in [0, 1] {
+                    let before = run(&baseline[index], original);
+                    let after = run(&altered[index], replacement);
+                    assert_eq!(after.font_weight, before.font_weight);
+                    assert_eq!(after.font_size, before.font_size);
+                    assert_eq!(run(&altered[index], sibling), run(&baseline[index], sibling));
+                }
+                assert_eq!(altered[2], baseline[2]);
+                let output = scratch.path().join(format!("a025-{kind:?}.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reader = open();
+                let saved = reader.open_file(output).unwrap();
+                let address = reader.direct_page_header_footer(saved, 1, kind).unwrap().unwrap();
+                assert_eq!(reader.header_footer_text(saved, address), Ok(replacement));
+                let undone = view.editor.undo(view.version).unwrap();
+                assert_eq!(view.editor.page_layout(undone, 0..3).unwrap().pages, baseline);
+                assert_eq!(view.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("A025 {ext} {kind:?}: text only, approvals, rollback, readback and Undo verified");
+            }
+        }
     }
 
     #[test]

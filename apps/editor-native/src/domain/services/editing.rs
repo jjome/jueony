@@ -1083,6 +1083,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn replace_single_line_header_footer_text(
+        &self, document: &mut EngineDocument<E>, request: ReplaceHeaderFooterText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_single_line_header_footer_text(document, request.address, request.bytes, request.replacement)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn can_delete_table_strip(&self, document: &EngineDocument<E>, cell: CellParagraph, by_row: bool) -> bool {
         self.engine.can_delete_table_strip(&document.document, cell, by_row)
     }

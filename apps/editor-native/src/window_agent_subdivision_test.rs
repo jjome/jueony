@@ -83,6 +83,8 @@ fn native_agent_a051_subdivision_approval() {
 mod join_wire;
 
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_row_height_wire_test.rs"]
+mod row_height_wire;
 #[path = "window_agent_width_wire_test.rs"]
 mod width_wire;
 

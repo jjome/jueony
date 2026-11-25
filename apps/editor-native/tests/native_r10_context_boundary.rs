@@ -32,6 +32,7 @@ mod preview {
     pub(crate) enum HeaderFooterCreationReview {}
     pub(crate) enum HeaderFooterDeletionReview {}
     pub(crate) enum HeaderFooterTextReview {}
+    pub(crate) enum SectionColumnsReview {}
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}
     }
@@ -42,6 +43,7 @@ mod preview {
         }
     }
     pub(crate) mod table_cell_size {
+        pub(crate) enum PreparedRowHeight {}
         pub(crate) enum PreparedCellWidth {}
         pub(crate) enum PreparedSimpleRow {}
         pub(crate) enum PreparedEmptyRowDelete {}

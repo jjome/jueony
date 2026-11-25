@@ -40,6 +40,8 @@ pub(crate) mod section_tabs;
 pub(crate) mod section_paper;
 
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
+#[path = "agent_row_height.rs"]
+pub(crate) mod agent_row_height;
 #[path = "agent_cell_width.rs"]
 pub(crate) mod agent_cell_width;
 #[path = "agent_simple_row.rs"]

@@ -23,6 +23,7 @@ pub(crate) enum ModelOutput {
     OpenAiEmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     OpenAiEmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
+    OpenAiRowHeight(crate::preview::table_cell_size::PreparedRowHeight),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiRectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     OpenAiRepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
@@ -74,6 +75,7 @@ pub(crate) enum OpenAiEditRequest {
     EmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
+    RowHeight(crate::preview::table_cell_size::PreparedRowHeight),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     RectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
@@ -117,6 +119,7 @@ impl OpenAiEditRequest {
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
+            Self::RowHeight(_) => OpenAiResponses::ROW_HEIGHT_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::RectangleMerge(..) => OpenAiResponses::RECTANGLE_MERGE_PROMPT,
             Self::RepeatTitles(..) => OpenAiResponses::REPEAT_TITLES_PROMPT,
@@ -277,6 +280,7 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiEmptyColumnDelete(target)),
                 OpenAiEditRequest::SimpleColumn(target) => provider.generate_simple_column(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleColumn(target)),
+                OpenAiEditRequest::RowHeight(target) => provider.generate_row_height(request, &key, cancellation, REQUEST_TIMEOUT).map(|()| ModelOutput::OpenAiRowHeight(target)),
                 OpenAiEditRequest::CellWidth(target) => provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiCellWidth(target)),
                 OpenAiEditRequest::RectangleMerge(tab, target) => provider.generate_rectangle_merge(request, &key, cancellation, REQUEST_TIMEOUT)

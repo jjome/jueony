@@ -238,6 +238,18 @@ impl OpenAiResponses {
             "Propose the locally specified column width at slot 0.")
     }
 
+    pub const ROW_HEIGHT_PROMPT: &'static str = "로컬에서 지정한 행 높이 변경을 제안하세요.";
+
+    pub fn generate_row_height(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::ROW_HEIGHT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_table_row_height",
+            "Propose the locally specified row height at slot 0.")
+    }
+
     pub const SIMPLE_ROW_PROMPT: &'static str = "로컬에서 지정한 빈 행 삽입을 제안하세요.";
 
     pub fn generate_simple_row(

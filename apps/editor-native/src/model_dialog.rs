@@ -167,6 +167,10 @@ pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -
     confirm_text_change(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_agent_row_height(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }

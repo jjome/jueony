@@ -189,6 +189,23 @@ impl WindowState {
         preview.prepare_agent_cell_width(width).map(Some).map_err(|error| error.to_string())
     }
 
+    pub(super) fn capture_agent_row_height_request(&self, hwnd: HWND) -> Result<Option<crate::preview::table_cell_size::PreparedRowHeight>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        if !self.active_document_allows_cell_edit() {
+            return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        let (target, _) = self.preview.borrow().table_cell_size_target().ok_or("본문 표 셀 하나를 선택하세요.")?;
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 행 높이 제안", "새 행 높이(mm)를 입력하세요.", "");
+        let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
+        let height = crate::page_setup_dialog::parse_mm(&value).ok_or("유효한 행 높이(mm)를 입력하세요.")?;
+        if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
+            return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
+        }
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        preview.prepare_agent_row_height(height).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
+    }
+
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
         self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
     }
@@ -343,6 +360,37 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_agent_cell_width(target, review.approve()) {
                 Ok(_) => preview.show_notice("선택한 열의 너비를 변경했습니다."),
+                Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+            }
+        });
+    }
+
+    pub(super) fn confirm_prepared_row_height(&self, hwnd: HWND, (tab, target, review, comparison): crate::preview::table_cell_size::PreparedRowHeight) {
+        if self.file_prompt.get() || self.tsf_is_composing() || self.active_document_tab() != Some(tab)
+            || !self.active_document_allows_cell_edit()
+            || self.preview.borrow().verify_table_cell_target(&target).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_row_height(hwnd, &comparison.before, &comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(false) => return self.set_notice(hwnd, "행 높이 변경을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(true) => {}
+        }
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_agent_row_height(target, review.approve()) {
+                Ok(_) => preview.show_notice("선택한 행의 높이를 변경했습니다."),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
             }
         });

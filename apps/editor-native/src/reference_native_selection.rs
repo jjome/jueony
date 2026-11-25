@@ -11,13 +11,6 @@ pub(super) struct NativeSources {
     revision: u64,
     folder: FolderId,
     slots: Vec<Source>,
-    pending: Option<FileStamp>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    digest: Option<[u8; 32]>,
-    identity: Option<LinkedFileIdentity>,
 }
 
 struct Source {
@@ -36,29 +29,7 @@ impl NativeSources {
             return Err(ReferenceError::LimitReached);
         }
         let slots = paths.into_iter().map(|path| Source { path, digest: None, identity: None, reference: None }).collect();
-        Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots, pending: None })
-    }
-
-    pub(super) fn poll_single(
-        &mut self, store: &mut WorkspaceStore, reader: &Reader<'_>,
-    ) -> Result<PollRefresh, String> {
-        let [source] = self.slots.as_slice() else { return Ok(PollRefresh::Unchanged) };
-        self.check_scope(store)?;
-        let snapshot = reader(store, self.workspace, self.folder, &source.path).ok();
-        self.check_scope(store)?;
-        let stamp = FileStamp {
-            digest: snapshot.as_ref().map(|(bytes, _)| Sha256::digest(bytes).into()),
-            identity: snapshot.as_ref().map(|(_, identity)| *identity),
-        };
-        let indexed = FileStamp { digest: source.digest, identity: source.identity };
-        match self.pending.replace(stamp) {
-            None if stamp == indexed => {
-                self.pending = None;
-                Ok(PollRefresh::Unchanged)
-            }
-            Some(previous) if previous == stamp => Ok(PollRefresh::Ready),
-            _ => Ok(PollRefresh::Pending),
-        }
+        Ok(Self { index: ReferenceIndex::new(workspace)?, profile: store.directory().to_owned(), workspace, revision, folder, slots })
     }
 
     fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
@@ -79,7 +50,6 @@ impl NativeSources {
         if query.trim().is_empty() || query.len() > MAX_QUERY_BYTES {
             return Err(ReferenceError::InvalidQuery.to_string());
         }
-        self.pending = None;
         for position in 0..self.slots.len() {
             self.check_scope(store)?;
             let snapshot = reader(store, self.workspace, self.folder, &self.slots[position].path).ok();

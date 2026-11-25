@@ -24,3 +24,9 @@ Windows GNU Rust 1.93.1로 제품의 `document_read_limit` 함수를 추출한 �
 ```powershell
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native linked_worker_preserves_two_file_order_and_withdraws_only_unverified_source -- --test-threads=1
 ```
+
+## 병합 전 Windows 타입 검증
+
+자동 재검색은 검색 함수가 반환한 오류를 전파하기 전에 읽기 예산 플래그를 먼저 확인한다. 예산 초과가 이미 관측된 경우 해당 오류로 완료되므로 기존 UI 분기가 이전 결과·미리보기를 비우고 자동 확인을 중지하며 수동 검색을 안내한다.
+
+Rust 1.93.1과 읽기 전용 256패치 의존성 캐시에서 `rustc --emit=metadata`로 Windows GNU 래퍼, 현재 네이티브 라이브러리, 전체 편집기 `main.rs --test` 타입 검증을 차례대로 통과했다. 출처는 기존 `package-27e4b1bc`의 엔진 및 의존성이다. `build/n035-three-budget/windows-typecheck-result.log` SHA-256은 `aba120bf1e8974cfe0a42a55fae6ebec795c01e9dbd51be10517d1862dc8f982`다. 08 링크와 겹치지 않도록 새 앱·엔진 링크를 실행하지 않았다. 세 파일 작업자와 실제 UI 실행 검증은 대기다.

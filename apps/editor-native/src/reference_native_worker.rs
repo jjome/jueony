@@ -116,7 +116,7 @@ impl PendingSearch {
                 let unstable = Cell::new(false);
                 let exhausted = Cell::new(false);
                 let budget = RefCell::new(stable.and_then(|_| automatic_budget(count)));
-                let mut matches = sources.search(&mut store, &|store, scope, folder, path| {
+                let result = sources.search(&mut store, &|store, scope, folder, path| {
                     if stop.load(Ordering::Acquire) || exhausted.get() {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
@@ -142,8 +142,9 @@ impl PendingSearch {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
                     snapshot
-                }, &query, question)?;
+                }, &query, question);
                 if exhausted.get() { return Err(LinkedFolderError::AutomaticReadBudgetExceeded.to_string()); }
+                let mut matches = result?;
                 if unstable.get() { return Err(ReferenceError::StaleCitation.to_string()); }
                 let mut budget = stable.and_then(|_| automatic_budget(count));
                 let mut holds = Vec::with_capacity(count);

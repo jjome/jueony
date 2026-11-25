@@ -1200,3 +1200,66 @@ fn n038_rectangle_axis_recording_checks_source_and_restores_failed_publication()
         assert_eq!(app.undo(undo), Err(DocumentError::HistoryUnavailable));
     }
 }
+
+#[test]
+fn simple_table_row_g088_failed_publication_keeps_history_and_retry_records_once() {
+    use crate::{DocumentError, DocumentFormat, macro_replay::SimpleTableRowRecipe};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "빈 행 게시 원복");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    for (format, name) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/narrow-table.hwpx")).unwrap();
+        let bytes = editor.encode_document(seed, format).unwrap();
+        let baseline = editor.open_document(&bytes).unwrap();
+        let baseline_bytes = editor.encode_document(baseline, format).unwrap();
+        let table = editor.page_layout(baseline, 0..1).unwrap().pages[0].table_cells[0].table;
+        let first = editor.insert_simple_table_row(baseline, table, 1).unwrap().version;
+        let second = editor.insert_simple_table_row(first, table, 1).unwrap().version;
+        let redo_bytes = editor.encode_document(second, format).unwrap();
+        let current = editor.undo(second).unwrap();
+        let before = editor.encode_document(current, format).unwrap();
+        let snapshot = store.workspace_path(workspace, "recordings.json").unwrap();
+        let before_records = snapshot_bytes(&snapshot).unwrap();
+        let approve = |editor: &crate::Jueony, version| {
+            SimpleTableRowRecipe::capture(editor, version, table, 1, format).unwrap().approve()
+        };
+
+        let mut attempted = 0;
+        let failed = approve(&editor, current).apply_with_publication(&mut editor, current, table, format, |recipe| {
+            attempted += 1;
+            assert_eq!(recipe.recording_schema(), 14);
+            Err("synthetic publication failure")
+        }).unwrap();
+        assert_eq!(failed, Err("synthetic publication failure"));
+        assert_eq!(attempted, 1);
+        assert!(editor.encode_document(current, format).unwrap() == before, "{format:?}: current bytes differ");
+        assert_eq!(snapshot_bytes(&snapshot).unwrap(), before_records);
+        assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+        let undone = editor.undo(current).unwrap();
+        assert!(editor.encode_document(undone, format).unwrap() == baseline_bytes, "{format:?}: undone bytes differ");
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let restored = editor.redo(undone).unwrap();
+        assert!(editor.encode_document(restored, format).unwrap() == before, "{format:?}: restored bytes differ");
+        let redone = editor.redo(restored).unwrap();
+        assert!(editor.encode_document(redone, format).unwrap() == redo_bytes, "{format:?}: redone bytes differ");
+        let retry = editor.undo(redone).unwrap();
+        let mut published = 0;
+        let applied = approve(&editor, retry).apply_with_publication(&mut editor, retry, table, format, |recipe| {
+            published += 1;
+            store.insert_recording(workspace, name, recipe)
+        }).unwrap().unwrap();
+        assert_eq!(published, 1);
+        assert_eq!(applied.revision, retry.revision + 1);
+        assert_eq!(editor.redo(applied), Err(DocumentError::HistoryUnavailable));
+        let entries = decode_recordings(snapshot_bytes(&snapshot).unwrap().as_deref(), workspace).unwrap();
+        assert_eq!(entries.iter().filter(|entry| entry.name == name).count(), 1);
+        let restored = editor.undo(applied).unwrap();
+        assert!(editor.encode_document(restored, format).unwrap() == before, "{format:?}: restored bytes differ");
+        let baseline = editor.undo(restored).unwrap();
+        assert!(editor.encode_document(baseline, format).unwrap() == baseline_bytes, "{format:?}: baseline bytes differ");
+        assert_eq!(editor.undo(baseline), Err(DocumentError::HistoryUnavailable));
+    }
+}

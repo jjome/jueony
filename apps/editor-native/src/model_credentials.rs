@@ -67,6 +67,10 @@ impl CredentialStore {
         if !directory.is_absolute() {
             return Err(CredentialError::InvalidDirectory);
         }
+        let metadata = fs::symlink_metadata(directory).map_err(file_error)?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(CredentialError::InvalidDirectory);
+        }
         let directory = directory.canonicalize().map_err(file_error)?;
         if !directory.is_dir() {
             return Err(CredentialError::InvalidDirectory);
@@ -278,6 +282,29 @@ mod tests {
     use std::{env, process::{self, Command}, thread, time::{Duration, Instant}};
 
     const PROVIDER: ProviderId = ProviderId::OpenAiResponses;
+
+    #[cfg(feature = "workspace-reparse-tests")]
+    #[test]
+    fn credential_store_rejects_redirected_profile_directory() {
+        let scratch = tempfile::tempdir().unwrap();
+        let target = scratch.path().join("synthetic-other-profile");
+        let link = scratch.path().join("redirected-profile");
+        fs::create_dir(&target).unwrap();
+        let store = CredentialStore::open(&target).unwrap();
+        store.set(PROVIDER, &key("synthetic-n024")).unwrap();
+        let slot = target.join(Slot::for_provider(PROVIDER).filename);
+        let ciphertext = fs::read(&slot).unwrap();
+        let result = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:JUEONY_TEST_CREDENTIAL_LINK -Target $env:JUEONY_TEST_CREDENTIAL_TARGET | Out-Null"])
+            .env("JUEONY_TEST_CREDENTIAL_LINK", &link)
+            .env("JUEONY_TEST_CREDENTIAL_TARGET", &target)
+            .output().unwrap();
+        assert!(result.status.success(), "junction fixture: {}", String::from_utf8_lossy(&result.stderr));
+        assert!(matches!(CredentialStore::open(&link), Err(CredentialError::InvalidDirectory)));
+        assert_eq!(fs::read(&slot).unwrap(), ciphertext);
+        assert!(store.get(PROVIDER).unwrap().is_some());
+    }
     const ORIGINAL: &str = "synthetic-original-key-for-dpapi-test";
     const UPDATED: &str = "synthetic-updated-key-for-dpapi-test";
     const PROCESS_TEST: &str = "current_user_key_restores_in_a_new_process";

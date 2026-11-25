@@ -101,6 +101,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_pdf_copy_test.rs"]
+mod window_pdf_copy_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_table_conversion_test.rs"]
 mod window_table_conversion_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -203,6 +206,7 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
     ImportDocxCopy,
+    ImportPdfCopy,
     New,
     Open,
     NewTab,
@@ -727,6 +731,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
+            MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
@@ -2654,7 +2659,7 @@ impl WindowState {
                 return Ok(None);
             };
             let review = Reviewed::load(&source).map_err(docx_copy_message)?;
-            let Some(target) = file_dialog::save_docx_import(hwnd).map_err(|error| error.to_string())? else {
+            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
                 return Ok(None);
             };
             let losses = review.losses().join("\n");
@@ -2662,12 +2667,7 @@ impl WindowState {
                 "원본: {}\n새 HWPX 사본: {}\n본문 문단: {}\n원본 SHA-256: {}\n\n{}\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
                 source.display(), target.display(), review.paragraph_count(), review.source_hash(), losses,
             );
-            let approve = || {
-                let wide: Vec<_> = message.encode_utf16().chain([0]).collect();
-                let answer = unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()),
-                    w!("Word 텍스트 사본 검토"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) };
-                answer == IDYES
-            };
+            let approve = || confirm_text_import(hwnd, w!("Word 텍스트 사본 검토"), &message);
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             let approve = || match window_tabs_test::DOCX_APPROVAL.take() {
                 Some(decide) => decide(&source, &target, &message),
@@ -2677,17 +2677,7 @@ impl WindowState {
             docx_copy::save(&source, &target, review.source_hash()).map_err(docx_copy_message)?;
             Ok(Some(target))
         })();
-        match result {
-            Ok(Some(target)) => {
-                if self.create_document_tab(hwnd, Some(target)) {
-                    self.record_recent_document(hwnd);
-                } else {
-                    self.set_notice(hwnd, "HWPX 사본을 저장했지만 새 탭에서 열지 못했습니다.");
-                }
-            }
-            Ok(None) => {}
-            Err(message) => self.set_notice(hwnd, message),
-        }
+        self.finish_text_import(hwnd, result);
 
         fn docx_copy_message(error: DocxCopyError) -> String {
             match error {
@@ -2698,6 +2688,63 @@ impl WindowState {
                 DocxCopyError::Edit(_) => "DOCX 본문을 HWPX 사본으로 옮기지 못했습니다.".into(),
                 DocxCopyError::SaveCopy(error) => file_error_message(error).into(),
             }
+        }
+    }
+
+    fn import_pdf_copy(&self, hwnd: HWND) {
+        use jueony_editor_native::pdf_copy::{self, PdfCopyError, Reviewed};
+        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
+            let Some(source) = file_dialog::open_pdf_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let review = Reviewed::load(&source).map_err(pdf_message)?;
+            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let empty = if review.empty_pages().is_empty() {
+                "없음".into()
+            } else {
+                review.empty_pages().iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
+            };
+            let message = format!(
+                "원본: {}\n새 HWPX 사본: {}\n원본 쪽 수: {}\n추출할 수 있는 텍스트가 없는 쪽: {}\n원본 SHA-256: {}\n추출 계획 SHA-256: {}\n\n텍스트만 Poppler의 추출 순서로 가져옵니다. 원본의 읽기 순서와 다를 수 있습니다.\n배치, 서식, 표, 단, 이미지, 링크, 양식 및 주석은 보존되지 않습니다.\nOCR은 수행하지 않습니다. 텍스트가 없는 쪽은 빈 쪽으로 표시됩니다.\n원본 쪽 시작에 쪽 나눔을 넣으며, 텍스트가 추가 쪽으로 이어질 수 있습니다.\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
+                source.display(), target.display(), review.page_count(), empty, review.source_hash(), review.plan_hash(),
+            );
+            let approve = || confirm_text_import(hwnd, w!("PDF 텍스트 사본 검토"), &message);
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            let approve = || match window_pdf_copy_test::PDF_APPROVAL.take() {
+                Some(decide) => decide(&source, &target, &message),
+                None => approve(),
+            };
+            if !approve() { return Ok(None); }
+            pdf_copy::save(&source, &target, review.plan_hash()).map_err(pdf_message)?;
+            Ok(Some(target))
+        })();
+        self.finish_text_import(hwnd, result);
+
+        fn pdf_message(error: PdfCopyError) -> String {
+            match error {
+                PdfCopyError::InvalidSource => "일반 PDF 파일을 선택하세요.".into(),
+                PdfCopyError::InvalidDocumentTarget => "새 HWPX 파일 경로를 선택하세요.".into(),
+                PdfCopyError::Import(message) => message.into(),
+                PdfCopyError::SourceChanged => "검토 후 원본 또는 추출 계획이 변경되었습니다. 다시 가져오기를 시작하세요.".into(),
+                PdfCopyError::Edit(_) => "PDF 텍스트를 HWPX 사본으로 옮기지 못했습니다.".into(),
+                PdfCopyError::SaveCopy(error) => file_error_message(error).into(),
+            }
+        }
+    }
+
+    fn finish_text_import(&self, hwnd: HWND, result: std::result::Result<Option<PathBuf>, String>) {
+        match result {
+            Ok(Some(target)) => {
+                if self.create_document_tab(hwnd, Some(target)) {
+                    self.record_recent_document(hwnd);
+                } else {
+                    self.set_notice(hwnd, "HWPX 사본을 저장했지만 새 탭에서 열지 못했습니다.");
+                }
+            }
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -2734,6 +2781,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
+            FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
             FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),
@@ -4926,6 +4974,12 @@ impl WindowState {
 fn show_file_error(hwnd: HWND, message: &str) {
     let wide: Vec<_> = message.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR) };
+}
+
+fn confirm_text_import(hwnd: HWND, title: PCWSTR, message: &str) -> bool {
+    let wide: Vec<_> = message.encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()),
+        title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES }
 }
 
 fn file_error_message(error: FileError) -> &'static str {

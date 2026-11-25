@@ -3,6 +3,96 @@ use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop"]
+fn n029_page_hide_review_shows_only_changed_flags_at_the_captured_anchor() {
+    use jueony_editor_native::PageHideFlags;
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
+
+    on_test_desktop("PageHideComparison", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "FirstMiddleLast",
+        }).unwrap();
+        for (paragraph, text) in ["First", "Middle"].into_iter().enumerate() {
+            seed.insert_page_break(rhwp_wrap::TextPosition {
+                paragraph: BodyParagraph { paragraph, ..first }, byte: text.len(),
+            }).unwrap();
+        }
+        for (format, ext) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode(format).unwrap();
+            let path = scratch.path().join(format!("source.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            {
+                let mut preview = state.preview.borrow_mut();
+                preview.find_body("Middle", crate::find_dialog::FindDirection::Forward).unwrap();
+                preview.move_horizontal(crate::selection::Direction::Left, false);
+            }
+            let capture = || {
+                let preview = state.preview.borrow();
+                let (version, plan) = preview.capture_page_hide()?;
+                Ok::<_, jueony_editor_native::DocumentError>(crate::agent_review::PageHideTarget {
+                    owner: preview.story_view_owner(), tab: state.active_document_tab().map(|tab| tab.get()),
+                    version, plan, flags: PageHideFlags { header: true, fill: true, ..PageHideFlags::default() },
+                })
+            };
+            if ext == "hwp" {
+                assert!(capture().is_err());
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+                println!("HWP read-only boundary verified");
+                continue;
+            }
+            let prepare = |target| state.model_session.prepare_page_hide(
+                &state.preview.borrow(), state.active_document_tab().map(|tab| tab.get()), target,
+            );
+            let mut stale = capture().unwrap();
+            stale.tab = None;
+            assert!(prepare(stale).is_err());
+            assert!(!state.model_session.has_review());
+            let version = capture().unwrap().version;
+            for accept in [false, true] {
+                let staged = prepare(capture().unwrap()).unwrap();
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(timer, 0);
+                state.confirm_staged_agent_review(owner, Ok(staged));
+                let _ = unsafe { KillTimer(Some(owner), timer) };
+                let [_, before, after] = OBSERVED.take().unwrap();
+                assert_eq!(before.lines().collect::<Vec<_>>(), ["2쪽 · 1구역 · 본문 2문단", "머리말 표시", "채우기 표시"]);
+                assert_eq!(after.lines().collect::<Vec<_>>(), ["2쪽 · 1구역 · 본문 2문단", "머리말 감춤", "채우기 감춤"]);
+                let mut msg = MSG::default();
+                assert_eq!(unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool(), accept);
+                if accept { unsafe { DispatchMessageW(&msg); } }
+                assert_eq!(capture().unwrap().version.revision, version.revision + u64::from(accept));
+            }
+            let output = scratch.path().join("approved.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let saved = reopened.open_file(output).unwrap();
+            assert_eq!(reopened.preview_page_hide(saved, 1).unwrap().flags(), capture().unwrap().flags);
+            let mut original = jueony_editor_native::open();
+            let original_version = original.open_file(path.clone()).unwrap();
+            for index in [0, 2] {
+                assert_eq!(reopened.preview_page_hide(saved, index).map(|plan| plan.flags()),
+                    original.preview_page_hide(original_version, index).map(|plan| plan.flags()));
+            }
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(capture().unwrap().plan.flags(), PageHideFlags::default());
+            assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            println!("HWPX exact Win32 review, cancel, stale, apply, readback and single Undo verified");
+        }
+    });
+}
+
 unsafe extern "system" fn drive_page_hide_flags(owner: HWND, _: u32, timer: usize, _: u32) {
     use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
     let Some(dialog) = owned_popup(owner) else { return };

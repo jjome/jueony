@@ -43,13 +43,17 @@ mod tests {
 
     thread_local! {
         static CHANGE: Cell<Option<bool>> = const { Cell::new(None) };
+        static TURN_OFF: Cell<bool> = const { Cell::new(false) };
         static OBSERVED: Cell<bool> = const { Cell::new(false) };
     }
 
     #[test]
     #[ignore = "requires permission to create an inactive Win32 desktop"]
     fn native_table_pagination_menu_cancels_applies_and_reopens_both_formats() {
-        on_test_desktop("TablePagination", |_| {
+        on_test_desktop("TablePagination", |desktop| {
+            use windows::Win32::Foundation::HANDLE;
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
@@ -100,8 +104,8 @@ mod tests {
                 let mut editor = jueony_editor_native::open();
                 let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
                 let table = editor.tables(reopened, jueony_editor_native::Paragraph { section: 0, index: 36 }).unwrap()[0];
-                assert_eq!(editor.table_pagination(reopened, table).unwrap(),
-                    TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true });
+                let enabled = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+                assert_eq!(editor.table_pagination(reopened, table).unwrap(), enabled);
                 let pages = editor.page_layout(reopened, 0..2).unwrap().pages;
                 assert_eq!(pages.len(), 2);
                 for page in pages {
@@ -109,6 +113,45 @@ mod tests {
                         assert!(page.text.iter().any(|run| run.text == label));
                     }
                 }
+                assert_stored_cell_content(&editor, reopened, table);
+                let encoded = editor.encode_document(reopened, format).unwrap();
+                assert!(editor.split_table_at_row(reopened, table, 2).is_err());
+                assert!(editor.edit_table_span(reopened, table, jueony_editor_native::TableSpanEdit::Merge {
+                    start: (0, 0), end: (0, 1),
+                }).is_err());
+                assert_eq!(editor.encode_document(reopened, format).unwrap(), encoded);
+                let marker = state.preview.borrow().page().unwrap().text.iter()
+                    .find(|run| run.text == "첫제목").unwrap().bounds;
+                state.preview.borrow_mut().begin_text_drag(marker.x + marker.width / 2.0, marker.y + marker.height / 2.0).unwrap();
+                let before_off = version();
+                TURN_OFF.set(true);
+                CHANGE.set(Some(true));
+                OBSERVED.set(false);
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 240, 25, Some(drive)) }, 0);
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::TablePagination as usize)), None); }
+                unsafe { let _ = KillTimer(Some(hwnd), 240); }
+                TURN_OFF.set(false);
+                assert!(OBSERVED.get());
+                assert_eq!(version().revision, before_off.revision + 1);
+                let disabled = TablePagination { repeat_header: false, ..enabled };
+                let off_path = scratch.path().join(format!("off.{extension}"));
+                state.preview.borrow_mut().save_new_file(off_path.clone()).unwrap();
+                let off = editor.open_file(off_path).unwrap();
+                assert_eq!(editor.table_pagination(off, table).unwrap(), disabled);
+                assert_stored_cell_content(&editor, off, table);
+                let off_pages = editor.page_layout(off, 0..2).unwrap().pages;
+                assert_eq!(off_pages.len(), 2);
+                for label in ["첫제목", "둘째제목"] {
+                    assert_eq!(off_pages.iter().flat_map(|page| &page.text).filter(|run| run.text == label).count(), 1);
+                }
+                let off_revision = version().revision;
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                assert_eq!(version().revision, off_revision + 1);
+                let undo_path = scratch.path().join(format!("undo-off.{extension}"));
+                state.preview.borrow_mut().save_new_file(undo_path.clone()).unwrap();
+                let restored = editor.open_file(undo_path).unwrap();
+                assert_eq!(editor.table_pagination(restored, table).unwrap(), enabled);
+                assert_stored_cell_content(&editor, restored, table);
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
                 let mut current = reopened;
                 for page_break in [TablePageBreak::None, TablePageBreak::Cell, TablePageBreak::Row] {
@@ -124,7 +167,41 @@ mod tests {
                     current = editor.undo(updated).unwrap();
                 }
             }
+            for (fixture, anchor) in [
+                (include_bytes!("../tests/fixtures/split-merged-heading.hwpx").as_slice(), 36),
+                (include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice(), 1),
+            ] {
+                let mut editor = jueony_editor_native::open();
+                let seed = editor.open_document(fixture).unwrap();
+                for format in [jueony_editor_native::DocumentFormat::Hwp, jueony_editor_native::DocumentFormat::Hwpx] {
+                    let bytes = editor.encode_document(seed, format).unwrap();
+                    let version = editor.open_document(&bytes).unwrap();
+                    let table = editor.tables(version, jueony_editor_native::Paragraph { section: 0, index: anchor }).unwrap()[0];
+                    let before = editor.encode_document(version, format).unwrap();
+                    let options = TablePagination { page_break: TablePageBreak::Row, header_rows: 1, repeat_header: true };
+                    assert_eq!(editor.set_table_pagination(version, table, options), Err(DocumentError::Unsupported));
+                    assert_eq!(editor.encode_document(version, format).unwrap(), before);
+                    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                }
+            }
         });
+    }
+
+    fn assert_stored_cell_content(editor: &jueony_editor_native::Jueony, version: DocumentVersion, table: jueony_editor_native::TableAddress) {
+        use jueony_editor_native::CellParagraph;
+        for row in 0..12 {
+            for column in 0..2 {
+                let text = match (row, column) {
+                    (0, 0) => "첫제목",
+                    (1, 0) => "둘째제목",
+                    (11, 0) => "마지막자료",
+                    _ => "",
+                };
+                assert_eq!(editor.cell_paragraph(version, CellParagraph { table, row, column, paragraph: 0 }), Ok(text));
+            }
+        }
+        let outside = CellParagraph { table, row: 12, column: 0, paragraph: 0 };
+        assert_eq!(editor.cell_paragraph(version, outside), Err(DocumentError::InvalidRange));
     }
 
     fn version_of(preview: &Preview) -> DocumentVersion {
@@ -165,6 +242,15 @@ mod tests {
         let row_mode = unsafe { GetDlgItem(Some(hwnd), dialog::ROW) }.ok()
             .is_some_and(|button| unsafe { SendMessageW(button, BM_GETCHECK, None, None) }.0 == 1);
         let count = unsafe { GetDlgItemInt(hwnd, dialog::ROWS, None, false) };
+        if TURN_OFF.get() {
+            let enabled = unsafe { SendMessageW(repeat, BM_GETCHECK, None, None) }.0 == 1;
+            OBSERVED.set(row_mode && count == 2 && enabled);
+            unsafe {
+                SendMessageW(repeat, BM_CLICK, None, None);
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+            }
+            return;
+        }
         unsafe {
             SendMessageW(repeat, BM_CLICK, None, None);
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);

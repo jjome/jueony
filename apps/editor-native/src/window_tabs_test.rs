@@ -175,7 +175,10 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
     use jueony_editor_native::view_preferences::ZoomPercent;
     use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
     use sha2::{Digest, Sha256};
+    use std::io::{BufRead, BufReader};
     use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
 
     fn file_id(path: &std::path::Path) -> (u64, [u8; 16]) {
         #[repr(C)]
@@ -270,6 +273,32 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             assert_eq!(store.load().unwrap().value(), Some(preference));
 
             write_text(hwnd, "끝");
+            let save_version = state.preview.borrow().dirty_version().unwrap();
+            let copy_hash = Sha256::digest(std::fs::read(&copy).unwrap());
+            let copy_id = file_id(&copy);
+            let mut locker = Command::new("powershell.exe")
+                .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                    "$ErrorActionPreference='Stop'; $file=[IO.File]::Open($env:JUEONY_TEST_LOCK_PATH,'Open','Read','None'); try { [Console]::WriteLine('locked'); [void][Console]::ReadLine() } finally { $file.Dispose() }"])
+                .env("JUEONY_TEST_LOCK_PATH", &copy)
+                .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let release = locker.stdin.take().unwrap();
+            let mut ready = String::new();
+            BufReader::new(locker.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+            let failed = state.document_file_session().save(None);
+            drop(release);
+            assert!(locker.wait().unwrap().success());
+            assert_eq!(ready.trim(), "locked");
+            let failure = failed.err().expect("Windows sharing denial must prevent bound save");
+            assert!(matches!(failure, FileError::WriteFailed | FileError::PermissionDenied), "{failure:?}");
+            assert_eq!(state.preview.borrow().file_path(), Some(copy.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(save_version));
+            assert_eq!(file_id(&copy), copy_id);
+            assert_eq!(Sha256::digest(std::fs::read(&copy).unwrap()), copy_hash);
+            assert_eq!(file_id(&source), source_id);
+            assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), source_hash);
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+            println!("{extension}: cross-process exclusive share denied bound save: {failure:?}");
             command(hwnd, MenuCommand::Save);
             let reopened = editor.open_file(copy).unwrap();
             assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "한📝글끝");

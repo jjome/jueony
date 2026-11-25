@@ -233,7 +233,7 @@ fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
             text.push_str(string);
         }
     }
-    if text.trim().is_empty() {
+    if super::is_blank_model_text(&text) {
         return Err(ModelFailure::EmptyResponse);
     }
     Ok(text)
@@ -262,6 +262,27 @@ fn check_finish_reason(reason: Option<&str>) -> Result<(), ModelFailure> {
 mod preflight_tests {
     use super::*;
     use crate::model_runtime::{ModelSelection, NetworkConsent};
+
+    #[test]
+    fn completed_text_requires_visible_output_without_masking_finish_reasons() {
+        let invisible = "\u{200b}\u{2060}\u{feff}\u{200d}";
+        let reply = |reason, text| json!({
+            "candidates":[{"finishReason":reason, "content":{"role":"model","parts":[{"text":text}]}}]
+        });
+        let decode = |response: Value| decode_text(response.to_string().as_bytes());
+        for (reason, failure) in [
+            ("SAFETY", ModelFailure::Refused),
+            ("MAX_TOKENS", ModelFailure::Incomplete),
+            ("STOP", ModelFailure::EmptyResponse),
+        ] {
+            assert_eq!(decode(reply(reason, invisible)), Err(failure));
+        }
+        let mut blocked = reply("STOP", invisible);
+        blocked["promptFeedback"] = json!({"blockReason":"SAFETY"});
+        assert_eq!(decode(blocked), Err(ModelFailure::Refused));
+        let visible = "한글 👩\u{200d}💻";
+        assert_eq!(decode(reply("STOP", visible)), Ok(visible.to_owned()));
+    }
 
     #[test]
     fn requires_an_unambiguous_bare_model_slug() {

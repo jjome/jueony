@@ -48,6 +48,13 @@ pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
 mod tests;
 
+#[cfg(windows)]
+fn is_blank_model_text(text: &str) -> bool {
+    // Joiners are still part of visible text in emoji sequences and joined scripts.
+    text.chars().all(|ch| ch.is_whitespace() || ch.is_control()
+        || matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+}
+
 const MAX_PROMPT_BYTES: usize = 128 * 1024;
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 

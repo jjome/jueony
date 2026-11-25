@@ -1,5 +1,87 @@
 use super::*;
 
+type DocxApproval = fn(&std::path::Path, &std::path::Path, &str) -> bool;
+thread_local! {
+    pub(super) static DOCX_APPROVAL: Cell<Option<DocxApproval>> = const { Cell::new(None) };
+}
+
+#[path = "../tests/support/word_fixture.rs"]
+mod docx_import_fixture;
+
+#[test]
+fn docx_import_shell_selection_approval_and_file_races() {
+    use crate::file_dialog::modal_test::{DOCX_SOURCE_REQUEST, FORM_SAVE_REQUEST};
+    use jueony_editor_native::{DocumentFormat, Paragraph};
+
+    fn docx() -> Vec<u8> {
+        docx_import_fixture::package(&docx_import_fixture::XML.replace("<w:tab/>", "").replace("<w:br/>", ""))
+    }
+
+    fn changed_docx() -> Vec<u8> {
+        let xml = docx_import_fixture::XML.replace("<w:tab/>", "").replace("<w:br/>", "").replace("예산", "수정");
+        docx_import_fixture::package(&xml)
+    }
+
+    on_worker_desktop("docx_import_shell_selection_approval_and_file_races", || {
+        let profile = tempfile::tempdir().unwrap();
+        let source = profile.path().join("source.docx");
+        let target = profile.path().join("copy.hwpx");
+        let bytes = docx();
+        std::fs::write(&source, &bytes).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.load_view_profile(ProfileDirectory::from_local_app_data(profile.path(), ProfileArea::ViewPreferences).unwrap());
+        state.enable_document_tabs(hwnd).unwrap();
+        let active = state.active_document_tab().unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let choose = |cancel, approval: Option<DocxApproval>| {
+            DOCX_SOURCE_REQUEST.set(Some((source.clone(), cancel)));
+            if !cancel { FORM_SAVE_REQUEST.set(Some((target.clone(), false))); }
+            DOCX_APPROVAL.set(approval);
+            command(hwnd, MenuCommand::ImportDocxCopy);
+            assert!(DOCX_SOURCE_REQUEST.take().is_none());
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert!(DOCX_APPROVAL.take().is_none());
+        };
+        choose(true, None);
+        assert!(!target.exists());
+        choose(false, Some(|_, _, message| {
+            assert!(message.contains("원본 SHA-256"));
+            assert!(message.contains("table structure"));
+            false
+        }));
+        assert!(!target.exists());
+        choose(false, Some(|source, _, _| {
+            std::fs::write(source, changed_docx()).unwrap();
+            true
+        }));
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), changed_docx());
+        assert!(state.preview.borrow().notice().unwrap().contains("원본이 변경"));
+        std::fs::write(&source, &bytes).unwrap();
+        choose(false, Some(|_, target, _| {
+            std::fs::write(target, b"external target").unwrap();
+            true
+        }));
+        assert_eq!(std::fs::read(&target).unwrap(), b"external target");
+        assert!(state.preview.borrow().notice().unwrap().contains("같은 이름"));
+        assert_eq!(state.active_document_tab(), Some(active));
+        std::fs::remove_file(&target).unwrap();
+
+        choose(false, Some(|_, _, _| true));
+        assert_ne!(state.active_document_tab(), Some(active));
+        assert_eq!(state.preview.borrow().file_path(), Some(target.as_path()));
+        assert_eq!(state.preview.borrow().preferred_format(), DocumentFormat::Hwpx);
+        let mut reader = jueony_editor_native::open();
+        let reopened = reader.open_file(target).unwrap();
+        for (index, text) in ["미선택 예산 & 😀", "", "앞 예산 & 😀뒤다음 줄"].into_iter().enumerate() {
+            assert_eq!(reader.paragraph(reopened, Paragraph { section: 0, index }), Ok(text));
+        }
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    });
+}
+
 #[test]
 fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};

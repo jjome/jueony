@@ -202,6 +202,7 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
+    ImportDocxCopy,
     New,
     Open,
     NewTab,
@@ -721,6 +722,7 @@ impl WindowState {
             MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
@@ -2532,6 +2534,60 @@ impl WindowState {
         invalidate(hwnd);
     }
 
+    fn import_docx_copy(&self, hwnd: HWND) {
+        use jueony_editor_native::docx_copy::{self, DocxCopyError, Reviewed};
+        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
+            let Some(source) = file_dialog::open_docx_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let review = Reviewed::load(&source).map_err(docx_copy_message)?;
+            let Some(target) = file_dialog::save_docx_import(hwnd).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let losses = review.losses().join("\n");
+            let message = format!(
+                "원본: {}\n새 HWPX 사본: {}\n본문 문단: {}\n원본 SHA-256: {}\n\n{}\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
+                source.display(), target.display(), review.paragraph_count(), review.source_hash(), losses,
+            );
+            let approve = || {
+                let wide: Vec<_> = message.encode_utf16().chain([0]).collect();
+                let answer = unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()),
+                    w!("Word 텍스트 사본 검토"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) };
+                answer == IDYES
+            };
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            let approve = || match window_tabs_test::DOCX_APPROVAL.take() {
+                Some(decide) => decide(&source, &target, &message),
+                None => approve(),
+            };
+            if !approve() { return Ok(None); }
+            docx_copy::save(&source, &target, review.source_hash()).map_err(docx_copy_message)?;
+            Ok(Some(target))
+        })();
+        match result {
+            Ok(Some(target)) => {
+                if self.create_document_tab(hwnd, Some(target)) {
+                    self.record_recent_document(hwnd);
+                } else {
+                    self.set_notice(hwnd, "HWPX 사본을 저장했지만 새 탭에서 열지 못했습니다.");
+                }
+            }
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+
+        fn docx_copy_message(error: DocxCopyError) -> String {
+            match error {
+                DocxCopyError::InvalidSource => "일반 DOCX 파일을 선택하세요.".into(),
+                DocxCopyError::InvalidDocumentTarget => "새 HWPX 파일 경로를 선택하세요.".into(),
+                DocxCopyError::Import(message) => message.into(),
+                DocxCopyError::SourceChanged => "검토 후 원본이 변경되었습니다. 다시 가져오기를 시작하세요.".into(),
+                DocxCopyError::Edit(_) => "DOCX 본문을 HWPX 사본으로 옮기지 못했습니다.".into(),
+                DocxCopyError::SaveCopy(error) => file_error_message(error).into(),
+            }
+        }
+    }
+
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
         if command == FileCommand::Close {
             self.cancel_agent_review();
@@ -2564,6 +2620,7 @@ impl WindowState {
             FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
+            FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
             FileCommand::RemoveBodyPage => self.remove_body_page(hwnd),

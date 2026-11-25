@@ -29,6 +29,7 @@ pub(crate) enum FileDialogError {
     InvalidPath,
     UnsupportedFormat,
     UnsupportedPdfFormat,
+    UnsupportedDocxFormat,
     AlreadyExists,
     InspectDestination(io::Error),
 }
@@ -40,6 +41,7 @@ impl fmt::Display for FileDialogError {
             Self::InvalidPath => output.write_str("파일 시스템의 절대 경로를 선택하세요."),
             Self::UnsupportedFormat => output.write_str("확장자가 .hwp 또는 .hwpx인 파일을 선택하세요."),
             Self::UnsupportedPdfFormat => output.write_str("확장자가 .pdf인 새 파일 이름을 선택하세요."),
+            Self::UnsupportedDocxFormat => output.write_str("확장자가 .docx인 Word 문서를 선택하세요."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
             Self::InspectDestination(error) => write!(output, "저장 위치를 확인할 수 없습니다. {error}"),
         }
@@ -56,6 +58,31 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_open_dialog()?;
     selected_path(&dialog, owner)
+}
+
+pub(crate) fn open_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("가져올 Word 문서 선택", &[COMDLG_FILTERSPEC {
+        pszName: w!("Word 문서 (*.docx)"), pszSpec: w!("*.docx"),
+    }])?;
+    let select = || selected_filesystem_path(&dialog, owner);
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    let select = || match modal_test::DOCX_SOURCE_REQUEST.take() {
+        Some((path, cancel)) => Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel)),
+        None => select(),
+    };
+    let path = select()?;
+    if path.as_deref().is_some_and(|path| !jueony_editor_native::docx_copy::extension(path, "docx")) {
+        return Err(FileDialogError::UnsupportedDocxFormat);
+    }
+    Ok(path)
+}
+
+pub(crate) fn save_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];
+    let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("새 HWPX 텍스트 사본 저장"))?;
+    show_new_document_dialog(&dialog, owner)
 }
 
 pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

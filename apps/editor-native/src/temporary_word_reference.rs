@@ -226,6 +226,12 @@ impl WordReference {
 
 /// Extracts main-document paragraph text in XML order from a bounded DOCX package.
 pub fn extract_docx_paragraphs(bytes: &[u8]) -> Result<Vec<String>, TemporaryReferenceError> {
+    with_docx_body(bytes, |body, ns| extract_paragraphs(body, ns))
+}
+
+pub(crate) fn with_docx_body<T>(
+    bytes: &[u8], visit: impl FnOnce(roxmltree::Node<'_, '_>, &str) -> Result<T, TemporaryReferenceError>,
+) -> Result<T, TemporaryReferenceError> {
     use roxmltree::{Document, ParsingOptions};
     use TemporaryReferenceError::InvalidWordDocument;
 
@@ -248,6 +254,13 @@ pub fn extract_docx_paragraphs(bytes: &[u8]) -> Result<Vec<String>, TemporaryRef
         return Err(InvalidWordDocument);
     }
     let body = root.children().find(|node| node.has_tag_name((ns, "body"))).ok_or(InvalidWordDocument)?;
+    visit(body, ns)
+}
+
+pub(crate) fn extract_paragraphs(
+    body: roxmltree::Node<'_, '_>, ns: &str,
+) -> Result<Vec<String>, TemporaryReferenceError> {
+    use TemporaryReferenceError::InvalidWordDocument;
     let excluded = |node: roxmltree::Node<'_, '_>| {
         matches!(node.tag_name().name(), "del" | "moveFrom" | "txbxContent" | "AlternateContent")
     };

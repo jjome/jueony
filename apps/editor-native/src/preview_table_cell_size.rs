@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "preview_agent_table_row_split.rs"]
+mod agent_table_row_split;
+pub(crate) use agent_table_row_split::TableRowSplitReview;
+
 pub(crate) struct MergedParagraphTarget {
     editor: Arc<()>,
     version: DocumentVersion,

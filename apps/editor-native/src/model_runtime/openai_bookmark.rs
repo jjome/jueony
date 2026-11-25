@@ -450,6 +450,18 @@ impl OpenAiResponses {
             "Propose the locally selected stored paragraph style at slot 0.")
     }
 
+    pub const TABLE_ROW_SPLIT_PROMPT: &'static str = "로컬에서 확인한 행 경계에서 표를 나누도록 제안하세요.";
+
+    pub fn generate_table_row_split(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::TABLE_ROW_SPLIT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "split_table",
+            "Propose splitting the table at the locally confirmed row boundary at slot 0.")
+    }
+
     pub const SECTION_COLUMNS_PROMPT: &'static str = "로컬에서 선택한 구역 단 설정을 제안하세요.";
 
     pub fn generate_section_columns(

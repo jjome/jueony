@@ -125,3 +125,7 @@ mod section_break_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_section_columns_wire_test.rs"]
 mod section_columns_wire;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_table_row_split_wire_test.rs"]
+mod table_row_split_wire;

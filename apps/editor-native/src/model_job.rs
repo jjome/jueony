@@ -31,6 +31,7 @@ pub(crate) enum ModelOutput {
     OpenAiTablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
+    OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
     OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     OpenAiSectionBreak(crate::agent_review::SectionBreakTarget),
@@ -88,6 +89,7 @@ pub(crate) enum OpenAiEditRequest {
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
+    TableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
@@ -133,6 +135,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
+            Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
             Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
             Self::SectionBreak(_) => OpenAiResponses::SECTION_BREAK_PROMPT,
@@ -314,6 +317,8 @@ impl ModelJob {
                 }
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
+                OpenAiEditRequest::TableRowSplit(review) => provider.generate_table_row_split(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiTableRowSplit(review)),
                 OpenAiEditRequest::SectionColumns(target) => provider.generate_section_columns(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionColumns(target)),
                 OpenAiEditRequest::SectionPaper(target) => provider.generate_section_paper(request, &key, cancellation, REQUEST_TIMEOUT)

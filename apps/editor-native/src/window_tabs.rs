@@ -163,6 +163,12 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(super) fn change_tab_during_test_prompt(&self, hwnd: HWND) {
+        let next = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.neighbor(false)).unwrap();
+        self.activate_document_tab(hwnd, next).unwrap();
+    }
+
     fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
         if self.active_document_tab() == Some(id) {
             return Ok(());

@@ -98,7 +98,7 @@ impl WindowState {
 mod tests {
     use super::*;
     use crate::find_dialog::FindDirection;
-    use jueony_editor_native::{CharacterFormat, DocumentFormat, FontSlant, FontWeight, FormatBodyText, Paragraph, open};
+    use jueony_editor_native::{CharacterFormat, DocumentFormat, FontSlant, FontWeight, FormatBodyText, PageLength, Paragraph, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -106,7 +106,7 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Reply { Cancel, Approve, EditTarget, TryTab }
+    enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, ChangeTab }
 
     #[test]
     fn native_page_text_menu_checks_tab_revision_cancel_and_undo() {
@@ -120,6 +120,189 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         });
+    }
+
+    #[test]
+    fn native_rowless_hwpx_png_page_cross_tab_menu() {
+        on_test_desktop("RowlessPngPage", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(exercise_rowless_hwpx);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    fn exercise_rowless_hwpx() {
+        use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+        use sha2::{Digest, Sha256};
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(first) =
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "PNG 원본 업무" }).unwrap()
+        else { panic!("first workspace") };
+        let WorkspaceChange::WorkspaceCreated(other) =
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap()
+        else { panic!("other workspace") };
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+
+        let fixture = |texts: [&str; 3]| {
+            let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            fixture.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph, bytes: 0..0 }, replacement: &texts.concat(),
+            }).unwrap();
+            for (index, text) in texts[..2].iter().enumerate() {
+                fixture.insert_page_break(rhwp_wrap::TextPosition {
+                    paragraph: BodyParagraph { paragraph: index, ..paragraph }, byte: text.len(),
+                }).unwrap();
+            }
+            fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap()
+        };
+        let at = |index, text: &str| TextPosition { paragraph: Paragraph { section: 0, index }, byte: text.len() };
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, 2, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+            writer.finish().unwrap();
+        }
+        let mut editor = open();
+        let source = editor.open_document(&fixture(["앞쪽", "첫문단둘째문단", "뒤쪽"])).unwrap();
+        let source = editor.split_paragraph(source, at(1, "첫문단")).unwrap().version;
+        let source = editor.insert_inline_png(source, at(1, "첫문단"), PageLength(1800), PageLength(2400), &image).unwrap();
+        let source_bytes = editor.encode_document(source, DocumentFormat::Hwpx).unwrap();
+        let expected_sha = Sha256::digest(&source_bytes);
+        let source_path = scratch.path().join("source.hwpx");
+        std::fs::write(&source_path, &source_bytes).unwrap();
+
+        let target_bytes = fixture(["대상앞", "대상중", "대상뒤"]);
+        let baseline = editor.open_document(&target_bytes).unwrap();
+        let canonical = editor.encode_document(baseline, DocumentFormat::Hwpx).unwrap();
+        let target_path = scratch.path().join("target.hwpx");
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let incompatible = editor.open_document(&target_bytes).unwrap();
+        let mut paper = editor.section_page_setup(incompatible, 0).unwrap();
+        paper.paper_width.0 += 100;
+        let incompatible = editor.set_section_page_setup(incompatible, 0, paper).unwrap();
+        let wrong_path = scratch.path().join("other-paper.hwpx");
+        std::fs::write(&wrong_path, editor.encode_document(incompatible, DocumentFormat::Hwpx).unwrap()).unwrap();
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        assert_eq!(MenuCommand::PasteBodyPageText as u32, 1622);
+        assert_eq!(MenuCommand::CapturePngBodyPage as u32, 1627);
+        assert_eq!(MenuCommand::AppendPngBodyPage as u32, 1628);
+        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        for command in [MenuCommand::PasteBodyPageText, MenuCommand::CapturePngBodyPage, MenuCommand::AppendPngBodyPage] {
+            assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) })
+                .any(|index| unsafe { GetMenuItemID(menu, index) } == command as u32));
+        }
+
+        assert!(state.create_document_tab(hwnd, Some(source_path.clone())));
+        let source_tab = state.active_document_tab().unwrap();
+        state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
+        let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+        state.preview.borrow_mut().begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+        dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+        assert!(state.body_page_text.get().is_none());
+        dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+        assert!(state.png_body_page.get().is_some());
+
+        assert!(state.create_document_tab(hwnd, Some(wrong_path)));
+        end_caret(state);
+        let wrong = state.preview.borrow().body_insertion().unwrap().0;
+        dispatch(hwnd, MenuCommand::AppendPngBodyPage);
+        assert!(state.preview.borrow().is_current_version(wrong));
+
+        assert!(state.create_document_tab(hwnd, Some(target_path.clone())));
+        let target_tab = state.active_document_tab().unwrap();
+        let before = end_caret(state);
+        dispatch(hwnd, MenuCommand::PasteBodyPageText);
+        assert!(state.preview.borrow().is_current_version(before));
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        dispatch(hwnd, MenuCommand::AppendPngBodyPage);
+        assert!(state.preview.borrow().is_current_version(before));
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+
+        let append = MenuCommand::AppendPngBodyPage;
+        answer_for(hwnd, Reply::Cancel, append);
+        assert!(state.preview.borrow().is_current_version(before));
+        answer_for(hwnd, Reply::MoveCaret, append);
+        assert_ne!(state.preview.borrow().body_insertion().unwrap().1.byte, "대상뒤".len());
+        assert!(state.preview.borrow().is_current_version(before));
+        assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+        end_caret(state);
+        answer_for(hwnd, Reply::ChangeTab, append);
+        assert_ne!(state.active_document_tab(), Some(target_tab));
+        state.cycle_document_tab(hwnd, true);
+        assert_eq!(state.active_document_tab(), Some(target_tab));
+        assert!(state.preview.borrow().is_current_version(before));
+        assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+
+        end_caret(state);
+        answer_for(hwnd, Reply::Approve, append);
+        let edited = state.preview.borrow().body_insertion().unwrap().0;
+        assert_eq!(edited.revision, before.revision + 1);
+        assert_eq!(state.preview.borrow().page_count().unwrap(), 4);
+        let path = scratch.path().join("appended.hwpx");
+        state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+        let reopened = editor.open_file(path).unwrap();
+        let original = editor.open_document(&source_bytes).unwrap();
+        let expected = editor.page_layout(original, 1..2).unwrap().pages.remove(0);
+        let output = editor.page_layout(reopened, 0..4).unwrap();
+        assert_eq!(output.pages[..3], editor.page_layout(baseline, 0..3).unwrap().pages);
+        let mut expected = expected;
+        expected.index = 3;
+        expected.pictures[0].owner = output.pages[3].pictures[0].owner;
+        assert_eq!(output.pages[3], expected);
+        assert_eq!(editor.paragraph(reopened, at(3, "").paragraph).unwrap(), "첫문단");
+        assert_eq!(editor.paragraph(reopened, at(4, "").paragraph).unwrap(), "둘째문단");
+        dispatch(hwnd, MenuCommand::Undo);
+        let snapshot = state.preview.borrow().recovery_snapshot(state.preview.borrow().body_insertion().unwrap().0).unwrap();
+        let restored = snapshot.restore(&mut editor).unwrap();
+        assert_eq!(editor.encode_document(restored, DocumentFormat::Hwpx).unwrap(), canonical);
+        assert_eq!(std::fs::read(target_path).unwrap(), target_bytes);
+        for _ in 0..4 {
+            if state.active_document_tab() == Some(source_tab) { break; }
+            state.cycle_document_tab(hwnd, true);
+        }
+        assert_eq!(state.active_document_tab(), Some(source_tab));
+        assert_eq!(Sha256::digest(std::fs::read(source_path).unwrap()), expected_sha);
+        let text_path = scratch.path().join("ordinary-text.hwpx");
+        std::fs::write(&text_path, &target_bytes).unwrap();
+        assert!(state.create_document_tab(hwnd, Some(text_path)));
+        let text_version = place_caret(state, "대상중");
+        dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+        assert_eq!(state.body_page_text.get().map(|capture| capture.version), Some(text_version));
+        end_caret(state);
+        answer_for(hwnd, Reply::Approve, MenuCommand::PasteBodyPageText);
+        assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, text_version.revision + 1);
+        assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "대상뒤대상중");
+        dispatch(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "대상뒤");
+        println!("HWPX HWND 1622 text-only; 1627/1628 PNG: cancel, stale caret/tab, workspace/paper, reopen, one Undo and original SHA passed");
+    }
+
+    fn end_caret(state: &WindowState) -> DocumentVersion {
+        let version = place_caret(state, "대상뒤");
+        let mut preview = state.preview.borrow_mut();
+        for _ in "대상뒤".chars() {
+            preview.move_horizontal(Direction::Right, false);
+        }
+        assert_eq!(preview.body_insertion().unwrap().1.byte, "대상뒤".len());
+        version
     }
 
     fn place_caret(state: &WindowState, text: &str) -> DocumentVersion {
@@ -543,6 +726,8 @@ mod tests {
             match reply {
                 Reply::EditTarget => { state.preview.borrow_mut().committed_unit('x' as u16); }
                 Reply::TryTab => state.cycle_document_tab(owner, false),
+                Reply::ChangeTab => state.change_tab_during_test_prompt(owner),
+                Reply::MoveCaret => { state.preview.borrow_mut().move_horizontal(Direction::Left, false); }
                 Reply::Cancel | Reply::Approve => {}
             }
             REPLY.set(None);

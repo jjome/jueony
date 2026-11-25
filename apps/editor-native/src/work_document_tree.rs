@@ -284,8 +284,8 @@ impl WorkDocumentTree {
         Ok(Some((token, row.path, kind, held)))
     }
 
-    pub(crate) fn publish_created_folder(
-        &self, store: &WorkspaceStore, token: isize, destination: FolderRelativePath,
+    pub(crate) fn publish_added_row(
+        &self, store: &WorkspaceStore, token: isize, destination: FolderRelativePath, kind: FolderEntryKind,
     ) -> Result<(), WorkTreeError> {
         use windows::Win32::UI::Controls::{TVGN_CHILD, TVGN_NEXT, TVM_EXPAND, TVM_SELECTITEM};
         let parent = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));
@@ -300,12 +300,12 @@ impl WorkDocumentTree {
         }
         let child = if row.expanded {
             let title = destination.as_path().file_name().ok_or(WorkTreeError::StaleItem)?.to_string_lossy().into_owned();
-            self.insert(HTREEITEM(parent), &title, destination, FolderEntryKind::Directory)?
+            self.insert(HTREEITEM(parent), &title, destination, kind)?
         } else {
             self.expand(store, HTREEITEM(parent), token)?;
             let mut child = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CHILD as usize), LPARAM(parent));
             while child != 0 {
-                if row_token(child).and_then(|token| self.row(token).ok()).is_some_and(|row| row.path == destination) {
+                if row_token(child).and_then(|token| self.row(token).ok()).is_some_and(|row| row.path == destination && row.kind == kind) {
                     break;
                 }
                 child = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_NEXT as usize), LPARAM(child));

@@ -25,6 +25,7 @@ mod work_root;
 pub use work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
 mod mutation_service;
 mod create_folder;
+mod import_copy;
 pub use mutation_service::{SelectedWorkTreeItem, WorkTreeItemKind, WorkTreeProtection};
 pub use mutation_service::{PreparedDocumentRename, PreparedWorkspaceCopy, PreparedWorkspaceEdit, WorkspaceMutations, save_owner};
 pub(crate) use mutation_service::WorkspaceEditHold;

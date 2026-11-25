@@ -66,6 +66,16 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     selected_path(&dialog, owner)
 }
 
+pub(crate) fn open_work_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_open_dialog()?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = modal_test::WORK_IMPORT_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_path(&dialog, owner)
+}
+
 pub(crate) fn open_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_input_dialog("가져올 Word 문서 선택", &[COMDLG_FILTERSPEC {

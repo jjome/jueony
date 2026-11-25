@@ -39,6 +39,7 @@ thread_local! {
     pub(crate) static WORKSPACE_FIRST_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORKSPACE_FIRST_SAVE_RESULT: Cell<Option<Option<PathBuf>>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static WORK_IMPORT_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCX_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static PDF_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static PDF_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };

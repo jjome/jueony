@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::work_document_tree::WorkTreeEvent;
-use jueony_editor_native::workspaces::{FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, WorkTreeItemKind, WorkspaceId, WorkspaceMutations, WorkTreeProtection};
+use jueony_editor_native::workspaces::{FolderEntryKind, FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, WorkTreeItemKind, WorkspaceId, WorkspaceMutations, WorkTreeProtection};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Controls::{NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, TVN_ITEMEXPANDINGW, TVN_SELCHANGEDW};
 use windows::Win32::UI::WindowsAndMessaging::GetMessagePos;
@@ -58,6 +58,10 @@ impl WindowState {
         if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
         let protect = match action {
             protection_popup::Action::Protect(protect) => protect,
+            protection_popup::Action::ImportCopy => {
+                let identity = directory.ok_or("사본을 반입할 작업 폴더를 선택하세요.")?;
+                return self.import_work_tree_copy(owner, token, workspace.id(), store.state().revision(), path, identity);
+            }
             protection_popup::Action::CreateFolder => {
                 let identity = directory.ok_or("새 폴더를 만들 위치를 선택하세요.")?;
                 return self.create_work_tree_folder(owner, token, workspace.id(), store.state().revision(), path, identity);
@@ -81,6 +85,29 @@ impl WindowState {
         Ok(())
     }
 
+    fn import_work_tree_copy(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        parent: FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let Some(source) = crate::file_dialog::open_work_import(owner).map_err(|error| error.to_string())? else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+        let mut session = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = session.store_mut();
+        let tree = self.chat_pane.work_tree.borrow();
+        let tree = tree.as_ref().ok_or("작업 트리가 닫혔습니다.")?;
+        tree.protection_row(store)?.filter(|(current, path, kind, _)| {
+            *current == token && *path == parent && matches!(kind, WorkTreeItemKind::Folder)
+        }).ok_or("선택한 작업 폴더가 바뀌었습니다.")?;
+        let child = store.import_work_document_copy(workspace, revision, &parent, identity, &source)?;
+        if tree.publish_added_row(store, token, child, FolderEntryKind::File).is_err() {
+            let _ = tree.reload(store);
+            self.set_notice(owner, "사본은 반입했지만 선택을 갱신하지 못했습니다. 작업 목록을 새로 고치세요.");
+        } else {
+            self.set_notice(owner, "작업 폴더에 문서 사본을 반입했습니다.");
+        }
+        Ok(())
+    }
+
     fn create_work_tree_folder(
         &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
         parent: FolderRelativePath, identity: LinkedFileIdentity,
@@ -96,7 +123,7 @@ impl WindowState {
             *current == token && *path == parent && matches!(kind, WorkTreeItemKind::Folder)
         }).ok_or("선택한 작업 폴더가 바뀌었습니다.")?;
         let child = store.create_work_subfolder(workspace, revision, &parent, identity, &name)?;
-        if tree.publish_created_folder(store, token, child).is_err() {
+        if tree.publish_added_row(store, token, child, FolderEntryKind::Directory).is_err() {
             let _ = tree.reload(store);
             self.set_notice(owner, "폴더는 만들었지만 선택을 갱신하지 못했습니다. 작업 목록을 새로 고치세요.");
         } else {
@@ -628,6 +655,59 @@ mod tests {
                 .protect_directory(&parent, false).unwrap();
             run("둘째", false, false).unwrap();
             assert_eq!(selected().1.as_path(), Path::new("둘째"));
+            drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        });
+    }
+    #[test]
+    fn nr24_import_copy_uses_native_picker_and_selects_copy() {
+        window_tabs_test::on_worker_desktop("nr24_import_copy_uses_native_picker_and_selects_copy", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.toggle_workspace_pane(owner);
+            let control = state.chat_pane.work_tree.borrow().as_ref().unwrap().hwnd();
+            let send = |message, word, param| unsafe { SendMessageW(control, message, Some(WPARAM(word)), Some(LPARAM(param))).0 };
+            let root_row = send(TVM_GETNEXTITEM, TVGN_ROOT as usize, 0);
+            let selected = || state.chat_pane.work_tree.borrow().as_ref().unwrap().protection_row(&store).unwrap().unwrap();
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let name = format!("source.{extension}");
+                let source = scratch.path().join(&name);
+                let destination = root.join(&name);
+                let bytes = editor.encode_document(blank, format).unwrap();
+                std::fs::write(&source, &bytes).unwrap();
+                assert_ne!(send(TVM_SELECTITEM, TVGN_CARET as usize, root_row), 0);
+                let (token, parent, _, _) = selected();
+                let identity = store.resolve_work_root_directory(workspace, &parent).unwrap().identity().unwrap();
+                let run = |cancel| {
+                    crate::file_dialog::modal_test::WORK_IMPORT_REQUEST.set(Some((source.clone(), cancel)));
+                    let result = state.import_work_tree_copy(owner, token, workspace, store.state().revision(), parent.clone(), identity);
+                    assert!(crate::file_dialog::modal_test::WORK_IMPORT_REQUEST.take().is_none());
+                    result
+                };
+                run(true).unwrap();
+                assert!(!destination.exists());
+                run(false).unwrap();
+                assert_eq!(selected().1.as_path(), Path::new(&name));
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+                assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+                assert_ne!(send(TVM_SELECTITEM, TVGN_CARET as usize, root_row), 0);
+                assert!(run(false).is_err());
+                assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+            }
             drop(window);
             crate::profile_directory::MACRO_TEST_PROFILE.set(None);
         });

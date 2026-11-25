@@ -210,7 +210,7 @@ mod history_boundary_tests {
     }
 }
 
-fn path_format(path: &Path) -> Option<DocumentFormat> {
+pub(crate) fn path_format(path: &Path) -> Option<DocumentFormat> {
     let extension = path.extension()?.to_str()?;
     if extension.eq_ignore_ascii_case("hwp") {
         Some(DocumentFormat::Hwp)

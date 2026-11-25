@@ -32,14 +32,20 @@ impl super::WindowState {
                 let claimed = keys.as_ref().filter(|keys| preview.user_style_claims(keys, digit));
                 if let Some(mut store) = self.user_style_workspace() {
                     match self.saved_user_style_scope(preview, &mut store, false) {
+                        Ok(Some(scope)) if scope.content.is_none() => {
+                            if claimed.is_none() && scope.snapshot.as_ref().is_some_and(|saved| saved.claims(digit)) {
+                                return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
+                            }
+                        }
                         Ok(Some(scope)) => {
+                            let content = scope.content.as_ref().expect("clean style scope");
                             if scope.snapshot.as_ref().is_some_and(|saved| {
-                                saved.claims(digit) && saved.slots(&scope.content).is_none()
+                                saved.claims(digit) && saved.slots(content).is_none()
                             }) {
                                 return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
                             }
                             if let Some(claimed) = claimed {
-                                if scope.snapshot.as_ref().and_then(|saved| saved.slots(&scope.content))
+                                if scope.snapshot.as_ref().and_then(|saved| saved.slots(content))
                                     != Some(&claimed.saved_slots())
                                 {
                                     return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
@@ -86,7 +92,7 @@ struct SavedStyleScope {
     store: ViewPreferencesStore,
     workspace: jueony_editor_native::workspaces::WorkspaceId,
     path: std::path::PathBuf,
-    content: DocumentContentFingerprint,
+    content: Option<DocumentContentFingerprint>,
     snapshot: Option<StyleShortcutSnapshot>,
 }
 
@@ -94,7 +100,7 @@ impl SavedStyleScope {
     fn restore(&self, preview: &crate::preview::Preview, workspace: &mut WorkspaceStore)
         -> Result<Option<UserStyleShortcuts>, &'static str>
     {
-        let restored = self.snapshot.as_ref().and_then(|saved| saved.slots(&self.content))
+        let restored = self.content.as_ref().and_then(|content| self.snapshot.as_ref()?.slots(content))
             .map(|slots| preview.restore_user_style_shortcuts(workspace, slots).map_err(user_style_error))
             .transpose()?;
         if workspace.state().active_workspace() != Some(self.workspace) {
@@ -128,7 +134,8 @@ impl WindowState {
         &self, preview: &crate::preview::Preview, workspace: &mut WorkspaceStore, for_save: bool,
     ) -> Result<Option<SavedStyleScope>, &'static str> {
         let Some(file) = preview.file_path() else { return Ok(None) };
-        if preview.dirty_version().is_some() {
+        let dirty = preview.dirty_version().is_some();
+        if dirty && for_save {
             return Ok(None);
         }
         workspace.refresh().map_err(|_| STYLE_PROFILE_ERROR)?;
@@ -147,10 +154,16 @@ impl WindowState {
         if snapshot.is_none() && !for_save {
             return Ok(None);
         }
-        let (bound_path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
-        if bound_path != path {
-            return Err(STYLE_PROFILE_ERROR);
-        }
+        let content = if dirty {
+            // A dirty document cannot restore saved styles, but still reserves their digits.
+            None
+        } else {
+            let (bound_path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
+            if bound_path != path {
+                return Err(STYLE_PROFILE_ERROR);
+            }
+            Some(content)
+        };
         Ok(Some(SavedStyleScope { store, workspace: id, path, content, snapshot }))
     }
 
@@ -287,7 +300,7 @@ impl WindowState {
         }).map_err(user_style_error)?;
         if let Some(saved) = saved_scope {
             let (path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
-            if path != saved.path || content != saved.content
+            if path != saved.path || Some(content) != saved.content
                 || store.state().active_workspace() != Some(saved.workspace)
             {
                 return Err(stale);
@@ -1094,6 +1107,26 @@ mod tests {
                 choose(2, 3, true);
                 choose(2, 2, true);
                 restart("confirmed style and Undo", user);
+                // Reopen without restoring any digits, then rename the saved slot's style
+                // before the first key press. The default style must not take over Ctrl+2.
+                state.open_document_path(hwnd, input.clone());
+                state.user_style_shortcuts.replace(None);
+                let saved_before = prefs.load_style_shortcuts().unwrap();
+                state.preview.borrow_mut().rename_body_style(user, "N013 변경된 서식").unwrap();
+                let renamed = version();
+                assert!(state.preview.borrow().dirty_version().is_some());
+                press(2);
+                assert_eq!(version(), renamed);
+                assert!(state.preview.borrow().notice().unwrap().contains("만료"));
+                assert_eq!(prefs.load_style_shortcuts().unwrap(), saved_before);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                send_command(hwnd, MenuCommand::Undo);
+                let undone = version();
+                assert!(state.preview.borrow().stored_body_styles().unwrap().1.contains(&(user, "N013 기업 서식".into())));
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), undone, "blocked digit must not add history");
+                println!("N013 {ext}: dirty renamed style reserves the unhydrated saved digit");
+                state.open_document_path(hwnd, input.clone());
                 choose(3, 2, true);
                 assert!(state.preview.borrow().notice().unwrap().contains("이미 다른 번호"));
                 press(2);

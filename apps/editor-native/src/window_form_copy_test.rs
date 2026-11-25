@@ -54,7 +54,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1833,6 +1833,105 @@ fn native_final_two_line_json_exchange_uses_review_and_protects_files() {
             assert_eq!(fs::read(directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", workspace.get()))).unwrap(), before);
             assert_eq!(fs::read(&source).unwrap(), original);
             assert_eq!(fs::read(&output).unwrap(), exported);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_rectangle_axis_macro_records_and_replays_both_formats() {
+    use jueony_editor_native::PageLength;
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+
+    on_test_desktop("RectangleAxisMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap();
+        let version = || window.state.preview.borrow().page_with_version().unwrap().0;
+        let select = || {
+            let mut preview = window.state.preview.borrow_mut();
+            let rectangle = preview.page_with_version().unwrap().1.basic_rectangle.unwrap();
+            let bounds = rectangle.bounds;
+            preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            assert_eq!(preview.selected_rectangle().map(|(shape, _)| shape), Some(rectangle));
+            rectangle
+        };
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                workspaces.apply(WorkspaceCommand::CreateWorkspace { name: ext }).unwrap()
+                else { panic!("workspace creation") };
+            macros.save(workspace, "사각형 한 축", "old", "new").unwrap();
+            let mut legacy = jueony_editor_native::macro_replay::DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "fixture", &legacy).unwrap();
+            let sidecar = directory.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let original_records = fs::read(&sidecar).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let original = select();
+            let before = version();
+            let (width, height) = window.state.preview.borrow().rectangle_selection(original).unwrap().size();
+            let (next_width, next_height) = if format == DocumentFormat::Hwp { (width.0 + 300, height.0) }
+                else { (width.0, height.0 + 300) };
+            let run = |record, approved| {
+                MACRO_INDEX.set(0);
+                let mut steps = VecDeque::from([("저장된 반복 치환", if record { 651 } else { 652 })]);
+                if record {
+                    DRAFT_VALUES.set(Some(format!("{next_width}, {next_height}").encode_utf16().chain([0]).collect()));
+                    steps.push_back(("사각형 한 축 기록", IDOK.0 as usize));
+                }
+                steps.push_back(("사각형 한 축 변경 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+                run_macro_steps(&window, steps, None, true);
+                DRAFT_VALUES.set(None);
+                let (before, after) = MASTER_REVIEW.take().unwrap();
+                assert!(before.contains("사각형 한 축") && before.contains("HWPUNIT"));
+                assert!(after.contains(&(if format == DocumentFormat::Hwp { next_width } else { next_height }).to_string()));
+            };
+
+            run(true, false);
+            assert_eq!(version(), before);
+            let blocker = fs::OpenOptions::new().read(true).share_mode(3).open(&sidecar).unwrap();
+            run(true, true);
+            assert_eq!(version(), before);
+            assert_eq!(fs::read(&sidecar).unwrap(), original_records);
+            drop(blocker);
+            run(true, true);
+            assert_eq!(version().revision, before.revision + 1);
+            assert!(macros.load_recording(workspace, "사각형 한 축").unwrap().is_some());
+            let stored = fs::read(&sidecar).unwrap();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(select(), original);
+            let undone = version();
+            run(false, false);
+            assert_eq!(version(), undone);
+            run(false, true);
+            assert_eq!(version().revision, undone.revision + 1);
+
+            let output = scratch.path().join(format!("replayed.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.rectangle_selection(reopened, 0, original.owner).unwrap().size(),
+                (PageLength(next_width), PageLength(next_height)));
+            let updated = editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle.unwrap();
+            assert_eq!((updated.owner, updated.bounds.x, updated.bounds.y, updated.fill, updated.stroke),
+                (original.owner, original.bounds.x, original.bounds.y, original.fill, original.stroke));
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(select(), original);
+            let undone = version();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(version(), undone);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read(&sidecar).unwrap(), stored);
         }
     });
 }

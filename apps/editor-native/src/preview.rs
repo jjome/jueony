@@ -2161,6 +2161,44 @@ impl Preview {
         self.editor.rectangle_selection(self.version, page, rectangle.owner)
     }
 
+    pub(crate) fn preview_rectangle_axis_macro(
+        &self, selection: jueony_editor_native::RectangleSelection,
+        request: Result<(jueony_editor_native::RectangleAxis, PageLength), &DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::RectangleResizeProposal, ReplayError> {
+        use jueony_editor_native::macro_replay::RectangleResizeProposal;
+        let rectangle = self.selected_rectangle().ok_or(ReplayError::ChangedRectangle)?.0;
+        if self.rectangle_selection(rectangle).ok() != Some(selection) {
+            return Err(ReplayError::ChangedRectangle);
+        }
+        let format = self.preferred_format();
+        match request {
+            Ok((axis, extent)) => RectangleResizeProposal::preview(&self.editor, selection, format, axis, extent),
+            Err(recording) => recording.preview_recorded_rectangle_resize(&self.editor, selection, format),
+        }
+    }
+
+    pub(crate) fn apply_rectangle_axis_macro(
+        &mut self, selection: jueony_editor_native::RectangleSelection,
+        approved: jueony_editor_native::macro_replay::ApprovedRectangleResize,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        let rectangle = self.selected_rectangle().ok_or(ReplayError::ChangedRectangle)?.0;
+        if self.rectangle_selection(rectangle).ok() != Some(selection) {
+            return Err(ReplayError::ChangedRectangle);
+        }
+        let updated = if let Some(publish) = publish {
+            match approved.record(&mut self.editor, selection, publish)? {
+                Ok(updated) => updated,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, selection)?
+        };
+        self.refresh_story_page(updated);
+        self.clear_rectangle_focus();
+        Ok(Ok(()))
+    }
+
     pub(crate) fn resize_rectangle_axis(
         &mut self, selection: jueony_editor_native::RectangleSelection,
         axis: jueony_editor_native::RectangleAxis, extent: PageLength,

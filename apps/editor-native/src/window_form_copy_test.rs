@@ -125,6 +125,8 @@ fn run_draft_menu(window: &Window, button: usize, approval: Option<bool>, output
     run_macro_steps(window, steps, output, approval == Some(true));
 }
 
+pub(super) fn set_macro_test_index(index: usize) { MACRO_INDEX.set(index); }
+
 pub(super) fn set_macro_test_input(value: Option<&str>) {
     DRAFT_VALUES.set(value.map(|value| value.encode_utf16().chain([0]).collect()));
 }

@@ -67,6 +67,7 @@ enum Step {
     DeleteEmptyRow { slot: u8 },
     DeleteEmptyColumn { slot: u8 },
     ReplaceCell { slot: u8 },
+    SetTableRowBreak { slot: u8 },
     ResizeInlinePng { slot: u8 },
     ResizeRectangleAxis { slot: u8 },
 }
@@ -84,7 +85,7 @@ pub struct PreparedManualRequest {
     recipe: DocumentMacro,
     plan: Plan,
     save_as: Option<MacroDefinition>,
-    cell_source: Option<[u8; 32]>,
+    table_source: Option<[u8; 32]>,
 }
 
 pub struct ApprovedManualTransmission(PreparedManualRequest);
@@ -97,7 +98,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetTableRowBreak(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -111,18 +112,23 @@ impl PreparedManualRequest {
             [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
+            [Command::SetTableRowBreak(_)] => Step::SetTableRowBreak { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
             [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
         };
-        let cell_source = if matches!(step, Step::ReplaceCell { .. }) {
-            let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
-            Some(review_flat_cell(&recipe, editor, &context, cell)?)
-        } else { None };
+        let table_source = match step {
+            Step::ReplaceCell { .. } => {
+                let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
+                Some(review_flat_cell(&recipe, editor, &context, cell)?)
+            }
+            Step::SetTableRowBreak { .. } => Some(document_fingerprint(editor, &context)?),
+            _ => None,
+        };
         let prepared = Self {
-            owner: editor.host_identity(), context, name: name.into(), recipe, plan: Plan { steps: [step] }, save_as: None, cell_source,
+            owner: editor.host_identity(), context, name: name.into(), recipe, plan: Plan { steps: [step] }, save_as: None, table_source,
         };
         prepared.check(store, editor, &prepared.context)?;
         Ok(prepared)
@@ -159,7 +165,15 @@ impl PreparedManualRequest {
             .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(error)))?;
         match &current.target {
             ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::ReplaceCell { .. }) => {
-                if self.cell_source != Some(review_flat_cell(&self.recipe, editor, current, *cell)?) {
+                if self.table_source != Some(review_flat_cell(&self.recipe, editor, current, *cell)?) {
+                    return Err(ManualModelError::ChangedContext);
+                }
+                Ok(())
+            }
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::SetTableRowBreak { .. }) => {
+                self.recipe.preview_recorded_table_row_break(editor, current.version, *cell)
+                    .map_err(ManualModelError::Replay)?;
+                if self.table_source != Some(document_fingerprint(editor, current)?) {
                     return Err(ManualModelError::ChangedContext);
                 }
                 Ok(())
@@ -266,6 +280,18 @@ impl ManualReplayReview {
             return Ok((format!("{label}\n{}", change.before), format!("{label}\n{}", change.after)));
         }
         if let ManualTarget::Table(cell) = self.0.context.target {
+            if matches!(self.0.plan.steps[0], Step::SetTableRowBreak { .. }) {
+                let (before, after) = self.0.recipe.preview_recorded_table_row_break(editor, self.0.context.version, cell)
+                    .map_err(ManualModelError::Replay)?.review();
+                let label = |mode| match mode {
+                    crate::TablePageBreak::None => "나누지 않음",
+                    crate::TablePageBreak::Cell => "셀 단위",
+                    crate::TablePageBreak::Row => "행 단위",
+                };
+                let address = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
+                    cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+                return Ok((format!("{address}\n쪽 나눔: {}", label(before)), format!("{address}\n쪽 나눔: {}", label(after))));
+            }
             let (position, dims, row, delete) = self.0.table_review(editor, &self.0.context, cell)?;
             let address = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
                 cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
@@ -322,6 +348,8 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
+            Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, cell)
+                .and_then(|review| review.approve().record(editor, version, publish)),
             Step::ReplaceCell { .. } => {
                 let request = cell_request(&self.0.recipe, version)?;
                 editor.replace_cell_text_with_recording(request, || publish(&self.0.recipe))
@@ -351,6 +379,8 @@ impl ApprovedManualReplay {
                 Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply_delete(editor, version, *cell, current.format))
                     .map_err(ManualModelError::Replay),
+                Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, *cell)
+                    .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::ReplaceCell { .. } => {
                     let request = cell_request(&self.0.recipe, version)?;
                     editor.replace_cell_text(request).map(|receipt| receipt.version)
@@ -373,6 +403,12 @@ impl ApprovedManualReplay {
                 .map_err(ManualModelError::Replay),
         }
     }
+}
+
+fn document_fingerprint(editor: &Jueony, context: &ManualContext) -> Result<[u8; 32], ManualModelError> {
+    let bytes = editor.encode_document(context.version, context.format)
+        .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?;
+    Ok(Sha256::digest(bytes).into())
 }
 
 fn cell_request(recipe: &DocumentMacro, version: DocumentVersion) -> Result<ReplaceCellText<'_>, ManualModelError> {

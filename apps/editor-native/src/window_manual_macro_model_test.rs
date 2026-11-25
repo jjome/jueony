@@ -678,10 +678,20 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
+    exercise_model_table_recording::<false>("N038CellSave");
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_row_break_replays_with_atomic_recording_and_local_repeat() {
+    exercise_model_table_recording::<true>("N038RowBreak");
+}
+
+fn exercise_model_table_recording<const ROW_BREAK: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TextPosition, macro_replay::{CellParagraphProposal, DocumentMacro}};
-    on_test_desktop("N038CellSave", |desktop| {
+    use jueony_editor_native::{CellParagraph, CellTextRange, CellTextPosition, PageLength, ReplaceCellText, TablePageBreak, TablePagination, TextPosition, macro_replay::{CellParagraphProposal, DocumentMacro, TableRowBreakProposal}};
+    on_test_desktop(desktop_name, |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
@@ -719,7 +729,8 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
         }).unwrap();
         let seed = editor.insert_table_with_width(version, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
         {
-            let plan = r#"{"steps":[{"command":"replace_cell","slot":1}]}"#;
+            let plan = if ROW_BREAK { r#"{"steps":[{"command":"set_table_row_break","slot":1}]}"# }
+                else { r#"{"steps":[{"command":"replace_cell","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let workspace_name = format!("합성 표 {ext}");
                 let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
@@ -739,6 +750,12 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                 let seeded = editor.replace_cell_text(ReplaceCellText {
                     version: seeded, range: CellTextRange { paragraph: CellParagraph { column: 1, ..first }, bytes: 0..0 }, replacement: "이웃",
                 }).unwrap().version;
+                let original_mode = if format == DocumentFormat::Hwp { TablePageBreak::None } else { TablePageBreak::Cell };
+                let seeded = if ROW_BREAK {
+                    let settings = editor.table_pagination(seeded, table).unwrap();
+                    let styled = editor.set_cell_alignment(seeded, first, jueony_editor_native::ParagraphAlignment::Center).unwrap();
+                    editor.set_table_pagination(styled, table, TablePagination { page_break: original_mode, ..settings }).unwrap()
+                } else { seeded };
                 let original_bytes = editor.encode_document(seeded, format).unwrap();
                 std::fs::write(&input, &original_bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(input.clone())));
@@ -747,30 +764,34 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                 let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
                 let name = "로컬 전용 정의 이름";
                 store.save(workspace, name, "전", "후").unwrap();
-                let mut recording = DocumentMacro::default();
-                let approved = CellParagraphProposal::preview(&editor, original_version, cell, "변경").unwrap().approve();
-                recording.record_cell_paragraph(&mut editor, original_version, approved).unwrap();
-                store.insert_recording(workspace, name, &recording).unwrap();
+                let original_layout = editor.page_layout(original_version, 0..1).unwrap();
+                let settings = editor.table_pagination(original_version, table).unwrap();
+                if ROW_BREAK {
+                    let proposal = TableRowBreakProposal::preview(&editor, original_version, cell).unwrap();
+                    assert_eq!(proposal.review(), (original_mode, TablePageBreak::Row));
+                    proposal.approve().record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                        .unwrap().unwrap();
+                } else {
+                    let mut recording = DocumentMacro::default();
+                    let approved = CellParagraphProposal::preview(&editor, original_version, cell, "변경").unwrap().approve();
+                    recording.record_cell_paragraph(&mut editor, original_version, approved).unwrap();
+                    store.insert_recording(workspace, name, &recording).unwrap();
+                }
                 crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false);
-                let initial_tab = state.active_document_tab().unwrap();
+                let chosen = || state.preview.borrow().current_table_row_break_macro().unwrap().1;
+                assert_eq!(chosen(), cell);
                 let revision = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = revision();
                 let saved_name = "별도 업무 기록";
-                let existing = true;
-                if existing {
-                    store.save(workspace, saved_name, "전", "후").unwrap();
-                }
+                store.save(workspace, saved_name, "전", "후").unwrap();
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
-                for case in ["decline-send", "decline-edit", "late-source", "late-lock", "composing", "publish-failure", "apply"] {
+                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply"] {
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
-                        let mut steps = VecDeque::from([
+                        let steps = VecDeque::from([
                             ("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize),
                         ]);
-                        if !existing && case == "decline-send" {
-                            steps.push_back(("새 업무 정의 확인", IDYES.0 as usize));
-                        }
                         run_macro_steps(&window, steps, None, true);
                     };
                     EDIT_ACCEPT.set(case != "decline-edit");
@@ -820,6 +841,14 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                             BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || assert!(during_approval.start().unwrap()))));
                             service
                         });
+                        if case == "late-selection" {
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                                state.preview.borrow_mut().select_simple_cell_text_for_test(
+                                    CellTextPosition { paragraph: CellParagraph { column: 1, ..cell }, byte: 0 }, 0,
+                                );
+                            })));
+                        }
                         if case == "late-source" {
                             let source = input.clone();
                             BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
@@ -858,9 +887,11 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                     }
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert!(!state.model_session.has_request(), "{ext}/{case}");
-                    assert_eq!(EDIT_REVIEWS.get(), usize::from(case != "decline-send"), "{ext}/{case}");
+                    assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
                     assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
                     assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+                    if case == "late-selection" { crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false); }
+                    assert_eq!(chosen(), cell);
                     assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
                 }
 
@@ -870,12 +901,46 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
                 let reopened = editor.page_layout(saved_version, 0..1).unwrap();
                 let cells = &reopened.pages[0].table_cells;
                 assert_eq!(cells.len(), 4);
-                assert_eq!(editor.cell_paragraph(saved_version, cell), Ok("변경"));
+                assert_eq!(editor.cell_paragraph(saved_version, cell), Ok(if ROW_BREAK { "원문" } else { "변경" }));
+                if ROW_BREAK {
+                    assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
+                    assert_eq!(editor.table_pagination(saved_version, table), Ok(TablePagination { page_break: TablePageBreak::Row, ..settings }));
+                    assert_eq!(editor.cell_alignment(saved_version, cell), Ok(jueony_editor_native::ParagraphAlignment::Center));
+                    let old = &original_layout.pages[0].table_cells;
+                    assert_eq!(cells.len(), old.len());
+                    for (before, after) in old.iter().zip(cells) {
+                        assert_eq!((after.table, after.row, after.column), (before.table, before.row, before.column));
+                        assert_eq!((after.bounds.x, after.bounds.width, after.bounds.height),
+                            (before.bounds.x, before.bounds.width, before.bounds.height));
+                        let old_offset = before.bounds.y - old[0].bounds.y;
+                        let new_offset = after.bounds.y - cells[0].bounds.y;
+                        assert!((old_offset - new_offset).abs() < 0.000_001);
+                    }
+                    assert_eq!(reopened.total_pages, original_layout.total_pages);
+                    assert_eq!(store.load_recording(workspace, name).unwrap(), store.load_recording(workspace, saved_name).unwrap());
+                }
                 assert_eq!(editor.cell_paragraph(saved_version, CellParagraph { column: 1, ..cell }), Ok("이웃"));
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
+                if ROW_BREAK {
+                    assert_eq!(chosen(), cell);
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    let index = store.list(workspace).unwrap().iter().position(|entry| entry.name() == saved_name).unwrap();
+                    crate::window::window_form_copy_test::set_macro_test_index(index);
+                    run_macro_steps(&window, VecDeque::from([
+                        ("저장된 반복 치환", 640), ("표 행 나눔 기록 확인", IDOK.0 as usize),
+                    ]), None, true);
+                    crate::window::window_form_copy_test::set_macro_test_index(0);
+                    assert_eq!(revision().revision, undone.revision + 1);
+                    assert_eq!(chosen(), cell);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                }
                 set_macro_test_input(None);
             }
         }

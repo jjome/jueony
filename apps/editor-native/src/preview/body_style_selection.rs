@@ -308,6 +308,26 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_numbering_create_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        numbering: jueony_editor_native::BasicNumbering,
+    ) -> Result<crate::agent_review::numbering_create::NumberingCreateReview, crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        crate::agent_review::numbering_create::NumberingCreateReview::prepare(
+            &self.editor, version, caret, scope, numbering, self.preferred_format(),
+        )
+    }
+
+    pub(crate) fn apply_numbering_create_review(
+        &mut self, target: crate::agent_review::numbering_create::NumberingCreateReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        let next = target.approve().apply(&mut self.editor, version, caret, scope)?;
+        self.refresh_formatted_body(next);
+        Ok(())
+    }
+
     pub(crate) fn prepare_numbering_clone_review(
         &self, source: u16, level: u8, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     ) -> Result<crate::agent_review::numbering_clone::NumberingCloneReview, crate::agent_review::AgentEditError> {

@@ -132,16 +132,12 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let edited = crate::story_dialog::edit_single_line(hwnd, "새 기본 문단 번호",
-            "형식:수준:시작값 · 형식 1=1. / 2=(1) / 3=1) · 수준 1–7 · 시작값 1–65535", "1:1:1");
+        let edited = choose_basic_numbering(hwnd);
         self.file_prompt.set(false);
-        let input = match edited {
-            Ok(Some(input)) => input,
+        let numbering = match edited {
+            Ok(Some(numbering)) => numbering,
             Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "새 기본 문단 번호 창을 열 수 없습니다."),
-        };
-        let Some(numbering) = parse_basic_numbering(&input) else {
-            return self.set_notice(hwnd, "형식, 수준, 시작값을 확인하세요.");
+            Err(message) => return self.set_notice(hwnd, message),
         };
         self.run_formatting_edit(hwnd, scope, |preview| match preview.create_basic_numbering(paragraph, numbering) {
             Ok(()) => preview.show_notice("새 번호를 현재 문단에 적용했습니다."),
@@ -348,6 +344,13 @@ impl WindowState {
             self.refresh_file_view(hwnd);
         }
     }
+}
+
+pub(super) fn choose_basic_numbering(hwnd: HWND) -> Result<Option<BasicNumbering>, &'static str> {
+    let input = crate::story_dialog::edit_single_line(hwnd, "새 기본 문단 번호",
+        "형식:수준:시작값 · 형식 1=1. / 2=(1) / 3=1) · 수준 1–7 · 시작값 1–65535", "1:1:1")
+        .map_err(|_| "새 기본 문단 번호 창을 열 수 없습니다.")?;
+    input.map(|input| parse_basic_numbering(&input).ok_or("형식, 수준, 시작값을 확인하세요.")).transpose()
 }
 
 fn parse_basic_numbering(input: &str) -> Option<BasicNumbering> {

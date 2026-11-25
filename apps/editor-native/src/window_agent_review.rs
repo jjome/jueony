@@ -16,6 +16,44 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
+    pub(super) fn review_local_numbering_creation(&self, hwnd: HWND) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let staged = (|| {
+            if !self.close_find_dialog() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
+                return Err("한글 입력 조합이나 열린 대화상자를 마친 뒤 검토하세요.".to_owned());
+            }
+            if self.model_session.has_request() || self.model_session.has_review() {
+                return Err("이미 진행 중인 AI 요청이 있습니다.".into());
+            }
+            let scope = self.next_style_scope()?;
+            let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+            {
+                let preview = self.preview.borrow();
+                if preview.basic_numbering_target().is_none() || preview.agent_body_insert_position().is_err() {
+                    return Err("목록이 없는 일반 본문 문단에 캐럿을 놓으세요.".into());
+                }
+            }
+            let Some(numbering) = super::window_paragraph_tabs::choose_basic_numbering(hwnd)? else {
+                return Ok(None);
+            };
+            let preview = self.preview.borrow();
+            if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
+                return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
+            }
+            self.model_session.prepare_numbering_create(&preview, scope, numbering).map(Some)
+        })();
+        match staged {
+            Ok(Some(review)) => self.confirm_staged_agent_review(hwnd, Ok(review)),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
+    }
+
     pub(super) fn review_local_header_footer(&self, hwnd: HWND, kind: jueony_editor_native::HeaderFooterKind, delete: bool) {
         if self.file_prompt.replace(true) {
             return;

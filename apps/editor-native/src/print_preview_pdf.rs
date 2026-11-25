@@ -13,11 +13,19 @@ const DPI: u32 = 192;
 const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 const POINTS_PER_DIP: f32 = 0.75;
 const IMAGE_NAMES: [Name<'static>; 4] = [Name(b"P0"), Name(b"P1"), Name(b"P2"), Name(b"P3")];
+const TARGET_EXISTS: &str = "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.";
 
 pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin, path: PathBuf) -> Result<(), String> {
+    // The target may have appeared after the save dialog closed. The writer
+    // still enforces exclusive publication if it appears during rendering.
+    if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        && std::fs::symlink_metadata(&path).is_ok()
+    {
+        return Err(TARGET_EXISTS.to_owned());
+    }
     let bytes = impose(source, pages, mode, stock, margin)?;
     write_new_pdf(path, &bytes).map_err(|error| match error {
-        FileError::TargetExists => "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.",
+        FileError::TargetExists => TARGET_EXISTS,
         FileError::InvalidTarget => "확장자가 .pdf인 새 파일 이름을 선택하세요.",
         _ => "모아찍기 PDF 사본을 저장하지 못했습니다.",
     }.to_owned())?;
@@ -166,6 +174,10 @@ fn compact_rgb_save_rejects_invalid_input_before_writing() {
         assert!(!target.exists());
         save_copy(&source, &[0], mode, OutputSheet::default(), OutputMargin::default(), target.clone()).unwrap();
         let saved = fs::read(&target).unwrap();
+        assert_eq!(
+            save_copy(b"broken", &[0], mode, OutputSheet::default(), OutputMargin::default(), target.clone()),
+            Err(TARGET_EXISTS.to_owned()),
+        );
         assert!(save_copy(&source, &[0, 1], mode, OutputSheet::default(), OutputMargin::default(), target.clone()).is_err());
         assert!(save_copy(&source, &[0], mode, OutputSheet::default(), OutputMargin::default(), target.clone()).is_err());
         assert_eq!(fs::read(target).unwrap(), saved);

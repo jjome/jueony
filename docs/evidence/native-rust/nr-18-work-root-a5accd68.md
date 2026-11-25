@@ -23,3 +23,13 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 Windows GNU의 인증된 로컬 캐시로 `workspace_dialog.rs`, `folder_picker.rs`, `file_dialog.rs`만 편집기 라이브러리에 연결한 격리 하니스를 만들었다. `work_root_modal_selects_displays_and_detaches_real_folder`는 실제 소유 Shell 선택기에서 취소, 한글 경로 선택, 다른 업무 경로 거절을 실행했다. 해제 확인 결과는 하니스에서 취소·승인을 주입했고, 저장소 재개방에서 활성 업무의 해제와 이웃 업무 루트·외부 연결·합성 원본 보존을 확인했다. 같은 바이너리에서 업무 관리 표적 6건 통과, 기존 대화형 2건은 제외됐다. 첫 작은 하니스는 테스트용 파일 대화상자의 모듈 경로가 어긋나 수정 후 재사용했다. 정규 앱·설치본 및 물리 입력은 미실행이다. 로그와 명령은 `build/rhwp-wrap/nr18-work-root-dialog`의 `test-reuse.ps1`, `test-reuse.log`, `regression.log`에 있다.
 
 저장 위치 후속은 활성 업무 ID와 최신 프로필 스냅샷을 확인한 다음 `WorkspaceStore::resolve_work_root_directory`에 `FolderRelativePath::root()` 또는 검증된 하위 폴더를 넘기는 지점에서 연결한다. 반환 `ResolvedWorkspaceDirectory`는 검사한 경로와 조상 핸들을 유지한다. `open_work_root_file`은 기존 상대 파일의 읽기 전용 핸들이다. 이 변경은 새 이름 저장의 초기 폴더나 쓰기 대상을 바꾸지 않는다.
+
+## 새 문서 첫 저장 위치 포트
+
+기준 `e89427a8`. `file_dialog::save_first_workspace_document(owner, format, workspace_profile, write)`는 일반 첫 저장용이다. 호출자는 기존에 확인한 폐기/사용자 프로필 경로의 선택적 Workspaces 디렉터리를 전달한다. 프로필이 없거나 활성 업무에 루트가 없으면 기존 `save_new_document`를 사용한다. 루트가 있으면 검증된 현재 루트를 Win32 Shell의 시작 폴더로 지정한다. 사용자가 직접 선택한 다른 목적지는 기존 경로·확장자·기존 파일 거절 규칙으로 검증한다.
+
+확인 뒤 `WorkspaceStore::guard_workspace_activation`으로 당시 업무·스냅샷 리비전을 쓰기 잠금 아래 대조한다. 루트의 정규 경로와 파일 ID를 다시 검사하고 디렉터리 핸들과 업무 잠금을 `write`가 끝날 때까지 유지한다. 업무 또는 루트 변경, 루트 이동·같은 경로의 재생성, 그 사이 업무 스냅샷의 다른 변경은 저장을 중단한다. 대화상자를 띄운 동안에는 이 잠금을 잡지 않는다. 해석한 루트는 초기 제안이므로 사용자가 명시한 외부 목적지를 금지하지 않는다.
+
+01 연동은 `WindowState::save_file`의 `session.save_dialog_format(new_path)`가 형식을 돌려주는 지점이다. 일반 저장(`new_path == false`)이고 대상이 새 미바인딩 문서일 때 이 포트를 호출하고, `write` 안에서 캡처한 탭/문서 리비전을 재확인한 뒤 `session.save(Some(path))`를 호출한다. 경로만 콜백에서 꺼내 바깥에서 저장하면 보호 핸들이 먼저 풀린다. 명시적 다른 이름 저장과 기존 파일 저장, 가져오기·내보내기 및 복구 진입점에는 기존 경로를 유지한다. 공용 `window.rs` 연결은 이 후보의 범위 밖이다.
+
+격리 Windows GNU 실제 Shell 표적에서 두 업무의 HWP/HWPX 시작 폴더와 기본 확장자, 취소 시 콜백 미호출, 선택 후 생성 및 편집기로 바이트 재열기를 확인했다. 별도 가드 검사에서 업무 전환과 루트 이동·교체 뒤 콜백 미호출을 확인했다. 일반 파일 대화상자 회귀까지 5건 통과, 대화형 기존 표적 1건 제외. 처음에는 Shell이 정규화된 verbatim 경로를 거절해, 검증된 루트의 Shell 입력 표기만 드라이브 형식으로 바꾼 뒤 통과했다. 저장 확인은 하니스의 기존 파일 덮어쓰기 없는 콜백으로 실행했다. 정규 앱 버튼과 설치본 저장은 미실행이다. `build/rhwp-wrap/nr18-first-save-e89427a8`의 `test-reuse.ps1`, `test-final.log`, `regression.log`가 실행 기록이다.

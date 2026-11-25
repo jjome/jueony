@@ -32,6 +32,8 @@ pub(crate) enum FileDialogError {
     UnsupportedDocxFormat,
     AlreadyExists,
     InspectDestination(io::Error),
+    WorkspaceSaveFolderUnavailable,
+    WorkspaceSaveScopeChanged,
 }
 
 impl fmt::Display for FileDialogError {
@@ -43,6 +45,8 @@ impl fmt::Display for FileDialogError {
             Self::UnsupportedPdfFormat => output.write_str("확장자가 .pdf인 새 파일 이름을 선택하세요."),
             Self::UnsupportedDocxFormat => output.write_str("확장자가 .docx인 Word 문서를 선택하세요."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
+            Self::WorkspaceSaveFolderUnavailable => output.write_str("업무 작업 폴더를 확인할 수 없습니다."),
+            Self::WorkspaceSaveScopeChanged => output.write_str("저장 중 업무 또는 작업 폴더가 변경되었습니다. 다시 저장하세요."),
             Self::InspectDestination(error) => write!(output, "저장 위치를 확인할 수 없습니다. {error}"),
         }
     }
@@ -211,6 +215,10 @@ fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result
     }
     Ok(dialog)
 }
+
+mod workspace_save;
+#[allow(unused_imports)] // The Win32 save call site is integrated separately.
+pub(crate) use workspace_save::save_first_workspace_document;
 
 pub(crate) fn save_new_document(
     owner: HWND,

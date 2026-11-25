@@ -36,6 +36,7 @@ const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVer
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 thread_local! {
+    pub(super) static WORKSPACE_FIRST_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCX_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static PDF_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
@@ -62,12 +63,19 @@ pub(super) fn select_test_document_format(dialog: &IFileSaveDialog, initial: Doc
 pub(super) fn drive_view_backup(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
     let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
-    check_dialog(dialog, owner, &item, path, cancel, selected_filesystem_path)
+    check_dialog(dialog, owner, Some(&item), path, cancel, selected_filesystem_path)
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_form_save(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
     drive_save(dialog, owner, path, cancel, selected_path)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_workspace_first_save(
+    dialog: &IFileSaveDialog, owner: HWND, path: &Path, cancel: bool,
+) -> Option<PathBuf> {
+    check_dialog(dialog, owner, None, path, cancel, selected_path)
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -82,7 +90,7 @@ fn drive_save(
 ) -> Option<PathBuf> {
     let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
-    check_dialog(dialog, owner, &item, path, cancel, select)
+    check_dialog(dialog, owner, Some(&item), path, cancel, select)
 }
 
 #[test]
@@ -135,17 +143,17 @@ fn exercise_dialogs(scratch: &Path) {
 
     for cancel in [true, false] {
         check_dialog(
-            &configured_open_dialog().unwrap(), owner.0, &item, &scratch.join(OPEN_NAME), cancel, selected_path,
+            &configured_open_dialog().unwrap(), owner.0, Some(&item), &scratch.join(OPEN_NAME), cancel, selected_path,
         );
         let save_path = scratch.join(SAVE_NAME);
         check_dialog(
-            &configured_save_dialog(DocumentFormat::Hwpx).unwrap(), owner.0, &item, &save_path, cancel, selected_path,
+            &configured_save_dialog(DocumentFormat::Hwpx).unwrap(), owner.0, Some(&item), &save_path, cancel, selected_path,
         );
         assert_eq!(new_destination(save_path.clone()).unwrap(), save_path);
         assert!(!save_path.exists());
         let export = scratch.join(EXPORT_NAME);
         if let Some(selected) = check_dialog(
-            &configured_workspace_export_dialog().unwrap(), owner.0, &item, &export, cancel,
+            &configured_workspace_export_dialog().unwrap(), owner.0, Some(&item), &export, cancel,
             selected_filesystem_path,
         ) {
             let preview = jueony_editor_native::workspaces::WorkspaceStore::preview_legacy_profile(&selected).unwrap();
@@ -164,14 +172,16 @@ impl Drop for OwnerWindow {
 }
 
 fn check_dialog(
-    dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &Path, cancel: bool,
+    dialog: &IFileDialog, owner: HWND, folder: Option<&IShellItem>, path: &Path, cancel: bool,
     select: fn(&IFileDialog, HWND) -> Result<Option<PathBuf>, FileDialogError>,
 ) -> Option<PathBuf> {
     let filename: Vec<u16> = path.file_name().unwrap().encode_wide().chain([0]).collect();
     unsafe {
         dialog.SetOptions(dialog.GetOptions().unwrap() | FOS_DONTADDTORECENT).unwrap();
         dialog.SetClientGuid(&GUID::from_u128(0x8c0e1d8d_2b09_4ce4_9551_aba6e731fc00)).unwrap();
-        dialog.SetFolder(folder).unwrap();
+        if let Some(folder) = folder {
+            dialog.SetFolder(folder).unwrap();
+        }
         dialog.SetFileName(PCWSTR(filename.as_ptr())).unwrap();
     }
     let folder_changed = Rc::new(Cell::new(false));

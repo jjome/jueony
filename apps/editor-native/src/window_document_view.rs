@@ -3,10 +3,11 @@ use jueony_editor_native::{BodyObjectAddress, DocumentFormat, DocumentVersion};
 use jueony_editor_native::note_editing::BodyNoteAddress;
 use jueony_editor_native::field_editing::BodyField;
 use jueony_editor_native::view_preferences::{
-    CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot,
+    CellDocumentFingerprint, ViewPreferencesError, footnote_view::BodyNoteViewSnapshot,
     input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
     text_box_view::{TextBoxView, TextBoxViewSnapshot},
 };
+use std::io::{self, Write};
 use std::sync::Arc;
 use crate::preview::CellInputFieldFocus;
 
@@ -125,7 +126,8 @@ impl WindowState {
         let preview = self.preview.borrow();
         let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
         let field = preview.selected_cell_input_field(focus)?;
-        let snapshot = binding.store.load_cell_input_field_view().ok()?;
+        let snapshot = binding.store.load_cell_input_field_view()
+            .map_err(|error| report_cell_input_field_view_error("load", error)).ok()?;
         let range = snapshot.value().and_then(|saved| saved.restore(fingerprint, &field));
         Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
     }
@@ -143,7 +145,9 @@ impl WindowState {
         }
         let Some(field) = preview.selected_cell_input_field(focus) else { return };
         let Some(selection) = CellInputFieldView::capture(opened.fingerprint, &field, range) else { return };
-        let _ = binding.store.save_cell_input_field_view(&opened.snapshot, selection);
+        if let Err(error) = binding.store.save_cell_input_field_view(&opened.snapshot, selection) {
+            report_cell_input_field_view_error("save", error);
+        }
     }
 
     fn cell_input_field_fingerprint(
@@ -364,4 +368,14 @@ impl DocumentViewBinding {
         }
         self.store.cell_fingerprint_for_content(fingerprint).ok()
     }
+}
+
+fn report_cell_input_field_view_error(operation: &str, error: ViewPreferencesError) {
+    let reason = match error {
+        ViewPreferencesError::Publish(error) => format!("publish kind={:?} os={:?}", error.kind(), error.raw_os_error()),
+        ViewPreferencesError::Io(error) => format!("io kind={:?} os={:?}", error.kind(), error.raw_os_error()),
+        other => format!("{other:?}"),
+    };
+    // GUI invocations may have no standard error handle. Reporting is best effort.
+    let _ = writeln!(io::stderr().lock(), "N016 cell input field view {operation}: {reason}");
 }

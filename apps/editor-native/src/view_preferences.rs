@@ -334,6 +334,7 @@ pub enum ViewPreferencesError {
     GenerationExhausted,
     Busy,
     Conflict,
+    Publish(io::Error),
     Io(io::Error),
 }
 
@@ -351,6 +352,7 @@ impl fmt::Display for ViewPreferencesError {
             GenerationExhausted => "보기 설정의 저장 한도에 도달했습니다.",
             Busy => "다른 창에서 보기 설정을 사용하고 있습니다.",
             Conflict => "다른 창의 보기 설정이 변경되었습니다.",
+            Publish(_) => "보기 설정 파일을 게시할 수 없습니다.",
             Io(_) => "보기 설정을 읽거나 저장할 수 없습니다.",
         })
     }
@@ -359,7 +361,7 @@ impl fmt::Display for ViewPreferencesError {
 impl std::error::Error for ViewPreferencesError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Publish(error) | Self::Io(error) => Some(error),
             _ => None,
         }
     }

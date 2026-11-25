@@ -19,6 +19,7 @@ pub(crate) use pdf_approval::ValidatedPdfReferences;
 #[path = "temporary_word_reference.rs"]
 mod word;
 pub use word::{ApprovedWordReference, WordCitation, WordReference, WordReferenceExcerpt, WordReferenceReview, extract_docx_paragraphs};
+pub(crate) use word::{extract_paragraphs, with_docx_body};
 pub(crate) use word::ValidatedWordReference;
 #[path = "temporary_excel_reference.rs"]
 mod excel;

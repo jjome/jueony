@@ -1,5 +1,6 @@
 use crate::{DocumentError, FileError};
-use crate::{Paragraph, ReplaceText, TextPosition, TextRange, open};
+use crate::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, ReplaceText, TextPosition, TextRange, open};
+use crate::temporary_references::{extract_paragraphs, with_docx_body};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocxCopyError {
     InvalidSource,
@@ -30,23 +31,44 @@ use std::{fs::OpenOptions, io::Read, os::windows::fs::{MetadataExt, OpenOptionsE
 const MAX_SOURCE: usize = 16 * 1024 * 1024;
 const MAX_TEXT: usize = 128 * 1024;
 const MAX_PARAGRAPHS: usize = 256;
-const LOSSES: &[&str] = &[
-    "Text only: DOCX styles, fonts, numbering and page layout are omitted.",
-    "Table cell paragraphs are flattened in document order; table structure is omitted.",
-    "Images, shapes, text boxes, notes, headers, footers and embedded objects are omitted.",
-    "Links, fields and tracked changes lose their semantics; removed text and alternate content are omitted.",
+const TEXT_LOSS: &str = "Text only: DOCX styles, fonts, numbering and page layout are omitted.";
+const TABLE_LOSS: &str = "Table cell paragraphs are flattened in document order; table structure is omitted.";
+const OBJECT_LOSS: &str = "Images, shapes, text boxes, notes, headers, footers and embedded objects are omitted.";
+const INLINE_LOSS: &str = "Links, fields and tracked changes lose their semantics; removed text and alternate content are omitted.";
+const TEXT_LOSSES: &[&str] = &[
+    TEXT_LOSS, TABLE_LOSS, OBJECT_LOSS, INLINE_LOSS,
 ];
+const TABLE_LOSSES: &[&str] = &[
+    "DOCX styles, fonts, numbering and page layout are omitted.",
+    "One rectangular table keeps its rows, columns and cell text. Table styling and sizing are omitted.",
+    OBJECT_LOSS, INLINE_LOSS,
+];
+
+#[derive(Clone, Copy)]
+struct PlainTable {
+    rows: u16,
+    columns: u16,
+}
 
 pub struct Reviewed {
     hash: String,
     paragraphs: Vec<String>,
+    table: Option<PlainTable>,
 }
 
 impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let paragraphs = crate::temporary_references::extract_docx_paragraphs(&bytes)
+        let (paragraphs, table) = with_docx_body(&bytes, |body, ns| {
+            let paragraphs = extract_paragraphs(body, ns)?;
+            let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
+                plain_table(body, ns, paragraphs.len())
+            } else {
+                None
+            };
+            Ok((paragraphs, table))
+        })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
             return Err(DocxCopyError::Import("DOCX exceeds the supported paragraph or text limit."));
@@ -57,21 +79,79 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table })
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
 
     pub fn paragraph_count(&self) -> usize { self.paragraphs.len() }
 
-    pub fn losses(&self) -> &'static [&'static str] { LOSSES }
+    pub fn losses(&self) -> &'static [&'static str] {
+        if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES }
+    }
 
     pub fn report(&self) -> Value {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
-            "paragraph_count": self.paragraphs.len(), "losses": LOSSES,
+            "paragraph_count": self.paragraphs.len(), "losses": self.losses(),
         })
     }
+}
+
+// Limit the first structured import to a body containing one small, unmerged table
+// with one plain paragraph per cell. All other documents use the existing extractor.
+fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Option<PlainTable> {
+    let body_content = |node: &roxmltree::Node<'_, '_>| node.is_element() && !node.has_tag_name((ns, "sectPr"));
+    let mut blocks = body.children().filter(body_content);
+    let table = blocks.next().filter(|node| node.has_tag_name((ns, "tbl")))?;
+    if blocks.next().is_some() || !has_only(table, ns, &["tblPr", "tblGrid", "tr"]) {
+        return None;
+    }
+    let rows: Vec<_> = table.children().filter(|node| node.has_tag_name((ns, "tr"))).collect();
+    let row_count = u16::try_from(rows.len()).ok().filter(|count| (1..=8).contains(count))?;
+    let mut columns = None;
+    for row in rows {
+        if !has_only(row, ns, &["tc"]) { return None; }
+        let mut width = 0;
+        for cell in row.children().filter(roxmltree::Node::is_element) {
+            if !has_only(cell, ns, &["tcPr", "p"]) { return None; }
+            let mut content = cell.children().filter(roxmltree::Node::is_element);
+            let first = content.next()?;
+            let paragraph = if first.has_tag_name((ns, "tcPr")) {
+                if !has_only(first, ns, &["tcW", "tcBorders", "shd", "tcMar", "vAlign", "noWrap"]) { return None; }
+                content.next()?
+            } else {
+                first
+            };
+            if content.next().is_some() || !paragraph.has_tag_name((ns, "p"))
+                || !has_only(paragraph, ns, &["pPr", "r"])
+                || paragraph.children().filter(|node| node.has_tag_name((ns, "r")))
+                    .any(|run| !has_only(run, ns, &["rPr", "t"]))
+            {
+                return None;
+            }
+            width += 1;
+        }
+        if !(1..=4).contains(&width) || columns.is_some_and(|expected| width != expected) {
+            return None;
+        }
+        columns = Some(width);
+    }
+    let columns = columns?;
+    if let Some(grid) = table.children().find(|node| node.has_tag_name((ns, "tblGrid"))) {
+        if !has_only(grid, ns, &["gridCol"])
+            || grid.children().filter(roxmltree::Node::is_element).count() != usize::from(columns)
+        {
+            return None;
+        }
+    }
+    if usize::from(row_count * columns) != paragraphs { return None; }
+    Some(PlainTable { rows: row_count, columns })
+}
+
+fn has_only(node: roxmltree::Node<'_, '_>, ns: &str, names: &[&str]) -> bool {
+    node.children().filter(roxmltree::Node::is_element)
+        .all(|child| child.tag_name().namespace() == Some(ns) && names.contains(&child.tag_name().name()))
 }
 
 pub fn read_source(source: &Path, format: &str, limit: usize) -> Result<Vec<u8>, DocxCopyError> {
@@ -142,6 +222,22 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
     let mut editor = open();
     let mut version = editor.create_document().map_err(DocxCopyError::Edit)?;
     let mut position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    if let Some(table) = reviewed.table {
+        let created = editor.insert_table_with_width(version, position, table.rows, table.columns, PageLength(32_000))
+            .map_err(DocxCopyError::Edit)?;
+        version = created.version;
+        for (index, text) in reviewed.paragraphs.iter().enumerate().filter(|(_, text)| !text.is_empty()) {
+            let index = index as u16;
+            let paragraph = CellParagraph {
+                table: created.table, row: index / table.columns, column: index % table.columns, paragraph: 0,
+            };
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).map_err(DocxCopyError::Edit)?.version;
+        }
+        editor.save_new_file(version, target).map_err(DocxCopyError::SaveCopy)?;
+        return Ok(reviewed.report());
+    }
     for (index, text) in reviewed.paragraphs.iter().enumerate() {
         if index != 0 {
             let split = editor.split_paragraph(version, position).map_err(DocxCopyError::Edit)?;

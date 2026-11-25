@@ -172,7 +172,10 @@ mod tests {
             let locked = || fs::OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
             let old_bytes = fs::read(&store.target).unwrap();
             let handle = locked();
-            assert!(store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored).is_err());
+            assert!(matches!(
+                store.save_document_rectangle_state(&old, ViewPreferences::FitWidth, None, stored),
+                Err(ViewPreferencesError::Publish(error)) if matches!(error.raw_os_error(), Some(5 | 32))
+            ));
             assert_eq!(fs::read(&store.target).unwrap(), old_bytes);
             assert_eq!(store.load().unwrap().document_state(), Some(old_state));
             drop(handle);
@@ -251,6 +254,10 @@ mod tests {
             let published = fs::read(&store.target).unwrap();
             let handle = fs::OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
             let plain = DocumentViewState { view: ViewPreferences::ActualSize, scroll: None, selection: None };
+            assert!(matches!(
+                store.save_document_rectangle_pair(&committed, ViewPreferences::ActualSize, None, pair),
+                Err(ViewPreferencesError::Publish(error)) if matches!(error.raw_os_error(), Some(5 | 32))
+            ));
             assert!(store.save_document_state(&committed, plain).is_err());
             assert_eq!(fs::read(&store.target).unwrap(), published);
             assert_eq!(store.load().unwrap().rectangle_pair(), Some(pair));

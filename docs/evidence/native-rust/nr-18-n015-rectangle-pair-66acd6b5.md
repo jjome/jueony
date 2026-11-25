@@ -29,3 +29,9 @@ cargo test --offline --locked --jobs 1 --manifest-path engine/rhwp-wrap/Cargo.to
 직접 Windows GNU 래퍼 연결로 일반 layout과 합성 인라인 PNG 인쇄 대조 두 표적이 통과했다. 양형식 사각형 쌍의 화면 투영 전후 동일 쪽 PDF 바이트가 일치했다. PNG는 일반 투영에서 그림을 확인했고 인쇄 미리보기 PDF 바이트가 일반 PDF 출력과 일치했다. 화면 선택과 활성 테두리는 앱의 `Frame`에만 있으며, 실제 인쇄와 미리보기는 문서와 쪽을 엔진의 `render_pages_pdf_native`에 넘긴다. 물리 프린터와 실제 HWND 선택은 실행하지 않았다. D2Coding 폴백 미설치 경고가 있었으며 글꼴 외관은 비교 범위에 포함되지 않는다.
 
 실행은 `build/rhwp-wrap/n015-pair-one-pass/pair.ps1`, 결과는 같은 폴더의 `pair.log`다. 새 앱·릴리스 링크는 생략했다. 04 후보 `4ad131de`와 `813c7cc9`, 로컬 main `41a71932`에 대해 `git merge-tree --write-tree`를 실행했다.
+
+## 설치 사각형 게시 진단
+
+설치 검수 기준 `1838b81b`에서 선택 뒤 스키마 6 파일이 관찰되지 않았다. 후속 후보는 사각형 단일/쌍의 저장 오류를 기존 N016의 제한 stderr 로거로 전달한다. 예를 들어 최종 게시 단계의 Win32 오류 5는 `N015 rectangle view save: publish kind=PermissionDenied os=Some(5)` 형태다. 앞선 일반 I/O는 `io kind=...`로 구분한다. 경로·본문·선택 주소는 기록하지 않는다. 쓰기/원자 교체 경로와 정상 종료는 유지한다. 새 대상 선점은 기존대로 충돌이다.
+
+전용 Windows GNU 저장 표적 20건 통과. 합성 HWP·HWPX의 단일·쌍 쓰기에서 실제 파일 공유 핸들이 교체를 거절하면 `Publish`와 OS 번호가 보존되고, 마지막 유효 레코드와 합성 원본도 유지됐다. `build/rhwp-wrap/n015-publish-diagnostic/storage.log`에 결과가 있다. 새 설치 실행 파일과 stdout/stderr 수집을 포함한 실제 종료 재검증은 미실행이므로 이전 설치 실패의 실제 단계는 아직 확정되지 않았다.

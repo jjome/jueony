@@ -762,13 +762,20 @@ impl ViewPreferencesStore {
         if snapshot_bytes(target, max_bytes)? != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
+        let publication_error = |error| {
+            if rectangle_selection.is_some() {
+                ViewPreferencesError::Publish(error)
+            } else {
+                ViewPreferencesError::from(error)
+            }
+        };
         if observed.bytes.is_some() {
-            stage.persist(target).map_err(|error| error.error)?;
+            stage.persist(target).map_err(|error| publication_error(error.error))?;
         } else {
             stage.persist_noclobber(target).map_err(|error| {
                 match error.error.kind() {
                     io::ErrorKind::AlreadyExists => ViewPreferencesError::Conflict,
-                    _ => error.error.into(),
+                    _ => publication_error(error.error),
                 }
             })?;
         }

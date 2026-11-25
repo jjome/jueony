@@ -1228,6 +1228,11 @@ impl Document {
     }
 
     /// Enumerate source addresses without reading the listed text into the result.
+    /// Shape of an exact plain top-level table with one canonical text paragraph per cell.
+    pub fn flat_source_table_size(&self, address: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
+        self.inner.flat_source_table_size(address, max_cells)
+    }
+
     /// Present direct tables at their host paragraph in control order, then
     /// rows, columns and paragraphs within each supported cell.
     pub fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {

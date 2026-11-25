@@ -403,6 +403,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph(&document.document, paragraph)
     }
 
+    pub(crate) fn flat_source_table_size(&self, document: &EngineDocument<E>, table: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
+        self.engine.flat_source_table_size(&document.document, table, max_cells)
+    }
+
     pub(crate) fn source_locations<'a>(
         &'a self,
         document: &'a EngineDocument<E>,

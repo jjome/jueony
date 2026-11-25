@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use jueony_editor_native::document_compare::{ComparedParagraph, DocumentComparison, ParagraphChangeKind};
+use jueony_editor_native::document_compare::{ComparedParagraph, DocumentComparison, FlatTableComparison, ParagraphChangeKind};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
 
@@ -33,7 +33,56 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         before.push_str(equal);
         after.push_str(equal);
     }
+    if let Some(table) = comparison.flat_table() {
+        append_flat_table(&mut before, &mut after, table);
+    }
     (before, after)
+}
+
+fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
+    let FlatTableComparison::Matched { table, changes } = comparison else {
+        let notice = match comparison {
+            FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
+            _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
+        };
+        before.push_str(&notice);
+        after.push_str(&notice);
+        return;
+    };
+    let scope = format!("\n\n표 셀 · {}구역 {}문단 개체 슬롯 {}\n", table.anchor.section + 1, table.anchor.index + 1, table.control + 1);
+    before.push_str(&scope);
+    after.push_str(&scope);
+    if changes.is_empty() {
+        before.push_str("비교한 셀 텍스트에 변경이 없습니다.");
+        after.push_str("비교한 셀 텍스트에 변경이 없습니다.");
+    }
+    for cell in changes {
+        let side = |text: &str| {
+            let mut display = format!("{}행 {}열\n", cell.address.row + 1, cell.address.column + 1);
+            if text.is_empty() {
+                display.push_str("(빈 셀 텍스트)");
+            }
+            for ch in text.chars() {
+                if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                    let _ = write!(display, "[U+{:04X}]", ch as u32);
+                } else {
+                    display.push(ch);
+                }
+            }
+            display.push_str("\n\n");
+            display
+        };
+        let left = side(&cell.before);
+        let right = side(&cell.after);
+        if left.len() > MAX_DISPLAY_BYTES.saturating_sub(before.len()) || right.len() > MAX_DISPLAY_BYTES.saturating_sub(after.len()) {
+            let notice = "이후 셀 변경은 표시 한도를 넘었습니다.";
+            before.push_str(notice);
+            after.push_str(notice);
+            break;
+        }
+        before.push_str(&left);
+        after.push_str(&right);
+    }
 }
 
 fn change_text(index: usize, label: &str, paragraphs: &[ComparedParagraph]) -> String {
@@ -65,6 +114,18 @@ mod tests {
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
 
     #[test]
+    fn table_budget_notice_keeps_body_text_and_identifies_the_limit() {
+        use jueony_editor_native::document_compare::ComparisonSide;
+        let mut before = "이전 😀".to_owned();
+        let mut after = "이후 😀".to_owned();
+        append_flat_table(&mut before, &mut after, &FlatTableComparison::TextBudgetExceeded(ComparisonSide::After));
+        assert!(before.starts_with("이전 😀"));
+        assert!(after.starts_with("이후 😀"));
+        assert!(before.ends_with("비교 문서의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."));
+        assert_eq!(before.split_once("\n\n").unwrap().1, after.split_once("\n\n").unwrap().1);
+    }
+
+    #[test]
     fn shows_only_changed_paragraphs_and_preserves_each_sources_words_and_address() {
         let mut before = open();
         let mut after = open();
@@ -87,5 +148,83 @@ mod tests {
         assert!(right.contains("1구역 1문단\n새 결재 📝"));
         assert!(!left.contains("새 결재"));
         assert!(!right.contains("이전 결재"));
+    }
+
+    #[test]
+    fn b135_flat_two_by_two_mixed_formats_preserve_sources_and_close() {
+        use jueony_editor_native::{CellParagraph, CellTextRange, DocumentError, ReplaceCellText, TextPosition};
+        use jueony_editor_native::document_compare::{ComparisonSide, DocumentCompareError, compare_documents_with_flat_table};
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = Paragraph { section: 0, index: 0 };
+        let base = editor.insert_table(blank, TextPosition { paragraph: at, byte: 0 }, 2, 2).unwrap();
+        let table = editor.source_locations(base).unwrap().find_map(|location| match location {
+            jueony_editor_native::DocumentSourceLocation::Cell(cell) => Some(cell.table),
+            _ => None,
+        }).unwrap();
+        let cell = CellParagraph { table, row: 1, column: 0, paragraph: 0 };
+        let original_hwp = editor.encode_document(base, DocumentFormat::Hwp).unwrap();
+        let changed = editor.replace_cell_text(ReplaceCellText {
+            version: base, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "새 값 📝",
+        }).unwrap().version;
+        let paths = [scratch.path().join("before.hwp"), scratch.path().join("after.hwpx")];
+        let originals = [original_hwp,
+            editor.encode_document(changed, DocumentFormat::Hwpx).unwrap()];
+        for (path, bytes) in paths.iter().zip(&originals) { std::fs::write(path, bytes).unwrap(); }
+        let left = editor.open_file(paths[0].clone()).unwrap();
+        let right = editor.open_file(paths[1].clone()).unwrap();
+        let encoded_before = editor.encode_document(left, DocumentFormat::Hwp).unwrap();
+        let encoded_after = editor.encode_document(right, DocumentFormat::Hwpx).unwrap();
+        let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+        let (before, after) = comparison_text(&report);
+        assert!(before.contains("2행 1열\n(빈 셀 텍스트)"));
+        assert!(after.contains("2행 1열\n새 값 📝"));
+        assert!(!after.contains("1행 1열\n"));
+        assert_eq!(report.validate_current(&editor, &editor), Ok(()));
+        let protected = editor.open_document(&protect_first_cell(&originals[1])).unwrap();
+        assert!(matches!(compare_documents_with_flat_table(&editor, left, &editor, protected).unwrap().flat_table(),
+            Some(FlatTableComparison::Unavailable)));
+        let shifted_blank = editor.create_document().unwrap();
+        let shifted_blank = editor.split_paragraph(shifted_blank, TextPosition { paragraph: at, byte: 0 }).unwrap().version;
+        let shifted = editor.insert_table(shifted_blank,
+            TextPosition { paragraph: Paragraph { index: 1, ..at }, byte: 0 }, 2, 2).unwrap();
+        assert!(matches!(compare_documents_with_flat_table(&editor, left, &editor, shifted).unwrap().flat_table(),
+            Some(FlatTableComparison::Unavailable)));
+        for (version, format, encoded, (path, bytes)) in [
+            (left, DocumentFormat::Hwp, encoded_before, (&paths[0], &originals[0])),
+            (right, DocumentFormat::Hwpx, encoded_after, (&paths[1], &originals[1])),
+        ] {
+            assert_eq!(editor.encode_document(version, format).unwrap(), encoded);
+            assert_eq!(std::fs::read(path).unwrap(), *bytes);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        }
+        editor.close_document(right).unwrap();
+        assert_eq!(report.validate_current(&editor, &editor), Err(DocumentCompareError::Unreadable {
+            side: ComparisonSide::After, error: DocumentError::DocumentNotFound,
+        }));
+    }
+
+    fn protect_first_cell(bytes: &[u8]) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            if entry.name() != "Contents/section0.xml" {
+                output.raw_copy_file(entry).unwrap();
+                continue;
+            }
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let start = xml.find("<hp:tc ").unwrap();
+            let end = start + xml[start..].find('>').unwrap();
+            let locked = xml[start..end].replace("protect=\"0\"", "protect=\"1\"");
+            assert_ne!(locked, xml[start..end]);
+            xml.replace_range(start..end, &locked);
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        }
+        output.finish().unwrap().into_inner()
     }
 }

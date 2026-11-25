@@ -352,6 +352,10 @@ impl Host {
         self.editing.paragraph(doc, paragraph)
     }
 
+    pub(crate) fn flat_source_table_size(&self, version: DocumentVersion, table: TableAddress, max_cells: usize) -> Result<Option<(u16, u16)>, DocumentError> {
+        Ok(self.editing.flat_source_table_size(self.current_document(version)?, table, max_cells))
+    }
+
     pub(crate) fn source_locations(
         &self,
         version: DocumentVersion,

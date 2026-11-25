@@ -58,7 +58,7 @@ use jueony_editor_native::view_preferences::{
 use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
-use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
+use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents_with_flat_table};
 use crate::clipboard::{ClipboardCommand, ClipboardError, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
@@ -4238,7 +4238,7 @@ impl Preview {
     }
 
     pub(crate) fn compare_body(&self, other: &Jueony, version: DocumentVersion) -> Result<DocumentComparison, DocumentCompareError> {
-        compare_documents(&self.editor, self.version, other, version)
+        compare_documents_with_flat_table(&self.editor, self.version, other, version)
     }
 
     #[cfg(test)]

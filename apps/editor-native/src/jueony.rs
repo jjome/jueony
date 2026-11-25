@@ -438,6 +438,10 @@ impl Jueony {
         self.host.set_paragraph_numbering(version, paragraph, numbering)
     }
 
+    pub(crate) fn flat_source_table_size(&self, version: DocumentVersion, table: TableAddress, max_cells: usize) -> Result<Option<(u16, u16)>, DocumentError> {
+        self.host.flat_source_table_size(version, table, max_cells)
+    }
+
     /// Lists readable body and direct table-cell locations at this document revision.
     pub fn source_locations(
         &self,

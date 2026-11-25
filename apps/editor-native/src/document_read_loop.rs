@@ -1,6 +1,6 @@
 use std::{ops::Range, sync::atomic::{AtomicBool, Ordering}};
 
-use crate::{Jueony, Paragraph, document_context::{ApprovedDocumentContext, ContextError, ParagraphList}};
+use crate::{Jueony, Paragraph, document_context::{ApprovedDocumentContext, ContextError, ParagraphList}, model_runtime::ModelFailure};
 
 pub const MAX_TOOL_CALLS: usize = 8;
 
@@ -32,6 +32,8 @@ pub enum ReadLoopError {
     InvalidSequence,
     PlannerFailed(PlannerFailure),
     RetryLimit,
+    ReplanApprovalRequired,
+    TabChanged,
     Context(ContextError),
 }
 
@@ -41,6 +43,27 @@ pub enum PlannerFailure {
     TemporarilyUnavailable,
     InvalidResponse,
     Refused,
+    Cancelled,
+    RequestFailed,
+}
+
+impl From<ModelFailure> for PlannerFailure {
+    fn from(failure: ModelFailure) -> Self {
+        match failure {
+            ModelFailure::HttpStatus(503) => Self::TemporarilyUnavailable,
+            ModelFailure::Cancelled => Self::Cancelled,
+            ModelFailure::Refused => Self::Refused,
+            ModelFailure::InvalidResponse | ModelFailure::Incomplete | ModelFailure::EmptyResponse
+                | ModelFailure::ResponseTooLarge => Self::InvalidResponse,
+            _ => Self::RequestFailed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPlanApproval {
+    Initial,
+    Replan,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -58,14 +81,47 @@ pub struct DocumentReadLoop {
     listed: Vec<Paragraph>,
     observation: Option<Observation>,
     retried: bool,
+    retry_pending: bool,
+    model_tab: Option<u64>,
 }
 
 impl DocumentReadLoop {
     pub fn new(context: ApprovedDocumentContext) -> Self {
         Self {
             context, calls: Vec::new(), listed: Vec::new(),
-            observation: Some(Observation::Start), retried: false,
+            observation: Some(Observation::Start), retried: false, retry_pending: false, model_tab: None,
         }
+    }
+
+    /// A future model caller supplies its own transport and N045-approved input.
+    /// Replan approval only resumes this execution; it never authorizes a new upload.
+    pub fn step_with_model_plan(
+        &mut self, editor: &Jueony, cancelled: &AtomicBool, active_tab: u64, approval: ModelPlanApproval,
+        plan: impl FnOnce(&Observation) -> Result<ReadAction, ModelFailure>,
+    ) -> Result<Progress, ReadLoopError> {
+        if self.observation.is_none() { return Err(ReadLoopError::Closed); }
+        if let Err(error) = check_cancelled(cancelled) {
+            self.observation = None;
+            return Err(error);
+        }
+        if *self.model_tab.get_or_insert(active_tab) != active_tab {
+            self.observation = None;
+            return Err(ReadLoopError::TabChanged);
+        }
+        if self.retry_pending && approval != ModelPlanApproval::Replan {
+            let current = check_cancelled(cancelled)
+                .and_then(|()| self.context.check_current(editor).map_err(ReadLoopError::Context));
+            if let Err(error) = current {
+                self.observation = None;
+                return Err(error);
+            }
+            return Err(ReadLoopError::ReplanApprovalRequired);
+        }
+        if !self.retry_pending && approval == ModelPlanApproval::Replan {
+            self.observation = None;
+            return Err(ReadLoopError::InvalidSequence);
+        }
+        self.step_with_planner(editor, cancelled, |observation| plan(observation).map_err(Into::into))
     }
 
     pub fn step(
@@ -83,6 +139,7 @@ impl DocumentReadLoop {
         plan: impl FnOnce(&Observation) -> Result<ReadAction, PlannerFailure>,
     ) -> Result<Progress, ReadLoopError> {
         let previous = self.observation.take().ok_or(ReadLoopError::Closed)?;
+        self.retry_pending = false;
         check_cancelled(cancelled)?;
         self.context.check_current(editor).map_err(ReadLoopError::Context)?;
         let planned = plan(&previous);
@@ -91,10 +148,12 @@ impl DocumentReadLoop {
             Ok(action) => action,
             Err(PlannerFailure::TemporarilyUnavailable) if !self.retried => {
                 self.retried = true;
+                self.retry_pending = true;
                 self.observation = Some(previous);
                 return Ok(Progress::RetryPending);
             }
             Err(PlannerFailure::TemporarilyUnavailable) => return Err(ReadLoopError::RetryLimit),
+            Err(PlannerFailure::Cancelled) => return Err(ReadLoopError::Cancelled),
             Err(error) => return Err(ReadLoopError::PlannerFailed(error)),
         };
 

@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use jueony_editor_native::{
     DocumentError, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange, open,
     document_context::{ApprovedDocumentContext, ContextError},
-    document_read_loop::{DocumentReadLoop, MAX_TOOL_CALLS, Observation, PlannerFailure, Progress, ReadAction, ReadLoopError},
+    document_read_loop::{DocumentReadLoop, MAX_TOOL_CALLS, ModelPlanApproval, Observation, PlannerFailure, Progress, ReadAction, ReadLoopError},
+    model_runtime::ModelFailure,
 };
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
@@ -107,6 +108,56 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
             Err(ReadLoopError::Context(ContextError::BudgetExceeded)));
         assert_eq!(retry.step(&editor, &cancelled, |_| panic!("budget closed")), Err(ReadLoopError::Closed));
 
+        let initial = ModelPlanApproval::Initial;
+        let replan = ModelPlanApproval::Replan;
+        let unavailable = ModelFailure::HttpStatus(503);
+        let mut model = new_loop(&editor);
+        model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Ok(LIST)).unwrap();
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |observed| {
+            assert!(matches!(observed, Observation::Listed(_)));
+            Err(unavailable)
+        }), Ok(Progress::RetryPending));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| panic!("unapproved replan")),
+            Err(ReadLoopError::ReplanApprovalRequired));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, replan, |observed| {
+            assert!(matches!(observed, Observation::Listed(_)));
+            Ok(read(0, 1))
+        }), Ok(Progress::AwaitingAction));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Err(ReadLoopError::RetryLimit));
+        for (failure, expected) in [
+            (ModelFailure::TimedOut, ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
+            (ModelFailure::Transport(12030), ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
+            (ModelFailure::RateLimited, ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
+            (ModelFailure::HttpStatus(500), ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
+            (ModelFailure::ConsentRequired, ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
+            (ModelFailure::Incomplete, ReadLoopError::PlannerFailed(PlannerFailure::InvalidResponse)),
+            (ModelFailure::Refused, ReadLoopError::PlannerFailed(PlannerFailure::Refused)),
+            (ModelFailure::Cancelled, ReadLoopError::Cancelled),
+        ] {
+            let mut model = new_loop(&editor);
+            assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(failure)), Err(expected));
+            assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, replan, |_| panic!("closed")), Err(ReadLoopError::Closed));
+        }
+        let mut model = new_loop(&editor);
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Ok(Progress::RetryPending));
+        let mut foreign = open();
+        foreign.open_file(file.clone()).unwrap();
+        assert!(matches!(model.step_with_model_plan(&foreign, &cancelled, 7, replan, |_| panic!("foreign context")),
+            Err(ReadLoopError::Context(_))));
+
+        let mut model = new_loop(&editor);
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Ok(Progress::RetryPending));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 8, replan, |_| panic!("inactive tab")),
+            Err(ReadLoopError::TabChanged));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, replan, |_| panic!("closed tab remains closed")),
+            Err(ReadLoopError::Closed));
+
+        let mut model = new_loop(&editor);
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Ok(Progress::RetryPending));
+        cancelled.store(true, Ordering::Release);
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| panic!("cancelled approval gate")), Err(ReadLoopError::Cancelled));
+        cancelled.store(false, Ordering::Release);
+
         let mut retry = new_loop(&editor);
         assert_eq!(retry.step_with_planner(&editor, &cancelled, |_| Err(transient)), Ok(Progress::RetryPending));
         retry.step(&editor, &cancelled, |_| LIST).unwrap();
@@ -148,10 +199,14 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
         stale.step(&editor, &cancelled, |_| LIST).unwrap();
         stale.step(&editor, &cancelled, |_| read(0, 1)).unwrap();
         assert_eq!(stale.step_with_planner(&editor, &cancelled, |_| Err(transient)), Ok(Progress::RetryPending));
+        let mut stale_model = new_loop(&editor);
+        assert_eq!(stale_model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Ok(Progress::RetryPending));
         let updated = editor.replace_text(ReplaceText {
             version, range: TextRange { paragraph: FIRST, bytes: 0.."가".len() }, replacement: "나",
         }).unwrap();
         assert_eq!(stale.step(&editor, &cancelled, |_| panic!("stale observation delivered")),
+            Err(ReadLoopError::Context(ContextError::Document(DocumentError::StaleVersion))));
+        assert_eq!(stale_model.step_with_model_plan(&editor, &cancelled, 7, replan, |_| panic!("stale model context")),
             Err(ReadLoopError::Context(ContextError::Document(DocumentError::StaleVersion))));
         assert_eq!(editor.paragraph(updated, FIRST).unwrap().chars().next(), Some('나'));
         assert_eq!(std::fs::read(&file).unwrap(), original);

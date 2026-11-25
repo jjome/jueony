@@ -88,6 +88,57 @@ impl EngineDocument {
             && info.styles.get(usize::from(source.style_id)).is_some())
     }
 
+    pub(crate) fn matching_cross_document_body_weight_copy_format(
+        &self, source: &Self, origin: BodyParagraph, target: BodyParagraph,
+    ) -> Result<bool, EditDocumentError> {
+        use ::rhwp::model::style::HeadType;
+        use super::preservation::{body_weight_resource_state, doc_info_can_rebuild};
+
+        let source_paragraph = structurally_editable_paragraph(&source.core, origin)?;
+        let target_paragraph = structurally_editable_paragraph(&self.core, target)?;
+        if self.opened_format.is_none() || self.opened_format != source.opened_format
+            || source_paragraph.para_shape_id != target_paragraph.para_shape_id
+            || source_paragraph.style_id != target_paragraph.style_id
+        {
+            return Ok(false);
+        }
+        let origin_model = source.core.document();
+        let target_model = self.core.document();
+        let shared_shapes = origin_model.doc_info.char_shapes.len().min(target_model.doc_info.char_shapes.len());
+        let definitions = |document: &::rhwp::model::document::Document, address: BodyParagraph| {
+            let info = &document.doc_info;
+            let shape = info.para_shapes.get(usize::from(target_paragraph.para_shape_id))?;
+            let style = info.styles.get(usize::from(target_paragraph.style_id))?;
+            let base = info.char_shapes.first()?;
+            if !doc_info_can_rebuild(document)
+                || document.sections.len() != 1 || address.section != 0
+                || document.provenance.hwp3_lineage
+                || document.sections[0].section_def.text_direction != 0
+                || !document.sections[0].paragraphs.iter().all(|paragraph| {
+                    supports_plain_body_edit(paragraph)
+                        && !paragraph.controls.iter().any(|control| {
+                            matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
+                        })
+                })
+                || shape.head_type != HeadType::None || style.style_type != 0
+                || !info.bin_data_list.is_empty() || !document.bin_data_content.is_empty()
+                || info.styles.iter().any(|style| usize::from(style.char_shape_id) >= shared_shapes)
+                || !base.font_ids.iter().enumerate().all(|(language, id)| {
+                    info.font_faces.get(language).and_then(|faces| faces.get(usize::from(*id))).is_some()
+                })
+            {
+                return None;
+            }
+            // Bold edits may append shapes. Existing definition tables and every
+            // shared shape must still match, including resolved font records.
+            let mut info = info.clone();
+            info.char_shapes.truncate(shared_shapes);
+            Some(body_weight_resource_state(document, &info))
+        };
+        Ok(definitions(origin_model, origin).zip(definitions(target_model, target))
+            .is_some_and(|(source, target)| source == target))
+    }
+
     pub(crate) fn paste_inline_body(
         &mut self, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<AppliedEdit, EditDocumentError> {

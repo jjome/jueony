@@ -768,3 +768,94 @@ fn different_paper_body_page_approval_binds_independent_editing_hosts() {
         }
     }
 }
+
+#[test]
+fn cross_document_body_weight_requires_identical_resolved_definitions() {
+    use jueony_editor_native::{CharacterFormat, FontWeight, FormatBodyText};
+    for (wire, format, ext) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut origin = open();
+        let mut target = open();
+        let mut alternate = open();
+        let source_paragraph = Paragraph { section: 0, index: 1 };
+        let target_paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph: target_paragraph, byte: "앞".len() };
+        let source = origin.open_document(&fixture("처음가나다끝", &["처음".len(), "가나다".len()]).encode(wire).unwrap()).unwrap();
+        let source = origin.set_body_character_format(FormatBodyText {
+            version: source,
+            range: jueony_editor_native::TextRange { paragraph: source_paragraph, bytes: "가".len().."가나".len() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let source_bytes = origin.encode_document(source, format).unwrap();
+        let source_path = scratch.path().join(format!("origin.{ext}"));
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        let source = origin.open_file(source_path.clone()).unwrap();
+        let target_bytes = if wire == rhwp_wrap::DocumentFormat::Hwpx {
+            rewrite_g062_hwpx(&source_bytes, "Contents/section0.xml", ">처음</hp:t>", ">앞뒤</hp:t>")
+        } else {
+            fixture("앞뒤", &[]).encode(wire).unwrap()
+        };
+        let destination = target.open_document(&target_bytes).unwrap();
+        if wire == rhwp_wrap::DocumentFormat::Hwpx {
+            let different = alternate.open_document(&rewrite_g062_hwpx(&target_bytes, "Contents/header.xml", r#"<hh:font id="0" face="함초롬돋움""#, r#"<hh:font id="0" face="Arial""#)).unwrap();
+            assert!(matches!(
+                alternate.preview_body_page_weight_copy_from(&origin, source, 1, 0.."가나다".len(), different, at),
+                Err(DocumentError::Unsupported),
+            ));
+        }
+        let review = |target: &jueony_editor_native::Jueony, destination, origin: &jueony_editor_native::Jueony, source| {
+            target.preview_body_page_weight_copy_from(origin, source, 1, 0.."가나다".len(), destination, at)
+        };
+        let before = target.encode_document(destination, format).unwrap();
+        drop(review(&target, destination, &origin, source).unwrap());
+        assert_eq!(target.undo(destination), Err(DocumentError::HistoryUnavailable));
+        let approval = review(&target, destination, &origin, source).unwrap();
+        let changed = target.paste_body(destination, at, at, "수정").unwrap().version;
+        assert_eq!(target.paste_body_page_weight_from(&origin, approval), Err(DocumentError::StaleVersion));
+        let destination = target.undo(changed).unwrap();
+
+        let approval = review(&target, destination, &origin, source).unwrap();
+        let source_at = TextPosition { paragraph: source_paragraph, byte: 0 };
+        let changed = origin.paste_body(source, source_at, source_at, "수정").unwrap().version;
+        assert_eq!(target.paste_body_page_weight_from(&origin, approval), Err(DocumentError::StaleVersion));
+        let source = origin.undo(changed).unwrap();
+        let approval = review(&target, destination, &origin, source).unwrap();
+        let applied = target.paste_body_page_weight_from(&origin, approval).unwrap();
+        let saved = scratch.path().join(format!("out.{ext}"));
+        target.save_new_file(applied.version, saved.clone()).unwrap();
+        let reopened = target.open_file(saved).unwrap();
+        assert_eq!(target.paragraph(reopened, target_paragraph).unwrap(), "앞가나다뒤");
+        assert_eq!(
+            target.text_cut_bold_runs(reopened, jueony_editor_native::DocumentSourceLocation::Body(target_paragraph), 0.."앞가나다뒤".len()).unwrap(),
+            vec!["앞가".len().."앞가나".len()],
+        );
+        let restored = target.undo(applied.version).unwrap();
+        assert_eq!(target.encode_document(restored, format).unwrap(), before);
+        assert_eq!(target.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(origin.encode_document(source, format).unwrap(), source_bytes);
+        assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
+    }
+}
+
+fn rewrite_g062_hwpx(bytes: &[u8], member: &str, old: &str, new: &str) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).unwrap();
+        let options = zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        output.start_file(entry.name(), options).unwrap();
+        if entry.name() == member {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            assert!(xml.contains(old));
+            output.write_all(xml.replacen(old, new, 1).as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}

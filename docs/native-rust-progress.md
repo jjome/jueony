@@ -346,7 +346,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G126](<features/03-references-and-rag.md#g126>) PDF·Word·Excel 참고 자료 추출 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [PDF·DOCX·XLSX 혼합 검색 및 인용 승인](evidence/native-rust/nr-20-hyperclova-mixed-citations.md) · [자료별 선택·목적지·원본 검증](evidence/native-rust/nr-22-targeted-validation.md) |
 | [N033](<features/03-references-and-rag.md#n033>) 검색 순위·구본 우선 문제와 무답 판별 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [직렬 Windows 판본·무답·인용 검증](evidence/native-rust/nr-22-n033-linked-edition-generation.md) |
 | [N034](<features/03-references-and-rag.md#n034>) 표 숫자·셀/문단 좌표 기반 출처 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [선택 셀 좌표와 원본 변경 거절](evidence/native-rust/nr-22-n034-cell-reference-wire.md) |
-| [N035](<features/03-references-and-rag.md#n035>) 로컬 상시 증분 자료 색인 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [설치 한 파일 자동 갱신](evidence/native-rust/nr-25-35d8c0c0-installed-n035-auto-refresh.md) · [기존 선택 상한 수동 검색](evidence/native-rust/nr-22-n035-native-selection-limit-worker.md) |
+| [N035](<features/03-references-and-rag.md#n035>) 로컬 상시 증분 자료 색인 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [설치 HWP 한 파일 자동 갱신](evidence/native-rust/nr-25-26b3b61d-installed-n035-hwp-auto-refresh.md) · [설치 HWPX 한 파일 자동 갱신](evidence/native-rust/nr-25-35d8c0c0-installed-n035-auto-refresh.md) · [기존 선택 상한 수동 검색](evidence/native-rust/nr-22-n035-native-selection-limit-worker.md) |
 | [N036](<features/03-references-and-rag.md#n036>) BM25·임베딩·hybrid 검색 비교 실험 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-22-n036-embedding-runtime.md) |
 | [N037](<features/03-references-and-rag.md#n037>) 실제 모델의 근거·인용·prompt injection 평가 | [NR-22](#nr-22) · [NR-21](#nr-21) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [OpenAI 참고자료와 요청 권한 경계](evidence/native-rust/nr-22-n037-openai-reference-tool-wire.md) |
 
@@ -597,7 +597,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G116](<features/13-state-and-preferences.md#g116>) 대표 글꼴 설정 실패·동시 변경 보존 | [NR-18](#nr-18) | ☑ 완료 | ◐ 부분 | — | [대표 글꼴 동시 저장과 실패 재시도](evidence/native-rust/g116-representative-fonts-concurrency.md) |
 | [N014](<features/13-state-and-preferences.md#n014>) 글상자 내부 커서·선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [실제 타이머의 세 번째 쪽 복구](evidence/native-rust/nr-18-g091-ae515396-worker-layout.md) |
 | [N015](<features/13-state-and-preferences.md#n015>) 다중 개체·그룹 선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [직접 본문 사각형 선택 경계](evidence/native-rust/nr-25-n015-837c95c2-rectangle.md) |
-| [N016](<features/13-state-and-preferences.md#n016>) 미주·나머지 특수 영역 선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [실제 설치 누름틀 읽기](evidence/native-rust/nr-18-n016-installed-cell-field-a2accde5.md) · [별도 프로세스의 방향 선택 복원](evidence/native-rust/nr-18-n016-02234108-cell-field-reopen.md) |
+| [N016](<features/13-state-and-preferences.md#n016>) 미주·나머지 특수 영역 선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [설치 방향 선택과 게시 실패](evidence/native-rust/nr-18-n016-installed-direction-26b3b61d.md) · [격리 프로세스 방향 복원](evidence/native-rust/nr-18-n016-02234108-cell-field-reopen.md) |
 | [N017](<features/13-state-and-preferences.md#n017>) 전체 환경의 한글 기본값·저장 수명 실측 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N018](<features/13-state-and-preferences.md#n018>) undo/redo 이력의 재실행 지속 정책 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [재시작 시 이전 편집 이력·승인 거절](evidence/native-rust/nr-17-n018-history-session-lifetime.md) |
 
@@ -649,7 +649,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G002](<features/16-architecture-and-validation.md#g002>) 제3자 고지와 실행 묶음 고지 포함 | [NR-25](#nr-25) | ☑ 완료 | ☑ 완료 | — | [기존 네이티브 Windows 키트의 제3자 공지 설치 보존](evidence/native-rust/nr-25-g002-notice-preservation.md) |
 | [N045](<features/16-architecture-and-validation.md#n045>) 기관 배포용 완전 오프라인 자산/허용 서버 정책 | [NR-25](#nr-25) · [NR-20](#nr-20) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | — | [정규 설치본 손상 정책 거절](evidence/native-rust/nr-25-9cfcb7a-n045-malformed-runtime-policy.md) |
 | [N041](<features/16-architecture-and-validation.md#n041>) 독립 한글에서 복합 코퍼스 일괄 검수 | [NR-26](#nr-26) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-17](#nr-17) | ◐ 진행 | ☐ 미검증 | — | [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md) |
-| [R15](<features/16-architecture-and-validation.md#r15>) 통합 회귀와 모듈별 변경 영향 검증 | [NR-26](#nr-26) · [NR-09](#nr-09) | ◐ 진행 | ◐ 부분 | — | [256패치 릴리스 전체 대상·빌드·오프라인 키트](evidence/native-rust/native-package-27e4b1bc.md) |
+| [R15](<features/16-architecture-and-validation.md#r15>) 통합 회귀와 모듈별 변경 영향 검증 | [NR-26](#nr-26) · [NR-09](#nr-09) | ◐ 진행 | ◐ 부분 | — | [26b3b61d 전체 대상 검사와 오프라인 키트](evidence/native-rust/native-package-26b3b61d.md) · [9616a81d Windows 기본 검증](evidence/native-rust/native-validation-9616a81d.md) |
 
 ## 상태 갱신
 

@@ -1,12 +1,12 @@
 //! In-process Git history and workspace scoping for native document snapshots.
 
 use gix::refs::transaction::PreviousValue;
-use std::{fs::{self, OpenOptions}, io, path::Path};
+use std::{fs::{self, File, OpenOptions}, io, path::Path};
 
 mod workspace;
 pub use workspace::WorkspaceHistory;
 mod timeline;
-pub use timeline::{Version, VersionId};
+pub use timeline::{LabeledVersion, Version, VersionId};
 mod pack;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,12 +16,14 @@ pub enum Format { Hwp, Hwpx }
 pub enum Error {
     Io(io::Error),
     InvalidName,
+    InvalidLabel,
     InvalidDirectory,
     InvalidVersion,
     InvalidTimestamp,
     InitializationCleanup { initialization: Box<Error>, cleanup: io::Error },
     UnsupportedRepository,
     VersionExists,
+    LabelExists,
     SymbolicVersion,
     Git(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -70,9 +72,7 @@ impl History {
     fn record_snapshot(&self, document: &str, format: Format, name: &str, bytes: &[u8], before: Option<&[u8]>) -> Result<(), Error> {
         let reference = version_ref(document, format, name)?;
         // Cooperating instances must also reject identical-blob duplicates.
-        let writer = OpenOptions::new().read(true).write(true).create(true).truncate(false)
-            .open(self.0.git_dir().join("jueony-history.lock")).map_err(Error::Io)?;
-        writer.lock().map_err(Error::Io)?;
+        let _writer = self.lock_writer()?;
         if self.0.try_find_reference(reference.as_str()).map_err(git_error)?.is_some() {
             return Err(Error::VersionExists);
         }
@@ -80,6 +80,13 @@ impl History {
         self.0.reference(reference.as_str(), id, PreviousValue::MustNotExist, "")
             .map_err(git_error)?;
         Ok(())
+    }
+
+    fn lock_writer(&self) -> Result<File, Error> {
+        let writer = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(self.0.git_dir().join("jueony-history.lock")).map_err(Error::Io)?;
+        writer.lock().map_err(Error::Io)?;
+        Ok(writer)
     }
 
     pub fn read(&self, document: &str, format: Format, name: &str) -> Result<Option<Vec<u8>>, Error> {

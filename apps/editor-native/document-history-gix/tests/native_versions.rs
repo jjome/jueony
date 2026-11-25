@@ -323,3 +323,93 @@ fn gix_reads_blobs_from_a_git_cli_pack() {
         assert_eq!(packed.read("doc", format, "edited").unwrap().as_deref(), Some(edited));
     }
 }
+
+#[test]
+fn labels_preserve_exact_events_across_concurrent_assignment_and_pack() {
+    use std::sync::{Barrier, atomic::AtomicBool};
+
+    let profile = Scratch::new();
+    let scope = (&profile.0 as &std::path::Path, NonZeroU64::new(1).unwrap());
+    let repository = profile.0.join("DocumentHistory/workspace-1.git");
+    let history = WorkspaceHistory::open(scope).unwrap();
+    let neighbor = WorkspaceHistory::open((&profile.0, NonZeroU64::new(2).unwrap())).unwrap();
+    let label = "결재 제출본";
+
+    for (format, original, edited) in FORMATS {
+        history.record_edit("doc", format, "event-one", original, edited).unwrap();
+        history.record("doc", format, "event-two", edited).unwrap();
+        neighbor.record_edit("doc", format, "event-one", original, edited).unwrap();
+        let versions = history.versions("doc", format).unwrap();
+        let first = versions.iter().find(|row| row.name == "event-one").unwrap();
+        let second = versions.iter().find(|row| row.name == "event-two").unwrap();
+        let wrong_format = if format == Format::Hwp { Format::Hwpx } else { Format::Hwp };
+        for result in [
+            history.label_version("another-doc", format, &first.id, label),
+            history.label_version("doc", wrong_format, &first.id, label),
+            neighbor.label_version("doc", format, &first.id, label),
+        ] {
+            assert!(matches!(result, Err(Error::InvalidVersion)));
+        }
+        assert!(matches!(history.label_version("doc", format, &first.id, "나\n다"), Err(Error::InvalidLabel)));
+
+        let start = Barrier::new(2);
+        let outcomes = std::thread::scope(|threads| {
+            let jobs = [&first.id, &second.id].map(|id| threads.spawn(|| {
+                let handle = WorkspaceHistory::open(scope).unwrap();
+                start.wait();
+                handle.label_version("doc", format, id, label)
+            }));
+            jobs.map(|job| job.join().unwrap())
+        });
+        let winner = match outcomes {
+            [Ok(()), Err(Error::LabelExists)] => first,
+            [Err(Error::LabelExists), Ok(())] => second,
+            outcomes => panic!("expected exactly one winner: {outcomes:?}"),
+        };
+        history.label_version("doc", format, &winner.id, label).unwrap();
+        let check = |history: &WorkspaceHistory| {
+            let named = history.version_by_label("doc", format, label).unwrap().unwrap();
+            assert_eq!(named.id, winner.id);
+            assert_eq!(named.name, winner.name);
+            assert_eq!(named.saved_at_ms, winner.saved_at_ms);
+            let rows = history.labeled_versions("doc", format).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].label, label);
+            assert_eq!(rows[0].version.id, winner.id);
+            assert_eq!(history.versions("doc", format).unwrap().len(), 2);
+            assert_eq!(history.read_version("doc", format, &first.id).unwrap().as_deref(), Some(edited));
+            assert_eq!(history.read_before_version("doc", format, &first.id).unwrap().as_deref(), Some(original));
+        };
+        check(&history);
+        assert!(neighbor.version_by_label("doc", format, label).unwrap().is_none());
+        assert!(history.version_by_label("another-doc", format, label).unwrap().is_none());
+        assert!(History::open(&repository).unwrap().pack_versions("doc", format, &AtomicBool::new(false)).unwrap() > 0);
+        check(&WorkspaceHistory::open_existing(scope).unwrap().unwrap());
+    }
+}
+
+#[test]
+fn labels_do_not_follow_a_replaced_event_or_alias_an_identical_legacy_blob() {
+    use gix::refs::transaction::PreviousValue;
+
+    let scratch = Scratch::new();
+    let repository = scratch.0.join("history.git");
+    let history = History::create(&repository).unwrap();
+    let raw = gix::open_opts(&repository, gix::open::Options::isolated()).unwrap();
+    let blob = raw.write_blob(b"same bytes").unwrap().detach();
+    let first_ref = "refs/documents/646f63/hwp/6f6e65";
+    for reference in [first_ref, "refs/documents/646f63/hwp/74776f"] {
+        raw.reference(reference, blob, PreviousValue::MustNotExist, "").unwrap();
+    }
+    let versions = history.versions("doc", Format::Hwp).unwrap();
+    history.label_version("doc", Format::Hwp, &versions[0].id, "제출본").unwrap();
+    assert!(matches!(history.label_version("doc", Format::Hwp, &versions[1].id, "제출본"), Err(Error::LabelExists)));
+    let new_blob = raw.write_blob(b"new revision").unwrap().detach();
+    raw.reference(first_ref, new_blob, PreviousValue::Any, "").unwrap();
+
+    let reopened = History::open(&repository).unwrap();
+    assert!(reopened.version_by_label("doc", Format::Hwp, "제출본").unwrap().is_none());
+    assert!(reopened.labeled_versions("doc", Format::Hwp).unwrap().is_empty());
+    assert!(matches!(reopened.label_version("doc", Format::Hwp, &versions[0].id, "재시도"), Err(Error::InvalidVersion)));
+    assert_eq!(reopened.read_version("doc", Format::Hwp, &versions[1].id).unwrap().as_deref(), Some(&b"same bytes"[..]));
+}

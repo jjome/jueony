@@ -3,7 +3,7 @@ use crate::{
     workspaces::{FolderRelativePath, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceRootError, WorkspaceStore, WorkspaceStoreError},
 };
 use jueony_document_history_gix::{Format, WorkspaceHistory as Repository};
-pub use jueony_document_history_gix::{Version, VersionId};
+pub use jueony_document_history_gix::{LabeledVersion, Version, VersionId};
 use std::{fmt, path::Path};
 pub use crate::automatic_history::ApprovedEditHistory;
 
@@ -89,6 +89,20 @@ impl WorkspaceHistory {
 
     pub fn read_version(&self, document: &str, format: DocumentFormat, id: &VersionId) -> Result<Option<Vec<u8>>, HistoryError> {
         self.0.read_version(document, history_format(format), id).map_err(HistoryError::Backend)
+    }
+
+    pub fn label_version(
+        &self, document: &str, format: DocumentFormat, id: &VersionId, label: &str,
+    ) -> Result<(), HistoryError> {
+        self.0.label_version(document, history_format(format), id, label).map_err(HistoryError::Backend)
+    }
+
+    pub fn version_by_label(&self, document: &str, format: DocumentFormat, label: &str) -> Result<Option<Version>, HistoryError> {
+        self.0.version_by_label(document, history_format(format), label).map_err(HistoryError::Backend)
+    }
+
+    pub fn labeled_versions(&self, document: &str, format: DocumentFormat) -> Result<Vec<LabeledVersion>, HistoryError> {
+        self.0.labeled_versions(document, history_format(format)).map_err(HistoryError::Backend)
     }
 }
 

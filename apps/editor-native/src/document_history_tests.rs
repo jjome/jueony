@@ -50,6 +50,11 @@ fn native_workspace_history() {
         let versions = history_a.versions("문서", format).unwrap();
         let [version_row] = versions.as_slice() else { panic!("expected one saved version") };
         assert_eq!(version_row.name, "v1");
+        history_a.label_version("문서", format, &version_row.id, "결재 제출본").unwrap();
+        let labeled = history_a.version_by_label("문서", format, "결재 제출본").unwrap().unwrap();
+        assert_eq!(labeled.id, version_row.id);
+        assert_eq!(labeled.name, version_row.name);
+        assert_eq!(history_a.labeled_versions("문서", format).unwrap()[0].label, "결재 제출본");
         assert!(version_row.saved_at_ms.is_some());
         assert_eq!(history_a.read_version("문서", format, &version_row.id).unwrap(), Some(first.clone()));
         let other_format = match format {
@@ -61,6 +66,9 @@ fn native_workspace_history() {
         let history_b = WorkspaceHistory::open(&mut store, b).unwrap();
         assert_eq!(history_b.read("문서", format, "v1").unwrap(), None);
         assert_eq!(history_b.read_version("문서", format, &version_row.id).unwrap(), None);
+        assert!(matches!(history_b.label_version("문서", format, &version_row.id, "결재 제출본"),
+            Err(HistoryError::Backend(jueony_document_history_gix::Error::InvalidVersion))));
+        assert!(history_b.version_by_label("문서", format, "결재 제출본").unwrap().is_none());
 
         let next = editor.replace_text(ReplaceText {
             version, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "다음 ",

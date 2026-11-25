@@ -1,4 +1,4 @@
-use crate::{Error, Format, History, Version, VersionId};
+use crate::{Error, Format, History, LabeledVersion, Version, VersionId};
 use std::{
     fs::{self, Metadata, OpenOptions},
     io::ErrorKind,
@@ -102,6 +102,18 @@ impl WorkspaceHistory {
 
     pub fn read_version(&self, document: &str, format: Format, id: &VersionId) -> Result<Option<Vec<u8>>, Error> {
         self.0.read_version(document, format, id)
+    }
+
+    pub fn label_version(&self, document: &str, format: Format, id: &VersionId, label: &str) -> Result<(), Error> {
+        self.0.label_version(document, format, id, label)
+    }
+
+    pub fn version_by_label(&self, document: &str, format: Format, label: &str) -> Result<Option<Version>, Error> {
+        self.0.version_by_label(document, format, label)
+    }
+
+    pub fn labeled_versions(&self, document: &str, format: Format) -> Result<Vec<LabeledVersion>, Error> {
+        self.0.labeled_versions(document, format)
     }
 }
 

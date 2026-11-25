@@ -2,6 +2,10 @@ use crate::{Error, Format, History, encode, git_error, version_prefix};
 use gix::{ObjectId, objs::{Kind, Tree, tree::{Entry, EntryKind}}};
 use std::{path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
+#[path = "labels.rs"]
+mod labels;
+pub use labels::LabeledVersion;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionId {
     repository: PathBuf,

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string]$FixtureStem,
-    [Parameter(Mandatory)][string]$ScratchDirectory
+    [Parameter(Mandatory)][string]$ScratchDirectory,
+    [ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx')
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,7 +13,7 @@ foreach ($helper in @(
     @{path="$SourceRoot/scripts/test-native-editor-portable-install.ps1"; names='Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow','Save-TestDocument'},
     @{path="$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1"; names=@('End-Dialog')},
     @{path="$SourceRoot/scripts/native-verification/Test-InstalledPdfReference.ps1"; names=@()},
-    @{path="$PSScriptRoot/Verify-NativeInstalledEdits.ps1"; names='Use-Document','Get-InspectionCopy','Get-Section','Save-ProbeWindow'}
+    @{path="$PSScriptRoot/Verify-NativeInstalledEdits.ps1"; names='Get-InspectionCopy','Get-Section','Save-ProbeWindow'}
 )) {
     $text = Get-Content -LiteralPath $helper.path -Raw
     $ast = [scriptblock]::Create($text).Ast
@@ -61,7 +62,28 @@ function Get-DocumentRows([string]$Document) {
 function Get-RecordingHash {
     if (Test-Path -LiteralPath $records) { (Get-FileHash -LiteralPath $records).Hash }
 }
-foreach ($format in 'hwp','hwpx') {
+function Use-Document([string]$Path,[scriptblock]$Action) {
+    $editor = Start-TestProcess $exe @($Path) $scratch -Capture
+    $stdout = $editor.StandardOutput.ReadToEndAsync()
+    $stderr = $editor.StandardError.ReadToEndAsync()
+    try {
+        $window = Wait-EditorWindow $editor "$([IO.Path]::GetFileName($Path)) — Jueony"
+        & $Action $editor $window
+        $editor.Refresh()
+        if ((!$editor.HasExited -and (!$editor.CloseMainWindow() -or !$editor.WaitForExit(8000))) -or $editor.ExitCode) {
+            throw 'Editor did not close normally.'
+        }
+    } finally {
+        try {
+            Stop-TestProcess $editor
+            $stem = "$([IO.Path]::GetFileName($Path)).$($editor.Id)"
+            Set-Content -LiteralPath (Join-Path $scratch "$stem.stdout.txt") -Value $stdout.GetAwaiter().GetResult() -NoNewline
+            Set-Content -LiteralPath (Join-Path $scratch "$stem.stderr.txt") -Value $stderr.GetAwaiter().GetResult() -NoNewline
+            "GUI $stem exit=$($editor.ExitCode) stdout=$stem.stdout.txt stderr=$stem.stderr.txt"
+        } finally { $editor.Dispose() }
+    }
+}
+foreach ($format in $Formats) {
     $original = (Resolve-Path -LiteralPath "$FixtureStem.$format").Path
     $source = Join-Path $scratch "source.$format"
     [IO.File]::Copy($original,$source)

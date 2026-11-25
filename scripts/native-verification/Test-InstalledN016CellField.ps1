@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$ScratchDirectory,
-    [int[]]$Points = @(), [switch]$CapturePointerLayout, [switch]$RestoreDirection, [switch]$SeedReadOnly)
+    [int[]]$Points = @(), [switch]$CapturePointerLayout, [switch]$RestoreDirection, [switch]$SeedReadOnly,
+    [ValidateSet('hwpx','hwp')][string]$SeedFormat = 'hwpx')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -200,10 +201,13 @@ function Is-Reverse($Coordinates) {
 Convert-Copy $fixture (Join-Path $scratch 'field.hwp')
 Convert-Copy (Join-Path $scratch 'field.hwp') (Join-Path $scratch 'field.hwpx')
 if ($SeedReadOnly) {
-    $path = Join-Path $scratch 'field.hwpx'
+    $path = Join-Path $scratch "field.$SeedFormat"
     $hash = Digest $path
-    $null = Owner-Fingerprint $path
-    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    # field.hwpx is the independently reopened conversion of field.hwp above.
+    $roundTrip = Join-Path $scratch 'field.hwpx'
+    $owners = @(Owner-Fingerprint $roundTrip | ConvertFrom-Json)
+    if (($owners.id -join ',') -cne '10,11') { throw 'Unexpected field IDs after reopening HWP.' }
+    $zip = [IO.Compression.ZipFile]::OpenRead($roundTrip)
     try { $xml = Read-Section $zip } finally { $zip.Dispose() }
     $paragraphs = @($xml.DocumentElement.SelectNodes("./*[local-name()='p']"))
     $controls = @($paragraphs[0].SelectNodes("./*[local-name()='run']/*"))
@@ -229,7 +233,7 @@ if ($SeedReadOnly) {
         [IO.File]::Copy($destination,(Join-Path $scratch "seed-$id.json"))
         $editor = Start-TestProcess $install.EditorExecutable @($path) $scratch
         try {
-            $window = Wait-EditorWindow $editor 'field.hwpx — Jueony'
+            $window = Wait-EditorWindow $editor "field.$SeedFormat — Jueony"
             $dialog = Open-Field $editor $window 0
             $direction = [N016Window]::ObserveDirection($dialog)
             Cancel-Field $editor $dialog
@@ -238,7 +242,7 @@ if ($SeedReadOnly) {
         } finally { Stop-TestProcess $editor; $editor.Dispose() }
     }
     if ((Digest $path) -ne $hash) { throw 'Input bytes changed.' }
-    [ordered]@{ manifest=$trusted; sourceSha256=$hash; recordPath=$destination; results=@($results) } |
+    [ordered]@{ manifest=$trusted; format=$SeedFormat; sourceSha256=$hash; owners=$owners; recordPath=$destination; results=@($results) } |
         ConvertTo-Json -Depth 6 | Tee-Object (Join-Path $scratch 'result.json')
     if (!$results[0].reversed -or $results[1].reversed) { throw 'Seeded read acceptance/rejection was not established.' }
     return

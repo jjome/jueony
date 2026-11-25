@@ -12,3 +12,18 @@ cargo check --release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu
 **타입 검사 통과, 종료 0.** 기본 기능 설정의 `--all-targets`를 사용했다. 기존 미사용 항목과 일부 Windows 하니스 반환값 등 컴파일러 경고가 있었다. 원시 로그 `check.log` SHA-256 `64ae16c0ee02f22ebca13207398c6a096ecd2461520a28403cda1eac554b0102`. 이 명령은 실행 파일을 배포하거나 테스트를 실행하지 않는다.
 
 한글 2024 대조, 물리 입력·IME·화면 읽기·프린터, 실계정과 정규 설치에서의 전체 업무 흐름은 이번 검사 범위 밖이다. 제품 소스와 공용 main·진행표는 변경하지 않았다.
+
+## 실행 회귀
+
+같은 스냅샷에서 아래 순서로 실행했다. Cargo 테스트 실행 파일 `jueony_editor_native-061e9998e9c3f909.exe`의 SHA-256은 `8da2baeaa93349d4944d7138222c1e0655bb70a9e3216e4c535290f88589b1d0`이다.
+
+~~~powershell
+cargo test --release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu `
+  --manifest-path <snapshot>/apps/editor-native/Cargo.toml --target-dir <scratch>/target `
+  --lib workspace -- --test-threads=1
+& $testExe --exact workspaces::store::tests::work_root_isolated_and_reopened_in_another_process --test-threads=1
+~~~
+
+- `workspace` 필터 **32 통과, 1 실패, 0 기본 제외, 162 필터 제외**, Cargo 종료 101. 원시 `tests.log` SHA-256 `71b4b4436977e8cb88c529e8decc4c02b3f8c33d369085da4bf150198e50d1db`.
+- 실패 `workspaces::linked_folders::tests::detached_read_denied_root_preserves_acl_and_neighbor_across_restart`. 폐기 폴더에서 `icacls /deny` 호출은 성공 상태였으나, ACL 조회 출력이 전후 동일해 `linked_folder_tests.rs:260`에서 실패했다. 이후 제품의 연결 해제 및 재열기 단언에는 이르지 못했다. ACL 변경이 실제 적용되는 별도 Windows 검수 환경에서 해당 표적을 재현해야 한다. 이번 결과만으로 ACL이 적용되지 않은 원인이나 제품 결함은 특정할 수 없다.
+- 업무 루트 단일 표적은 묶음 안에서 통과했고, 동일 실행 파일로 정확히 지정해 다시 **1 통과, 종료 0**이었다. 두 업무의 동명 하위 파일 격리, 새 프로세스 재열기, 중첩 루트 거절, 공유 위반과 이동·같은 경로의 다른 폴더 거절을 검사했다. 원시 `work-root-exact.log` SHA-256 `23cff42e52dec355c10aa06171b9cf7097f83066089217d7d57fecad4fc6d585`.

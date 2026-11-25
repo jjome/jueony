@@ -185,6 +185,104 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice());
     }
 
+    fn equal_words_in_distinct_parents() -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+
+        let seed = include_bytes!("../../tests/fixtures/g132-nested-span.hwpx");
+        let mut archive = zip::ZipArchive::new(Cursor::new(seed)).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+                .compression_method(entry.compression())).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let start = xml.match_indices("<hp:tbl ").nth(1).unwrap().0;
+                let end = start + xml[start..].find("</hp:tbl>").unwrap() + "</hp:tbl>".len();
+                let mut twin = xml[start..end].replacen("id=\"1\"", "id=\"3\"", 1);
+                let marker = twin.find("폭기준").unwrap();
+                let cell = twin[..marker].rfind("<hp:tc ").unwrap();
+                let protect = cell + twin[cell..marker].find("protect=\"0\"").unwrap();
+                twin.replace_range(protect..protect + "protect=\"0\"".len(), "protect=\"1\"");
+                let twin = twin.replace("폭기준", "보호기준");
+                let neighbor = "<hp:t>이웃셀</hp:t>";
+                assert_eq!(xml.matches(neighbor).count(), 1);
+                let xml = xml.replace(neighbor, &format!("{twin}{neighbor}"));
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut output).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn n006_equal_words_in_distinct_parents_keep_approval_bound_in_both_formats() {
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = open();
+        let seed = reader.open_document(&equal_words_in_distinct_parents()).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("twins.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(input.clone()).unwrap();
+            let mut marks: Vec<_> = preview.page().unwrap().text.iter()
+                .filter(|run| run.text == "왼쪽").map(|run| run.bounds).collect();
+            marks.sort_by(|left, right| left.x.total_cmp(&right.x));
+            let [first, second] = marks.as_slice() else { panic!("{format:?}: expected two identical words") };
+            let point = |preview: &mut Preview, mark: &jueony_editor_native::PageRect| {
+                assert!(preview.begin_text_drag(mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).is_some());
+            };
+            let original = preview.version;
+            let original_bytes = preview.editor.encode_document(original, format).unwrap();
+            point(&mut preview, second);
+            let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+            let address = target.address.clone();
+            let mut protected = address.clone();
+            protected.path[1].row = 1;
+            assert_eq!(preview.editor.nested_cell_text(original, &protected), Err(DocumentError::Unsupported));
+            let request = |preview: &Preview| {
+                let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+                preview.review_nested_word(target, workspace, thread, "가쪽").unwrap()
+            };
+            assert!(request(&preview).respond(false).is_none());
+            let approval = request(&preview).respond(true).unwrap();
+            point(&mut preview, first);
+            let neighbor = preview.capture_nested_table_read(workspace, thread).unwrap().address;
+            assert_eq!(address.anchor, neighbor.anchor);
+            assert_ne!(address.path[0], neighbor.path[0]);
+            assert_eq!(address.path[1], neighbor.path[1]);
+            assert_eq!(preview.apply_nested_word(approval, workspace, thread), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, original);
+            preview.restore_history(false);
+            assert_eq!(preview.version, original);
+
+            point(&mut preview, second);
+            let approved = request(&preview).respond(true).unwrap();
+            preview.apply_nested_word(approved, workspace, thread).unwrap();
+            assert_eq!(preview.version.revision, original.revision + 1);
+            let copy = folder.path().join(format!("approved.{ext}"));
+            preview.save_new_file(copy.clone()).unwrap();
+            let reopened = reader.open_file(copy).unwrap();
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("가쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &neighbor), Ok("왼쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &protected), Err(DocumentError::Unsupported));
+            assert!(reader.page_layout(reopened, 0..1).unwrap().pages[0].text.iter().any(|run| run.text == "보호기준"));
+            preview.restore_history(false);
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+            let undone = preview.version;
+            preview.restore_history(false);
+            assert_eq!(preview.version, undone);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    }
+
     #[test]
     fn n006_approved_word_preserves_exact_parent_path_in_both_formats() {
         use jueony_editor_native::{DocumentFormat, open};

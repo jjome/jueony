@@ -23,7 +23,11 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
     ] {
-        let source = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let input_path = scratch.path().join(format!("middle-input.{extension}"));
+        let input = fixture.encode(wire).unwrap();
+        std::fs::write(&input_path, &input).unwrap();
+        let source = editor.open_file(input_path.clone()).unwrap();
         let baseline = editor.encode_document(source, format).unwrap();
         let before = editor.page_layout(source, 0..3).unwrap();
         assert_eq!(before.total_pages, 3);
@@ -45,10 +49,7 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         assert_eq!(removed.caret, at);
         assert_eq!(removed.version.revision, source.revision + 1);
         assert_eq!(editor.remove_empty_section(source, at), Err(DocumentError::StaleVersion));
-        let extension = match format {
-            DocumentFormat::Hwp => "hwp",
-            DocumentFormat::Hwpx => "hwpx",
-        };
+
         let path = scratch.path().join(format!("removed.{extension}"));
         editor.save_new_file(removed.version, path.clone()).unwrap();
         let bytes = std::fs::read(&path).unwrap();
@@ -67,6 +68,29 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
         let redone = editor.redo(restored).unwrap();
         assert_eq!(editor.encode_document(redone, format).unwrap(), bytes);
+        assert_eq!(std::fs::read(&input_path).unwrap(), input);
+
+        let distinct = editor.open_document(&baseline).unwrap();
+        let mut other_paper = editor.section_page_setup(distinct, 2).unwrap();
+        other_paper.paper_width.0 += 100;
+        let distinct = editor.set_section_page_setup(distinct, 2, other_paper).unwrap();
+        let distinct_bytes = editor.encode_document(distinct, format).unwrap();
+        let distinct = editor.open_document(&distinct_bytes).unwrap();
+        let stable = editor.encode_document(distinct, format).unwrap();
+        assert!(!editor.can_remove_empty_section(distinct, at));
+        assert_eq!(editor.remove_empty_section(distinct, at), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(distinct, format).unwrap(), stable);
+        assert_eq!(editor.undo(distinct), Err(DocumentError::HistoryUnavailable));
+
+        let whitespace = editor.open_document(&baseline).unwrap();
+        let whitespace = editor.paste_body(whitespace, at, at, " ").unwrap().version;
+        let whitespace_bytes = editor.encode_document(whitespace, format).unwrap();
+        let whitespace = editor.open_document(&whitespace_bytes).unwrap();
+        let stable = editor.encode_document(whitespace, format).unwrap();
+        assert!(!editor.can_remove_empty_section(whitespace, at));
+        assert_eq!(editor.remove_empty_section(whitespace, at), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(whitespace, format).unwrap(), stable);
+        assert_eq!(editor.undo(whitespace), Err(DocumentError::HistoryUnavailable));
 
         let blank = rhwp_wrap::new_document(NewDocument::default()).unwrap();
         let single = editor.open_document(&blank.encode(wire).unwrap()).unwrap();

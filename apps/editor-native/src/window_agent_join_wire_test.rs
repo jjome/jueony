@@ -1,7 +1,7 @@
 use super::*;
 use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
-use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
+use jueony_editor_native::{CellParagraph, Paragraph, model_runtime::OPENAI_BOOKMARK_MODEL as MODEL};
 use serde_json::{Value, json};
 
 const TOOL: &str = "join_table_with_next";
@@ -31,17 +31,38 @@ fn native_openai_a049_join_release_menu() {
         let mut editor = jueony_editor_native::open();
         let parsed = editor.open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
         let front = editor.tables(parsed, fixture::BODY).unwrap()[0];
-        let (split, _) = editor.split_table_at_row(parsed, front, 1).unwrap();
+        let (split, rear) = editor.split_table_at_row(parsed, front, 1).unwrap();
+        let cell = |table, row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let next_paragraph = |index| Paragraph { index, ..fixture::BODY };
+        let rear_cell = cell(rear, 0, 0);
+        let (width, height) = editor.table_cell_size(split, rear_cell).unwrap();
+        let altered_seed = editor.open_document(&editor.encode_document(split, DocumentFormat::Hwpx).unwrap()).unwrap();
+        let altered = editor.set_table_cell_size(altered_seed, rear_cell, (jueony_editor_native::PageLength(width.0 - 500), height)).unwrap();
         for (format, extension) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
             let original = editor.encode_document(split, format).unwrap();
-            for case in ["deny", "policy", "coordinates", "duplicate", "stale", "decline", "tab", "revision", "join"] {
+            let replacement = editor.encode_document(altered, format).unwrap();
+            let baseline = editor.open_document(&original).unwrap();
+            let changed_source = editor.open_document(&replacement).unwrap();
+            assert_ne!(editor.table_cell_size(baseline, rear_cell), editor.table_cell_size(changed_source, rear_cell));
+            assert!(!editor.can_join_table_with_next(changed_source, front, rear));
+            let neighbor = editor.paragraph(baseline, next_paragraph(3)).unwrap().to_owned();
+            for case in ["deny", "policy", "incompatible", "coordinates", "duplicate", "stale", "decline",
+                "tab", "revision", "cell-size", "source", "join"] {
                 let path = scratch.path().join(format!("{case}.{extension}"));
-                std::fs::write(&path, &original).unwrap();
+                let input = if case == "incompatible" { &replacement } else { &original };
+                std::fs::write(&path, input).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
                 window_tabs_test::click_table_cell(&window, 0, 0, false);
                 let command = MenuCommand::ModelJoinTables;
                 let stamp = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = stamp();
+                if case == "incompatible" {
+                    menu(owner, command);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(stamp(), before);
+                    assert_eq!(&std::fs::read(path).unwrap(), input);
+                    continue;
+                }
                 if case == "deny" {
                     decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
                     assert!(!state.model_session.has_request());
@@ -95,7 +116,7 @@ fn native_openai_a049_join_release_menu() {
                     assert_eq!(stamp(), before);
                     continue;
                 }
-                let apply = matches!(case, "join" | "tab" | "revision");
+                let apply = matches!(case, "join" | "tab" | "revision" | "cell-size" | "source");
                 REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
                 assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
@@ -130,6 +151,25 @@ fn native_openai_a049_join_release_menu() {
                     assert_eq!(std::fs::read(path).unwrap(), original);
                     continue;
                 }
+                if matches!(case, "cell-size" | "source") {
+                    if case == "cell-size" {
+                        let mut preview = state.preview.borrow_mut();
+                        let (target, (width, height)) = preview.table_cell_size_target().unwrap();
+                        assert!(preview.apply_table_cell_size(target, (jueony_editor_native::PageLength(width.0 - 500), height)).unwrap());
+                        assert_ne!(preview.page_with_version().unwrap().0, before);
+                        assert!(preview.next_table_join_target().is_none());
+                    } else {
+                        std::fs::write(&path, &replacement).unwrap();
+                        assert_eq!(stamp(), before);
+                    }
+                    let unchanged = stamp();
+                    unsafe { DispatchMessageW(&message); }
+                    assert_eq!(stamp(), unchanged);
+                    assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
+                    let expected = if case == "source" { &replacement } else { &original };
+                    assert_eq!(&std::fs::read(path).unwrap(), expected);
+                    continue;
+                }
                 if apply {
                     unsafe { DispatchMessageW(&message); }
                     assert_eq!(stamp().revision, before.revision + 1);
@@ -141,9 +181,18 @@ fn native_openai_a049_join_release_menu() {
                         let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
                         assert_eq!(page.tables.len(), expected);
                         let table = editor.tables(version, fixture::BODY).unwrap()[0];
-                        assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
-                            table, row: 0, column: 0, paragraph: 0,
-                        }), Ok("앞🙂"));
+                        assert_eq!(table, front);
+                        for (source_row, source_table) in [(0, front), (1, rear)] {
+                            let (destination, row) = if phase == "changed" { (front, source_row) } else { (source_table, 0) };
+                            for column in 0..2 {
+                                let before = cell(source_table, 0, column);
+                                let after = cell(destination, row, column);
+                                assert_eq!(editor.cell_paragraph(version, after), editor.cell_paragraph(baseline, before));
+                                assert_eq!(editor.table_cell_size(version, after), editor.table_cell_size(baseline, before));
+                            }
+                        }
+                        let neighbor_index = if phase == "changed" { 1 } else { 3 };
+                        assert_eq!(editor.paragraph(version, next_paragraph(neighbor_index)), Ok(neighbor.as_str()));
                     }
                     let undone = stamp();
                     menu(owner, MenuCommand::Undo);

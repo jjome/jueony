@@ -13,6 +13,8 @@ use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 #[path = "final_two_line_store.rs"]
 pub mod final_two_line;
+#[path = "macro_store_diagnostic.rs"]
+mod diagnostic;
 
 const SCHEMA: u32 = 1;
 const LATEST_RECORDING_SCHEMA: u32 = 14;
@@ -89,6 +91,18 @@ impl From<LinkedFolderError> for MacroStoreError {
             _ => Self::InvalidDirectory,
         }
     }
+}
+
+fn diagnose_io<T, E: Into<MacroStoreError>>(
+    stage: &'static str, result: Result<T, E>,
+) -> Result<T, MacroStoreError> {
+    result.map_err(|error| {
+        let error = error.into();
+        if let MacroStoreError::Io(cause) = &error {
+            diagnostic::report(stage, cause);
+        }
+        error
+    })
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -209,8 +223,8 @@ impl MacroStore {
 
     /// Uses an existing caller-owned local profile directory without creating state.
     pub fn open(directory: &Path) -> Result<Self, MacroStoreError> {
-        let checked = CheckedDirectory::open_for_store(directory)?;
-        let directory = checked.canonical_path()?;
+        let checked = diagnose_io("directory", CheckedDirectory::open_for_store(directory))?;
+        let directory = diagnose_io("directory", checked.canonical_path())?;
         if directory.parent().is_none() {
             return Err(MacroStoreError::InvalidDirectory);
         }
@@ -220,7 +234,7 @@ impl MacroStore {
     /// Reads just this workspace's validated definitions in exact name order.
     pub fn list(&self, workspace: WorkspaceId) -> Result<Vec<MacroDefinition>, MacroStoreError> {
         let path = self.workspace_path(workspace, "json")?;
-        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
         let bytes = snapshot_bytes(&path)?;
         Ok(decode_snapshot(bytes.as_deref(), workspace)?.into_iter()
             .map(|entry| MacroDefinition { workspace, entry }).collect())
@@ -279,7 +293,7 @@ impl MacroStore {
             return Err(MacroStoreError::InvalidName);
         }
         let path = self.workspace_path(workspace, "recordings.json")?;
-        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
         let bytes = snapshot_bytes(&path)?;
         Ok(decode_recordings(bytes.as_deref(), workspace)?.into_iter()
             .find(|entry| entry.name == name).map(|entry| entry.recipe))
@@ -308,7 +322,7 @@ impl MacroStore {
         }
         let path = self.workspace_path(workspace, "recordings.json")?;
         let lock = self.workspace_path(workspace, "recordings.lock")?;
-        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
         let _writer = lock_writers(&lock)?;
         let previous = snapshot_bytes(&path)?;
         let mut recordings = decode_recordings(previous.as_deref(), workspace)?;
@@ -351,22 +365,24 @@ impl MacroStore {
         if data.len() > MAX_SNAPSHOT_BYTES {
             return Err(MacroStoreError::TooLarge);
         }
-        let mut staged = NamedTempFile::new_in(&self.directory)?;
+        let mut staged = diagnose_io("stage-create", NamedTempFile::new_in(&self.directory))?;
         let file = staged.as_file_mut();
-        file.write_all(&data)?;
-        file.sync_all()?;
-        file.seek(SeekFrom::Start(0))?;
-        if decode(Some(&read_bounded(file)?), workspace)?.as_slice() != definitions {
+        diagnose_io("stage-write", file.write_all(&data))?;
+        diagnose_io("stage-sync", file.sync_all())?;
+        diagnose_io("stage-seek", file.seek(SeekFrom::Start(0)))?;
+        let staged_bytes = diagnose_io("stage-read", read_bounded(file))?;
+        if decode(Some(&staged_bytes), workspace)?.as_slice() != definitions {
             return Err(MacroStoreError::CorruptSnapshot);
         }
         if snapshot_bytes(path)?.as_deref() != previous {
             return Err(MacroStoreError::ChangedSnapshot);
         }
         // Cooperating writers are serialized by the gate throughout the replacement.
-        match previous {
+        let published = match previous {
             Some(_) => staged.persist(path),
             None => staged.persist_noclobber(path),
-        }.map_err(|error| error.error)?;
+        };
+        diagnose_io("publish", published.map_err(|error| error.error))?;
         Ok(())
     }
 
@@ -421,6 +437,10 @@ fn decode_recordings(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec
 }
 
 fn lock_writers(path: &Path) -> Result<File, MacroStoreError> {
+    diagnose_io("lock", open_writer_lock(path))
+}
+
+fn open_writer_lock(path: &Path) -> Result<File, MacroStoreError> {
     let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .share_mode(SHARE_READ | SHARE_WRITE).custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)?;
     verify_regular(&lock)?;
@@ -432,6 +452,10 @@ fn lock_writers(path: &Path) -> Result<File, MacroStoreError> {
 }
 
 fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
+    diagnose_io("snapshot", read_snapshot(path))
+}
+
+fn read_snapshot(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
     match OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_DELETE)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
     {

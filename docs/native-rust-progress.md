@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 92/246 · 부분 146 · 검증 78/246 · 부분 159 · Agent 43/121 · 부분 19
+**기능별 실행 작업 246개** · 구현 92/246 · 부분 146 · 검증 78/246 · 부분 159 · Agent 43/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -24,7 +24,7 @@
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 5/11 · 부분 6 | 3/11 · 부분 8 | 0/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 3/7 · 부분 4 | 3/7 · 부분 4 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
-| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 7/15 · 부분 8 | 6/15 · 부분 9 | 2/4 | [NR-03](#nr-03) |
+| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 7/15 · 부분 8 | 6/15 · 부분 9 | 2/4 · 부분 1 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 3/25 · 부분 22 | 2/25 · 부분 23 | 4/16 · 부분 1 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 12/43 · 부분 31 | 11/43 · 부분 32 | 12/35 · 부분 5 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 3/23 · 부분 20 | 3/23 · 부분 20 | 6/17 · 부분 2 | [NR-05](#nr-05) |
@@ -74,7 +74,7 @@
 
 **문서 엔진 주입·편집·실행 취소**
 
-공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. `dc13e2df`에서 합성 Agent의 검증된 단일 본문 범위 삭제를 실제 Windows 승인·적용과 같은 형식 사본 검사, 한 Undo로 양형식에서 확인했다. [승인 본문 삭제](evidence/native-rust/nr-21-a004-body-range-deletion.md) G042·A048/A049·G063의 현재 래퍼·어댑터·편집 서비스 계약과 코드 위치를 기존 설계 문서 다섯 곳에 반영했다. [편집 서비스](../apps/editor-native/.dosa/domain/services/editing.md) · [래퍼 공개 계약](../engine/rhwp-wrap/.dosa/lib.md)
+공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. `dc13e2df`에서 합성 Agent의 검증된 단일 본문 범위 삭제를 실제 Windows 승인·적용과 같은 형식 사본 검사, 한 Undo로 양형식에서 확인했다. [승인 본문 삭제](evidence/native-rust/nr-21-a004-body-range-deletion.md) G042·A048/A049·G063의 현재 래퍼·어댑터·편집 서비스 계약과 코드 위치를 기존 설계 문서 다섯 곳에 반영했다. [편집 서비스](../apps/editor-native/.dosa/domain/services/editing.md) · [래퍼 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) A002 일반 본문 단일 캐럿에서 2~3개 문단 삽입을 내부 승인에 결속했다. HWP/HWPX 앞뒤 내용·서식·원본·재열기·단일 Undo 및 표·혼합 모양·잘못된 UTF-8/리비전 거절을 확인했다. [A002 다문단 삽입 승인](evidence/native-rust/nr-03-a002-body-paragraph-insert-approval.md)
 
 [Windows 공개 편집·이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md)
 
@@ -404,7 +404,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [A001](<features/06-editing-and-selection.md#a001>) 새 본문 문서 작성 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
+| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [같은 형식 두세 문단 삽입과 한 번 Undo](evidence/native-rust/nr-03-a002-body-paragraph-insert-approval.md) |
 | [A003](<features/06-editing-and-selection.md#a003>) 본문 범위 교체 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [실제 선택 본문 제안과 256패치 글자 모양 대조](evidence/native-rust/nr-21-a003-native-variable-length-approval.md) |
 | [A004](<features/06-editing-and-selection.md#a004>) 본문 범위 삭제 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☑ 완료 | ☑ 완료 | ☑ 연결 | [Windows 구현 및 검증](evidence/native-rust/nr-21-a004-body-range-deletion.md) |
 | [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | [실제 Windows 표 셀 두벌식](evidence/native-rust/nr-04-cell-input-window.md) · [Windows 두벌식과 본문 편집](evidence/native-rust/nr-04-selection-clipboard-windows.md) |

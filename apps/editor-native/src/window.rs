@@ -4531,14 +4531,10 @@ impl WindowState {
             Ok(pages) => pages,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let Some((first, last)) = pages.iter().min().zip(pages.iter().max()) else {
-            return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
-        };
-        let first = *first;
-        let Ok(pdf) = self.preview.borrow().print_pdf(first..*last + 1) else {
+        let Ok(pdf) = self.preview.borrow().print_preview_pdf(&pages) else {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
         };
-        if let Err(error) = show_print_preview(hwnd, pdf, first, pages) {
+        if let Err(error) = show_print_preview(hwnd, pdf, pages) {
             self.set_notice(hwnd, error.to_string());
         }
     }

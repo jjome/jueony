@@ -2393,6 +2393,11 @@ impl Document {
         self.inner.export_pdf(range)
     }
 
+    /// Render zero-based document pages in the supplied order.
+    pub fn preview_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
+        self.inner.preview_pdf_pages(pages)
+    }
+
     /// Encode a complete in-memory document. The caller owns filesystem writes.
     pub fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         self.inner.encode(format)

@@ -1720,6 +1720,11 @@ impl Jueony {
         self.host.pdf_bytes(version, pages)
     }
 
+    /// Renders a preview snapshot of only the requested zero-based pages, in order.
+    pub fn preview_pdf_pages(&self, version: DocumentVersion, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
+        self.host.preview_pdf_pages(version, pages)
+    }
+
     /// Creates and verifies a new PDF file without changing the editing document's file binding.
     pub fn export_new_pdf(
         &self,

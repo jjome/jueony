@@ -862,7 +862,19 @@ impl EngineDocument {
             return Err(PdfExportError::InvalidPageRange);
         }
         let pages: Vec<u32> = range.0.collect();
-        let bytes = self.core.render_pages_pdf_native(&pages)
+        self.render_pdf_pages(&pages)
+    }
+
+    pub(super) fn preview_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
+        let count = self.core.page_count();
+        if pages.is_empty() || pages.iter().any(|&page| page >= count) {
+            return Err(PdfExportError::InvalidPageRange);
+        }
+        self.render_pdf_pages(pages)
+    }
+
+    fn render_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
+        let bytes = self.core.render_pages_pdf_native(pages)
             .map_err(|_| PdfExportError::RenderFailed)?;
         // The pinned exporter skips pages for which both font-subset and outline
         // conversion fail. Do not report a shortened export as successful.

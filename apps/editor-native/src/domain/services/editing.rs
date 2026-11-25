@@ -1832,6 +1832,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.pdf(&document.document, pages)
     }
 
+    pub(crate) fn preview_pdf_pages(
+        &self, document: &EngineDocument<E>, pages: &[u32],
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.engine.preview_pdf_pages(&document.document, pages)
+    }
+
     pub(crate) fn caret_rect(&self, document: &EngineDocument<E>, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
         self.engine.caret_rect(&document.document, at)
     }

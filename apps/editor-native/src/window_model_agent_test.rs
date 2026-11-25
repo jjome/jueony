@@ -191,6 +191,13 @@ fn openai_server_with_statuses(
 fn synthetic_model_server(
     responses: Vec<(&'static str, Vec<u8>)>, stalled: bool, gate: Option<Receiver<()>>, local: bool,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    synthetic_model_server_with_headers(responses, stalled, gate, local, String::new())
+}
+
+fn synthetic_model_server_with_headers(
+    responses: Vec<(&'static str, Vec<u8>)>, stalled: bool, gate: Option<Receiver<()>>, local: bool,
+    headers: String,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -250,7 +257,7 @@ fn synthetic_model_server(
                 Some(bytes)
             };
             let declared = if stalled { response.len() + 1 } else { response.len() };
-            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n").unwrap();
             stream.write_all(&response).unwrap();
             if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
             if stalled {

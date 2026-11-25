@@ -1350,6 +1350,7 @@ impl WindowState {
             return;
         }
         self.check_candidate_dispatch_target(Some(id));
+        self.show_candidate_progress(hwnd, id);
         let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
         let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);

@@ -102,11 +102,18 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     "decline" => &["첫 후보", "둘째 후보"],
                     _ => &["첫 후보", "둘째 후보", "셋째 후보"],
                 };
-                let reply = |text| json!({"status":"completed","output":[{
+                let reply = |text: Value| {
+                    let reported = text == json!("\"첫 후보\"");
+                    let mut body = json!({"status":"completed","output":[{
                     "type":"message","role":"assistant","status":"completed","content":[{
                         "type":"output_text","text":text
                     }]
-                }]}).to_string().into_bytes();
+                    }]});
+                    if reported {
+                        body["usage"] = json!({"input_tokens": 12, "output_tokens": 3, "total_tokens": 15});
+                    }
+                    body.to_string().into_bytes()
+                };
                 let responses = if BOUNDED {
                     match case {
                         "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\"")), reply(json!("\"첫 후보\""))],
@@ -163,6 +170,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                             }
                         };
                         assert_eq!(observed, request_body);
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
+                        assert!(state.preview.borrow().notice().unwrap().contains("회 시작"));
                     }
                 } else {
                     assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
@@ -222,6 +231,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     }
                     assert!(!state.model_session.has_request());
                     assert!(!state.model_session.has_review());
+                    let summary = state.model_session.candidate_summary(worker_id).unwrap();
+                    assert_eq!(summary.calls.len(), request_count);
+                    assert_eq!(summary.end, Some(crate::model_job::CandidateEnd::Stale));
                     assert_eq!(state.preview.borrow().notice(), Some("검토 대상 문서 또는 선택 범위가 바뀌었습니다."));
                     let body = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
                     if case == "revision-race" {
@@ -249,6 +261,22 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 }
                 let shown = matches!(case, "apply" | "decline");
                 let converged = matches!(case, "converge-apply" | "converge-decline");
+                if BOUNDED {
+                    use crate::model_job::CandidateEnd;
+                    use jueony_editor_native::model_runtime::OpenAiUsage;
+                    let summary = state.model_session.candidate_summary(worker_id).unwrap();
+                    assert_eq!(summary.limit, rounds);
+                    assert_eq!(summary.calls.len(), request_count);
+                    assert_eq!(summary.calls[0], Some(OpenAiUsage::Reported { input_tokens: 12, output_tokens: 3 }));
+                    let end = match case {
+                        "cancel-wire" => { assert_eq!(summary.calls[1], None); CandidateEnd::Cancelled }
+                        "failure" => { assert_eq!(summary.calls[1], None); CandidateEnd::InvalidResponse }
+                        "duplicate" => CandidateEnd::InvalidResponse,
+                        _ if converged => CandidateEnd::Converged,
+                        _ => { assert_eq!(summary.calls[1], Some(OpenAiUsage::Missing)); CandidateEnd::Ready }
+                    };
+                    assert_eq!(summary.end, Some(end));
+                }
                 assert_eq!(STEPS.get(), if shown { candidates.len() + 10 } else if converged { 10 } else { 0 });
                 let displayed = DISPLAYED.take();
                 if converged {

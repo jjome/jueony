@@ -5,7 +5,7 @@ use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
 
 use crate::agent_review::{AgentToolPortError, BookmarkReview, DeleteBookmarkReview, ReplacePrimaryReview, SplitPrimaryReview, WindowAgentReview};
 use crate::chat_record::ChatRecording;
-use crate::model_job::{ModelJob, ModelOutput};
+use crate::model_job::{CandidateRunSummary, ModelJob, ModelOutput};
 
 // Window-local timers use low, fixed IDs. Request and review IDs are never reused.
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0x1_0000);
@@ -13,6 +13,7 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(0x1_0000);
 #[derive(Default)]
 pub(crate) struct ModelSession {
     request: RefCell<Option<PendingRequest>>,
+    last_candidate_summary: RefCell<Option<(usize, CandidateRunSummary)>>,
     review: RefCell<Option<PendingReview>>,
 }
 
@@ -74,6 +75,7 @@ impl ModelSession {
         }
         let id = next_id().ok_or("AI 요청 작업을 시작할 수 없습니다.")?;
         let worker = launch(id)?;
+        self.last_candidate_summary.replace(None);
         *slot = Some(PendingRequest { id, worker, edit, recording });
         Ok(())
     }
@@ -95,8 +97,18 @@ impl ModelSession {
         drop(slot);
         let cancellation = worker.cancellation();
         let candidate_invalidated = worker.candidate_invalidated();
+        self.last_candidate_summary.replace(worker.candidate_summary().map(|summary| (id, summary)));
         let result = worker.finish();
         Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated })
+    }
+
+    pub(crate) fn candidate_summary(&self, id: usize) -> Option<CandidateRunSummary> {
+        if let Some(request) = self.request.borrow().as_ref() {
+            return (request.id == id && !request.worker.cancellation().is_cancelled())
+                .then(|| request.worker.candidate_summary()).flatten();
+        }
+        self.last_candidate_summary.borrow().as_ref()
+            .filter(|(last_id, _)| *last_id == id).map(|(_, summary)| summary.clone())
     }
 
     pub(crate) fn check_candidate_dispatch(

@@ -120,6 +120,34 @@ struct CandidateDispatch {
     tab: Option<u64>,
     ready: Receiver<SyncSender<Option<NextCandidateRequest>>>,
     invalidated: Arc<Mutex<bool>>,
+    summary: Arc<Mutex<CandidateRunSummary>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CandidateRunSummary {
+    pub(crate) limit: usize,
+    pub(crate) calls: Vec<Option<jueony_editor_native::model_runtime::OpenAiUsage>>,
+    pub(crate) end: Option<CandidateEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CandidateEnd {
+    Ready, Converged, Stale, Cancelled, TimeLimit, InputLimit, InvalidResponse, RequestFailed,
+}
+
+impl CandidateEnd {
+    fn from_result(result: &ModelResult) -> Self {
+        match result {
+            Ok(ModelOutput::ConvergedBodyCandidate(_)) => Self::Converged,
+            Ok(ModelOutput::StaleBodyCandidates) => Self::Stale,
+            Err(ModelFailure::Cancelled) => Self::Cancelled,
+            Err(ModelFailure::TimedOut) => Self::TimeLimit,
+            Err(ModelFailure::InvalidPrompt) => Self::InputLimit,
+            Err(ModelFailure::InvalidResponse | ModelFailure::Incomplete | ModelFailure::EmptyResponse) => Self::InvalidResponse,
+            Err(_) => Self::RequestFailed,
+            Ok(_) => Self::Ready,
+        }
+    }
 }
 
 struct NextCandidateRequest(Arc<Mutex<bool>>);
@@ -194,10 +222,20 @@ impl ModelJob {
         let provider = OpenAiResponses::new();
         let (dispatch, pending) = mpsc::channel();
         let invalidated = Arc::new(Mutex::new(false));
+        let summary = Arc::new(Mutex::new(CandidateRunSummary {
+            limit: rounds.unwrap_or_default(), calls: Vec::new(), end: None,
+        }));
+        let worker_summary = Arc::clone(&summary);
+        let worker_invalidated = Arc::clone(&invalidated);
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             if let Some(rounds) = rounds {
-                return collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch);
+                let result = collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch, &worker_summary);
+                let stale = worker_invalidated.lock().map_or(true, |value| *value);
+                if let Ok(mut summary) = worker_summary.lock() {
+                    summary.end = Some(if stale { CandidateEnd::Stale } else { CandidateEnd::from_result(&result) });
+                }
+                return result;
             }
             let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
@@ -205,7 +243,7 @@ impl ModelJob {
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
         })?;
         if rounds.is_some() {
-            job.candidate_dispatch = Some(CandidateDispatch { tab, ready: pending, invalidated });
+            job.candidate_dispatch = Some(CandidateDispatch { tab, ready: pending, invalidated, summary });
         }
         Ok(job)
     }
@@ -230,6 +268,18 @@ impl ModelJob {
         self.candidate_dispatch.as_ref().is_some_and(|dispatch| {
             dispatch.invalidated.lock().map_or(true, |invalidated| *invalidated)
         })
+    }
+
+    pub(crate) fn candidate_summary(&self) -> Option<CandidateRunSummary> {
+        let dispatch = self.candidate_dispatch.as_ref()?;
+        let stale = self.candidate_invalidated();
+        let mut summary = dispatch.summary.lock().ok()?.clone();
+        if stale {
+            summary.end = Some(CandidateEnd::Stale);
+        } else if self.cancellation.is_cancelled() {
+            summary.end = Some(CandidateEnd::Cancelled);
+        }
+        Some(summary)
     }
 
     pub(crate) fn spawn_openai_rewrite(
@@ -362,6 +412,7 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
 fn collect_body_candidates(
     provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
     cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
+    summary: &Mutex<CandidateRunSummary>,
 ) -> ModelResult {
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
@@ -382,10 +433,12 @@ fn collect_body_candidates(
         if permit.is_some_and(|permit| !permit.consume(cancellation)) {
             return Ok(ModelOutput::StaleBodyCandidates);
         }
-        let response = provider.generate(
+        if let Ok(mut summary) = summary.lock() { summary.calls.push(None); }
+        let (response, usage) = provider.generate_with_usage(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
             key, cancellation, remaining.min(REQUEST_TIMEOUT),
         )?;
+        if let Ok(mut summary) = summary.lock() { summary.calls[round] = Some(usage); }
         let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
         if candidate.trim().is_empty() {
             return Err(ModelFailure::InvalidResponse);

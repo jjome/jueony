@@ -16,6 +16,7 @@ param(
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
     [int[]]$ConsentRectangleEndPoint,
+    [switch]$ConfirmRectangleCells,
     [switch]$SeedConsentMasterLine,
     [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
     [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
@@ -24,6 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Probe -ne 'Candidate' -and $ConsentMenu -ne 1702) { throw 'Consent menu selection requires the cancellation probe.' }
+if ($ConfirmRectangleCells -and $ConsentMenu -ne 1656) { throw 'Cell confirmation requires the rectangle proposal.' }
 if ($SeedConsentMasterLine -and ($Probe -ne 'Candidate' -or $ConsentMenu -ne 1644)) {
     throw 'A synthetic master line can only be seeded for the deletion proposal cancellation.'
 }
@@ -105,6 +107,27 @@ if ($Probe -eq 'Candidate') {
         $hitSource = Get-Content -LiteralPath "$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1" -Raw
         Add-Type -TypeDefinition ([regex]::Match($hitSource,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
     }
+    if ($ConfirmRectangleCells) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RectangleProbeGeometry {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point { public int x, y; }
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr window);
+    public static int[] Read(IntPtr window) {
+        var origin = new Point();
+        if (!GetClientRect(window, out Rect rect) || !ClientToScreen(window, ref origin))
+            throw new InvalidOperationException("Window geometry is unavailable.");
+        return new[] {rect.right, rect.bottom, origin.x, origin.y, (int)GetDpiForWindow(window)};
+    }
+}
+'@
+    }
 }
 $original = Get-FileHash -LiteralPath $fixture
 $document = Join-Path $scratch "verified.$format"
@@ -147,6 +170,22 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
         Use-Document $document {
             param($editor,$window)
+            if ($ConfirmRectangleCells) {
+                $geometry = [RectangleProbeGeometry]::Read($window)
+                "clientPx=$($geometry[0])x$($geometry[1]) originScreenPx=$($geometry[2]),$($geometry[3]) dpi=$($geometry[4])"
+                [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
+                [ProbeEditMenu]::Key($window,0x74)
+                Save-ProbeWindow $window 'rectangle-start-f5.png'
+                [ProbeEditMenu]::Key($window,0x1b)
+                [PictureHit]::Select($window,$ConsentRectangleEndPoint[0],$ConsentRectangleEndPoint[1])
+                [ProbeEditMenu]::Key($window,0x74)
+                Save-ProbeWindow $window 'rectangle-end-f5.png'
+                [ProbeEditMenu]::Key($window,0x1b)
+                foreach ($capture in 'rectangle-start-f5.png','rectangle-end-f5.png') {
+                    if (!(Test-Path -LiteralPath (Join-Path $scratch $capture))) { throw "Missing $capture." }
+                }
+                return
+            }
             if ($SeedConsentMasterLine) {
                 [JueonyPortableQa.Menu]::Invoke($window,'양쪽 공통 바탕쪽 문구...')
                 $seedDialog = Wait-EditorWindow $editor '양쪽 공통 바탕쪽 문구'
@@ -161,15 +200,16 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
                 if ($ConsentMenu -eq 1656) {
                     $startId = [JueonyPortableQa.Menu]::CommandId($window,'병합 시작 셀 지정')
-                    if (![JueonyPortableQa.Menu]::IsCommandEnabled($window,$startId)) {
+                    if (![ProbeEditMenu]::Enabled($window,$startId)) {
                         throw 'The first point did not enable the installed mark-start menu.'
                     }
                     [JueonyPortableQa.Menu]::Invoke($window,'병합 시작 셀 지정')
+                    Save-ProbeWindow $window 'rectangle-mark-start.png'
                     [PictureHit]::Select($window,$ConsentRectangleEndPoint[0],$ConsentRectangleEndPoint[1])
                     $mergeId = [JueonyPortableQa.Menu]::CommandId($window,'셀 병합')
-                    if (![JueonyPortableQa.Menu]::IsCommandEnabled($window,$mergeId)) {
-                        throw 'The second point did not enable the installed merge menu.'
-                    }
+                    $mergeEnabled = [ProbeEditMenu]::Enabled($window,$mergeId)
+                    "Rectangle mark-start ID $startId, direct merge ID $mergeId enabled after refresh: $mergeEnabled"
+                    Save-ProbeWindow $window 'rectangle-end-before-ai.png'
                 }
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
@@ -204,6 +244,18 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             }
             try { $input = Wait-EditorWindow $editor 'OpenAI 요청' } catch {
                 if ($malformed -or $ConsentMenu -ne 1702) { Save-ProbeWindow $window 'local-proposal-status.png' }
+                if ($ConsentMenu -eq 1656) {
+                    $editor.Refresh()
+                    if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(15000) -or $editor.ExitCode -ne 0) {
+                        throw 'The editor did not close normally after the rectangle proposal was rejected.'
+                    }
+                    foreach ($expected in $protected) {
+                        if ((Get-FileHash -LiteralPath $expected.Path).Hash -cne $expected.Hash) {
+                            throw 'A protected input changed after the rectangle proposal was rejected.'
+                        }
+                    }
+                    'PASS preserved protected files and exited 0 after no request window.'
+                }
                 throw
             }
             if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or

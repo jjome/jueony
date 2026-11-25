@@ -25,21 +25,47 @@ impl Preview {
     }
 
     pub(crate) fn cycle_selected_body_script(&mut self) {
-        match self.edit_selected_body_script() {
+        self.change_selected_body_script(None);
+    }
+
+    pub(crate) fn change_selected_body_script(&mut self, requested: Option<BodyScript>) {
+        match self.edit_selected_body_script(requested) {
             Ok(version) => self.refresh_formatted_body(version),
             Err(_) => self.show_notice("첨자를 바꿀 한 문단의 동일한 글자 모양 범위를 선택하세요."),
         }
     }
 
-    fn edit_selected_body_script(&mut self) -> Result<DocumentVersion, DocumentError> {
+    fn edit_selected_body_script(&mut self, requested: Option<BodyScript>) -> Result<DocumentVersion, DocumentError> {
         let range = self.single_body_shape_selection()?;
         let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
-        let next = match self.editor.body_script_at(self.version, at)? {
-            BodyScript::Normal => BodyScript::Superscript,
-            BodyScript::Superscript => BodyScript::Subscript,
-            BodyScript::Subscript => BodyScript::Normal,
+        let current = self.editor.body_script_at(self.version, at)?;
+        let next = match (requested, current) {
+            (Some(target), current) if target == current => BodyScript::Normal,
+            (Some(target), _) => target,
+            (None, BodyScript::Normal) => BodyScript::Superscript,
+            (None, BodyScript::Superscript) => BodyScript::Subscript,
+            (None, BodyScript::Subscript) => BodyScript::Normal,
         };
         self.editor.set_body_script(self.version, range, next)
+    }
+
+    pub(crate) fn move_selected_body_font(&mut self, forward: bool) {
+        match self.edit_selected_body_font(forward) {
+            Ok(version) if version != self.version => self.refresh_formatted_body(version),
+            Ok(_) => {}
+            Err(_) => self.show_notice("한글 또는 라틴의 동일 글자 모양과 저장 글꼴을 확인하세요."),
+        }
+    }
+
+    fn edit_selected_body_font(&mut self, forward: bool) -> Result<DocumentVersion, DocumentError> {
+        let range = self.single_body_shape_selection()?;
+        let text = self.editor.paragraph(self.version, range.paragraph)?;
+        let language = font_cycle_language(&text[range.bytes.clone()]).ok_or(DocumentError::Unsupported)?;
+        let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+        let mut ids = self.editor.body_font_ids_at(self.version, at)?;
+        let declarations = self.editor.font_declarations(self.version, language)?;
+        ids[language] = adjacent_declaration(&declarations, ids[language], forward).ok_or(DocumentError::Unsupported)?;
+        self.editor.set_body_font_ids(self.version, range, ids)
     }
 
     fn single_body_shape_selection(&self) -> Result<TextRange, DocumentError> {
@@ -56,5 +82,46 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         Ok(range)
+    }
+}
+
+fn font_cycle_language(text: &str) -> Option<usize> {
+    let mut language = None;
+    for character in text.chars() {
+        let slot = match character {
+            '가'..='힣' => 0,
+            'a'..='z' | 'A'..='Z' | '0'..='9' => 1,
+            ' ' => continue,
+            _ => return None,
+        };
+        if language.is_some_and(|current| current != slot) {
+            return None;
+        }
+        language = Some(slot);
+    }
+    language
+}
+
+fn adjacent_declaration(declarations: &[(u16, String)], current: u16, forward: bool) -> Option<u16> {
+    let ids: Vec<_> = declarations.iter().filter(|(_, name)| !name.trim().is_empty()).map(|(id, _)| *id).collect();
+    let index = ids.iter().position(|&id| id == current)?;
+    let next = if forward { (index + 1) % ids.len() } else if index == 0 { ids.len() - 1 } else { index - 1 };
+    Some(ids[next])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_cycle_wraps_and_requires_the_current_declaration() {
+        let declarations = [(2, "First".into()), (9, String::new()), (12, "Last".into())];
+        assert_eq!(adjacent_declaration(&declarations, 2, false), Some(12));
+        assert_eq!(adjacent_declaration(&declarations, 12, true), Some(2));
+        assert_eq!(adjacent_declaration(&declarations, 9, true), None);
+        assert_eq!(adjacent_declaration(&declarations, 3, false), None);
+        assert_eq!(font_cycle_language("한글"), Some(0));
+        assert_eq!(font_cycle_language("Ab12"), Some(1));
+        assert_eq!(font_cycle_language("한A"), None);
     }
 }

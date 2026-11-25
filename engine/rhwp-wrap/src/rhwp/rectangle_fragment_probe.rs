@@ -1,72 +1,13 @@
 use super::*;
-use crate::{Document, DocumentFormat, NewDocument, PageRange, new_document, open_document};
+use super::super::rectangle_fragment::{RectangleGeometry, inspect};
+use crate::{Document, DocumentFormat, NewDocument, PageRange, TextPosition, new_document, open_document};
 
 const ANCHOR: BodyParagraph = BodyParagraph { section: 0, paragraph: 1 };
-
-#[derive(Debug, PartialEq)]
-struct RectangleFragment {
-    size: (u32, u32),
-    offset: (u32, u32),
-    border: (u32, i32),
-    fill: u32,
-}
-
-impl RectangleFragment {
-    fn insert(&self, document: &mut Document) -> BodyObjectAddress {
-        let core = &mut document.inner.core;
-        assert!(body_paragraph(core, ANCHOR).is_some_and(|host| host.text.is_empty() && host.controls.is_empty()));
-        core.create_shape_control_native(
-            ANCHOR.section, ANCHOR.paragraph, 0, self.size.0, self.size.1,
-            self.offset.0, self.offset.1, false, "Square", "rectangle", false, false, &[],
-        ).unwrap();
-        core.set_shape_properties_native(
-            ANCHOR.section, ANCHOR.paragraph, 0,
-            &serde_json::json!({
-                "borderColor": self.border.0,
-                "borderWidth": self.border.1,
-                "fillBgColor": self.fill,
-            }).to_string(),
-        ).unwrap();
-        BodyObjectAddress { anchor: ANCHOR, control: 0 }
-    }
-}
 
 fn projection(document: &Document) -> Option<PageBasicRectangle> {
     let layout = document.layout(PageRange(0..1)).ok()?;
     if layout.total_pages != 1 { return None; }
     layout.pages.first()?.basic_rectangle
-}
-
-fn extract(document: &Document) -> Option<(RectangleFragment, PageBasicRectangle, [u8; 32])> {
-    let displayed = projection(document)?;
-    let host = body_paragraph(&document.inner.core, displayed.owner.anchor)?;
-    if document.inner.core.document().sections.len() != 1 || displayed.owner.anchor != ANCHOR
-        || !host.text.is_empty() || has_unmapped_annotations(host)
-        || host.ctrl_data_records.iter().any(Option::is_some)
-    {
-        return None;
-    }
-    let [Control::Shape(shape)] = host.controls.as_slice() else { return None };
-    let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { return None };
-    let common = &rectangle.common;
-    let drawing = &rectangle.drawing;
-    let solid = drawing.fill.solid.as_ref()?;
-    if common.locked || common.size_protect || common.treat_as_char
-        || common.text_wrap != TextWrap::Square || drawing.fill.fill_type != FillType::Solid
-        || drawing.fill.alpha != 0 || solid.pattern_type != -1
-        || drawing.border_line.attr & 0x3f != 1
-        || common.horz_rel_to != ::rhwp::model::shape::HorzRelTo::Paper
-        || common.vert_rel_to != ::rhwp::model::shape::VertRelTo::Paper
-        || common.horz_align != HorzAlign::Left || common.vert_align != VertAlign::Top
-    {
-        return None;
-    }
-    Some((RectangleFragment {
-        size: (common.width, common.height),
-        offset: (common.horizontal_offset, common.vertical_offset),
-        border: (drawing.border_line.color, drawing.border_line.width),
-        fill: solid.background_color,
-    }, displayed, record_digest(rectangle)))
 }
 
 fn blank_host(format: DocumentFormat, first: &str, last: &str) -> Document {
@@ -80,17 +21,72 @@ fn blank_host(format: DocumentFormat, first: &str, last: &str) -> Document {
 }
 
 #[test]
+fn g114_hwp_rectangle_port_verifies_reopen_and_preserves_checkpoints() {
+    let hwp = DocumentFormat::Hwp;
+    let hwpx = DocumentFormat::Hwpx;
+    let at = TextPosition { paragraph: ANCHOR, byte: 0 };
+    let style = RectangleGeometry {
+        size: (9_000, 6_000), offset: (16_000, 22_000),
+        border: (0x0030_2060, 85), fill: 0x00a8_d060,
+    };
+    let mut source = blank_host(hwp, "원본 앞", "원본 뒤");
+    let owner = style.create(&mut source, ANCHOR).unwrap();
+    let source = open_document(&source.encode(hwp).unwrap()).unwrap();
+    let source_bytes = source.encode(hwp).unwrap();
+    let fragment = source.extract_plain_rectangle_fragment(owner).unwrap();
+    let mut guarded = open_document(&source_bytes).unwrap();
+    guarded.inner.core.set_shape_properties_native(0, ANCHOR.paragraph, 0, r#"{"sizeProtect":true}"#).unwrap();
+    assert!(guarded.extract_plain_rectangle_fragment(owner).is_err());
+    let mut extra_style = open_document(&source_bytes).unwrap();
+    extra_style.inner.core.set_shape_properties_native(0, ANCHOR.paragraph, 0, r#"{"fillPatColor":65280}"#).unwrap();
+    assert!(inspect(&extra_style, owner).is_ok());
+    assert!(extra_style.extract_plain_rectangle_fragment(owner).is_err());
+
+    let mut target = blank_host(hwp, "대상 앞", "대상 뒤");
+    let initial = target.encode(hwp).unwrap();
+    let checkpoint = target.checkpoint().unwrap();
+    let mut forged = fragment.clone();
+    forged.geometry.fill ^= 1;
+    assert!(target.insert_plain_rectangle_fragment(at, &forged).is_err());
+    let occupied = TextPosition { paragraph: BodyParagraph { paragraph: 2, ..ANCHOR }, byte: 0 };
+    for invalid in [TextPosition { byte: 1, ..at }, occupied] {
+        assert!(target.insert_plain_rectangle_fragment(invalid, &fragment).is_err());
+    }
+    assert_eq!(target.encode(hwp).unwrap(), initial);
+    let inserted = target.insert_plain_rectangle_fragment(at, &fragment).unwrap();
+    let changed = target.encode(hwp).unwrap();
+    let reopened = open_document(&changed).unwrap();
+    assert_eq!(reopened.extract_plain_rectangle_fragment(inserted), Ok(fragment.clone()));
+    assert_eq!(reopened.paragraph_text(occupied.paragraph), Ok("대상 뒤"));
+    assert!(target.insert_plain_rectangle_fragment(at, &fragment).is_err());
+    assert_eq!(target.encode(hwp).unwrap(), changed);
+    target.restore_checkpoint(&checkpoint).unwrap();
+    assert_eq!(target.encode(hwp).unwrap(), initial);
+    assert_eq!(source.encode(hwp).unwrap(), source_bytes);
+
+    let mut other_format = blank_host(hwpx, "대상 앞", "대상 뒤");
+    let initial = other_format.encode(hwpx).unwrap();
+    assert!(other_format.insert_plain_rectangle_fragment(at, &fragment).is_err());
+    assert_eq!(other_format.encode(hwpx).unwrap(), initial);
+    let hwpx_owner = style.create(&mut other_format, ANCHOR).unwrap();
+    let other_format = open_document(&other_format.encode(hwpx).unwrap()).unwrap();
+    assert!(inspect(&other_format, hwpx_owner).is_ok());
+    assert_eq!(other_format.extract_plain_rectangle_fragment(hwpx_owner), Err(EditDocumentError::UnsupportedContent));
+    println!("HWP restored and revalidated; altered fragment, occupied host, protected source and HWPX rejected");
+}
+
+#[test]
 fn g114_plain_rectangle_rebuilds_as_an_editable_shape_in_a_separate_document() {
-    let style = RectangleFragment {
+    let style = RectangleGeometry {
         size: (9_000, 6_000), offset: (16_000, 22_000),
         border: (0x0030_2060, 85), fill: 0x00a8_d060,
     };
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let mut source = blank_host(format, "원본 앞", "원본 뒤");
-        let owner = style.insert(&mut source);
+        let owner = style.create(&mut source, ANCHOR).unwrap();
         let source = open_document(&source.encode(format).unwrap()).unwrap();
         let original = source.encode(format).unwrap();
-        let (fragment, displayed, seal) = extract(&source).unwrap_or_else(|| {
+        let (fragment, displayed, seal) = inspect(&source, owner).unwrap_or_else(|_| {
             panic!("{format:?}: generated source failed narrow extraction; projection {:?}", projection(&source))
         });
         assert_eq!(fragment, style, "{format:?}");
@@ -100,21 +96,21 @@ fn g114_plain_rectangle_rebuilds_as_an_editable_shape_in_a_separate_document() {
         for patch in [r#"{"sizeProtect":true}"#, r#"{"rotationAngle":10}"#] {
             let mut refused = open_document(&original).unwrap();
             refused.inner.core.set_shape_properties_native(0, ANCHOR.paragraph, 0, patch).unwrap();
-            assert!(extract(&refused).is_none(), "{format:?}: {patch}");
+            assert!(inspect(&refused, owner).is_err(), "{format:?}: {patch}");
         }
         let mut text_box = blank_host(format, "글상자 앞", "글상자 뒤");
         text_box.inner.core.create_shape_control_native(
             0, ANCHOR.paragraph, 0, style.size.0, style.size.1,
             style.offset.0, style.offset.1, false, "Square", "textbox", false, false, &[],
         ).unwrap();
-        assert!(extract(&text_box).is_none());
+        assert!(inspect(&text_box, owner).is_err());
 
         let mut target = blank_host(format, "별도 앞", "별도 뒤");
         let original_target = target.encode(format).unwrap();
         let checkpoint = target.checkpoint().unwrap();
-        let inserted = fragment.insert(&mut target);
+        let inserted = fragment.create(&mut target, ANCHOR).unwrap();
         let mut reopened = open_document(&target.encode(format).unwrap()).unwrap();
-        let (restored, actual, actual_seal) = extract(&reopened).expect("reopened editable rectangle");
+        let (restored, actual, actual_seal) = inspect(&reopened, inserted).expect("reopened editable rectangle");
         assert_eq!(restored, fragment);
         assert_eq!(actual, displayed, "{format:?}: projected bounds, origin, fill and stroke");
         assert_eq!(actual_seal, seal, "{format:?}: stored typed shape");

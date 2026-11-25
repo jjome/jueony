@@ -1994,6 +1994,46 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_agent_section_break(
+        &self, tab: Option<u64>, mut target: crate::agent_review::SectionBreakTarget,
+        settings: jueony_editor_native::SectionBreakSettings,
+    ) -> Result<crate::agent_review::SectionBreakTarget, AgentEditError> {
+        use crate::agent_review::document_error;
+        use crate::page_setup_dialog::format_mm;
+        use jueony_editor_native::{PageOrientation, SectionBreakSettings};
+
+        self.check_agent_section_break(tab, &target)?;
+        if settings == SectionBreakSettings::default() {
+            return Ok(target);
+        }
+        target.approval = self.editor.preview_section_break_with_settings(target.version, target.at, self.preferred_format(), settings)
+            .map_err(document_error)?;
+        let mut details = String::new();
+        if let Some(paper) = settings.paper {
+            let orientation = match paper.orientation {
+                PageOrientation::Portrait => "세로",
+                PageOrientation::Landscape => "가로",
+            };
+            let m = paper.margins;
+            details.push_str(&format!(
+                "새 구역 용지 {} × {} mm · {}\n여백(mm) 왼쪽 {} · 오른쪽 {} · 위 {} · 아래 {}\n머리말 여백 {} · 꼬리말 여백 {} · 제본 {}\n",
+                format_mm(paper.paper_width), format_mm(paper.paper_height), orientation,
+                format_mm(m.left), format_mm(m.right), format_mm(m.top), format_mm(m.bottom),
+                format_mm(m.header), format_mm(m.footer), format_mm(m.gutter),
+            ));
+        }
+        if let Some(inclusion) = settings.border_inclusion {
+            let label = |inside| if inside { "포함" } else { "제외" };
+            details.push_str(&format!(
+                "새 구역 쪽 테두리(공통·홀수·짝수) 머리말 {} · 꼬리말 {}\n",
+                label(inclusion.header), label(inclusion.footer),
+            ));
+        }
+        details.push('\n');
+        target.text.after.insert_str(0, &details);
+        Ok(target)
+    }
+
     pub(crate) fn apply_agent_section_break(
         &mut self, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
     ) -> Result<bool, AgentEditError> {

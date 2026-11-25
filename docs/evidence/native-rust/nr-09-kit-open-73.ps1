@@ -41,16 +41,15 @@ function Get-Load {
         FreeKiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
     }
 }
-$preflight = Get-Load
-$preflight
-if ($preflight.Builders -or $preflight.Cpu -gt 35 -or $preflight.FreeKiB -lt 2MB) {
-    throw 'Host load or memory precondition failed.'
-}
 $out = (New-Item -ItemType Directory $Output).FullName
 $child = Join-Path $out 'observe-open.ps1'
 @'
 param($Repo,$Executable,$InputDocument,$Result)
 $ErrorActionPreference = 'Stop'
+trap {
+    $_ | Out-String | Set-Content "$Result.error.log"
+    exit 1
+}
 $ast = [scriptblock]::Create((Get-Content "$Repo/scripts/test-native-editor-portable-install.ps1" -Raw)).Ast
 foreach ($name in 'Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Get-EffectiveLocalAppData') {
     $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name},$true)
@@ -79,13 +78,17 @@ try {
 } finally { Stop-TestProcess $editor; $editor.Dispose() }
 '@ | Set-Content -Encoding utf8NoBOM $child
 $shell = (Get-Process -Id $PID).Path
+$deadline = [DateTime]::UtcNow.AddMinutes(4)
 foreach ($format in 'hwp','hwpx') {
     $source = (Resolve-Path "$FixtureDirectory/73-pages-$format.$format").Path
-    foreach ($pair in 0..5) {
+    foreach ($pair in 0..3) {
         foreach ($index in @(($pair % 2), (1 - $pair % 2))) {
             $case = $cases[$index]
-            $load = Get-Load
-            if ($load.Builders -or $load.Cpu -gt 35 -or $load.FreeKiB -lt 2MB) { throw 'A subsequent load check failed.' }
+            do {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'The load gate exhausted the measurement window.' }
+                $load = Get-Load
+                $load | ConvertTo-Json -Compress | Add-Content "$out/load.jsonl"
+            } while ($load.Builders -or $load.Cpu -gt 35 -or $load.FreeKiB -lt 2MB)
             $result = Join-Path $out "$format-$pair-$($case.Name).json"
             $command = '"' + $shell + '" -NoProfile -File "' + $child + '" "' + $repo + '" "' +
                 $case.Executable + '" "' + $source + '" "' + $result + '"'

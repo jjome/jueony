@@ -22,8 +22,12 @@ mod docx_copy;
 mod pdf_copy;
 
 #[cfg(windows)]
+#[path = "jueony_pdf_copy/ocr.rs"]
+mod pdf_ocr;
+
+#[cfg(windows)]
 mod cli {
-    use super::{docx_copy, mcp, pdf_copy};
+    use super::{docx_copy, mcp, pdf_copy, pdf_ocr};
     use std::{
         ffi::OsString,
         fmt,
@@ -53,6 +57,8 @@ mod cli {
         "  jueony-doc import-docx --accept-text-loss <source.docx> <new-target.hwpx> <reviewed-sha256>\n",
         "  jueony-doc review-pdf <source.pdf>\n",
         "  jueony-doc import-pdf --accept-text-loss <source.pdf> <new-target.hwpx> <reviewed-plan-sha256>\n",
+        "  jueony-doc review-pdf-ocr <source.pdf> <page> <installed-language>\n",
+        "  jueony-doc import-pdf-ocr --accept-ocr-loss <source.pdf> <new-target.hwpx> <page> <installed-language> <reviewed-plan-sha256>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
@@ -136,6 +142,8 @@ mod cli {
         ReplaceCopy(ApprovedReplacement<'a>),
         ReviewDocx(&'a Path),
         ReviewPdf(&'a Path),
+        ReviewPdfOcr(pdf_ocr::Request<'a>),
+        ImportPdfOcr { request: pdf_ocr::Request<'a>, target: &'a Path, digest: &'a str },
         ImportPdf { source: &'a Path, target: &'a Path, digest: &'a str },
         ImportDocx { source: &'a Path, target: &'a Path, digest: &'a str },
         Inspect { source: &'a Path, pages: Option<Pages> },
@@ -151,7 +159,8 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy" || verb == "review-docx" || verb == "import-docx" || verb == "review-pdf" || verb == "import-pdf")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy" || verb == "review-docx" || verb == "import-docx" || verb == "review-pdf" || verb == "import-pdf"
+                || verb == "review-pdf-ocr" || verb == "import-pdf-ocr")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
@@ -159,6 +168,15 @@ mod cli {
             match (verb.to_str(), arguments) {
                 (Some("review-docx"), [source]) => Ok(Self::ReviewDocx(Path::new(source))),
                 (Some("review-pdf"), [source]) => Ok(Self::ReviewPdf(Path::new(source))),
+                (Some("review-pdf-ocr"), [source, page, language]) =>
+                    Ok(Self::ReviewPdfOcr(pdf_ocr::Request::parse(source, page, language)?)),
+                (Some("import-pdf-ocr"), [accept, source, target, page, language, digest]) if accept == "--accept-ocr-loss" => {
+                    let digest = digest.to_str().filter(|value| value.len() == 64
+                        && value.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(CliError::Usage)?;
+                    Ok(Self::ImportPdfOcr {
+                        request: pdf_ocr::Request::parse(source, page, language)?, target: Path::new(target), digest,
+                    })
+                }
                 (Some("import-docx" | "import-pdf"), [accept, source, target, digest]) if accept == "--accept-text-loss" => {
                     let digest = digest.to_str().filter(|value| value.len() == 64
                         && value.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(CliError::Usage)?;
@@ -283,6 +301,8 @@ mod cli {
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
             Command::ReviewPdf(source) => pdf_copy::review(source)?,
+            Command::ReviewPdfOcr(request) => pdf_ocr::review(request)?,
+            Command::ImportPdfOcr { request, target, digest } => pdf_ocr::save(request, target, digest)?,
             Command::ImportPdf { source, target, digest } => pdf_copy::save(source, target, digest)?,
             Command::ReviewDocx(source) => docx_copy::review(source)?,
             Command::ImportDocx { source, target, digest } => docx_copy::save(source, target, digest)?,

@@ -3,10 +3,12 @@ use jueony_editor_native::{BodyObjectAddress, DocumentFormat, DocumentVersion};
 use jueony_editor_native::note_editing::BodyNoteAddress;
 use jueony_editor_native::field_editing::BodyField;
 use jueony_editor_native::view_preferences::{
-    CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot, input_field_view::InputFieldViewSnapshot,
+    CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot,
+    input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
     text_box_view::{TextBoxView, TextBoxViewSnapshot},
 };
 use std::sync::Arc;
+use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
@@ -32,6 +34,7 @@ pub(super) struct OpenStoryView<T> {
 
 type OpenBodyNoteView = OpenStoryView<BodyNoteViewSnapshot>;
 type OpenInputFieldView = OpenStoryView<InputFieldViewSnapshot>;
+type OpenCellInputFieldView = OpenStoryView<CellInputFieldViewSnapshot>;
 
 pub(super) struct OpenTextBoxView {
     fingerprint: CellDocumentFingerprint,
@@ -114,6 +117,42 @@ impl WindowState {
         let snapshot = binding.store.load_input_field_view().ok()?;
         let range = snapshot.value().and_then(|stored| preview.restore_input_field_view(stored, fingerprint, version, field));
         Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
+    }
+
+    pub(super) fn open_cell_input_field_view(&self, focus: &CellInputFieldFocus) -> Option<OpenCellInputFieldView> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let preview = self.preview.borrow();
+        let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
+        let field = preview.selected_cell_input_field(focus)?;
+        let snapshot = binding.store.load_cell_input_field_view().ok()?;
+        let range = snapshot.value().and_then(|saved| saved.restore(fingerprint, &field));
+        Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
+    }
+
+    pub(super) fn persist_cell_input_field_view(
+        &self, opened: OpenCellInputFieldView, focus: &CellInputFieldFocus, range: (usize, usize),
+    ) {
+        let binding = self.document_view.borrow();
+        let Some(binding) = binding.as_ref() else { return };
+        let preview = self.preview.borrow();
+        if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
+            || self.cell_input_field_fingerprint(binding, &preview) != Some(opened.fingerprint)
+        {
+            return;
+        }
+        let Some(field) = preview.selected_cell_input_field(focus) else { return };
+        let Some(selection) = CellInputFieldView::capture(opened.fingerprint, &field, range) else { return };
+        let _ = binding.store.save_cell_input_field_view(&opened.snapshot, selection);
+    }
+
+    fn cell_input_field_fingerprint(
+        &self, binding: &DocumentViewBinding, preview: &Preview,
+    ) -> Option<CellDocumentFingerprint> {
+        let profile = self.view_profile.borrow();
+        let workspaces = profile.as_ref()?.with_area(ProfileArea::Workspaces);
+        let active = WorkspaceStore::open(&workspaces.ensure().ok()?).ok()?.state().active_workspace();
+        (active == Some(binding.workspace)).then(|| binding.story_fingerprint(preview)).flatten()
     }
 
     pub(super) fn persist_input_field_view(

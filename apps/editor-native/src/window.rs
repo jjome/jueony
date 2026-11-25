@@ -3498,12 +3498,17 @@ impl WindowState {
             .map(|(focus, value)| (focus, value.to_owned()));
         if let Some((focus, value)) = cell {
             let tab = self.active_document_tab();
-            let selected = crate::story_dialog::inspect_cell_input_field(hwnd, &value, focus.range);
+            let opened = self.open_cell_input_field_view(&focus);
+            let initial = opened.as_ref().and_then(|view| view.range).unwrap_or(focus.range);
+            let selected = crate::story_dialog::inspect_cell_input_field(hwnd, &value, initial);
             if self.active_document_tab() == tab {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
                 match selected {
                     Ok(Some(range)) => {
-                        self.preview.borrow_mut().capture_cell_input_field_view(&focus, &value, range);
+                        let captured = self.preview.borrow_mut().capture_cell_input_field_view(&focus, &value, range);
+                        if let (true, Some(opened)) = (captured, opened) {
+                            self.persist_cell_input_field_view(opened, &focus, range);
+                        }
                     }
                     Ok(None) => {}
                     Err(_) => self.set_notice(hwnd, "표 셀 누름틀 값 보기 창을 열 수 없습니다."),

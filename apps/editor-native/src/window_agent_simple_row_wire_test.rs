@@ -30,13 +30,23 @@ fn native_openai_a035_simple_row_menu() {
         }]}).to_string()).unwrap();
         let mut editor = jueony_editor_native::open();
         let parsed = editor.open_document(&fixture::fixture(3500, false)).unwrap();
+        let seed_table = editor.tables(parsed, fixture::BODY).unwrap()[0];
+        let parsed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+            version: parsed,
+            range: jueony_editor_native::CellTextRange {
+                paragraph: jueony_editor_native::CellParagraph { table: seed_table, row: 1, column: 1, paragraph: 0 },
+                bytes: 0..0,
+            },
+            replacement: "아래 이웃",
+        }).unwrap().version;
         for (case, format, ext) in [
             ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
             ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("revision", DocumentFormat::Hwpx, "hwpx"),
             ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
-            ("apply", DocumentFormat::Hwp, "hwp"),
+            ("deny", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
+            ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
             let path = scratch.path().join(format!("{case}.{ext}"));
@@ -128,6 +138,7 @@ fn native_openai_a035_simple_row_menu() {
                 let initial = editor.open_document(&original).unwrap();
                 let table = editor.tables(initial, fixture::BODY).unwrap()[0];
                 let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                let baseline = editor.page_layout(initial, 0..1).unwrap();
                 for (phase, cells) in [("changed", 6), ("undo", 4)] {
                     if phase == "undo" { menu(owner, MenuCommand::Undo); }
                     let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
@@ -138,7 +149,25 @@ fn native_openai_a035_simple_row_menu() {
                     assert_eq!(layout.pages[0].table_cells.len(), cells);
                     assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
                     assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, ..cell }), Ok(""));
+                    let changed = phase == "changed";
+                    let neighbor_row = if changed { 2 } else { 1 };
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                        row: neighbor_row, column: 1, ..cell
+                    }), Ok("아래 이웃"));
+                    if changed {
+                        for column in 0..2 {
+                            assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                                row: 1, column, ..cell
+                            }), Ok(""));
+                        }
+                    }
+                    for original in &baseline.pages[0].table_cells {
+                        let row = original.row + u16::from(changed && original.row > 0);
+                        let actual = layout.pages[0].table_cells.iter()
+                            .find(|cell| cell.row == row && cell.column == original.column).unwrap();
+                        assert_eq!((actual.bounds.width * 75.0).round(), (original.bounds.width * 75.0).round());
+                        assert_eq!((actual.bounds.height * 75.0).round(), (original.bounds.height * 75.0).round());
+                    }
                 }
                 let undone = stamp();
                 menu(owner, MenuCommand::Undo);

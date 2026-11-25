@@ -65,7 +65,8 @@ fn native_openai_a036_simple_column_menu() {
             ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
-            ("apply", DocumentFormat::Hwp, "hwp"),
+            ("deny", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
+            ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(if ext == "hwp" { hwp_seed } else { parsed }, format).unwrap();
             let path = scratch.path().join(format!("{case}.{ext}"));
@@ -176,7 +177,17 @@ fn native_openai_a036_simple_column_menu() {
                     assert_eq!(first_row_widths, expected_widths);
                     assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
                     assert_eq!(editor.cell_paragraph(version, cell), Ok("ㄱ🙂 왼쪽"));
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column: 1, ..cell }), Ok(if phase == "changed" { "" } else { "오른쪽" }));
+                    let changed = phase == "changed";
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                        column: if changed { 2 } else { 1 }, ..cell
+                    }), Ok("오른쪽"));
+                    if changed {
+                        for row in 0..2 {
+                            assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                                row, column: 1, ..cell
+                            }), Ok(""));
+                        }
+                    }
                 }
                 let undone = stamp();
                 menu(owner, MenuCommand::Undo);

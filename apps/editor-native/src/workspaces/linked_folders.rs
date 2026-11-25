@@ -34,7 +34,7 @@ pub struct LinkedFolder {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct LinkedFileIdentity {
     volume: u64,
     file: [u8; 16],
@@ -150,13 +150,8 @@ impl LinkedFolder {
         }
         let directory = CheckedDirectory::open(&self.directory.join(parent))?;
         // Keep the ancestor locks through the read and share neither writes nor deletion.
-        let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(directory.path.join(name))?;
-        let metadata = file.metadata()?;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(LinkedFolderError::ReparsePoint);
-        }
-        if !metadata.is_file() || metadata.len() == 0 {
+        let (mut file, metadata) = directory.open_regular_readonly(name)?;
+        if metadata.len() == 0 {
             return Err(LinkedFolderError::UnsupportedDocument);
         }
         let limit = document_read_limit(metadata.len(), budget)?;
@@ -337,6 +332,24 @@ impl CheckedDirectory {
         Ok(Self { path, ancestors })
     }
 
+    pub(super) fn open_regular_readonly(&self, name: &OsStr) -> Result<(File, fs::Metadata), LinkedFolderError> {
+        let file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(self.path.join(name))?;
+        let metadata = file.metadata()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(LinkedFolderError::ReparsePoint);
+        }
+        if !metadata.is_file() {
+            return Err(LinkedFolderError::UnsupportedDocument);
+        }
+        Ok((file, metadata))
+    }
+
+    pub(super) fn identity(&self) -> Result<LinkedFileIdentity, LinkedFolderError> {
+        LinkedFileIdentity::read(self.ancestors.last().ok_or(LinkedFolderError::InvalidRoot)?)
+            .map_err(LinkedFolderError::Io)
+    }
+
     pub(crate) fn canonical_path(&self) -> Result<PathBuf, LinkedFolderError> {
         let path = fs::canonicalize(&self.path)?;
         if absolute_parts(&path).is_none() {
@@ -364,7 +377,7 @@ fn open_directory(path: &Path, share_mode: u32) -> Result<File, LinkedFolderErro
     Ok(file)
 }
 
-fn absolute_parts(path: &Path) -> Option<(PathBuf, Vec<&OsStr>)> {
+pub(super) fn absolute_parts(path: &Path) -> Option<(PathBuf, Vec<&OsStr>)> {
     if path.to_str()?.encode_utf16().count() > MAX_PATH_UNITS {
         return None;
     }

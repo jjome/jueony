@@ -1,3 +1,4 @@
+use super::work_root::WorkspaceRoot;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -89,6 +90,8 @@ pub struct Workspace {
     threads: Vec<ChatThread>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     linked_folders: Vec<LinkedFolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_root: Option<WorkspaceRoot>,
 }
 
 impl Workspace {
@@ -106,6 +109,10 @@ impl Workspace {
 
     pub fn threads(&self) -> &[ChatThread] {
         &self.threads
+    }
+
+    pub fn work_root(&self) -> Option<&WorkspaceRoot> {
+        self.work_root.as_ref()
     }
 
     pub fn linked_folders(&self) -> &[LinkedFolder] {
@@ -156,6 +163,7 @@ pub enum WorkspaceError {
     ThreadNotInWorkspace,
     FolderNotInWorkspace,
     DuplicateFolder,
+    OverlappingWorkRoot,
     LimitReached,
     IdExhausted,
     RevisionExhausted,
@@ -259,6 +267,17 @@ impl WorkspaceState {
         Ok(set_if_changed(&mut chat.model_settings, settings))
     }
 
+    pub(super) fn set_work_root(
+        &mut self, workspace: WorkspaceId, root: Option<WorkspaceRoot>,
+    ) -> Result<WorkspaceChange, WorkspaceError> {
+        if root.as_ref().is_some_and(|root| self.workspaces.iter()
+            .any(|other| other.id != workspace && other.work_root().is_some_and(|existing| existing.overlaps(root))))
+        {
+            return Err(WorkspaceError::OverlappingWorkRoot);
+        }
+        Ok(set_if_changed(&mut self.workspace_mut(workspace)?.work_root, root))
+    }
+
     pub(super) fn attach_folder(&mut self, workspace: WorkspaceId, directory: PathBuf) -> Result<FolderId, WorkspaceError> {
         let roots = &self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?.linked_folders;
         if roots.iter().any(|root| root.directory() == directory) {
@@ -294,6 +313,7 @@ impl WorkspaceState {
             active_thread: thread,
             threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), model_settings: None }],
             linked_folders: Vec::new(),
+            work_root: None,
         });
         self.active_workspace = Some(workspace);
         Ok(WorkspaceChange::WorkspaceCreated(workspace))
@@ -349,6 +369,9 @@ impl WorkspaceState {
                         && thread.messages.iter().all(|message| valid_message(&message.text))
                         && thread.model_settings.as_ref().is_none_or(|settings| settings.belongs_to(workspace.id, thread.id))
                 })
+                && workspace.work_root().is_none_or(|root| root.is_valid()
+                    && self.workspaces.iter().filter(|other| other.id.0 < workspace.id.0)
+                        .filter_map(Workspace::work_root).all(|other| !root.overlaps(other)))
                 && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
                 && workspace.linked_folders.iter().all(|folder| {
                     add_id(folder.id().0) && folder.is_valid() && paths.insert(folder.directory())

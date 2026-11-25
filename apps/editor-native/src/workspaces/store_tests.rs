@@ -402,3 +402,75 @@ fn lock_prevents_a_concurrent_process_from_publishing_and_releases_after_exit() 
     let active = store.state().workspace(store.state().active_workspace().unwrap()).unwrap();
     assert_eq!(active.name(), "다른 프로세스");
 }
+
+const WORK_ROOT_RESTART: &str = "JUEONY_WORK_ROOT_RESTART_TEST";
+
+#[test]
+fn work_root_isolated_and_reopened_in_another_process() {
+    let relative = FolderRelativePath::parse(Path::new("sub/document.hwpx")).unwrap();
+    if let Some(profile) = std::env::var_os(WORK_ROOT_RESTART) {
+        let reopened = WorkspaceStore::open(Path::new(&profile)).unwrap();
+        let [first, second] = reopened.state().workspaces() else { panic!("two workspaces expected") };
+        for (workspace, expected) in [(first, b"first".as_slice()), (second, b"second".as_slice())] {
+            let folder = reopened.resolve_work_root_directory(
+                workspace.id(), &FolderRelativePath::parse(Path::new("sub")).unwrap(),
+            ).unwrap();
+            assert_eq!(folder.path().file_name().unwrap(), "sub");
+            let opened = reopened.open_work_root_file(workspace.id(), &relative).unwrap();
+            let mut bytes = Vec::new();
+            opened.file().read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, expected);
+            assert!(!workspace.linked_folders().is_empty() || workspace.id() == second.id());
+        }
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let first = create_workspace(&mut store, "첫 업무");
+    let second = create_workspace(&mut store, "둘째 업무");
+    let path_a = scratch.path().join("first");
+    let path_b = scratch.path().join("second");
+    for (root, bytes) in [(&path_a, b"first".as_slice()), (&path_b, b"second".as_slice())] {
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join(relative.as_path()), bytes).unwrap();
+    }
+    let old_profile = fs::read(profile.join(SNAPSHOT_FILE)).unwrap();
+    assert!(!String::from_utf8_lossy(&old_profile).contains("work_root"));
+    let old = WorkspaceStore::open(&profile).unwrap();
+    assert!(old.state().workspace(first).unwrap().work_root().is_none());
+    assert!(FolderRelativePath::parse(Path::new("../second/sub")).is_err());
+    store.attach_folder(first, &path_b).unwrap();
+    store.set_work_root(first, Some(&path_a)).unwrap();
+    assert!(matches!(store.set_work_root(second, Some(&path_a.join("sub"))),
+        Err(WorkspaceStoreError::Command(WorkspaceError::OverlappingWorkRoot))));
+    store.set_work_root(second, Some(&path_b)).unwrap();
+    assert_eq!(store.set_work_root(second, Some(&path_b)).unwrap(), WorkspaceChange::Unchanged);
+    assert!(matches!(old.open_work_root_file(first, &relative),
+        Err(WorkspaceRootError::Store(WorkspaceStoreError::StaleState))));
+    let published = fs::read(profile.join(SNAPSHOT_FILE)).unwrap();
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "workspaces::store::tests::work_root_isolated_and_reopened_in_another_process", "--nocapture"])
+        .env(WORK_ROOT_RESTART, &profile).output().unwrap();
+    assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+
+    use std::os::windows::fs::OpenOptionsExt;
+    let locked = OpenOptions::new().read(true).share_mode(0).open(path_a.join(relative.as_path())).unwrap();
+    assert!(matches!(store.open_work_root_file(first, &relative),
+        Err(WorkspaceRootError::Folder(LinkedFolderError::Io(error))) if error.raw_os_error() == Some(32)));
+    drop(locked);
+    let moved = scratch.path().join("moved");
+    fs::rename(&path_a, &moved).unwrap();
+    assert!(matches!(store.resolve_work_root_directory(first, &FolderRelativePath::root()),
+        Err(WorkspaceRootError::Folder(LinkedFolderError::Io(error))) if error.kind() == io::ErrorKind::NotFound));
+    fs::create_dir(&path_a).unwrap();
+    assert!(matches!(store.resolve_work_root_directory(first, &FolderRelativePath::root()),
+        Err(WorkspaceRootError::IdentityChanged)));
+    assert_eq!(fs::read(profile.join(SNAPSHOT_FILE)).unwrap(), published);
+    assert_eq!(fs::read(moved.join(relative.as_path())).unwrap(), b"first");
+    assert_eq!(fs::read(path_b.join(relative.as_path())).unwrap(), b"second");
+    assert!(store.open_work_root_file(second, &relative).is_ok());
+}

@@ -12,6 +12,8 @@ use crate::model_runtime::{ChatModelApproval, ModelSelection, NetworkConsent};
 use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
 use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
+use super::work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
+
 const SCHEMA_VERSION: u32 = 1;
 const SNAPSHOT_FILE: &str = "workspaces.json";
 const LOCK_FILE: &str = "workspaces.lock";
@@ -233,6 +235,47 @@ impl WorkspaceStore {
                 .map_err(WorkspaceStoreError::Command)?;
             Ok((exchange, true))
         })
+    }
+
+    /// Assign an explicitly selected local working directory to this workspace.
+    pub fn set_work_root(
+        &mut self, workspace: WorkspaceId, directory: Option<&Path>,
+    ) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        let (root, _held) = match directory {
+            Some(path) => {
+                let (root, held) = WorkspaceRoot::capture(path).map_err(WorkspaceStoreError::Folder)?;
+                (Some(root), Some(held))
+            }
+            None => (None, None),
+        };
+        self.update(|next| {
+            let change = next.set_work_root(workspace, root).map_err(WorkspaceStoreError::Command)?;
+            Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+
+    /// Resolve a checked relative directory under the specified workspace's bound root.
+    pub fn resolve_work_root_directory(
+        &self, workspace: WorkspaceId, relative: &FolderRelativePath,
+    ) -> Result<ResolvedWorkspaceDirectory, WorkspaceRootError> {
+        self.current_work_root(workspace)?.resolve(relative)
+    }
+
+    /// Open a checked relative file without mutating the working directory.
+    pub fn open_work_root_file(
+        &self, workspace: WorkspaceId, relative: &FolderRelativePath,
+    ) -> Result<OpenedWorkspaceFile, WorkspaceRootError> {
+        self.current_work_root(workspace)?.open_file(relative)
+    }
+
+    fn current_work_root(&self, workspace: WorkspaceId) -> Result<&WorkspaceRoot, WorkspaceRootError> {
+        if load_snapshot_bytes(&self.directory.join(SNAPSHOT_FILE)).map_err(WorkspaceRootError::Store)?
+            != self.snapshot_bytes
+        {
+            return Err(WorkspaceRootError::Store(WorkspaceStoreError::StaleState));
+        }
+        self.state.workspace(workspace).and_then(|workspace| workspace.work_root())
+            .ok_or(WorkspaceRootError::NotAssigned)
     }
 
     pub fn attach_folder(&mut self, workspace: WorkspaceId, directory: &Path) -> Result<FolderId, WorkspaceStoreError> {

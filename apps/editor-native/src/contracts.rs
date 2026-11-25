@@ -154,6 +154,13 @@ pub(crate) trait DocumentEngine {
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
 
+    fn editable_body_addresses_in_section<'a>(
+        &self, document: &'a Self::Document, section: usize,
+    ) -> impl Iterator<Item = Paragraph> + 'a {
+        self.editable_body_paragraphs(document).map(|(address, _)| address)
+            .filter(move |address| address.section == section)
+    }
+
     fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         Err(DocumentError::Unsupported)
     }

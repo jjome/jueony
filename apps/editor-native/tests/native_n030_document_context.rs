@@ -81,3 +81,48 @@ fn approved_document_context_is_bounded_and_revision_scoped_in_both_formats() {
         println!("{ext}: address-only listing, cumulative 4000 scalars / 40 paragraphs, deduplication, edit coverage, stale and closed snapshots");
     }
 }
+
+#[test]
+fn n030_body_list_matches_source_order_across_sections_with_tables() {
+    use jueony_editor_native::{DocumentSourceLocation, document_context::ParagraphList};
+
+    let mut seed = open();
+    let nested = seed.open_document(include_bytes!("fixtures/g132-nested-span.hwpx")).unwrap();
+    let blank = seed.create_document().unwrap();
+    let start = TextPosition { paragraph: paragraph(0), byte: 0 };
+    let body = std::iter::once("왼쪽오른쪽").chain(std::iter::repeat_n("Q", 46))
+        .collect::<Vec<_>>().join("\n");
+    let version = seed.paste_body(blank, start, start, &body).unwrap().version;
+    let boundary = TextPosition { paragraph: paragraph(0), byte: "왼쪽".len() };
+    let mut version = seed.insert_section_break(version, boundary).unwrap().version;
+    for index in [43, 25, 12, 4] {
+        let at = TextPosition { paragraph: Paragraph { section: 1, index }, byte: 1 };
+        version = seed.insert_table(version, at, 4, 4).unwrap();
+    }
+    for (name, version) in [("nested table", nested), ("two sections with four tables", version)] {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = seed.encode_document(version, format).unwrap();
+            let mut editor = open();
+            let revision = editor.open_document(&bytes).unwrap();
+            let all: Vec<_> = editor.source_locations(revision).unwrap().collect();
+            let cells = all.iter().filter(|entry| matches!(entry, DocumentSourceLocation::Cell(_))).count();
+            assert!(cells >= if version == nested { 1 } else { 64 });
+            let context = ApprovedDocumentContext::from_user_approval(&editor, revision, vec![]).unwrap();
+            for section in [0, 1, 2, usize::MAX] {
+                let expected: Vec<_> = all.iter().filter_map(|entry| match entry {
+                    DocumentSourceLocation::Body(address) if address.section == section => Some(*address),
+                    _ => None,
+                }).collect();
+                if version != nested && section == 1 { assert!(expected.len() > MAX_PARAGRAPHS); }
+                for offset in [0, 1, MAX_PARAGRAPHS, expected.len(), usize::MAX] {
+                    let paragraphs = expected.iter().skip(offset).take(MAX_PARAGRAPHS).copied().collect();
+                    let next_offset = (expected.len().saturating_sub(offset) > MAX_PARAGRAPHS)
+                        .then(|| offset + MAX_PARAGRAPHS);
+                    assert_eq!(context.list(&editor, section, offset), Ok(ParagraphList { paragraphs, next_offset }));
+                }
+            }
+            assert_eq!(editor.undo(revision), Err(DocumentError::HistoryUnavailable));
+            println!("{format:?}/{name}: section-only body pagination matches the legacy source filter");
+        }
+    }
+}

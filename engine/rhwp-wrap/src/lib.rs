@@ -1220,6 +1220,10 @@ impl Document {
         self.inner.editable_body_paragraphs()
     }
 
+    pub fn editable_body_paragraphs_in_section(&self, section: usize) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.inner.editable_body_paragraphs_in_section(section)
+    }
+
     /// Enumerate source addresses without reading the listed text into the result.
     /// Present direct tables at their host paragraph in control order, then
     /// rows, columns and paragraphs within each supported cell.

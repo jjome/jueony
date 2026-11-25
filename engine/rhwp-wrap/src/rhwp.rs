@@ -123,7 +123,11 @@ impl EngineDocument {
     }
 
     pub(super) fn editable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
-        self.core.document().sections.iter().enumerate().flat_map(|(section, body)| {
+        (0..self.core.document().sections.len()).flat_map(|section| self.editable_body_paragraphs_in_section(section))
+    }
+
+    pub(super) fn editable_body_paragraphs_in_section(&self, section: usize) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.core.document().sections.get(section).into_iter().flat_map(move |body| {
             body.paragraphs.iter().enumerate().filter_map(move |(paragraph, source)| {
                 supports_plain_body_edit(source).then_some(EditableBodyParagraph {
                     paragraph: BodyParagraph { section, paragraph },

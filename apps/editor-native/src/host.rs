@@ -359,6 +359,12 @@ impl Host {
         Ok(self.editing.source_locations(self.current_document(version)?))
     }
 
+    pub(crate) fn editable_body_addresses_in_section(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<impl Iterator<Item = Paragraph> + '_, DocumentError> {
+        Ok(self.editing.editable_body_addresses_in_section(self.current_document(version)?, section))
+    }
+
     pub(crate) fn source_text(
         &self,
         version: DocumentVersion,

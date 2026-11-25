@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
-use crate::{DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, TextRange};
+use crate::{DocumentError, DocumentVersion, Jueony, Paragraph, TextRange};
 
 pub const MAX_READ_CHARACTERS: usize = 4_000;
 pub const MAX_PARAGRAPHS: usize = 40;
@@ -64,10 +64,8 @@ impl ApprovedDocumentContext {
         &self, editor: &Jueony, section: usize, offset: usize,
     ) -> Result<ParagraphList, ContextError> {
         self.check_editor(editor)?;
-        let mut paragraphs = editor.source_locations(self.version)?.filter_map(|source| match source {
-            DocumentSourceLocation::Body(paragraph) if paragraph.section == section => Some(paragraph),
-            _ => None,
-        }).skip(offset).take(MAX_PARAGRAPHS + 1).collect::<Vec<_>>();
+        let mut paragraphs = editor.editable_body_addresses_in_section(self.version, section)?
+            .skip(offset).take(MAX_PARAGRAPHS + 1).collect::<Vec<_>>();
         let next_offset = if paragraphs.len() > MAX_PARAGRAPHS {
             paragraphs.pop();
             Some(offset.checked_add(MAX_PARAGRAPHS).ok_or(ContextError::InvalidRange)?)

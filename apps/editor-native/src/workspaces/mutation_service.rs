@@ -368,3 +368,7 @@ mod tests {
         })
     }
 }
+
+#[path = "item_protection.rs"]
+mod item_protection;
+pub use item_protection::{SelectedWorkTreeItem, WorkTreeItemKind, WorkTreeProtection};

@@ -308,6 +308,24 @@ impl WorkspaceStore {
             .ok_or(WorkspaceRootError::NotAssigned)
     }
 
+    /// Rebinds an existing linked folder from the current workspace without changing its ID.
+    pub fn relink_folder(
+        &mut self, workspace: WorkspaceId, revision: u64, folder: FolderId, directory: &Path,
+    ) -> Result<(), WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.revision() != revision || self.state.active_workspace() != Some(workspace) {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        self.state.linked_folder(workspace, folder)
+            .ok_or(WorkspaceStoreError::Command(WorkspaceError::FolderNotInWorkspace))?;
+        let held = CheckedDirectory::open(directory).map_err(WorkspaceStoreError::Folder)?;
+        let canonical = held.canonical_path().map_err(WorkspaceStoreError::Folder)?;
+        self.update(|next| {
+            next.relink_folder(workspace, folder, canonical).map_err(WorkspaceStoreError::Command)?;
+            Ok(((), true))
+        })
+    }
+
     pub fn attach_folder(&mut self, workspace: WorkspaceId, directory: &Path) -> Result<FolderId, WorkspaceStoreError> {
         self.update(|next| {
             next.workspace(workspace).ok_or(WorkspaceStoreError::Command(WorkspaceError::UnknownWorkspace))?;

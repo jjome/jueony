@@ -498,6 +498,7 @@ const CURRENT_PATH: u16 = 322;
 const FOLDER_STATUS: u16 = 323;
 const ATTACH_ROOT: u16 = 324;
 const DETACH_ROOT: u16 = 325;
+const RELINK_ROOT: u16 = 359;
 const OPEN_CHILD: u16 = 326;
 const PARENT_FOLDER: u16 = 327;
 const ROOT_FOLDER: u16 = 328;
@@ -577,7 +578,7 @@ unsafe extern "system" fn folder_proc(window: HWND, message: u32, word: WPARAM, 
     let notification = ((word.0 >> 16) & 0xffff) as u32;
     let root_selected = id == ROOTS && notification == LBN_SELCHANGE;
     let button = notification == 0
-        && matches!(id, ATTACH_ROOT | DETACH_ROOT | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
+        && matches!(id, ATTACH_ROOT | DETACH_ROOT | RELINK_ROOT | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
     if !root_selected && !button {
         return 0;
     }
@@ -601,12 +602,30 @@ fn run_folder_command(window: HWND, state: &FolderBrowser<'_>, command: u16) -> 
     match command {
         ATTACH_ROOT => attach_root(window, state),
         DETACH_ROOT => detach_root(window, state),
+        RELINK_ROOT => relink_root(window, state),
         ROOTS => {
             let row = selected_row(window, ROOTS)?;
             let root = row.and_then(|index| state.roots.borrow().get(index).copied());
             show_folder(window, state, root, FolderRelativePath::root(), "")
         }
         _ => browse_folder(window, state, command),
+    }
+}
+
+fn relink_root(window: HWND, state: &FolderBrowser<'_>) -> windows::core::Result<()> {
+    let Some(root) = selected_row(window, ROOTS)?.and_then(|row| state.roots.borrow().get(row).copied()) else {
+        return set_text(window, FOLDER_STATUS, "다시 연결할 폴더를 선택하세요.");
+    };
+    let revision = state.store.borrow().state().revision();
+    let directory = match (state.prompts.pick)(window) {
+        Ok(Some(path)) => path,
+        Ok(None) => return set_text(window, FOLDER_STATUS, "폴더 선택을 취소했습니다."),
+        Err(error) => return set_text(window, FOLDER_STATUS, &error.to_string()),
+    };
+    let changed = state.store.borrow_mut().relink_folder(state.workspace, revision, root, &directory);
+    match changed {
+        Ok(()) => refresh_roots(window, state, Some(root), "새 위치에 폴더를 다시 연결했습니다."),
+        Err(error) => set_text(window, FOLDER_STATUS, &error.to_string()),
     }
 }
 
@@ -729,6 +748,7 @@ fn show_folder(
     set_text(window, CURRENT_PATH, &heading)?;
     for (id, enabled) in [
         (DETACH_ROOT, root.is_some()),
+        (RELINK_ROOT, root.is_some()),
         (OPEN_CHILD, entries.iter().any(|entry| entry.kind == FolderEntryKind::Directory)),
         (PARENT_FOLDER, root.is_some() && !at_root),
         (ROOT_FOLDER, root.is_some() && !at_root),
@@ -829,7 +849,7 @@ const CONTROLS: [ControlSpec; 25] = [
     (CLOSE, BUTTON, [336, 282, 44, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
-const FOLDER_CONTROLS: [ControlSpec; 12] = [
+const FOLDER_CONTROLS: [ControlSpec; 13] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무에 연결한 폴더"),
     (ROOTS, LIST, [12, 28, 178, 128], LIST_STYLE | LBS_NOTIFY as u32, ""),
     (CURRENT_PATH, STATIC, [202, 14, 178, 11], 0, ""),
@@ -841,6 +861,7 @@ const FOLDER_CONTROLS: [ControlSpec; 12] = [
     (ROOT_FOLDER, BUTTON, [324, 162, 56, 15], BUTTON_STYLE, "루트 보기"),
     (FOLDER_STATUS, STATIC, [12, 182, 368, 24], 0, ""),
     (REFRESH_FOLDER, BUTTON, [12, 211, 85, 16], BUTTON_STYLE, "목록 새로 고침"),
+    (RELINK_ROOT, BUTTON, [105, 211, 85, 16], BUTTON_STYLE, "다시 연결…"),
     (CLOSE, BUTTON, [306, 211, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
@@ -870,6 +891,80 @@ fn native_template_with_style(title: &str, height: u16, controls: &[ControlSpec]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_folder_relink_preserves_root_and_rejects_old_citation() {
+        use jueony_editor_native::{DocumentSourceLocation, Paragraph, workspaces::{LinkedOriginal, WorkspaceChange}};
+        use sha2::{Digest, Sha256};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let old = scratch.path().join("old");
+        let new = scratch.path().join("new");
+        let neighbor = scratch.path().join("neighbor");
+        for path in [&profile, &old, &neighbor] { std::fs::create_dir(path).unwrap(); }
+        let bytes = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(old.join("source.hwpx"), bytes).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let make = |store: &mut WorkspaceStore, name| match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
+            WorkspaceChange::WorkspaceCreated(id) => id,
+            _ => panic!("workspace"),
+        };
+        let other = make(&mut store, "다른 업무");
+        let foreign = store.attach_folder(other, &neighbor).unwrap();
+        let owner = make(&mut store, "선택 업무");
+        let root = store.attach_folder(owner, &old).unwrap();
+        let adjacent = store.attach_folder(owner, &neighbor).unwrap();
+        let path = FolderRelativePath::parse(Path::new("source.hwpx")).unwrap();
+        let revision = store.state().revision();
+        let citation = LinkedOriginal::bind(&mut store, owner, revision, root, path.clone(), Sha256::digest(bytes).into(),
+            DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
+        let answer = RefCell::new(None);
+        let switch = Cell::new(false);
+        let pick = |_| {
+            if switch.get() {
+                let mut peer = WorkspaceStore::open(&profile).unwrap();
+                peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+            }
+            Ok(answer.take())
+        };
+        let state = FolderBrowser { store: RefCell::new(&mut store), workspace: owner,
+            prompts: FolderPrompts { pick: &pick, confirm: &|_, _| Ok(false) },
+            roots: RefCell::new(Vec::new()), cursor: RefCell::new(None), busy: Cell::new(false), failure: RefCell::new(None) };
+        let template = native_template("합성 연결 폴더", 237, &FOLDER_CONTROLS);
+        let instance = unsafe { GetModuleHandleW(None) }.unwrap();
+        let window = unsafe { CreateDialogIndirectParamW(Some(HINSTANCE(instance.0)), template.as_ptr().cast(), None,
+            Some(folder_proc), LPARAM((&state as *const FolderBrowser<'_>) as isize)) }.unwrap();
+        let click = || unsafe { SendMessageW(window, WM_COMMAND, Some(WPARAM(RELINK_ROOT.into())), None) };
+        click();
+        assert_eq!(state.store.borrow().state().revision(), revision);
+        assert_eq!(citation.open(&mut state.store.borrow_mut()).unwrap().bytes, bytes);
+        answer.replace(Some(old.clone()));
+        switch.set(true);
+        click();
+        switch.set(false);
+        assert!(read_name(window, FOLDER_STATUS).unwrap().unwrap().contains("바뀌었습니다"));
+        let mut store = state.store.borrow_mut();
+        let revision = store.state().revision();
+        let citation = LinkedOriginal::bind(&mut store, owner, revision, root, path.clone(), Sha256::digest(bytes).into(),
+            DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
+        drop(store);
+        std::fs::rename(&old, &new).unwrap();
+        assert!(state.store.borrow().read_linked_document(owner, root, &path).is_err());
+        answer.replace(Some(new.clone()));
+        click();
+        let mut store = state.store.borrow_mut();
+        assert_eq!(store.state().linked_folder(owner, root).unwrap().directory(), std::fs::canonicalize(&new).unwrap());
+        assert_eq!(store.state().linked_folder(owner, adjacent).unwrap().directory(), std::fs::canonicalize(&neighbor).unwrap());
+        assert_eq!(store.state().linked_folder(other, foreign).unwrap().directory(), std::fs::canonicalize(&neighbor).unwrap());
+        assert_eq!(store.read_linked_document(owner, root, &path).unwrap(), bytes);
+        assert!(citation.open(&mut store).is_err());
+        assert_eq!(std::fs::read(new.join("source.hwpx")).unwrap(), bytes);
+        assert!(state.failure.borrow().is_none());
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
     use jueony_editor_native::workspaces::WorkspaceChange;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{

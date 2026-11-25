@@ -310,6 +310,16 @@ impl WorkspaceState {
         Ok(())
     }
 
+    pub(super) fn relink_folder(&mut self, workspace: WorkspaceId, folder: FolderId, directory: PathBuf) -> Result<(), WorkspaceError> {
+        let roots = &mut self.workspace_mut(workspace)?.linked_folders;
+        if roots.iter().any(|root| root.id() != folder && root.directory() == directory) {
+            return Err(WorkspaceError::DuplicateFolder);
+        }
+        let root = roots.iter_mut().find(|root| root.id() == folder).ok_or(WorkspaceError::FolderNotInWorkspace)?;
+        root.directory = directory;
+        Ok(())
+    }
+
     pub(super) fn attach_reference_file(
         &mut self, workspace: WorkspaceId, path: PathBuf, name: &str, identity: LinkedFileIdentity,
     ) -> Result<LinkedFileId, WorkspaceError> {

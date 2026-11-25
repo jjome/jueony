@@ -47,6 +47,23 @@ impl ChatModelContext {
         self.store.state().revision()
     }
 
+    /// Rechecks the pre-dialog snapshot without storing the transient local model.
+    pub(crate) fn confirm_local_settings(
+        &self, selection: ModelSelection,
+    ) -> Result<ChatModelSettings, WorkspaceStoreError> {
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+            return Err(WorkspaceStoreError::ModelApprovalRequired);
+        }
+        let current = WorkspaceStore::open(&self.directory)?;
+        let state = current.state();
+        if state.revision() != self.revision() || state.active_workspace() != Some(self.workspace)
+            || state.workspace(self.workspace).is_none_or(|workspace| workspace.active_thread() != self.thread)
+        {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        Ok(ChatModelSettings::new(self.workspace, self.thread, selection))
+    }
+
     /// Commits the reviewed choice against the snapshot from before the modal dialogs.
     pub(crate) fn confirm(
         &mut self, selection: ModelSelection,

@@ -333,6 +333,7 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ModelCommand {
     Prompt,
+    LocalPrompt,
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
@@ -1005,6 +1006,7 @@ impl WindowState {
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
+            MenuCommand::ModelOpenAiCompatible => self.run_model_command(hwnd, ModelCommand::LocalPrompt, None),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1180,7 +1182,11 @@ impl WindowState {
                     }
                 }
             } else {
-                self.start_model_request(hwnd, command, provider);
+                if command == ModelCommand::LocalPrompt {
+                    self.start_local_model_request(hwnd);
+                } else {
+                    self.start_model_request(hwnd, command, provider);
+                }
             }
         } else {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
@@ -1220,6 +1226,81 @@ impl WindowState {
         preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(|target| Some((target, old.to_owned()))).map_err(|error| error.to_string())
     }
 
+    fn start_local_model_request(&self, hwnd: HWND) {
+        use jueony_editor_native::model_runtime::ChatModelApproval;
+
+        let chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
+            Ok(Some(chat)) => chat,
+            Ok(None) => return self.set_notice(hwnd, "로컬 AI를 요청할 업무와 채팅을 선택하세요."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let tab = self.active_document_tab();
+        let version = self.preview.borrow().document_version();
+        let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
+            Ok(Some(selection)) => selection,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let choice = unsafe {
+            MessageBoxW(Some(hwnd), w!("이 요청에 참고 자료 발췌를 추가할까요?"),
+                w!("로컬 AI 참고 자료"), MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        let source = if choice == IDYES {
+            match open_reference_source(hwnd) {
+                Ok(Some(source)) => Some(source),
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else if choice == IDNO {
+            None
+        } else {
+            return;
+        };
+        let approved = match crate::model_dialog::confirm_scoped_model_request(
+            hwnd, selection.provider(), Some(selection.name()), false, None,
+            source.as_ref().map(|_| "다음 창에서 선택한 발췌의 본문과 주소를 추가로 확인합니다."),
+        ) {
+            Ok(Some(approved)) if approved.selection == selection => approved,
+            Ok(Some(_)) => return self.set_notice(hwnd, "확인한 모델 또는 포트가 바뀌었습니다."),
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let references = if let Some((mut store, source)) = source {
+            match approve_reference_request(hwnd, &mut store, &source, &selection) {
+                Ok(Some(data)) => Some(data),
+                Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else {
+            None
+        };
+        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            return self.set_notice(hwnd, "확인한 탭 또는 문서가 바뀌어 전송하지 않았습니다.");
+        }
+        let settings = match chat.confirm_local_settings(selection) {
+            Ok(settings) => settings,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let approval = ChatModelApproval::from_user_approval(&settings);
+        let prompt = approved.prompt;
+        let recording = chat.recording(&prompt);
+        let mut failure = None;
+        let started = self.model_session.start(None, Some(recording), |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            ModelJob::spawn_local_text(&settings, approval, prompt, references).map_err(|error| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                failure = Some(error.to_string());
+                "로컬 AI 요청 작업을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => self.set_notice(hwnd, "로컬 AI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
+            Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
+        }
+    }
+
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let draft = if command == ModelCommand::BodyDraft {
             let Some(generation) = self.body_draft_context() else {
@@ -1243,7 +1324,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {

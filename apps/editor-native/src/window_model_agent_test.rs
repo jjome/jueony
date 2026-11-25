@@ -51,6 +51,9 @@ mod window_agent_bookmark_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_snapshot_test.rs"]
 mod window_agent_snapshot_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_local_chat_test.rs"]
+mod window_local_chat_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -182,6 +185,12 @@ fn openai_server_with_responses(
 fn openai_server_with_statuses(
     responses: Vec<(&'static str, Vec<u8>)>, stalled: bool, gate: Option<Receiver<()>>,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    synthetic_model_server(responses, stalled, gate, false)
+}
+
+fn synthetic_model_server(
+    responses: Vec<(&'static str, Vec<u8>)>, stalled: bool, gate: Option<Receiver<()>>, local: bool,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -210,9 +219,9 @@ fn openai_server_with_statuses(
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert_eq!(line, "POST /v1/responses HTTP/1.1\r\n");
+            assert_eq!(line, if local { "POST /v1/chat/completions HTTP/1.1\r\n" } else { "POST /v1/responses HTTP/1.1\r\n" });
             let mut length = None;
-            let mut bearer = false;
+            let mut authorization = None;
             let mut content_type = false;
             loop {
                 line.clear();
@@ -221,12 +230,14 @@ fn openai_server_with_statuses(
                 let (name, value) = line.split_once(':').unwrap();
                 match name.to_ascii_lowercase().as_str() {
                     "content-length" => length = Some(value.trim().parse::<usize>().unwrap()),
-                    "authorization" => bearer = value.trim() == "Bearer synthetic-only",
+                    "authorization" => authorization = Some(value.trim().to_owned()),
                     "content-type" => content_type = value.trim() == "application/json",
                     _ => {}
                 }
             }
-            assert!(bearer && content_type);
+            let expected = (!local).then_some("Bearer synthetic-only");
+            assert_eq!(authorization.as_deref(), expected);
+            assert!(content_type);
             let length = length.unwrap();
             assert!(length <= 16 * 1024);
             let mut bytes = vec![0; length];

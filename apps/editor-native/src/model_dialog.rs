@@ -132,12 +132,24 @@ pub(crate) fn confirm_scoped_model_request(
         stored_key_available,
         initial_prompt,
     });
-    if !run_dialog(owner, &input, &format!("{label} 요청"), 226, &INPUT_CONTROLS)? {
+    let local = matches!(provider, ProviderId::OpenAiCompatibleLoopback(_));
+    let controls = if local { LOCAL_PROMPT_CONTROLS.as_slice() } else { INPUT_CONTROLS.as_slice() };
+    if !run_dialog(owner, &input, &format!("{label} 요청"), 226, controls)? {
         return Ok(None);
     }
     let draft = input.request.into_inner().ok_or(ModelDialogError::TextUnavailable)?;
     let review = DialogState::new(Stage::Review { draft: &draft, local_scope });
-    if !run_dialog(owner, &review, &format!("{label} 외부 전송 확인"), 246, &REVIEW_CONTROLS)? {
+    let review_title = if local {
+        format!("{label} 전송 확인")
+    } else {
+        format!("{label} 외부 전송 확인")
+    };
+    let mut review_controls = REVIEW_CONTROLS;
+    if local {
+        review_controls[2].text = "로컬 전송 주소";
+        review_controls[8].text = "전송 승인";
+    }
+    if !run_dialog(owner, &review, &review_title, 246, &review_controls)? {
         return Ok(None);
     }
     let consent = NetworkConsent::from_user_approval(&draft.selection);
@@ -626,9 +638,8 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
                 set_text(window, LOCAL_PORT, &port.to_string())?;
             }
         }
-        Stage::Input { preferred_model, stored_key_available, initial_prompt, .. } => {
+        Stage::Input { provider, preferred_model, stored_key_available, initial_prompt } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
-            limit(window, KEY, MAX_KEY_UNITS);
             limit(window, PROMPT, MAX_PROMPT_UNITS);
             if let Some(model) = preferred_model {
                 set_text(window, MODEL, model)?;
@@ -637,6 +648,10 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
                 set_text(window, PROMPT, prompt)?;
                 verify_display(window, PROMPT, MAX_PROMPT_UNITS, prompt)?;
             }
+            if matches!(provider, ProviderId::OpenAiCompatibleLoopback(_)) {
+                return Ok(());
+            }
+            limit(window, KEY, MAX_KEY_UNITS);
             let hint = if stored_key_available {
                 "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요."
             } else {
@@ -759,7 +774,11 @@ fn read_draft(window: HWND, provider: ProviderId, stored_key_available: bool) ->
     if prompt.trim().is_empty() || prompt.len() > MAX_PROMPT_BYTES {
         return Err(InputFailure::Field(PROMPT, "보낼 내용을 128 KiB 이하로 입력하세요."));
     }
-    let replacement_key = read_key(window, stored_key_available)?;
+    let replacement_key = if matches!(provider, ProviderId::OpenAiCompatibleLoopback(_)) {
+        None
+    } else {
+        read_key(window, stored_key_available)?
+    };
     Ok(Draft { selection, replacement_key, prompt })
 }
 
@@ -899,6 +918,16 @@ const LOCAL_SELECTION_CONTROLS: [Control; 8] = [
     control(MODEL, EDIT, [86, 42, 280, 14], SINGLE_LINE, ""),
     control(INPUT_ERROR, STATIC, [12, 67, 354, 24], 0, ""),
     control(ACTION, BUTTON, [222, 103, 70, 15], WS_TABSTOP.0, "선택"),
+];
+
+const LOCAL_PROMPT_CONTROLS: [Control; 7] = [
+    INPUT_CONTROLS[0],
+    INPUT_CONTROLS[1],
+    control(MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 53, 354, 11], 0, "보낼 내용 (Enter: 전송 확인, Shift+Enter: 줄바꿈)"),
+    control(PROMPT, EDIT, [12, 67, 354, 115], MULTILINE, ""),
+    INPUT_CONTROLS[8],
+    INPUT_CONTROLS[9],
 ];
 
 const REVIEW_LOCAL_SCOPE: u16 = 451;

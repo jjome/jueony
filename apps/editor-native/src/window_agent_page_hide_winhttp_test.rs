@@ -108,7 +108,10 @@ unsafe extern "system" fn drive_page_hide_flags(owner: HWND, _: u32, timer: usiz
 fn native_openai_a041_release_menu() {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
 
-    on_test_desktop("OpenAiPageHideRelease", |_| {
+    on_test_desktop("OpenAiPageHideRelease", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;

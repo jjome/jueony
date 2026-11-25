@@ -1,4 +1,6 @@
-use jueony_editor_native::{DocumentError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
+use std::sync::Arc;
+
+use jueony_editor_native::{DocumentError, DocumentVersion, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment, TextPosition};
 
 use crate::document_tabs::DocumentTabId;
 use super::{HeaderFooterSelection, Preview};
@@ -10,6 +12,78 @@ pub(crate) struct HeaderFooterTextReview {
 }
 
 pub(crate) struct ApprovedHeaderFooterText(HeaderFooterTextReview);
+
+pub(crate) struct HeaderFooterCreationReview {
+    owner: Arc<()>,
+    tab: DocumentTabId,
+    version: DocumentVersion,
+    caret: TextPosition,
+    page: u32,
+    kind: HeaderFooterKind,
+}
+
+pub(crate) struct ApprovedHeaderFooterCreation(HeaderFooterCreationReview);
+
+impl HeaderFooterCreationReview {
+    pub(crate) fn respond(self, confirmed: bool) -> Option<ApprovedHeaderFooterCreation> {
+        confirmed.then_some(ApprovedHeaderFooterCreation(self))
+    }
+
+    pub(crate) fn comparison(&self) -> crate::agent_review::AgentReviewText {
+        let kind = match self.kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let section = self.caret.paragraph.section + 1;
+        crate::agent_review::AgentReviewText {
+            before: format!("{section}구역에 {kind} 없음"),
+            after: format!("{section}구역의 전체 쪽에 빈 {kind} 선언"),
+            changed: 1,
+        }
+    }
+}
+
+impl Preview {
+    pub(crate) fn prepare_header_footer_creation(
+        &self, tab: DocumentTabId, kind: HeaderFooterKind,
+    ) -> Result<HeaderFooterCreationReview, DocumentError> {
+        let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::InvalidRange)?;
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        if self.editor.caret_rect(version, caret)?.page_index != page {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        let section = caret.paragraph.section;
+        if self.editor.header_footers(version, section)?.iter().any(|address| address.kind == kind) {
+            return Err(DocumentError::HeaderFooterAlreadyDeclared);
+        }
+        // An all-pages declaration could also shadow a previous odd/even story.
+        for previous in 0..section {
+            if self.editor.header_footers(version, previous)?.iter().any(|address| address.kind == kind) {
+                return Err(DocumentError::Unsupported);
+            }
+        }
+        // Do not introduce a new inherited owner in a subsequent section.
+        match self.editor.header_footers(version, section + 1) {
+            Err(DocumentError::InvalidRange) => {}
+            Ok(next) if next.iter().any(|address| address.kind == kind && address.pages == HeaderFooterPages::All) => {}
+            Ok(_) => return Err(DocumentError::Unsupported),
+            Err(error) => return Err(error),
+        }
+        Ok(HeaderFooterCreationReview { owner: self.story_view_owner(), tab, version, caret, page, kind })
+    }
+
+    pub(crate) fn apply_header_footer_creation(
+        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterCreation,
+    ) -> Result<(), DocumentError> {
+        let ApprovedHeaderFooterCreation(review) = approved;
+        if tab != Some(review.tab) || !Arc::ptr_eq(&review.owner, &self.story_view_owner()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::StaleVersion)?;
+        if (version, caret, self.page().map(|page| page.index)) != (review.version, review.caret, Some(review.page)) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.prepare_header_footer_creation(review.tab, review.kind)?;
+        self.create_header_footer((version, caret.paragraph.section), review.kind)
+    }
+}
 
 impl HeaderFooterSelection {
     pub(crate) fn original_text(&self) -> &str {
@@ -230,6 +304,87 @@ mod tests {
             seed.replace_header_footer_text(address, 0..0, text).unwrap();
         }
         seed
+    }
+
+    #[test]
+    fn a021_local_story_creation_requires_current_confirmed_review() {
+        use std::cell::RefCell;
+        use crate::{agent_edit_controller::{ReviewApplication, ReviewDecision}, model_session::ModelSession};
+
+        let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let start = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: start, bytes: 0..0 }, replacement: "FirstSecond",
+        }).unwrap();
+        seed.insert_section_break(TextPosition { paragraph: start, byte: 5 }).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let tab = DocumentTabId::new(1).unwrap();
+        let at = jueony_editor_native::TextPosition {
+            paragraph: jueony_editor_native::Paragraph { section: 1, index: 0 }, byte: 0,
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode(format).unwrap();
+            let path = scratch.path().join(format!("input.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                let view = RefCell::new(Preview::new().unwrap());
+                view.borrow_mut().open_file(path.clone()).unwrap();
+                assert!(matches!(view.borrow().prepare_header_footer_creation(tab, kind), Err(DocumentError::Unsupported)));
+                assert!(view.borrow_mut().browse_page(PageDirection::Next).unwrap());
+                view.borrow_mut().return_from_story(at);
+                let version = view.borrow().version;
+                let session = ModelSession::default();
+                let stage = || session.prepare_header_footer_creation(&view.borrow(), tab, kind).unwrap().0;
+                let apply = |id, active| session.apply_document_review(id, &view, Some(active), || false, || unreachable!());
+                let cancelled = stage();
+                assert!(matches!(apply(cancelled, 1), ReviewApplication::Ignored));
+                assert!(matches!(session.resolve_document_review(cancelled, Ok(false)), ReviewDecision::Notice(_)));
+                let wrong_tab = stage();
+                assert!(matches!(session.resolve_document_review(wrong_tab, Ok(true)), ReviewDecision::Queue));
+                assert!(matches!(apply(wrong_tab, 2), ReviewApplication::Notice(_)));
+                let moved = stage();
+                assert!(matches!(session.resolve_document_review(moved, Ok(true)), ReviewDecision::Queue));
+                assert!(view.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+                assert!(matches!(apply(moved, 1), ReviewApplication::Notice(_)));
+                assert!(view.borrow_mut().browse_page(PageDirection::Next).unwrap());
+                assert_eq!(view.borrow_mut().editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                let stale = view.borrow().prepare_header_footer_creation(tab, kind).unwrap().respond(true).unwrap();
+                let accepted = stage();
+                assert!(matches!(session.resolve_document_review(accepted, Ok(true)), ReviewDecision::Queue));
+                assert!(matches!(apply(accepted, 1), ReviewApplication::Changed));
+                assert!(matches!(apply(accepted, 1), ReviewApplication::Ignored));
+                let mut view = view.borrow_mut();
+                let edited = view.version;
+                assert_eq!(edited.revision, version.revision + 1);
+                assert_eq!(view.body_insertion(), Ok((edited, at)));
+                assert_eq!(view.apply_header_footer_creation(Some(tab), stale), Err(DocumentError::StaleVersion));
+                assert!(matches!(view.prepare_header_footer_creation(tab, kind), Err(DocumentError::HeaderFooterAlreadyDeclared)));
+                assert!(view.editor.header_footers(edited, 0).unwrap().is_empty());
+                let output = scratch.path().join(format!("copy-{kind:?}.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reader = open();
+                let saved = reader.open_file(output).unwrap();
+                assert!(reader.header_footers(saved, 0).unwrap().is_empty());
+                let address = reader.direct_page_header_footer(saved, 1, kind).unwrap().unwrap();
+                assert_eq!((address.anchor.section, address.pages), (1, HeaderFooterPages::All));
+                assert_eq!(reader.header_footer_text(saved, address), Ok(""));
+                let undone = view.editor.undo(edited).unwrap();
+                assert!(view.editor.header_footers(undone, 1).unwrap().is_empty());
+                assert_eq!(view.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(path.clone()).unwrap(), bytes);
+            }
+
+            let mut view = Preview::new().unwrap();
+            view.open_file(path.clone()).unwrap();
+            let original_section = view.header_footer_target();
+            view.create_header_footer(original_section, HeaderFooterKind::Header).unwrap();
+            assert!(view.browse_page(PageDirection::Next).unwrap());
+            view.return_from_story(at);
+            let inherited = view.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap().1;
+            assert_eq!(inherited.anchor.section, 0);
+            assert!(matches!(view.prepare_header_footer_creation(tab, HeaderFooterKind::Header), Err(DocumentError::Unsupported)));
+            assert!(view.editor.header_footers(view.version, 1).unwrap().is_empty());
+        }
     }
 
     #[test]

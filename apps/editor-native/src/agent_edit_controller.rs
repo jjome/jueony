@@ -19,6 +19,15 @@ pub(crate) enum ReviewApplication {
     Notice(String),
 }
 
+fn story_creation_error(error: jueony_editor_native::DocumentError) -> String {
+    use jueony_editor_native::DocumentError;
+    match error {
+        DocumentError::HeaderFooterAlreadyDeclared => "현재 구역에 해당 머리말 또는 꼬리말이 이미 있습니다.",
+        DocumentError::StaleVersion => "확인한 탭, 구역 또는 본문 위치가 바뀌었습니다.",
+        _ => "현재 구역에서는 빈 머리말 또는 꼬리말 선언을 제안할 수 없습니다.",
+    }.into()
+}
+
 impl ModelSession {
     pub(crate) fn prepare_document_review(
         &self, preview: &Preview, mut review: WindowAgentReview,
@@ -276,6 +285,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_header_footer_creation(
+        &self, preview: &Preview, tab: crate::document_tabs::DocumentTabId, kind: jueony_editor_native::HeaderFooterKind,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let review = preview.prepare_header_footer_creation(tab, kind).map_err(story_creation_error)?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::HeaderFooterCreation(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_header_footer_bold(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::preview::HeaderFooterBoldReview,
@@ -461,6 +480,9 @@ impl ModelSession {
             PendingDocumentEdit::HeaderFooterBold(target) => preview
                 .apply_header_footer_bold_review(tab.and_then(crate::document_tabs::DocumentTabId::new), target.respond(true).unwrap())
                 .map_err(|error| format!("{error:?}")),
+            PendingDocumentEdit::HeaderFooterCreation(target) => preview
+                .apply_header_footer_creation(tab.and_then(crate::document_tabs::DocumentTabId::new), target.respond(true).unwrap())
+                .map(|()| true).map_err(story_creation_error),
             PendingDocumentEdit::HeaderFooterAlignment(original_tab, target) => {
                 if tab != original_tab {
                     Err("확인한 머리말·꼬리말 탭이 바뀌었습니다.".into())

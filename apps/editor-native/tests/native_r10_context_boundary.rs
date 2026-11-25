@@ -25,6 +25,7 @@ mod preview {
     pub(crate) enum SolidBackgroundAgentReview {}
     pub(crate) enum HeaderFooterAlignmentReview {}
     pub(crate) enum HeaderFooterBoldReview {}
+    pub(crate) enum HeaderFooterCreationReview {}
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}

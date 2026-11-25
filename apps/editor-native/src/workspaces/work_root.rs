@@ -61,14 +61,22 @@ impl WorkspaceRoot {
     }
 
     pub(super) fn resolve(&self, relative: &FolderRelativePath) -> Result<ResolvedWorkspaceDirectory, WorkspaceRootError> {
+        self.resolve_save_parent(&self.directory.join(relative.as_path()))
+    }
+
+    pub(super) fn resolve_save_parent(
+        &self, selected_parent: &Path,
+    ) -> Result<ResolvedWorkspaceDirectory, WorkspaceRootError> {
         let root = CheckedDirectory::open_local_for_preview(&self.directory)?;
         if root.identity()? != self.identity {
             return Err(WorkspaceRootError::IdentityChanged);
         }
-        let target = CheckedDirectory::open_local_for_preview(&self.directory.join(relative.as_path()))?;
+        let root_path = root.canonical_path()?;
+        // Open the selected spelling before canonicalization so junctions cannot hide in its chain.
+        let target = CheckedDirectory::open_local_for_preview(selected_parent)?;
         let path = target.canonical_path()?;
-        if !path.starts_with(&self.directory) {
-            return Err(WorkspaceRootError::IdentityChanged);
+        if !path.starts_with(&root_path) {
+            return Err(WorkspaceRootError::OutsideRoot);
         }
         Ok(ResolvedWorkspaceDirectory { path, _root: root, _target: target })
     }
@@ -104,6 +112,7 @@ impl OpenedWorkspaceFile {
 pub enum WorkspaceRootError {
     NotAssigned,
     IdentityChanged,
+    OutsideRoot,
     Store(super::store::WorkspaceStoreError),
     Folder(LinkedFolderError),
 }
@@ -119,6 +128,7 @@ impl fmt::Display for WorkspaceRootError {
         match self {
             Self::NotAssigned => output.write_str("업무 작업 폴더가 연결되지 않았습니다."),
             Self::IdentityChanged => output.write_str("연결한 업무 작업 폴더가 변경되었습니다."),
+            Self::OutsideRoot => output.write_str("업무 작업 폴더 안의 저장 위치를 선택하세요."),
             Self::Folder(error) => error.fmt(output),
             Self::Store(error) => error.fmt(output),
         }

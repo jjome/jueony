@@ -1,7 +1,7 @@
 use std::{os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 
 use jueony_editor_native::workspaces::{
-    FolderRelativePath, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceStore,
+    FolderRelativePath, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceRootError, WorkspaceStore,
 };
 use windows::Win32::UI::Shell::SHCreateItemFromParsingName;
 
@@ -76,8 +76,17 @@ fn write_checked<T>(scope: StartScope, path: PathBuf, write: impl FnOnce(PathBuf
     let mut store = WorkspaceStore::open(&scope.profile).map_err(|_| FileDialogError::WorkspaceSaveScopeChanged)?;
     let _workspace = store.guard_workspace_activation(scope.workspace.get(), scope.revision)
         .map_err(|_| FileDialogError::WorkspaceSaveScopeChanged)?;
-    let _root = store.resolve_work_root_directory(scope.workspace, &FolderRelativePath::root())
-        .map_err(|_| FileDialogError::WorkspaceSaveScopeChanged)?;
+    let parent = path.parent().ok_or(FileDialogError::InvalidWorkspaceSaveDestination)?;
+    let name = path.file_name().ok_or(FileDialogError::InvalidWorkspaceSaveDestination)?;
+    let name = FolderRelativePath::parse(Path::new(name))
+        .map_err(|_| FileDialogError::InvalidWorkspaceSaveDestination)?;
+    let held = store.resolve_work_root_save_parent(scope.workspace, parent).map_err(|error| match error {
+        WorkspaceRootError::IdentityChanged | WorkspaceRootError::NotAssigned | WorkspaceRootError::Store(_) =>
+            FileDialogError::WorkspaceSaveScopeChanged,
+        WorkspaceRootError::OutsideRoot | WorkspaceRootError::Folder(_) =>
+            FileDialogError::InvalidWorkspaceSaveDestination,
+    })?;
+    let path = super::new_destination(held.path().join(name.as_path()))?;
     Ok(write(path))
 }
 
@@ -123,6 +132,50 @@ mod tests {
         assert!(matches!(write_checked(relocated, target.clone(), write), Err(FileDialogError::WorkspaceSaveScopeChanged)));
         assert!(matches!(StartScope::prepare(&profile), Err(FileDialogError::WorkspaceSaveFolderUnavailable)));
         assert!(untouched.get() && !target.exists() && !moved.join("must-not-exist.hwpx").exists());
+    }
+
+    #[test]
+    fn guarded_first_save_refuses_outside_reparse_and_moved_parent() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let root = scratch.path().join("work");
+        let child = root.join("child");
+        let outside = scratch.path().join("work-other");
+        let moved = scratch.path().join("moved");
+        for path in [&profile, &root, &child, &outside] { fs::create_dir(path).unwrap(); }
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let id = workspace(&mut store, "작업 폴더 경계");
+        store.set_work_root(id, Some(&root)).unwrap();
+        let next = || {
+            let (scope, checked) = StartScope::prepare(&profile).unwrap().unwrap();
+            drop(checked);
+            scope
+        };
+        let reject = |target| {
+            assert!(matches!(
+                write_checked(next(), target, |_| panic!("invalid destination reached the writer")),
+                Err(FileDialogError::InvalidWorkspaceSaveDestination)
+            ));
+        };
+        reject(outside.join("outside.hwpx"));
+
+        let alias = root.join("junction");
+        let output = std::process::Command::new("cmd.exe").args(["/d", "/c", "mklink", "/j"])
+            .arg(&alias).arg(&outside).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        reject(alias.join("redirected.hwp"));
+        fs::remove_dir(&alias).unwrap();
+
+        let child_target = child.join("child.hwpx");
+        write_checked(next(), child_target.clone(), |checked| {
+            assert!(fs::rename(&child, &moved).is_err(), "checked parent must stay pinned during write");
+            fs::OpenOptions::new().write(true).create_new(true).open(checked).unwrap();
+        }).unwrap();
+        fs::rename(&child, &moved).unwrap();
+        reject(child.join("late.hwpx"));
+        assert!(moved.join("child.hwpx").is_file());
+        assert!(!moved.join("late.hwpx").exists());
+        assert_eq!(outside.read_dir().unwrap().count(), 0);
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

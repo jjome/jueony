@@ -34,6 +34,7 @@ pub(crate) enum FileDialogError {
     InspectDestination(io::Error),
     WorkspaceSaveFolderUnavailable,
     WorkspaceSaveScopeChanged,
+    InvalidWorkspaceSaveDestination,
 }
 
 impl fmt::Display for FileDialogError {
@@ -46,6 +47,7 @@ impl fmt::Display for FileDialogError {
             Self::UnsupportedDocxFormat => output.write_str("확장자가 .docx인 Word 문서를 선택하세요."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
             Self::WorkspaceSaveFolderUnavailable => output.write_str("업무 작업 폴더를 확인할 수 없습니다."),
+            Self::InvalidWorkspaceSaveDestination => output.write_str("업무 작업 폴더 안의 접근 가능한 실제 폴더에 저장하세요."),
             Self::WorkspaceSaveScopeChanged => output.write_str("저장 중 업무 또는 작업 폴더가 변경되었습니다. 다시 저장하세요."),
             Self::InspectDestination(error) => write!(output, "저장 위치를 확인할 수 없습니다. {error}"),
         }

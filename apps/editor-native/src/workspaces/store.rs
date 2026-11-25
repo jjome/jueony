@@ -269,6 +269,13 @@ impl WorkspaceStore {
         self.current_work_root(workspace)?.resolve(relative)
     }
 
+    /// Validate a Shell-selected save parent and keep its directory chain pinned.
+    pub fn resolve_work_root_save_parent(
+        &self, workspace: WorkspaceId, selected_parent: &Path,
+    ) -> Result<ResolvedWorkspaceDirectory, WorkspaceRootError> {
+        self.current_work_root(workspace)?.resolve_save_parent(selected_parent)
+    }
+
     /// Open a checked relative file without mutating the working directory.
     pub fn open_work_root_file(
         &self, workspace: WorkspaceId, relative: &FolderRelativePath,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use crate::profile_directory::MACRO_TEST_PROFILE;
 use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
@@ -10,12 +11,13 @@ const PROMPT: &str = "로컬에서 확인한 사각 셀 병합을 제안하세�
 #[test]
 fn native_openai_a005_rectangle_merge() {
     window_tabs_test::on_worker_desktop("native_openai_a005_rectangle_merge", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -63,6 +65,7 @@ fn native_openai_a005_rectangle_merge() {
                     decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
                     assert!(!state.model_session.has_request());
                     assert_eq!(stamp(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
                     continue;
                 }
                 if case == "policy" {
@@ -78,6 +81,7 @@ fn native_openai_a005_rectangle_merge() {
                     assert!(!state.model_session.has_request());
                     assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
                     assert_eq!(stamp(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
                     continue;
                 }
                 let args = if case == "coordinates" { json!({"slot":0,"row":1,"columns":2}) } else { json!({"slot":0}) };
@@ -110,6 +114,7 @@ fn native_openai_a005_rectangle_merge() {
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                     assert_eq!(stamp(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
                     continue;
                 }
                 let apply = case == "join";
@@ -150,5 +155,6 @@ fn native_openai_a005_rectangle_merge() {
             }
         }
         FIXTURE.take();
+        MACRO_TEST_PROFILE.take();
     });
 }

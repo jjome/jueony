@@ -1,5 +1,6 @@
 use super::*;
 use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use crate::profile_directory::MACRO_TEST_PROFILE;
 use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
@@ -10,12 +11,13 @@ const PROMPT: &str = "로컬에서 확인한 제목행 반복 변경을 제안�
 #[test]
 fn native_openai_a006_repeat_titles() {
     window_tabs_test::on_worker_desktop("native_openai_a006_repeat_titles", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -62,7 +64,7 @@ fn native_openai_a006_repeat_titles() {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for initially_enabled in [false, true] {
                 let seed = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
-                let before_options = TablePagination { page_break: TablePageBreak::Row, header_rows: 1, repeat_header: initially_enabled };
+                let before_options = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: initially_enabled };
                 let seed = editor.set_table_pagination(seed, table, before_options).unwrap();
                 let original = editor.encode_document(seed, format).unwrap();
                 for case in ["deny", "policy", "coordinates", "duplicate", "stale", "source", "decline", "tab", "apply"] {
@@ -77,6 +79,7 @@ fn native_openai_a006_repeat_titles() {
                         decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
                         assert!(!state.model_session.has_request());
                         assert_eq!(stamp(), before);
+                        assert_eq!(std::fs::read(&path).unwrap(), original);
                         continue;
                     }
                     if case == "policy" {
@@ -92,6 +95,7 @@ fn native_openai_a006_repeat_titles() {
                         assert!(!state.model_session.has_request());
                         assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
                         assert_eq!(stamp(), before);
+                        assert_eq!(std::fs::read(&path).unwrap(), original);
                         continue;
                     }
                     let args = if case == "coordinates" { json!({"slot":0,"row":1,"columns":2}) } else { json!({"slot":0}) };
@@ -128,6 +132,7 @@ fn native_openai_a006_repeat_titles() {
                         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                         assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                         assert_eq!(stamp(), before);
+                        assert_eq!(std::fs::read(&path).unwrap(), original);
                         continue;
                     }
                     let apply = matches!(case, "apply" | "tab");
@@ -161,7 +166,10 @@ fn native_openai_a006_repeat_titles() {
                             assert_eq!(editor.table_pagination(version, table).unwrap(), expected_options);
                             let layout = editor.page_layout(version, 0..2).unwrap();
                             assert_eq!(layout.total_pages, 2);
-                            assert_eq!(layout.pages[1].text.iter().any(|run| run.text == "첫제목"), expected);
+                            for title in ["첫제목", "둘째제목"] {
+                                assert!(layout.pages[0].text.iter().any(|run| run.text == title));
+                                assert_eq!(layout.pages[1].text.iter().any(|run| run.text == title), expected);
+                            }
                             assert!(layout.pages[1].text.iter().any(|run| run.text == "마지막자료"));
                         }
                         let undone = stamp();
@@ -173,5 +181,6 @@ fn native_openai_a006_repeat_titles() {
             }
         }
         FIXTURE.take();
+        MACRO_TEST_PROFILE.take();
     });
 }

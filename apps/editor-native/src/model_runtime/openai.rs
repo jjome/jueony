@@ -271,8 +271,12 @@ fn decode_text(response: &Value) -> Result<String, ModelFailure> {
             }
         }
     }
-    if text.trim().is_empty() {
-        return Err(ModelFailure::InvalidResponse);
+    // Ignore zero-width formatting for the emptiness check only. Joiners
+    // still belong in visible text such as emoji sequences and joined scripts.
+    if text.chars().all(|ch| ch.is_whitespace() || ch.is_control()
+        || matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+    {
+        return Err(ModelFailure::EmptyResponse);
     }
     Ok(text)
 }

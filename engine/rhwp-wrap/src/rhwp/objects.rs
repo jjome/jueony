@@ -463,7 +463,15 @@ mod tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let source = seed.encode(format).unwrap();
             let mut document = open_document(&source).unwrap();
-            for (rotation, group_level, duplicate) in [(5, 0, false), (0, 1, false), (0, 0, true)] {
+            for (rotation, group_level, duplicate, flip_bits, horz_flip, vert_flip) in [
+                (5, 0, false, 0, false, false),
+                (0, 1, false, 0, false, false),
+                (0, 0, true, 0, false, false),
+                (0, 0, false, 1, true, false),
+                (0, 0, false, 2, false, true),
+                (0, 0, false, 0, true, false),
+                (0, 0, false, 0, false, true),
+            ] {
                 let mut rejected = open_document(&source).unwrap();
                 let core = &mut rejected.inner.core;
                 let controls = &mut core.document_mut().sections[0].paragraphs[0].controls;
@@ -471,6 +479,9 @@ mod tests {
                 let drawing = shape.drawing_mut().unwrap();
                 drawing.shape_attr.rotation_angle = rotation;
                 drawing.shape_attr.group_level = group_level;
+                drawing.shape_attr.flip |= flip_bits;
+                drawing.shape_attr.horz_flip = horz_flip;
+                drawing.shape_attr.vert_flip = vert_flip;
                 if duplicate {
                     controls.push(controls[control].clone());
                 }
@@ -478,6 +489,9 @@ mod tests {
                     0, 0, control, (9_000, 6_000), true, 10_000,
                 ).is_err());
                 assert_eq!(inspect(&rejected).common.width, 9_000);
+            }
+            if format == DocumentFormat::Hwp {
+                assert_ne!(inspect(&document).drawing.shape_attr.flip & 0x0008_0000, 0);
             }
             let before = document.encode(format).unwrap();
             for invalid in [

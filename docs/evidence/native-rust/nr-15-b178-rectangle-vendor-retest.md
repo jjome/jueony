@@ -24,3 +24,13 @@ cargo test --locked --offline --jobs 1 --manifest-path engine/rhwp-wrap/Cargo.to
 표적 1개 실행, 0개 통과. 첫 HWP 사례의 동일 크기 요청이 `Ok(false)` 대신 `Err(UnsupportedContent)`를 반환했다. 별도 진단 재실행에서 구역 raw 재구축 검사는 통과했고, 실제 Rectangle은 `flip=0x00080000`인 동시에 수평·수직 반전과 회전이 모두 꺼져 있었으며 배치 변환은 항등이었다. 현재 patch의 `flip != 0` 조건이 원시 상위 비트까지 반전으로 간주한다. 수정 후보에서는 실제 반전 비트와 파싱된 회전·반전 상태를 검사하고 원시 상위 비트를 보존해야 한다. 이 보고의 재현 입력과 정확한 256패치 후보는 유지했다.
 
 후속 HWP 실제 변경·재열기·복원 및 HWPX 사례는 첫 실패 이후 실행되지 않았다. 로그는 `build/b178-vendor/wrapper-check-resume.log`와 `build/b178-vendor/wrapper-target-resume.log`다.
+
+## 실제 반전 판정 수정
+
+`6a40151556a411a1b036f5c17e9361351836aefc`에서 재현한 결함을 수정했다. HWP 파서가 수평·수직 반전으로 읽는 하위 두 비트와 파싱된 반전 플래그를 검사한다. 기존 회전과 변환 제한을 유지하며, `0x00080000` 상위 저장 비트를 포함한 원시 필드에는 대입하지 않는다.
+
+공식 준비 ID `2d33cc40da36477e`, upstream `1a76570e833917d15817415a53c09ad61ab3203f`, 패치 256개. Rectangle 패치 SHA-256은 `333f5dd8059624e64d040c6b9ca4b97d3f3fe11d68cacd683fbe9e1a0c0277d5`, 준비 매니페스트 SHA-256은 `f7b313c66ec97ef58b208dbf281af11678a204301c2455f8d123234d16ae3539`다. 이전 후보의 독립 사본에서 이전 Rectangle 패치를 되돌리고 수정 패치 적용 및 역적용 검사를 실행했다. 이전 공식 255개 패치의 순서와 해시, 새 준비본과 독립 사본의 파일 2,117개 SHA-256이 일치했다.
+
+Windows GNU 오프라인 단일 잡 래퍼 표적이 1개 통과했다(실패 0, 115개 필터 제외, 실행 1.92초). HWP·HWPX 각각 동일값 무변경, 0 거절, 너비 9000→10000, 높이 6000→7000, 전체 도형 IR·반대축·꼭짓점·인접 구역 비교, 저장·재열기, 체크포인트 복원을 통과했다. 실제 수평 및 수직 반전 비트, 반전 플래그, 회전, 그룹 수준, 중복 Shape와 잘못된 주소·stale 치수도 거절됐다. HWP 표적은 원래 상위 저장 비트가 들어 있음을 별도로 확인한다. Win32와 앱 Undo 이력은 범위 밖이다.
+
+로그는 `build/b178-vendor/flip-prepare.log`, `build/b178-vendor/flip-manifest-check.log`, `build/b178-vendor/flip-target.log`다.

@@ -44,7 +44,7 @@ index f97b0ab2..52b45711 100644
 +            || rectangle.drawing.text_box.is_some() || rectangle.drawing.caption.is_some()
 +            || transform.rotation_angle != 0 || transform.rotate_image || transform.group_level != 0
 +            || transform.offset_x != 0 || transform.offset_y != 0
-+            || transform.flip != 0 || transform.horz_flip || transform.vert_flip
++            || transform.flip & 0b11 != 0 || transform.horz_flip || transform.vert_flip
 +            || [transform.render_sx, transform.render_b, transform.render_tx,
 +                transform.render_c, transform.render_sy, transform.render_ty]
 +                != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]

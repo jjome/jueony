@@ -226,8 +226,10 @@ fn native_reference_content_remains_data_under_institution_policy() {
                 let dispatch = || pdf_driver::drive_reference(owner, scenario, decide,
                     || with_review_driver(owner, provider, Some(selection.name()), None, None,
                         || menu(owner, MenuCommand::ModelWithReference)));
-                let (_, visited) = pdf_driver::with_first_linked_file(|| {
-                    if question { pdf_driver::with_question("점검 일정", dispatch) } else { dispatch() }
+                let (_, visited) = pdf_driver::with_background_search(|| {
+                    pdf_driver::with_first_linked_file(|| {
+                        if question { pdf_driver::with_question("점검 일정", dispatch) } else { dispatch() }
+                    })
                 });
                 assert_eq!(visited, if action == "policy-deny" { 2 } else { 3 }, "{policy_provider} {action}: {:?}", state.preview.borrow().notice());
                 if let Some((request, server)) = wire {

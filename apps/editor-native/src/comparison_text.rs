@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use jueony_editor_native::{ParagraphAlignment, document_compare::{
+use jueony_editor_native::{FontWeight, ParagraphAlignment, document_compare::{
     ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
 }};
 
@@ -31,7 +31,11 @@ pub(crate) fn comparison_targets(comparison: &DocumentComparison) -> Vec<(Compar
         ComparisonSelection::ParagraphAlignment { change },
         format!("문단 정렬 변경 · {}", paragraph_label(row.before_address)),
     ));
-    body.chain(cells).chain(alignment).take(MAX_TARGETS).collect()
+    let weight = comparison.paragraph_weight_changes().iter().enumerate().map(|(change, row)| (
+        ComparisonSelection::ParagraphWeight { change },
+        format!("본문 굵기 변경 · {}", paragraph_label(row.before_address)),
+    ));
+    body.chain(cells).chain(alignment).chain(weight).take(MAX_TARGETS).collect()
 }
 
 /// Builds bounded read-only comparison columns for the same ordered set of changes.
@@ -59,7 +63,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         after.push_str(&right);
     }
     if changes.is_empty() {
-        let equal = if comparison.paragraph_alignment_changes().is_empty() {
+        let equal = if comparison.paragraph_alignment_changes().is_empty() && comparison.paragraph_weight_changes().is_empty() {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
             "비교한 일반 본문 텍스트에 변경이 없습니다."
@@ -71,26 +75,18 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         append_flat_table(&mut before, &mut after, table);
     }
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
+    append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
+        comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
+            let row = |at: jueony_editor_native::Paragraph, weight| {
+                let label = match weight { FontWeight::Regular => "보통", FontWeight::Bold => "굵게" };
+                format!("{}. {}구역 {}문단 · {}\n", index + 1, at.section + 1, at.index + 1, label)
+            };
+            (row(change.before_address, change.before_weight), row(change.after_address, change.after_weight))
+        }));
     (before, after)
 }
 
 fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: &[ParagraphAlignmentChange]) {
-    if changes.is_empty() {
-        return;
-    }
-    const HEADING: &str = "\n\n본문 문단 정렬 변경\n";
-    const OMITTED: &str = "\n이후 문단 정렬 변경은 표시 한도를 넘었습니다.";
-    let mut remaining = MAX_DISPLAY_BYTES.saturating_sub(before.len().max(after.len()));
-    if remaining < HEADING.len() + OMITTED.len() {
-        if remaining >= OMITTED.len() {
-            before.push_str(OMITTED);
-            after.push_str(OMITTED);
-        }
-        return;
-    }
-    before.push_str(HEADING);
-    after.push_str(HEADING);
-    remaining -= HEADING.len() + OMITTED.len();
     let label = |alignment| match alignment {
         ParagraphAlignment::Justify => "양쪽",
         ParagraphAlignment::Left => "왼쪽",
@@ -99,16 +95,38 @@ fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: 
         ParagraphAlignment::Distribute => "배분",
         ParagraphAlignment::Split => "나눔",
     };
-    for (index, change) in changes.iter().enumerate() {
-        let row = |at: jueony_editor_native::Paragraph, alignment| {
-            format!("{}. {}구역 {}문단 · {} 정렬\n", index + 1, at.section + 1, at.index + 1, label(alignment))
-        };
-        let left = row(change.before_address, change.before_alignment);
-        let right = row(change.after_address, change.after_alignment);
+    append_format_rows(before, after, "\n\n본문 문단 정렬 변경\n", "\n이후 문단 정렬 변경은 표시 한도를 넘었습니다.",
+        changes.iter().enumerate().map(|(index, change)| {
+            let row = |at: jueony_editor_native::Paragraph, alignment| {
+                format!("{}. {}구역 {}문단 · {} 정렬\n", index + 1, at.section + 1, at.index + 1, label(alignment))
+            };
+            (row(change.before_address, change.before_alignment), row(change.after_address, change.after_alignment))
+        }));
+}
+
+fn append_format_rows(
+    before: &mut String, after: &mut String, heading: &str, omitted: &str, rows: impl Iterator<Item = (String, String)>,
+) {
+    let mut rows = rows.peekable();
+    if rows.peek().is_none() {
+        return;
+    }
+    let mut remaining = MAX_DISPLAY_BYTES.saturating_sub(before.len().max(after.len()));
+    if remaining < heading.len() + omitted.len() {
+        if remaining >= omitted.len() {
+            before.push_str(omitted);
+            after.push_str(omitted);
+        }
+        return;
+    }
+    before.push_str(heading);
+    after.push_str(heading);
+    remaining -= heading.len() + omitted.len();
+    for (left, right) in rows {
         let needed = left.len().max(right.len());
         if needed > remaining {
-            before.push_str(OMITTED);
-            after.push_str(OMITTED);
+            before.push_str(omitted);
+            after.push_str(omitted);
             break;
         }
         before.push_str(&left);

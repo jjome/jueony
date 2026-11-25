@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    ParagraphAlignment, TableAddress,
+    FontWeight, ParagraphAlignment, TableAddress, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -103,6 +103,7 @@ pub struct DocumentComparison {
     after: Snapshot,
     hunks: Vec<ParagraphChange>,
     paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
+    paragraph_weight_changes: Vec<ParagraphWeightChange>,
     table: Option<FlatTableComparison>,
 }
 
@@ -114,12 +115,21 @@ pub struct ParagraphAlignmentChange {
     pub after_alignment: ParagraphAlignment,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphWeightChange {
+    pub before_address: Paragraph,
+    pub after_address: Paragraph,
+    pub before_weight: FontWeight,
+    pub after_weight: FontWeight,
+}
+
 /// Zero-based indices into the report. A paragraph offset is relative to the
 /// selected side of its hunk.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ComparisonSelection {
     Body { hunk: usize, paragraph_offset: usize },
     ParagraphAlignment { change: usize },
+    ParagraphWeight { change: usize },
     FlatTableCell { change: usize },
 }
 
@@ -169,6 +179,11 @@ impl DocumentComparison {
         &self.paragraph_alignment_changes
     }
 
+    /// Weight changes for uniquely matched nonempty paragraphs with one stored shape on each side.
+    pub fn paragraph_weight_changes(&self) -> &[ParagraphWeightChange] {
+        &self.paragraph_weight_changes
+    }
+
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
     }
@@ -205,6 +220,13 @@ impl DocumentComparison {
             }
             ComparisonSelection::ParagraphAlignment { change } => {
                 let change = self.paragraph_alignment_changes.get(change)?;
+                Some(DocumentSourceLocation::Body(match side {
+                    ComparisonSide::Before => change.before_address,
+                    ComparisonSide::After => change.after_address,
+                }))
+            }
+            ComparisonSelection::ParagraphWeight { change } => {
+                let change = self.paragraph_weight_changes.get(change)?;
                 Some(DocumentSourceLocation::Body(match side {
                     ComparisonSide::Before => change.before_address,
                     ComparisonSide::After => change.after_address,
@@ -272,12 +294,57 @@ fn compare_with_text_budget(
     let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After, text_budget)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
+    let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
         None
     };
-    Ok(DocumentComparison { before, after, hunks, paragraph_alignment_changes, table })
+    Ok(DocumentComparison { before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, table })
+}
+
+fn body_text_counts(paragraphs: &[ComparedParagraph]) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for paragraph in paragraphs {
+        *counts.entry(paragraph.text.as_str()).or_default() += 1;
+    }
+    counts
+}
+
+fn whole_paragraph_weight(editor: &Jueony, version: DocumentVersion, paragraph: &ComparedParagraph) -> Option<FontWeight> {
+    let range = TextRange { paragraph: paragraph.address, bytes: 0..paragraph.text.len() };
+    if !editor.body_range_has_single_character_shape(version, range).ok()? {
+        return None;
+    }
+    editor.body_character_format_at(version, TextPosition { paragraph: paragraph.address, byte: 0 })
+        .ok().map(|format| format.weight)
+}
+
+fn compare_paragraph_weight(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+    hunks: &[ParagraphChange],
+) -> Vec<ParagraphWeightChange> {
+    let before_counts = body_text_counts(&before.paragraphs);
+    let after_counts = body_text_counts(&after.paragraphs);
+    let mut changes = Vec::new();
+    for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+        for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
+            let text = left.text.as_str();
+            if text.is_empty() || before_counts.get(text) != Some(&1) || after_counts.get(text) != Some(&1) {
+                continue;
+            }
+            let (Some(before_weight), Some(after_weight)) = (
+                whole_paragraph_weight(before_editor, before.version, left),
+                whole_paragraph_weight(after_editor, after.version, right),
+            ) else { continue };
+            if before_weight != after_weight {
+                changes.push(ParagraphWeightChange {
+                    before_address: left.address, after_address: right.address, before_weight, after_weight,
+                });
+            }
+        }
+    }
+    changes
 }
 
 fn compare_paragraph_alignment(
@@ -517,6 +584,45 @@ mod tests {
             }).unwrap();
         }
         version
+    }
+
+    #[test]
+    fn compares_whole_paragraph_weight_after_reopening_both_formats() {
+        use crate::{CharacterFormat, FormatBodyText};
+
+        let mut editor = open();
+        let before = author(&mut editor, &["본문🙂", "같은 굵기", "혼합", "반복", "반복"]);
+        let after = author(&mut editor, &["추가", "본문🙂", "같은 굵기", "혼합", "반복", "반복"]);
+        let at = |index| Paragraph { section: 0, index };
+        let bold = |editor: &mut Jueony, version, index, end| editor.set_body_character_format(FormatBodyText {
+            version, range: TextRange { paragraph: at(index), bytes: 0..end },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let after = bold(&mut editor, after, 1, "본문🙂".len());
+        let after = bold(&mut editor, after, 3, "혼".len());
+        let after = bold(&mut editor, after, 4, "반복".len());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let left = editor.encode_document(before, format).unwrap();
+            let right = editor.encode_document(after, format).unwrap();
+            let before = editor.open_document(&left).unwrap();
+            let after = editor.open_document(&right).unwrap();
+            let left_snapshot = editor.encode_document(before, format).unwrap();
+            let right_snapshot = editor.encode_document(after, format).unwrap();
+            let report = compare_documents_with_flat_table(&editor, before, &editor, after).unwrap();
+            assert_eq!(report.paragraph_weight_changes(), &[ParagraphWeightChange {
+                before_address: at(0), after_address: at(1),
+                before_weight: FontWeight::Regular, after_weight: FontWeight::Bold,
+            }]);
+            for (side, version, index) in [(ComparisonSide::Before, before, 0), (ComparisonSide::After, after, 1)] {
+                assert_eq!(report.resolve_destination(&editor, &editor, side, ComparisonSelection::ParagraphWeight { change: 0 }),
+                    Ok(Some(ComparisonDestination { side, version, location: DocumentSourceLocation::Body(at(index)) })));
+            }
+            assert!(report.paragraph_alignment_changes().is_empty());
+            assert_eq!(editor.encode_document(before, format).unwrap(), left_snapshot);
+            assert_eq!(editor.encode_document(after, format).unwrap(), right_snapshot);
+            assert_eq!(editor.undo(before), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.undo(after), Err(DocumentError::HistoryUnavailable));
+        }
     }
 
     #[test]

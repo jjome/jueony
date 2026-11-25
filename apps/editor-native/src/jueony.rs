@@ -973,6 +973,18 @@ impl Jueony {
     }
 
     /// Creates one body table with the requested combined column width and records one edit.
+    pub fn extract_plain_table_fragment(&self, version: DocumentVersion, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        self.host.extract_plain_table_fragment(version, table)
+    }
+
+    pub fn insert_plain_table_fragment(&mut self, version: DocumentVersion, at: TextPosition,
+        fragment: &rhwp_wrap::PlainTableFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_plain_table_fragment(version, at, fragment)
+    }
+
     pub fn insert_table_with_width(
         &mut self,
         version: DocumentVersion,

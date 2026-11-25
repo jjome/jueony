@@ -671,6 +671,19 @@ impl Host {
         self.editing.insert_table(doc, version, at, rows, columns)
     }
 
+    pub(crate) fn extract_plain_table_fragment(&self, version: DocumentVersion, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        self.editing.extract_plain_table_fragment(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn insert_plain_table_fragment(&mut self, version: DocumentVersion,
+        at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_plain_table_fragment(doc, version, at, fragment)
+    }
+
     pub(crate) fn insert_table_with_width(
         &mut self,
         version: DocumentVersion,

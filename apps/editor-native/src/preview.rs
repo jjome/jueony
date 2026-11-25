@@ -4135,7 +4135,22 @@ impl Preview {
         }
     }
 
+    pub(crate) fn selected_whole_table_for_copy(&self) -> Option<TableAddress> {
+        let (path, CellViewLocation::Block { anchor, focus }) = self.cell_view_location()? else { return None };
+        let rows = (anchor.row.min(focus.row), anchor.row.max(focus.row));
+        let columns = (anchor.column.min(focus.column), anchor.column.max(focus.column));
+        (path.owners().is_empty() && rows == (0, 1) && columns == (0, 1)).then(|| path.root())
+    }
+
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+        if !cut {
+            if let Some(table) = self.selected_whole_table_for_copy() {
+                let fragment = self.editor.extract_plain_table_fragment(self.version, table)
+                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
+                return clipboard.write_table_fragment(&fragment);
+            }
+        }
+
         if cut && self.cell_view.is_some() {
             return self.cut_nested_text(clipboard);
         }
@@ -4240,6 +4255,15 @@ impl Preview {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
+            PasteInput::Table(fragment) => {
+                if !self.can_paste_choice() || self.body_insertion().is_err() || self.caret.byte != 0 {
+                    return Err(ClipboardError::UnsupportedTarget);
+                }
+                let result = self.editor.insert_plain_table_fragment(self.version, self.caret, &fragment);
+                if result.is_err() { return Err(ClipboardError::UnsupportedTarget); }
+                self.apply_edit(result);
+                return Ok(());
+            }
             PasteInput::Text(text) => text,
             PasteInput::Html(runs) => {
                 if self.cell_focus.is_some() || self.has_body_span() {

@@ -761,6 +761,22 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn extract_plain_table_fragment(&self, document: &EngineDocument<E>, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        self.engine.extract_plain_table_fragment(&document.document, table)
+    }
+
+    pub(crate) fn insert_plain_table_fragment(&self, document: &mut EngineDocument<E>,
+        version: DocumentVersion, at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.insert_plain_table_fragment(document, at, fragment)
+        })?;
+        Ok(EditReceipt { version, caret: at })
+    }
+
     pub(crate) fn insert_table_with_width(
         &self,
         document: &mut EngineDocument<E>,

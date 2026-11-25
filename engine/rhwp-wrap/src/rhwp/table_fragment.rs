@@ -11,7 +11,8 @@ const START: TextPosition = TextPosition { paragraph: FIRST, byte: 0 };
 const SLOTS: [(u16, u16); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
 const V1: u8 = 1;
 
-/// A bounded, same-format editable table fragment. Only verified extraction constructs it.
+/// A bounded, same-format editable table fragment. Decoded data is a
+/// candidate until the insertion port verifies its model and resources.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlainTableFragment {
     format: DocumentFormat,
@@ -36,6 +37,79 @@ struct PlainCell {
     fill: Option<[u8; 3]>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireFragment {
+    version: u8,
+    format: u8,
+    seal: [u8; 32],
+    width: u32,
+    cells: [WireCell; 4],
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCell {
+    text: String,
+    size: [u32; 2],
+    alignment: u8,
+    vertical: u8,
+    bold: bool,
+    fill: Option<[u8; 3]>,
+}
+
+const ALIGNMENTS: [ParagraphAlignment; 6] = [ParagraphAlignment::Justify, ParagraphAlignment::Left,
+    ParagraphAlignment::Right, ParagraphAlignment::Center, ParagraphAlignment::Distribute, ParagraphAlignment::Split];
+const VERTICAL: [CellVerticalAlignment; 3] = [CellVerticalAlignment::Top, CellVerticalAlignment::Center, CellVerticalAlignment::Bottom];
+
+impl PlainTableFragment {
+    pub const MAX_WIRE_BYTES: usize = 8192;
+
+    /// Encode the bounded, versioned clipboard representation.
+    pub fn encode_clipboard(&self) -> Result<Vec<u8>, EditDocumentError> {
+        self.grid.validate()?;
+        let wire = WireFragment {
+            version: self.grid.version,
+            format: match self.format { DocumentFormat::Hwp => 0, DocumentFormat::Hwpx => 1 },
+            seal: self.seal,
+            width: self.grid.width.0,
+            cells: std::array::from_fn(|index| {
+                let cell = &self.grid.cells[index];
+                WireCell {
+                    text: cell.text.clone(), size: [cell.size.0.0, cell.size.1.0],
+                    alignment: ALIGNMENTS.iter().position(|&value| value == cell.alignment).unwrap() as u8,
+                    vertical: VERTICAL.iter().position(|&value| value == cell.vertical).unwrap() as u8,
+                    bold: cell.bold, fill: cell.fill,
+                }
+            }),
+        };
+        let bytes = serde_json::to_vec(&wire).map_err(unsupported)?;
+        if bytes.len() > Self::MAX_WIRE_BYTES { return Err(EditDocumentError::InvalidRange); }
+        Ok(bytes)
+    }
+
+    /// Parse clipboard data as untrusted input. Insertion still verifies the
+    /// sealed model and resources against a freshly rebuilt, reopened copy.
+    pub fn decode_clipboard(bytes: &[u8]) -> Result<Self, EditDocumentError> {
+        use EditDocumentError::InvalidRange;
+        if bytes.len() > Self::MAX_WIRE_BYTES { return Err(InvalidRange); }
+        let wire: WireFragment = serde_json::from_slice(bytes).map_err(|_| InvalidRange)?;
+        let format = match wire.format { 0 => DocumentFormat::Hwp, 1 => DocumentFormat::Hwpx, _ => return Err(InvalidRange) };
+        let mut cells = Vec::with_capacity(4);
+        for cell in wire.cells {
+            cells.push(PlainCell {
+                text: cell.text, size: (PageLength(cell.size[0]), PageLength(cell.size[1])),
+                alignment: *ALIGNMENTS.get(usize::from(cell.alignment)).ok_or(InvalidRange)?,
+                vertical: *VERTICAL.get(usize::from(cell.vertical)).ok_or(InvalidRange)?,
+                bold: cell.bold, fill: cell.fill,
+            });
+        }
+        let grid = Grid { version: wire.version, width: PageLength(wire.width), cells: cells.try_into().unwrap() };
+        let fragment = Self { format, seal: wire.seal, grid };
+        if fragment.encode_clipboard()? != bytes { return Err(InvalidRange); }
+        Ok(fragment)
+    }
+}
 fn cell(table: TableAddress, (row, column): (u16, u16)) -> CellParagraph {
     CellParagraph { table, row, column, paragraph: 0 }
 }
@@ -224,6 +298,15 @@ mod tests {
             let source_bytes = source.encode(format).unwrap();
             let source = open_document(&source_bytes).unwrap();
             let fragment = source.extract_plain_table_fragment(table).unwrap();
+            let wire = fragment.encode_clipboard().unwrap();
+            assert_eq!(PlainTableFragment::decode_clipboard(&wire), Ok(fragment.clone()));
+            assert!(PlainTableFragment::decode_clipboard(&vec![0; PlainTableFragment::MAX_WIRE_BYTES + 1]).is_err());
+            let mut invalid = serde_json::from_slice::<Value>(&wire).unwrap();
+            invalid["extra"] = serde_json::json!(true);
+            assert!(PlainTableFragment::decode_clipboard(&serde_json::to_vec(&invalid).unwrap()).is_err());
+            let mut forged = fragment.clone();
+            forged.seal = [0; 32];
+            let forged = PlainTableFragment::decode_clipboard(&forged.encode_clipboard().unwrap()).unwrap();
 
             let mut destination = new_document(NewDocument::default()).unwrap();
             destination.apply(DocumentEdit::ReplaceText {
@@ -237,6 +320,8 @@ mod tests {
             let baseline = destination.encode(format).unwrap();
             let identity = destination.inner.page_hide_identity.clone();
             let checkpoint = destination.checkpoint().unwrap();
+            assert!(destination.insert_plain_table_fragment(at, &forged).is_err());
+            assert!(destination.encode(format).unwrap() == baseline);
             let address = destination.insert_plain_table_fragment(at, &fragment).unwrap();
             let added = destination.encode(format).unwrap();
             let reopened = open_document(&added).unwrap();

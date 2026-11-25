@@ -503,6 +503,18 @@ pub(crate) trait DocumentEngine {
 
     /// Creates one table and returns its current address, dimensions, and exact width.
     /// On failure the open document retains its original contents.
+    fn extract_plain_table_fragment(&self, _: &Self::Document, _: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn insert_plain_table_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &rhwp_wrap::PlainTableFragment)
+        -> Result<(), DocumentError>
+    {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_table_with_width(
         &self,
         document: &mut Self::Document,

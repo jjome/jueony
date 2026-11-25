@@ -1443,6 +1443,18 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn extract_plain_table_fragment(&self, document: &Document, table: TableAddress)
+        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+    {
+        document.extract_plain_table_fragment(engine_table(table)).map_err(edit_error)
+    }
+
+    fn insert_plain_table_fragment(&self, document: &mut Document, at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment)
+        -> Result<(), DocumentError>
+    {
+        document.insert_plain_table_fragment(engine_position(at), fragment).map(|_| ()).map_err(edit_error)
+    }
+
     fn insert_table_with_width(
         &self,
         document: &mut Document,

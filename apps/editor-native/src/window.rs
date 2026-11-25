@@ -3357,7 +3357,9 @@ impl WindowState {
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
-        if command != ClipboardCommand::Cut && self.cell_view_active() {
+        if command != ClipboardCommand::Cut && self.cell_view_active()
+            && !(command == ClipboardCommand::Copy && self.preview.borrow().selected_whole_table_for_copy().is_some())
+        {
             return;
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

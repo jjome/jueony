@@ -592,6 +592,37 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn capture_agent_section_tabs(
+        &self, tab: Option<u64>, spacing: PageLength,
+    ) -> Result<crate::agent_review::section_tabs::SectionTabsTarget, crate::agent_review::AgentEditError> {
+        use crate::agent_review::section_tabs::{SectionTabsReview, SectionTabsTarget};
+        let (version, at) = self.body_insertion().map_err(|_| crate::agent_review::AgentEditError::ChangedContext)?;
+        let review = SectionTabsReview::capture(&self.editor, version, at.paragraph.section, spacing)?;
+        Ok(SectionTabsTarget { tab, review })
+    }
+
+    pub(crate) fn check_agent_section_tabs(
+        &self, tab: Option<u64>, target: &crate::agent_review::section_tabs::SectionTabsTarget,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        if tab != target.tab {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::ChangedContext)?;
+        target.review.check(&self.editor, version, at.paragraph.section)
+    }
+
+    pub(crate) fn apply_agent_section_tabs(
+        &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
+    ) -> Result<bool, crate::agent_review::AgentEditError> {
+        self.check_agent_section_tabs(tab, &target)?;
+        let section = self.caret.paragraph.section;
+        let approved = target.review.authorize(true).ok_or(crate::agent_review::AgentEditError::ChangedContext)?;
+        let version = approved.apply(&mut self.editor, self.version, section)?;
+        self.refresh_formatted_body(version);
+        Ok(true)
+    }
+
     pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(DocumentError::Unsupported);

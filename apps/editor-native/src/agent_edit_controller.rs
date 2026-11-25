@@ -119,6 +119,16 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_section_tabs(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_tabs(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.review.comparison();
+            Ok((PendingDocumentEdit::SectionTabs(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_page_hide(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::PageHideTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -381,6 +391,8 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| format!("{error:?}"))
                 }
             }
+            PendingDocumentEdit::SectionTabs(target) => preview.apply_agent_section_tabs(tab, target)
+                .map_err(|error| error.to_string()),
             PendingDocumentEdit::PageHide(target) => preview.apply_agent_page_hide(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::LineNumbers(target) => preview.apply_agent_line_numbers(tab, target)

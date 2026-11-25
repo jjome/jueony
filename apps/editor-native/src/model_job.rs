@@ -24,6 +24,7 @@ pub(crate) enum ModelOutput {
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiRectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
+    OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
@@ -61,6 +62,7 @@ pub(crate) enum OpenAiEditRequest {
     RectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
+    SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     PageHide(crate::agent_review::PageHideTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
@@ -94,6 +96,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
+            Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
             Self::HeaderFooterBold(_) => OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT,
             Self::HeaderFooterText(_) => OpenAiResponses::HEADER_FOOTER_TEXT_PROMPT,
@@ -251,6 +254,8 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
                 }
+                OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSectionTabs(target)),
                 OpenAiEditRequest::PageHide(target) => provider.generate_page_hide(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiPageHide(target)),
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)

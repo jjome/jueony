@@ -210,3 +210,7 @@ mod style_create_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_page_hide_winhttp_test.rs"]
 mod page_hide_winhttp_test;
+
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_section_tabs_winhttp_test.rs"]
+mod section_tabs_winhttp_test;

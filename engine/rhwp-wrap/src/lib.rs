@@ -409,6 +409,13 @@ pub struct BodyPngPicture {
 
 /// A paragraph inside an unmerged cell of a top-level table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellVerticalAlignment {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellCharacterFormat {
     Bold(bool),
     FontSize(i32),
@@ -2086,6 +2093,14 @@ impl Document {
         png: &[u8],
     ) -> Result<PictureAddress, PictureError> {
         self.inner.insert_inline_png(at, width, height, png)
+    }
+
+    pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
+        self.inner.cell_vertical_alignment(target)
+    }
+
+    pub fn set_cell_vertical_alignment(&mut self, target: CellParagraph, alignment: CellVerticalAlignment) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_vertical_alignment(target, alignment)
     }
 
     pub fn cell_alignment(&self, target: CellParagraph) -> Result<ParagraphAlignment, EditDocumentError> {

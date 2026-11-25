@@ -918,6 +918,27 @@ impl DocumentEngine for RhwpWrap {
         document.center_cell_paragraph(engine_cell(cell)).map_err(edit_error)
     }
 
+    fn cell_vertical_alignment(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
+        use rhwp_wrap::CellVerticalAlignment as Engine;
+        use crate::CellVerticalAlignment as App;
+        document.cell_vertical_alignment(engine_cell(cell)).map(|value| match value {
+            Engine::Top => App::Top,
+            Engine::Center => App::Center,
+            Engine::Bottom => App::Bottom,
+        }).map_err(edit_error)
+    }
+
+    fn set_cell_vertical_alignment(&self, document: &mut Document, cell: CellParagraph, alignment: crate::CellVerticalAlignment) -> Result<bool, DocumentError> {
+        use rhwp_wrap::CellVerticalAlignment as Engine;
+        use crate::CellVerticalAlignment as App;
+        let value = match alignment {
+            App::Top => Engine::Top,
+            App::Center => Engine::Center,
+            App::Bottom => Engine::Bottom,
+        };
+        document.set_cell_vertical_alignment(engine_cell(cell), value).map_err(edit_error)
+    }
+
     fn cell_alignment(&self, document: &Document, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
         document.cell_alignment(engine_cell(cell)).map(app_paragraph_alignment).map_err(edit_error)
     }

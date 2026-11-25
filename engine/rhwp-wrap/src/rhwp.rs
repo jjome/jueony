@@ -42,6 +42,7 @@ mod table_nested;
 mod table_cell_size;
 mod table_cell_padding;
 mod cell_bold;
+mod cell_vertical_alignment;
 mod cell_alignment;
 mod table_pagination;
 mod table_rows;

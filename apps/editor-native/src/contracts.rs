@@ -47,6 +47,13 @@ pub enum DocumentError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellVerticalAlignment {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellCharacterFormat {
     Bold(bool),
     FontSize(i32),
@@ -729,6 +736,14 @@ pub(crate) trait DocumentEngine {
     }
 
     fn center_cell_paragraph(&self, _document: &mut Self::Document, _cell: CellParagraph) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn cell_vertical_alignment(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_vertical_alignment(&self, _document: &mut Self::Document, _cell: CellParagraph, _alignment: crate::CellVerticalAlignment) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

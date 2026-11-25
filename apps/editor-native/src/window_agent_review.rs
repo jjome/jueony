@@ -581,6 +581,68 @@ impl WindowState {
         });
     }
 
+    pub(super) fn review_local_cell_vertical_alignment(&self, hwnd: HWND) {
+        use jueony_editor_native::CellVerticalAlignment;
+        if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
+            || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)
+        {
+            return;
+        }
+        let Some(tab) = self.active_document_tab() else { return };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "현재 문서의 편집 잠금을 확인하세요.");
+        }
+        let Some((captured, _)) = self.preview.borrow().table_cell_size_target() else {
+            return self.set_notice(hwnd, "일반 본문 표의 셀 하나를 선택하세요.");
+        };
+        let choice = crate::story_dialog::edit_single_line(hwnd, "셀 세로 정렬",
+            "위, 가운데, 아래 중 하나를 입력하세요.", "");
+        let alignment = match choice.as_ref().map(|value| value.as_deref().map(str::trim)) {
+            Ok(Some("위")) => CellVerticalAlignment::Top,
+            Ok(Some("가운데")) => CellVerticalAlignment::Center,
+            Ok(Some("아래")) => CellVerticalAlignment::Bottom,
+            Ok(None) => return,
+            Ok(Some(_)) => return self.set_notice(hwnd, "위, 가운데, 아래 중 하나를 입력하세요."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit()
+            || self.preview.borrow().verify_table_cell_target(&captured).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let prepared = self.preview.borrow().prepare_agent_cell_vertical_alignment(alignment);
+        let (target, review, comparison) = match prepared {
+            Ok(value) => value,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.file_prompt.get() || self.tsf_is_composing() || self.active_document_tab() != Some(tab)
+            || !self.active_document_allows_cell_edit()
+            || self.preview.borrow().verify_agent_cell_vertical_alignment(&target, &review).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(true) => {}
+            Ok(false) => return self.set_notice(hwnd, "셀 세로 정렬 변경을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        }
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_agent_cell_vertical_alignment(target, review) {
+            Ok(true) => preview.show_notice("선택한 셀의 세로 정렬을 변경했습니다."),
+            _ => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+        });
+    }
+
     pub(super) fn review_local_cell_padding(&self, hwnd: HWND, units: [i16; 4]) {
         if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
             || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)

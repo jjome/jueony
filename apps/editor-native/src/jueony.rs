@@ -1604,6 +1604,16 @@ impl Jueony {
         self.host.center_cell_paragraph(version, cell)
     }
 
+    pub fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
+        self.host.cell_vertical_alignment(version, cell)
+    }
+
+    pub fn set_cell_vertical_alignment(
+        &mut self, version: DocumentVersion, cell: CellParagraph, alignment: crate::CellVerticalAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_vertical_alignment(version, cell, alignment)
+    }
+
     pub fn cell_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
         self.host.cell_alignment(version, cell)
     }

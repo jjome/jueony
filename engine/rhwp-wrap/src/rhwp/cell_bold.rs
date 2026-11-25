@@ -158,7 +158,7 @@ impl EngineDocument {
     }
 }
 
-fn cell_grid_bounds(core: &DocumentCore, address: TableAddress) -> Result<Vec<Rect>, EditDocumentError> {
+pub(super) fn cell_grid_bounds(core: &DocumentCore, address: TableAddress) -> Result<Vec<Rect>, EditDocumentError> {
     if core.page_count() != 1 {
         return Err(EditDocumentError::UnsupportedContent);
     }

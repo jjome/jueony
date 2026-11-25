@@ -9,7 +9,7 @@ mod timeline;
 pub use timeline::{Version, VersionId};
 mod pack;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format { Hwp, Hwpx }
 
 #[derive(Debug)]

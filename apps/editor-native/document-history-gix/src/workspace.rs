@@ -3,10 +3,13 @@ use std::{
     fs::{self, Metadata, OpenOptions},
     io::ErrorKind,
     num::NonZeroU64,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-pub struct WorkspaceHistory(History);
+#[path = "pack_worker.rs"]
+mod pack_worker;
+
+pub struct WorkspaceHistory(History, PathBuf, NonZeroU64);
 
 impl WorkspaceHistory {
     /// Opens a history for browsing without initializing directories or lock files.
@@ -24,7 +27,7 @@ impl WorkspaceHistory {
                 Err(error) => return Err(Error::Io(error)),
             }
         }
-        History::open(&repository).map(|history| Some(Self(history)))
+        History::open(&repository).map(|history| Some(Self(history, profile.to_owned(), workspace)))
     }
 
     /// Opens this workspace's history below the verified WorkspaceStore directory.
@@ -65,11 +68,18 @@ impl WorkspaceHistory {
             Err(error) if error.kind() == ErrorKind::NotFound => History::create(&repository),
             Err(error) => return Err(Error::Io(error)),
         };
-        history.map(Self)
+        history.map(|history| Self(history, profile.to_owned(), workspace))
     }
 
     pub fn record(&self, document: &str, format: Format, name: &str, bytes: &[u8]) -> Result<(), Error> {
         self.0.record(document, format, name, bytes)
+    }
+
+    /// Record a verified snapshot, then request independent best-effort maintenance.
+    pub fn record_and_schedule_pack(&self, document: &str, format: Format, name: &str, bytes: &[u8]) -> Result<(), Error> {
+        self.record(document, format, name, bytes)?;
+        pack_worker::schedule(&self.1, self.2, document, format, name);
+        Ok(())
     }
 
     pub fn read(&self, document: &str, format: Format, name: &str) -> Result<Option<Vec<u8>>, Error> {

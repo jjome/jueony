@@ -58,7 +58,8 @@ impl WorkspaceHistory {
     pub(crate) fn record_verified(
         &self, document: &str, name: &str, receipt: &SaveReceipt, bytes: &[u8],
     ) -> Result<(), HistoryError> {
-        self.0.record(document, history_format(receipt.format), name, bytes).map_err(HistoryError::Backend)
+        self.0.record_and_schedule_pack(document, history_format(receipt.format), name, bytes)
+            .map_err(HistoryError::Backend)
     }
 
     pub fn read(&self, document: &str, format: DocumentFormat, name: &str) -> Result<Option<Vec<u8>>, HistoryError> {

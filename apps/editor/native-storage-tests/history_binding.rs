@@ -105,3 +105,59 @@ fn history_restore_publishes_exact_named_versions_only_to_new_destinations() {
         assert_eq!(fs::read(source).unwrap(), edited);
     }
 }
+
+#[test]
+fn verified_save_callback_returns_before_worker_publishes_and_survives_pack_failure() {
+    let scratch = tempfile::tempdir().unwrap();
+    let blocked = NonZeroU64::new(1).unwrap();
+    let healthy = NonZeroU64::new(2).unwrap();
+    let failed = WorkspaceHistory::open((scratch.path(), blocked)).unwrap();
+    let success = WorkspaceHistory::open((scratch.path(), healthy)).unwrap();
+    let root = scratch.path().join("DocumentHistory");
+    let obstructed = root.join("workspace-1.git/objects/pack");
+    let published = root.join("workspace-2.git/objects/pack");
+    let lock = |workspace| {
+        let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(root.join(format!("workspace-{workspace}.git/jueony-pack.lock"))).unwrap();
+        file.lock().unwrap();
+        file
+    };
+    let hold_failed = lock(blocked);
+    let hold_success = lock(healthy);
+    let count_packs = || fs::read_dir(&published).unwrap().filter(|entry| {
+        entry.as_ref().unwrap().path().extension().is_some_and(|extension| extension == "idx")
+    }).count();
+    for (workspace, history) in [(blocked, &failed), (healthy, &success)] {
+        for (extension, file_format, format, original, _) in FIXTURES {
+            let path = scratch.path().join(format!("doc-{workspace}.{extension}"));
+            let mut binding = FileBinding::new_target(path.clone()).unwrap();
+            let version = DocumentVersion { document: DocumentId(1), revision: 1 };
+            let (receipt, recorded) = binding.save_with_history(version, original, |receipt, verified| {
+                assert_eq!(receipt.format, file_format);
+                history.record_and_schedule_pack("doc", format, "first", verified)
+            }).unwrap();
+            recorded.unwrap();
+            assert_eq!(receipt.path, path);
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
+    }
+    assert_eq!(count_packs(), 0);
+    fs::remove_dir(&obstructed).unwrap();
+    fs::write(&obstructed, b"blocked").unwrap();
+    drop(hold_failed);
+    drop(hold_success);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while count_packs() < 2 {
+        assert!(std::time::Instant::now() < deadline, "pack worker did not publish both formats");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(fs::read(&obstructed).unwrap(), b"blocked");
+    fs::remove_file(&obstructed).unwrap();
+    fs::create_dir(&obstructed).unwrap();
+    for workspace in [blocked, healthy] {
+        let readback = WorkspaceHistory::open_existing((scratch.path(), workspace)).unwrap().unwrap();
+        for (_, _, format, original, _) in FIXTURES {
+            assert_eq!(readback.read("doc", format, "first").unwrap().as_deref(), Some(original));
+        }
+    }
+}

@@ -1,4 +1,4 @@
-use crate::{Error, Format, History, git_error, version_prefix};
+use crate::{Error, Format, History, git_error, version_prefix, version_ref};
 use gix::{ObjectId, objs::{Data, Kind}};
 use gix_pack::{Bundle, data::{Version, output::{Count, Entry, bytes::FromEntriesIter}}};
 use std::{collections::BTreeSet, fs::{self, OpenOptions}, io, sync::atomic::{AtomicBool, Ordering}};
@@ -11,7 +11,16 @@ impl History {
     /// A worker opens its own History handle. Pack writers serialize independently of saves.
     /// References and loose files are retained, including on error.
     pub fn pack_versions(&self, document: &str, format: Format, cancel: &AtomicBool) -> Result<usize, Error> {
-        let prefix = version_prefix(document, format)?;
+        self.pack_matching(&version_prefix(document, format)?, false, cancel)
+    }
+
+    pub(crate) fn pack_version(
+        &self, document: &str, format: Format, name: &str, cancel: &AtomicBool,
+    ) -> Result<usize, Error> {
+        self.pack_matching(&version_ref(document, format, name)?, true, cancel)
+    }
+
+    fn pack_matching(&self, prefix: &str, exact: bool, cancel: &AtomicBool) -> Result<usize, Error> {
         let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
             .open(self.0.git_dir().join("jueony-pack.lock")).map_err(Error::Io)?;
         lock.lock().map_err(Error::Io)?;
@@ -24,7 +33,11 @@ impl History {
             if index >= MAX_OBJECTS {
                 return Err(pack_too_large());
             }
-            let id = reference.map_err(Error::Git)?.try_id().ok_or(Error::SymbolicVersion)?.detach();
+            let reference = reference.map_err(Error::Git)?;
+            if exact && &reference.name().as_bstr()[..] != prefix.as_bytes() {
+                continue;
+            }
+            let id = reference.try_id().ok_or(Error::SymbolicVersion)?.detach();
             if !self.add_pack_object(&mut objects, &mut bytes, id)? {
                 continue;
             }
@@ -44,6 +57,9 @@ impl History {
                     }
                 }
                 _ => return Err(Error::InvalidVersion),
+            }
+            if exact {
+                break;
             }
         }
         if objects.is_empty() {

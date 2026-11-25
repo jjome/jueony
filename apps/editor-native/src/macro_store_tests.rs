@@ -1040,3 +1040,78 @@ fn final_two_line_store_shares_gate_and_preserves_legacy_on_failure() {
     assert_eq!(fs::read(&legacy).unwrap(), old_bytes);
     assert_eq!(reopened.load_final_two_line_recording(other, "동명").unwrap(), Some(hwpx));
 }
+
+#[test]
+fn final_two_line_exchange_is_reviewed_scoped_and_never_replaces_targets() {
+    use super::final_two_line::{FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording};
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "교환");
+    let other = new_workspace(scratch.path(), "다른 업무");
+    let sender = scratch.path().join("sender");
+    let receiver = scratch.path().join("receiver");
+    fs::create_dir(&sender).unwrap();
+    fs::create_dir(&receiver).unwrap();
+    let sender = MacroStore::open(&sender).unwrap();
+    let receiver = MacroStore::open(&receiver).unwrap();
+    let recipe = FinalTwoLineRecording {
+        format: FinalTwoLineFormat::Hwp,
+        source: "기존🙂".into(),
+        lines: ["첫 줄".into(), "둘째 줄".into()],
+        local_style: "본문".into(), english_style: "Body".into(),
+        direction: FinalTwoLineDirection::Ltr, resolved_format: Some([42; 32]),
+    };
+    let legacy = FinalTwoLineRecording { resolved_format: None, ..recipe.clone() };
+    sender.save_final_two_line_recording(workspace, "v1", &legacy).unwrap();
+    let output = scratch.path().join("n039.json");
+    assert!(matches!(sender.export_final_two_line_recording(workspace, "v1", &legacy, &output),
+        Err(MacroStoreError::InvalidRecording)));
+    assert!(!output.exists());
+
+    for (name, format) in [("HWP", FinalTwoLineFormat::Hwp), ("HWPX", FinalTwoLineFormat::Hwpx)] {
+        let recipe = FinalTwoLineRecording { format, ..recipe.clone() };
+        sender.save_final_two_line_recording(workspace, name, &recipe).unwrap();
+        let output = scratch.path().join(format!("{name}.json"));
+        fs::write(&output, b"keep").unwrap();
+        assert!(sender.export_final_two_line_recording(workspace, name, &recipe, &output).is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"keep");
+        fs::remove_file(&output).unwrap();
+        let stale = FinalTwoLineRecording { resolved_format: Some([7; 32]), ..recipe.clone() };
+        assert!(matches!(sender.export_final_two_line_recording(workspace, name, &stale, &output),
+            Err(MacroStoreError::ChangedSnapshot)));
+        sender.export_final_two_line_recording(workspace, name, &recipe, &output).unwrap();
+        let bytes = fs::read(&output).unwrap();
+        assert!(matches!(MacroStore::preview_final_two_line_import(&output, other), Err(MacroStoreError::WrongWorkspace)));
+        assert!(MacroStore::preview_definition_export(&output, workspace).is_err());
+        let reviewed = MacroStore::preview_final_two_line_import(&output, workspace).unwrap();
+        assert_eq!((reviewed.name(), reviewed.recipe()), (name, &recipe));
+        let mut package: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        package["recording"]["recipe"]["lines"][1] = json!("바뀐 줄");
+        fs::write(&output, serde_json::to_vec(&package).unwrap()).unwrap();
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::ChangedSnapshot)));
+        fs::write(&output, b"{broken").unwrap();
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::CorruptSnapshot)));
+        fs::write(&output, &bytes).unwrap();
+
+        let existing = receiver.save(workspace, name, "a", "b").unwrap();
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::NameInUse)));
+        assert!(receiver.remove(workspace, &existing).unwrap());
+        let records = receiver.workspace_path(workspace, "final-two-line-recordings.json").unwrap();
+        if records.exists() {
+            let old = fs::read(&records).unwrap();
+            let blocker = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE).open(&records).unwrap();
+            assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+                Err(MacroStoreError::Io(_))));
+            assert_eq!(fs::read(&records).unwrap(), old);
+            drop(blocker);
+        }
+        receiver.import_final_two_line_recording(&output, workspace, &reviewed).unwrap();
+        assert_eq!(receiver.load_final_two_line_recording(workspace, name).unwrap(), Some(recipe));
+        assert!(matches!(receiver.import_final_two_line_recording(&output, workspace, &reviewed),
+            Err(MacroStoreError::NameInUse)));
+        assert_eq!(receiver.load_final_two_line_recording(other, name).unwrap(), None);
+        assert_eq!(fs::read(&output).unwrap(), bytes);
+    }
+}

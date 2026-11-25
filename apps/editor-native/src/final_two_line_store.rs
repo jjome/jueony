@@ -1,9 +1,12 @@
 use super::{
-    MAX_DEFINITIONS, MacroStore, MacroStoreError, Snapshot, SnapshotHeader,
+    MAX_DEFINITIONS, MAX_SNAPSHOT_BYTES, MacroStore, MacroStoreError, Snapshot, SnapshotHeader,
     lock_writers, snapshot_bytes, valid_name,
 };
 use crate::workspaces::{CheckedDirectory, WorkspaceId};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{io::Write, path::Path};
+use tempfile::NamedTempFile;
 
 const LEGACY_SCHEMA: u32 = 1;
 const SCHEMA: u32 = 2;
@@ -87,6 +90,12 @@ impl MacroStore {
     pub fn save_final_two_line_recording(
         &self, workspace: WorkspaceId, name: &str, recipe: &FinalTwoLineRecording,
     ) -> Result<(), MacroStoreError> {
+        self.save_final_two_line_entry(workspace, name, recipe, false)
+    }
+
+    fn save_final_two_line_entry(
+        &self, workspace: WorkspaceId, name: &str, recipe: &FinalTwoLineRecording, importing: bool,
+    ) -> Result<(), MacroStoreError> {
         if !valid_name(name) {
             return Err(MacroStoreError::InvalidName);
         }
@@ -99,8 +108,19 @@ impl MacroStore {
         let _writer = lock_writers(&lock)?;
         let previous = snapshot_bytes(&path)?;
         let mut entries = decode(previous.as_deref(), workspace)?;
+        let _definition_writer = if importing {
+            let lock = lock_writers(&self.workspace_path(workspace, "lock")?)?;
+            if self.list(workspace)?.iter().any(|definition| definition.name() == name)
+                || self.load_recording(workspace, name)?.is_some()
+            {
+                return Err(MacroStoreError::NameInUse);
+            }
+            Some(lock)
+        } else {
+            None
+        };
         let index = match entries.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
-            Ok(index) if entries[index].recipe == *recipe => return Ok(()),
+            Ok(index) if !importing && entries[index].recipe == *recipe => return Ok(()),
             Ok(_) => return Err(MacroStoreError::NameInUse),
             Err(index) => index,
         };
@@ -115,6 +135,109 @@ impl MacroStore {
         };
         self.publish(&path, previous.as_deref(), workspace, schema, &entries, decode)
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Exchange {
+    kind: ExchangeKind,
+    schema: u32,
+    workspace: WorkspaceId,
+    recording: Entry,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ExchangeKind { FinalTwoLineRecording }
+
+pub struct FinalTwoLineImport {
+    digest: [u8; 32],
+    exchange: Exchange,
+}
+
+impl FinalTwoLineImport {
+    pub fn name(&self) -> &str { &self.exchange.recording.name }
+    pub fn recipe(&self) -> &FinalTwoLineRecording { &self.exchange.recording.recipe }
+}
+
+impl MacroStore {
+    pub fn export_final_two_line_recording(
+        &self, workspace: WorkspaceId, name: &str, reviewed: &FinalTwoLineRecording, target: &Path,
+    ) -> Result<(), MacroStoreError> {
+        exchange_path(target)?;
+        if !reviewed.valid() || reviewed.resolved_format.is_none() {
+            return Err(MacroStoreError::InvalidRecording);
+        }
+        let source_lock = self.workspace_path(workspace, "recordings.lock")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _writer = lock_writers(&source_lock)?;
+        if self.load_final_two_line_recording(workspace, name)?.as_ref() != Some(reviewed) {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+
+        let parent = target.parent().ok_or(MacroStoreError::InvalidEntry)?;
+        let directory = CheckedDirectory::open_for_store(parent)?;
+        let parent = directory.canonical_path()?;
+        let target = parent.join(target.file_name().ok_or(MacroStoreError::InvalidEntry)?);
+        let exchange = Exchange {
+            kind: ExchangeKind::FinalTwoLineRecording, schema: SCHEMA, workspace,
+            recording: Entry { name: name.to_owned(), recipe: reviewed.clone() },
+        };
+        let bytes = serde_json::to_vec(&exchange).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+        if bytes.len() > MAX_SNAPSHOT_BYTES {
+            return Err(MacroStoreError::TooLarge);
+        }
+        let mut file = NamedTempFile::new_in(&parent)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(target).map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    pub fn preview_final_two_line_import(
+        source: &Path, workspace: WorkspaceId,
+    ) -> Result<FinalTwoLineImport, MacroStoreError> {
+        exchange_path(source)?;
+        if workspace.get() == 0 {
+            return Err(MacroStoreError::InvalidWorkspace);
+        }
+        let bytes = snapshot_bytes(source)?.ok_or(MacroStoreError::InvalidEntry)?;
+        let exchange: Exchange = serde_json::from_slice(&bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+        if exchange.schema != SCHEMA {
+            return Err(MacroStoreError::UnsupportedSchema(exchange.schema));
+        }
+        if exchange.workspace != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        let Entry { name, recipe } = &exchange.recording;
+        if !valid_name(name) || !recipe.valid() || recipe.resolved_format.is_none() {
+            return Err(MacroStoreError::InvalidRecording);
+        }
+        Ok(FinalTwoLineImport { digest: Sha256::digest(&bytes).into(), exchange })
+    }
+
+    pub fn import_final_two_line_recording(
+        &self, source: &Path, workspace: WorkspaceId, approved: &FinalTwoLineImport,
+    ) -> Result<(), MacroStoreError> {
+        if approved.exchange.workspace != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        let current = Self::preview_final_two_line_import(source, workspace)?;
+        if current.digest != approved.digest {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+        self.save_final_two_line_entry(workspace, current.name(), current.recipe(), true)
+    }
+}
+
+fn exchange_path(path: &Path) -> Result<(), MacroStoreError> {
+    if !path.is_absolute()
+        || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        || !path.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))
+    {
+        return Err(MacroStoreError::InvalidEntry);
+    }
+    Ok(())
 }
 
 fn decode(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Entry>, MacroStoreError> {

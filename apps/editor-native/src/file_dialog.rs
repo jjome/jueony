@@ -164,6 +164,21 @@ pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<Path
     selected_filesystem_path(&dialog, owner)
 }
 
+pub(crate) fn final_two_line_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("두 줄 업무 기록 (*.json)"), pszSpec: w!("*.json") }];
+    let dialog: IFileDialog = if exporting {
+        configured_output_dialog(&filters, 1, w!("json"), w!("두 줄 기록 내보내기"))?.into()
+    } else {
+        configured_input_dialog("두 줄 기록 가져오기", &filters)?.into()
+    };
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = VIEW_BACKUP_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
 fn configured_workspace_export_dialog() -> Result<IFileOpenDialog, FileDialogError> {
     configured_input_dialog("이전 업무 파일 선택", &[COMDLG_FILTERSPEC {
         pszName: w!("업무 내보내기 (*.json)"),

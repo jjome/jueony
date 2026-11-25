@@ -43,6 +43,8 @@ const RUN_RECORDED_CELL: u16 = 634;
 const RECORD_CENTER: u16 = 635;
 const RUN_CENTER: u16 = 636;
 const ALIGNMENT_TARGET: u16 = 655;
+const EXPORT_MANUAL: u16 = 656;
+const IMPORT_MANUAL: u16 = 657;
 const ALIGNMENT_CHOICES: [(ParagraphAlignment, &str); 5] = [
     (ParagraphAlignment::Center, "가운데"),
     (ParagraphAlignment::Left, "왼쪽"),
@@ -81,6 +83,8 @@ pub(crate) enum MacroLibraryAction {
     RunFinalTwoLine(usize),
     ExportFinalTwoLine(usize),
     ImportFinalTwoLine,
+    ExportManual(usize),
+    ImportManual,
     ImportDefinition,
     Run(usize),
     RunCell(usize),
@@ -232,9 +236,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (RECORD_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::RecordFinalTwoLine),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
+        (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | DELETE, 0) => choose_displayed(window, state, id),
+        (EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -306,7 +311,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, _) => "정의 또는 기록을 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, DELETE] {
+    for id in [EXPORT_MANUAL, RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -361,6 +366,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
             MacroLibraryAction::RecordCenter(index, *target)
         },
         RUN_CENTER => MacroLibraryAction::RunCenter(index),
+        EXPORT_MANUAL => MacroLibraryAction::ExportManual(index),
         RECORD_MASTER_POSITION => MacroLibraryAction::RecordMasterPosition(index),
         RUN_MASTER_POSITION => MacroLibraryAction::RunMasterPosition(index),
         RECORD_TABLE_ROW_BREAK => MacroLibraryAction::RecordTableRowBreak(index),
@@ -458,7 +464,7 @@ fn native_template() -> Vec<u32> {
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
         (SAVE_BLANK_TABLE, BUTTON, [12, 371, 124, 18], TAB, "빈 표 레시피 저장"),
         (RECORD_CENTER, BUTTON, [12, 394, 124, 18], TAB, "문단 정렬 기록"),
-        (ALIGNMENT_TARGET, 0x0085, [278, 394, 92, 82], TAB | CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0, ""),
+        (ALIGNMENT_TARGET, 0x0085, [278, 532, 92, 82], TAB | CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0, ""),
         (RUN_CENTER, BUTTON, [145, 394, 124, 18], TAB, "문단 정렬 기록 실행"),
         (RECORD_MASTER_POSITION, BUTTON, [12, 417, 124, 18], TAB, "바탕쪽 위치 기록"),
         (RUN_MASTER_POSITION, BUTTON, [145, 417, 124, 18], TAB, "바탕쪽 위치 기록 실행"),
@@ -488,10 +494,12 @@ fn native_template() -> Vec<u32> {
         (RUN_RECTANGLE_AXIS, BUTTON, [278, 463, 92, 18], TAB, "사각형 기록 실행"),
         (RECORD_SIMPLE_ROW, BUTTON, [278, 486, 92, 18], TAB, "표 빈 행 기록"),
         (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),
+        (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "본문·정렬 기록 내보내기"),
+        (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "본문·정렬 기록 가져오기"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 540, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 561, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

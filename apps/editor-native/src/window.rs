@@ -4205,6 +4205,29 @@ impl WindowState {
             };
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions, &recordings)? else { return Ok(None) };
             match action {
+                MacroLibraryAction::ExportManual(index) => {
+                    let definition = definitions.get(index).ok_or("정의 목록에서 기록을 다시 선택하세요.")?;
+                    let store = store.as_ref().ok_or("업무 기록 저장소를 찾을 수 없습니다.")?;
+                    let recipe = store.load_recording(workspace, definition.name())?.ok_or("선택한 이름에 저장된 기록이 없습니다.")?;
+                    let Some(target) = file_dialog::manual_macro_exchange_path(hwnd, true).map_err(|error| error.to_string())? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    store.export_manual_recording(workspace, definition.name(), &recipe, &target)?;
+                    Ok(Some("본문·정렬 기록을 새 JSON 파일에 내보냈습니다."))
+                }
+                MacroLibraryAction::ImportManual => {
+                    use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
+                    let Some(source) = file_dialog::manual_macro_exchange_path(hwnd, false).map_err(|error| error.to_string())? else { return Ok(None) };
+                    let approved = MacroStore::preview_manual_import(&source, workspace)?;
+                    let body: Vec<_> = format!("업무: {}\n기록 이름: {}\n명령: {}\n\n같은 이름의 업무 정의에 기록을 추가할까요?",
+                        active.name(), approved.name(), approved.label()).encode_utf16().chain([0]).collect();
+                    if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("본문·정렬 기록 가져오기 확인"),
+                        MB_OKCANCEL | MB_DEFBUTTON2) } != IDOK {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    MacroStore::open(&location.ensure()?)?.import_manual_recording(&source, workspace, &approved)?;
+                    Ok(Some("이 업무에 본문·정렬 기록을 가져왔습니다."))
+                }
                 MacroLibraryAction::ExportFinalTwoLine(index) => {
                     let (name, recipe) = recordings.get(index).ok_or("내보낼 두 줄 기록을 다시 선택하세요.")?;
                     let Some(target) = file_dialog::final_two_line_exchange_path(hwnd, true).map_err(|error| error.to_string())? else { return Ok(None) };

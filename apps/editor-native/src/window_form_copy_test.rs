@@ -55,7 +55,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -2037,6 +2037,117 @@ fn native_simple_row_macro_records_replays_and_undoes() {
             window.state.preview.borrow_mut().restore_history(false);
             assert_eq!(version(), undone);
             assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_manual_json_exchange_replays_in_both_formats() {
+    use crate::file_dialog::VIEW_BACKUP_REQUEST;
+    use crate::selection::Direction;
+    use jueony_editor_native::{ParagraphAlignment, TextPosition, macro_replay::{BodySelectionProposal, DocumentMacro}};
+    use std::fs;
+
+    on_test_desktop("ManualExchange", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 교환" },
+        ).unwrap() else { panic!("workspace") };
+        let local = MacroStore::open(&directory).unwrap();
+        let sender = scratch.path().join("sender");
+        fs::create_dir(&sender).unwrap();
+        let sender = MacroStore::open(&sender).unwrap();
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let drive = |command, name: &str, path: &Path, save_cancel, approval: Option<bool>| {
+            let definitions = local.list(workspace).unwrap();
+            MACRO_INDEX.set(definitions.iter().position(|entry| entry.name() == name).unwrap());
+            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), save_cancel)));
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if let Some(accept) = approval {
+                steps.push_back(("본문·정렬 기록 가져오기 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for alignment in [None, Some(ParagraphAlignment::Center), Some(ParagraphAlignment::Right)] {
+                let mut editor = jueony_editor_native::open();
+                let blank = editor.create_document().unwrap();
+                let version = editor.replace_text(ReplaceText {
+                    version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "A synthetic",
+                }).unwrap();
+                let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Left).unwrap();
+                let name = format!("{ext}-{alignment:?}");
+                let doc = scratch.path().join(format!("{name}.{ext}"));
+                editor.save_new_file(version, doc.clone()).unwrap();
+                let original = fs::read(&doc).unwrap();
+                let recipe = if let Some(target) = alignment {
+                    DocumentMacro::align_paragraph(&editor, version, paragraph, target).unwrap()
+                } else {
+                    let mut recipe = DocumentMacro::default();
+                    let selected = TextRange { paragraph, bytes: 0..1 };
+                    let approved = BodySelectionProposal::preview(&editor, version, selected, "A", "B").unwrap().approve();
+                    recipe.record_approved_body(&mut editor, version, approved).unwrap();
+                    recipe
+                };
+                local.save(workspace, &name, "전", "후").unwrap();
+                sender.save_recording(workspace, &name, &recipe).unwrap();
+                let input = scratch.path().join(format!("{name}-input.json"));
+                let output = scratch.path().join(format!("{name}-output.json"));
+                sender.export_manual_recording(workspace, &name, &recipe, &input).unwrap();
+                let original_json = fs::read(&input).unwrap();
+                drive(657, &name, &input, false, Some(false));
+                assert!(local.load_recording(workspace, &name).unwrap().is_none());
+                let mut changed = original_json.clone();
+                changed.push(b' ');
+                REPLACE_EXCHANGE.set(Some((input.clone(), changed.clone())));
+                drive(657, &name, &input, false, Some(true));
+                assert!(local.load_recording(workspace, &name).unwrap().is_none());
+                assert_eq!(fs::read(&input).unwrap(), changed);
+                fs::write(&input, &original_json).unwrap();
+                drive(657, &name, &input, false, Some(true));
+                assert_eq!(local.load_recording(workspace, &name).unwrap(), Some(recipe));
+                drive(656, &name, &output, true, None);
+                assert!(!output.exists());
+                drive(656, &name, &output, false, None);
+                assert_eq!(fs::read(&output).unwrap(), original_json);
+                fs::write(&output, b"occupied").unwrap();
+                drive(656, &name, &output, false, None);
+                assert_eq!(fs::read(&output).unwrap(), b"occupied");
+
+                window.state.open_document_path(window.hwnd, doc.clone());
+                let mut preview = window.state.preview.borrow_mut();
+                if alignment.is_none() {
+                    preview.return_from_story(TextPosition { paragraph, byte: 0 });
+                    preview.move_horizontal(Direction::Right, true);
+                }
+                let initial = preview.paragraph_snapshot().unwrap().version;
+                drop(preview);
+                let (command, title) = if alignment.is_some() { (636, "문단 정렬 확인") }
+                    else { (629, "본문 선택 치환 확인") };
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", command), (title, IDOK.0 as usize),
+                ]), None, true);
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.paragraph_snapshot().unwrap().version.revision, initial.revision + 1);
+                let saved = scratch.path().join(format!("{name}-applied.{ext}"));
+                preview.save_new_file(saved.clone()).unwrap();
+                drop(preview);
+                let opened = editor.open_file(saved).unwrap();
+                if let Some(target) = alignment {
+                    assert_eq!(editor.paragraph_alignment(opened, paragraph), Ok(target));
+                } else {
+                    assert_eq!(editor.paragraph(opened, paragraph), Ok("B synthetic"));
+                }
+                assert_eq!(fs::read(&doc).unwrap(), original);
+            }
         }
     });
 }

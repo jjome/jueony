@@ -13,6 +13,8 @@ use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 #[path = "final_two_line_store.rs"]
 pub mod final_two_line;
+#[path = "manual_macro_exchange.rs"]
+pub mod manual_exchange;
 #[path = "macro_store_diagnostic.rs"]
 mod diagnostic;
 

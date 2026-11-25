@@ -177,23 +177,12 @@ impl MacroStore {
             return Err(MacroStoreError::ChangedSnapshot);
         }
 
-        let parent = target.parent().ok_or(MacroStoreError::InvalidEntry)?;
-        let directory = CheckedDirectory::open_for_store(parent)?;
-        let parent = directory.canonical_path()?;
-        let target = parent.join(target.file_name().ok_or(MacroStoreError::InvalidEntry)?);
         let exchange = Exchange {
             kind: ExchangeKind::FinalTwoLineRecording, schema: SCHEMA, workspace,
             recording: Entry { name: name.to_owned(), recipe: reviewed.clone() },
         };
         let bytes = serde_json::to_vec(&exchange).map_err(|_| MacroStoreError::CorruptSnapshot)?;
-        if bytes.len() > MAX_SNAPSHOT_BYTES {
-            return Err(MacroStoreError::TooLarge);
-        }
-        let mut file = NamedTempFile::new_in(&parent)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        file.persist_noclobber(target).map_err(|error| error.error)?;
-        Ok(())
+        publish_exchange(target, &bytes)
     }
 
     pub fn preview_final_two_line_import(
@@ -239,7 +228,22 @@ impl MacroStore {
     }
 }
 
-fn open_exchange_source(path: &Path, share_mode: u32) -> Result<File, MacroStoreError> {
+pub(super) fn publish_exchange(target: &Path, bytes: &[u8]) -> Result<(), MacroStoreError> {
+    let parent = target.parent().ok_or(MacroStoreError::InvalidEntry)?;
+    let directory = CheckedDirectory::open_for_store(parent)?;
+    let parent = directory.canonical_path()?;
+    let target = parent.join(target.file_name().ok_or(MacroStoreError::InvalidEntry)?);
+    if bytes.len() > MAX_SNAPSHOT_BYTES {
+        return Err(MacroStoreError::TooLarge);
+    }
+    let mut file = NamedTempFile::new_in(&parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(target).map_err(|error| error.error)?;
+    Ok(())
+}
+
+pub(super) fn open_exchange_source(path: &Path, share_mode: u32) -> Result<File, MacroStoreError> {
     exchange_path(path)?;
     let file = OpenOptions::new().read(true).share_mode(share_mode)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
@@ -251,7 +255,7 @@ fn open_exchange_source(path: &Path, share_mode: u32) -> Result<File, MacroStore
     Ok(file)
 }
 
-fn exchange_path(path: &Path) -> Result<(), MacroStoreError> {
+pub(super) fn exchange_path(path: &Path) -> Result<(), MacroStoreError> {
     if !path.is_absolute()
         || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
         || !path.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))

@@ -1242,6 +1242,37 @@ impl DocumentMacro {
     }
 
     #[cfg(windows)]
+    pub(crate) fn manual_exchange_label(&self) -> Option<&'static str> {
+        if !self.variables.is_empty() || !self.is_valid_recording() {
+            return None;
+        }
+        match self.commands.as_slice() {
+            [Command::Replace { start, end, paragraph_before, replacement, .. }] => {
+                let before = paragraph_before.get(*start..*end)?;
+                if before == replacement || replacement.chars().any(char::is_control) {
+                    return None;
+                }
+                if start == end {
+                    let adjacent = paragraph_before[..*start].ends_with('\t') || paragraph_before[*start..].starts_with('\t');
+                    if !adjacent || replacement.chars().count() != 1 {
+                        return None;
+                    }
+                }
+                Some("본문 단일 범위 편집")
+            }
+            [Command::CenterParagraph(_)] => Some("가운데 정렬"),
+            [Command::AlignParagraph { target, .. }] => match target {
+                crate::ParagraphAlignment::Left => Some("왼쪽 정렬"),
+                crate::ParagraphAlignment::Right => Some("오른쪽 정렬"),
+                crate::ParagraphAlignment::Justify => Some("양쪽 정렬"),
+                crate::ParagraphAlignment::Distribute => Some("배분 정렬"),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(windows)]
     pub(crate) fn is_valid_recording(&self) -> bool {
         self.variables.keys().all(|name| valid_variable_name(name))
             && self.commands.iter().all(|command| match command {

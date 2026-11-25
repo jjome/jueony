@@ -209,12 +209,20 @@ pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<Path
 }
 
 pub(crate) fn final_two_line_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, exporting, w!("두 줄 업무 기록 (*.json)"), w!("두 줄 기록 내보내기"), "두 줄 기록 가져오기")
+}
+
+pub(crate) fn manual_macro_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, exporting, w!("본문·정렬 기록 (*.json)"), w!("본문·정렬 기록 내보내기"), "본문·정렬 기록 가져오기")
+}
+
+fn macro_exchange_path(owner: HWND, exporting: bool, filter: PCWSTR, save_title: PCWSTR, open_title: &str) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let filters = [COMDLG_FILTERSPEC { pszName: w!("두 줄 업무 기록 (*.json)"), pszSpec: w!("*.json") }];
+    let filters = [COMDLG_FILTERSPEC { pszName: filter, pszSpec: w!("*.json") }];
     let dialog: IFileDialog = if exporting {
-        configured_output_dialog(&filters, 1, w!("json"), w!("두 줄 기록 내보내기"))?.into()
+        configured_output_dialog(&filters, 1, w!("json"), save_title)?.into()
     } else {
-        configured_input_dialog("두 줄 기록 가져오기", &filters)?.into()
+        configured_input_dialog(open_title, &filters)?.into()
     };
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = VIEW_BACKUP_REQUEST.take() {

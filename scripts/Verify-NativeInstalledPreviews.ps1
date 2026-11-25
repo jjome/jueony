@@ -10,6 +10,7 @@ param(
     [string]$DocumentCliSha256,
     [string]$PdfInfo,
     [string]$SparsePdfFixture,
+    [string]$SparsePdfRange = '1,3,5',
     [switch]$ReverseSparsePdf,
     [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1663,1664,1665,1666,1667,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
@@ -677,9 +678,10 @@ public sealed class EditorShutdown : IDisposable {
         [JueonyPortableQa.Menu]::Command($window,1041)
         if ($SparsePdfFixture) {
             $range = Wait-EditorWindow $editor '인쇄 미리보기 범위'
-            if ([JueonyPortableQa.Menu]::Owner($range) -ne $window -or ![JueonyPortableQa.Menu]::SetDialogText($range,610,'1,3,5')) {
+            if ([JueonyPortableQa.Menu]::Owner($range) -ne $window -or ![JueonyPortableQa.Menu]::SetDialogText($range,610,$SparsePdfRange)) {
                 throw 'Could not enter the sparse range.'
             }
+            "Entered sparse range: $SparsePdfRange"
             End-Dialog $range 1
             $order = Wait-EditorWindow $editor '인쇄할 쪽과 순서'
             if ([JueonyPortableQa.Menu]::Owner($order) -ne $window -or

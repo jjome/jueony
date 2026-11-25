@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, EndDialog,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, ES_WANTRETURN, EndDialog,
     GetCaretPos, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IDCANCEL, IDOK, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
     WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
@@ -60,7 +60,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original, None)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original, None, false)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -76,14 +76,14 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off, None).map(|(text, _)| text)
+    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off, None, false).map(|(text, _)| text)
 }
 
 pub(crate) fn edit_tracked_single_line(
     owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(),
-        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off }, None)?;
+        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off }, None, false)?;
     let range = units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -97,7 +97,7 @@ pub(crate) fn edit_text_box(
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let capture = if tracked { SelectionCapture::Edited } else { SelectionCapture::Off };
     let (edited, units) = show_native_text(owner, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용",
-        original, false, initial, capture, None)?;
+        original, false, initial, capture, None, false)?;
     let range = edited.as_deref().zip(units).and_then(|(text, (anchor, focus))| {
         let byte = |offset| text.char_indices().map(|(index, _)| index).chain([text.len()])
             .find(|&index| text[..index].encode_utf16().count() == offset);
@@ -114,7 +114,7 @@ enum SelectionCapture {
 }
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None).map(|_| ())
+    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None, false).map(|_| ())
 }
 
 pub(crate) const STYLE_UP: u16 = 612;
@@ -130,12 +130,17 @@ pub(crate) fn edit_style_name(
     apply: &dyn Fn(usize) -> Result<(), &'static str>,
 ) -> Result<Option<String>, StoryDialogError> {
     show_native_text(owner, title, label, original, false, None,
-        SelectionCapture::Off, Some(StyleMove { available, apply })).map(|(text, _)| text)
+        SelectionCapture::Off, Some(StyleMove { available, apply }), false).map(|(text, _)| text)
+}
+
+pub(crate) fn edit_body_insert_paragraphs(owner: HWND) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, "본문 여러 문단 삽입 제안", "2~3문단을 줄마다 하나씩 입력하세요. 문구는 이 문서에만 사용됩니다.",
+        "", false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
 }
 
 fn show_native_text(
     owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
-    selection: Option<(usize, usize)>, capture: SelectionCapture, style_move: Option<StyleMove<'_>>,
+    selection: Option<(usize, usize)>, capture: SelectionCapture, style_move: Option<StyleMove<'_>>, multiline: bool,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -146,9 +151,9 @@ fn show_native_text(
     if !read_only && !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
-    let template = native_template(title, label, read_only, style_move.as_ref().map(|action| action.available));
+    let template = native_template(title, label, read_only, multiline, style_move.as_ref().map(|action| action.available));
     let state = DialogState {
-        style_move,
+        style_move, multiline,
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
         capture,
         directed_selection: Cell::new(None),
@@ -174,6 +179,7 @@ fn show_native_text(
 }
 
 struct DialogState<'a> {
+    multiline: bool,
     style_move: Option<StyleMove<'a>>,
     initial: Vec<u16>,
     applied: RefCell<Option<String>>,
@@ -254,15 +260,17 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
         let read = unsafe { GetWindowTextW(edit, &mut units) } as usize;
         if read == length {
             if let Ok(value) = String::from_utf16(&units[..read]) {
-                if valid_text(&value) {
+                if state.multiline || valid_text(&value) {
                     remember_selection(window, state);
+                    let value = if state.multiline { value.replace("\r\n", "\n") } else { value };
                     state.applied.replace(Some(value));
                     return unsafe { EndDialog(window, APPLY as isize) };
                 }
             }
         }
     }
-    unsafe { SetDlgItemTextW(window, MESSAGE.into(), w!("한 줄의 일반 텍스트를 입력하세요.")) }
+    let message = if state.multiline { w!("입력한 문구를 읽을 수 없습니다.") } else { w!("한 줄의 일반 텍스트를 입력하세요.") };
+    unsafe { SetDlgItemTextW(window, MESSAGE.into(), message) }
 }
 
 fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
@@ -415,7 +423,7 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template(title: &str, label: &str, read_only: bool, moves: Option<[bool; 2]>) -> Vec<u32> {
+fn native_template(title: &str, label: &str, read_only: bool, multiline: bool, moves: Option<[bool; 2]>) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
@@ -425,6 +433,15 @@ fn native_template(title: &str, label: &str, read_only: bool, moves: Option<[boo
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
             (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
                 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32, ""),
+        ])
+    } else if multiline {
+        (144, vec![
+            (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
+            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+                | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32, ""),
+            (APPLY, BUTTON, [160, 115, 62, 16], WS_TABSTOP.0, "확인"),
+            (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+            (MESSAGE, STATIC, [10, 116, 145, 14], 0, ""),
         ])
     } else {
         (100, vec![

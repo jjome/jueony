@@ -87,6 +87,22 @@ impl BodyParagraphInsertReview {
         Paragraph { index: self.at.paragraph.index + offset, ..self.at.paragraph }
     }
 
+    pub(crate) fn check_target(
+        &self, editor: &Jueony, version: DocumentVersion, target: BodyInsertTarget,
+    ) -> Result<(), AgentEditError> {
+        if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || version.document != self.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if version != self.version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if target.position()? != self.at {
+            return Err(AgentEditError::ChangedContext);
+        }
+        self.capture.validate_context(editor, version)?;
+        verify_bound_source(editor, version)
+    }
+
     fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let paragraph = self.at.paragraph;
         let style = editor.paragraph_style(self.version, paragraph).map_err(document_error)?;
@@ -127,16 +143,7 @@ impl ApprovedBodyParagraphInsert {
         self, editor: &mut Jueony, version: DocumentVersion, target: BodyInsertTarget,
     ) -> Result<EditReceipt, AgentEditError> {
         let review = self.0;
-        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if version != review.version {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if target.position()? != review.at {
-            return Err(AgentEditError::ChangedContext);
-        }
-        review.capture.validate_context(editor, version)?;
+        review.check_target(editor, version, target)?;
         review.preflight(editor)?;
         editor.paste_body(version, review.at, review.at, &review.insertion).map_err(document_error)
     }

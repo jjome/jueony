@@ -1833,6 +1833,44 @@ impl Preview {
         Ok((snapshot.version, self.caret))
     }
 
+    pub(crate) fn agent_body_insert_position(&self) -> Result<(DocumentVersion, TextPosition), AgentEditError> {
+        if self.block_selection_active() || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
+            || self.pending_high_surrogate.is_some()
+        {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        self.body_insertion().map_err(crate::agent_review::document_error)
+    }
+
+    pub(crate) fn prepare_agent_body_insert(
+        &self, captured: (DocumentVersion, TextPosition), insertion: &str,
+    ) -> Result<crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview, AgentEditError> {
+        use crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview;
+        if self.agent_body_insert_position()? != captured {
+            return Err(AgentEditError::ChangedContext);
+        }
+        BodyParagraphInsertReview::prepare(&self.editor, captured.0, body_insert_target(captured.1),
+            insertion, self.preferred_format())
+    }
+
+    pub(crate) fn check_agent_body_insert(
+        &self, review: &crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview,
+    ) -> Result<(), AgentEditError> {
+        let (version, at) = self.agent_body_insert_position()?;
+        review.check_target(&self.editor, version, body_insert_target(at))
+    }
+
+    pub(crate) fn apply_agent_body_insert(
+        &mut self, review: crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview,
+    ) -> Result<bool, AgentEditError> {
+        let (version, at) = self.agent_body_insert_position()?;
+        let receipt = review.approve().apply(&mut self.editor, version, body_insert_target(at))?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(true)
+    }
+
     pub(crate) fn can_insert_page_break(&self) -> bool {
         self.body_insertion().is_ok_and(|(version, at)| self.editor.can_insert_page_break(version, at))
     }
@@ -4493,6 +4531,12 @@ impl Preview {
         self.cell_focus = None;
         self.page = page.ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+    }
+}
+
+fn body_insert_target(at: TextPosition) -> crate::agent_review::body_paragraph_insert::BodyInsertTarget {
+    crate::agent_review::body_paragraph_insert::BodyInsertTarget {
+        location: DocumentSourceLocation::Body(at.paragraph), anchor: None, caret: at.byte,
     }
 }
 

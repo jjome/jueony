@@ -84,17 +84,36 @@ mod tests {
 
     fn exercise() {
         use jueony_editor_native::{DocumentFormat, open};
+        use sha2::{Digest, Sha256};
         let window = Window::create().unwrap();
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = open();
-        let fixture = editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap();
+        let fixture_bytes = include_bytes!("../tests/fixtures/section-default-tabs.hwpx");
+        let fixture = editor.open_document(fixture_bytes).unwrap();
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, 12, 12);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header().unwrap().write_image_data(&[123, 61, 227].repeat(144)).unwrap();
+        }
+        let image_sha: [u8; 32] = Sha256::digest(&image).into();
+        let mut image_fixture = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+        let first = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+        image_fixture.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+            range: rhwp_wrap::TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "FIRST PAGE TEXTSECOND PAGE TEXT",
+        }).unwrap();
+        image_fixture.insert_page_break(rhwp_wrap::TextPosition { paragraph: first, byte: "FIRST PAGE TEXT".len() }).unwrap();
         let common = "#12AB34, #3490E5, 90";
         let odd_value = "#F5317B, #3490E5, 0";
+        let even_value = "#12AB34, #F5317B, 180";
         let even = Some(BackgroundParity::Even);
         let odd = Some(BackgroundParity::Odd);
         for (format, suffix) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = editor.encode_document(fixture, format).unwrap();
+            let baseline = editor.open_document(&original).unwrap();
             let source = scratch.path().join(format!("source.{suffix}"));
             std::fs::write(&source, &original).unwrap();
             {
@@ -109,16 +128,20 @@ mod tests {
             assert_eq!(window.state.preview.borrow().current_page_gradient(odd), Ok(before));
             answer(window.hwnd, MenuCommand::SectionPageGradient, Some(common));
             answer(window.hwnd, MenuCommand::SectionOddGradient, Some(odd_value));
-            answer(window.hwnd, MenuCommand::SectionEvenGradient, Some(common));
-            assert_eq!(window.state.preview.borrow().current_page_gradient(odd).unwrap().0.0.revision, before.0.0.revision + 2);
+            answer(window.hwnd, MenuCommand::SectionEvenGradient, Some(even_value));
+            assert_eq!(window.state.preview.borrow().current_page_gradient(odd).unwrap().0.0.revision, before.0.0.revision + 3);
             window.state.first_frame.set(false);
             window.draw_initial_frame().unwrap();
             let output = scratch.path().join(format!("gradient.{suffix}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
             assert_eq!(editor.section_page_gradient(saved, 0, odd), Ok(parse_gradient(odd_value)));
-            assert_eq!(editor.section_page_gradient(saved, 0, even), Ok(parse_gradient(common)));
+            assert_eq!(editor.section_page_gradient(saved, 0, even), Ok(parse_gradient(even_value)));
             assert_eq!(editor.section_page_gradient(saved, 1, None), Ok(None));
+            assert_eq!(editor.page_layout(saved, 1..2), editor.page_layout(baseline, 1..2));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            assert_eq!(window.state.preview.borrow().current_page_gradient(odd).unwrap().1, parse_gradient(odd_value));
+            assert_eq!(window.state.preview.borrow().current_page_gradient(even).unwrap().1, parse_gradient(common));
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             assert_eq!(window.state.preview.borrow().current_page_gradient(odd).unwrap().1, parse_gradient(common));
             let before = window.state.preview.borrow().current_page_gradient(odd).unwrap();
@@ -142,6 +165,24 @@ mod tests {
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             assert_eq!(window.state.preview.borrow().current_page_gradient(even).unwrap().1, parse_gradient(common));
             assert_eq!(std::fs::read(source).unwrap(), original);
+
+            let image_source = scratch.path().join(format!("image-protected.{suffix}"));
+            let wire = if format == DocumentFormat::Hwp { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+            let protected = editor.open_document(&image_fixture.encode(wire).unwrap()).unwrap();
+            let protected = editor.set_section_png_background(protected, 0, &image, image_sha).unwrap();
+            let image_input = editor.encode_document(protected, format).unwrap();
+            let image_original = editor.open_document(&image_input).unwrap();
+            assert_eq!(editor.section_png_background_sha256(image_original, 0), Ok(Some(image_sha)));
+            std::fs::write(&image_source, &image_input).unwrap();
+            window.state.preview.borrow_mut().open_file(image_source.clone()).unwrap();
+            let version = window.state.preview.borrow().body_insertion().unwrap().0;
+            assert!(window.state.preview.borrow().current_page_gradient(None).is_err());
+            assert!(window.state.preview.borrow().current_solid_background(None).is_err());
+            for command in [MenuCommand::SectionPageGradient, MenuCommand::SectionSolidBackground] {
+                unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+                assert_eq!(window.state.preview.borrow().body_insertion().unwrap().0, version);
+            }
+            assert_eq!(std::fs::read(image_source).unwrap(), image_input);
         }
     }
 

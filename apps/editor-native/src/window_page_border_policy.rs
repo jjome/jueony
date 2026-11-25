@@ -81,11 +81,16 @@ mod tests {
     fn exercise() {
         let window = Window::create().unwrap();
         let mut editor = jueony_editor_native::open();
-        let fixture = editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap();
+        let fixture_bytes = include_bytes!("../tests/fixtures/section-default-tabs.hwpx");
+        let fixture = editor.open_document(fixture_bytes).unwrap();
+        let protected = editor.open_document(fixture_bytes).unwrap();
+        let protected = editor.set_section_master_line(protected, 0, Some("보호 바탕쪽")).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         for (format, suffix) in [(jueony_editor_native::DocumentFormat::Hwp, "hwp"), (jueony_editor_native::DocumentFormat::Hwpx, "hwpx")] {
             let input = scratch.path().join(format!("source.{suffix}"));
             let original = editor.encode_document(fixture, format).unwrap();
+            let baseline = editor.open_document(&original).unwrap();
+            let neighbor = editor.section_page_border_policy(baseline, 1).unwrap();
             std::fs::write(&input, &original).unwrap();
             {
                 let mut preview = window.state.preview.borrow_mut();
@@ -95,17 +100,37 @@ mod tests {
             let before = window.state.preview.borrow().current_section_page_border_policy().unwrap();
             answer(window.hwnd, None);
             assert_eq!(window.state.preview.borrow().current_section_page_border_policy(), Ok(before));
-            answer(window.hwnd, Some("1, 3, 1, 2"));
-            let after = window.state.preview.borrow().current_section_page_border_policy().unwrap();
-            assert_eq!(after.0.revision, before.0.revision + 1);
-            assert_eq!(Some(after.2), parse_policy("1, 3, 1, 2"));
-            let saved = scratch.path().join(format!("edited.{suffix}"));
-            window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
-            let reopened = editor.open_file(saved).unwrap();
-            assert_eq!(editor.section_page_border_policy(reopened, before.1), Ok(after.2));
-            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
-            assert_eq!(window.state.preview.borrow().current_section_page_border_policy().unwrap().2, before.2);
+            answer(window.hwnd, Some("3, 3, 1, 2"));
+            assert_eq!(window.state.preview.borrow().current_section_page_border_policy(), Ok(before));
+            for (name, input) in [("first-only", "1, 3, 1, 2"), ("except-first", "2, 0, 2, 1")] {
+                let before = window.state.preview.borrow().current_section_page_border_policy().unwrap();
+                answer(window.hwnd, Some(input));
+                let after = window.state.preview.borrow().current_section_page_border_policy().unwrap();
+                assert_eq!(after.0.revision, before.0.revision + 1);
+                assert_eq!(Some(after.2), parse_policy(input));
+                let saved = scratch.path().join(format!("{name}.{suffix}"));
+                window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                let reopened = editor.open_file(saved).unwrap();
+                assert_eq!(editor.section_page_border_policy(reopened, before.1), Ok(after.2));
+                assert_eq!(editor.section_page_border_policy(reopened, 1), Ok(neighbor));
+                assert_eq!(editor.page_layout(reopened, 1..2), editor.page_layout(baseline, 1..2));
+                unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+                assert_eq!(window.state.preview.borrow().current_section_page_border_policy().unwrap().2, before.2);
+                let undone = window.state.preview.borrow().current_section_page_border_policy();
+                unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+                assert_eq!(window.state.preview.borrow().current_section_page_border_policy(), undone);
+            }
             assert_eq!(std::fs::read(input).unwrap(), original);
+
+            let protected_file = scratch.path().join(format!("protected.{suffix}"));
+            let protected_bytes = editor.encode_document(protected, format).unwrap();
+            std::fs::write(&protected_file, &protected_bytes).unwrap();
+            window.state.preview.borrow_mut().open_file(protected_file.clone()).unwrap();
+            let version = window.state.preview.borrow().body_insertion().unwrap().0;
+            assert!(window.state.preview.borrow().current_section_page_border_policy().is_err());
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionPageBorderPolicy as usize)), None) };
+            assert_eq!(window.state.preview.borrow().body_insertion().unwrap().0, version);
+            assert_eq!(std::fs::read(protected_file).unwrap(), protected_bytes);
         }
     }
 

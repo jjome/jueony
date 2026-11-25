@@ -834,19 +834,24 @@ impl Preview {
         recording.preview_recorded_section(&self.editor, self.version, self.active_section())
     }
 
-    pub(crate) fn apply_section_macro(
-        &mut self, approved: ApprovedSectionPageSetup,
-    ) -> Result<DocumentMacro, ReplayError> {
+    pub(crate) fn apply_section_macro<P>(
+        &mut self, approved: ApprovedSectionPageSetup, publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
         if approved.section() != self.active_section() {
             return Err(ReplayError::ChangedSectionPageSetup);
         }
-        let mut recording = DocumentMacro::default();
-        let updated = recording.record_section_page_setup(&mut self.editor, self.version, approved)?;
+        let updated = match publish {
+            Some(publish) => match approved.record(&mut self.editor, self.version, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, self.version)?,
+        };
         if updated != self.version {
             self.cancel_pending_input();
             self.publish_page_setup(updated);
         }
-        Ok(recording)
+        Ok(Ok(()))
     }
 
     fn publish_page_setup(&mut self, updated: DocumentVersion) {
@@ -5877,9 +5882,8 @@ mod tests {
             let proposal = author.preview_section_macro(version, section, after).unwrap();
             assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
                 confirm_section_macro_edit(owner.0, proposal.review())).unwrap());
-            let recording = author.apply_section_macro(proposal.approve()).unwrap();
             let name = format!("구역 정의 {ext}");
-            store.save_recording(workspace, &name, &recording).unwrap();
+            author.apply_section_macro(proposal.approve(), Some(|recipe: &DocumentMacro| store.insert_recording(workspace, &name, recipe))).unwrap().unwrap();
             let recording = MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap().unwrap();
 
             let mut consumer = Preview::new().unwrap();
@@ -5895,7 +5899,7 @@ mod tests {
             let preview = consumer.preview_recorded_section(&recording).unwrap();
             assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
                 confirm_section_macro_edit(owner.0, preview.review())).unwrap());
-            consumer.apply_section_macro(preview.approve()).unwrap();
+            consumer.apply_section_macro(preview.approve(), None::<fn(&DocumentMacro) -> Result<(), ()>>).unwrap().unwrap();
             assert_eq!(consumer.version.revision, original_version.revision + 1);
             assert_eq!(consumer.current_page_setup().unwrap().2, after);
             assert!(consumer.preview_recorded_section(&recording).is_err());

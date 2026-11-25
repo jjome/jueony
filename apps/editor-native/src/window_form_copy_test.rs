@@ -25,6 +25,7 @@ thread_local! {
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static BEFORE_SECTION_RECORD_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
@@ -55,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -74,7 +75,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
                 SetDlgItemTextW(popup, 580, PCWSTR(rows.as_ptr())).unwrap();
                 SetDlgItemTextW(popup, 581, w!("2")).unwrap();
+            } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 564).is_ok() {
+                DRAFT_VALUES.with_borrow(|value| {
+                    if let Some(value) = value {
+                        SetDlgItemTextW(popup, 564, PCWSTR(value.as_ptr())).unwrap();
+                    }
+                });
             } else if GetDlgItem(Some(popup), 108).is_ok() {
+                if let Some(inject) = BEFORE_SECTION_RECORD_APPROVAL.take() { inject(); }
                 let read = |id| {
                     let mut text = [0; 256];
                     let len = GetDlgItemTextW(popup, id, &mut text) as usize;
@@ -2469,5 +2477,142 @@ fn native_plain_line_recording_reads_literal_text_and_replays() {
             assert_eq!(current().1, body);
             assert_eq!(std::fs::read(source).unwrap(), before);
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn section_page_setup_recording_keeps_edit_and_publication_atomic() {
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+    use jueony_editor_native::{PageLength, macro_replay::DocumentMacro};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    on_test_desktop("SectionPaperAtomic", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records_dir = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let store = MacroStore::open(&records_dir).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        let current = || window.state.preview.borrow().current_page_setup().unwrap();
+        let history = |redo| window.state.preview.borrow_mut().restore_history(redo);
+        let stamp = || {
+            let preview = window.state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            (snapshot.version, snapshot.paragraph, snapshot.caret, snapshot.anchor)
+        };
+        let run = |record: bool, approve: bool| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 620 } else { 621 })]);
+            if record { steps.push_back(("용지 설정", IDOK.0 as usize)); }
+            steps.push_back(("구역 용지 기록 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            run_macro_steps(&window, steps, None, true);
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = "a-paper";
+            store.save(workspace, name, "원본", "변경").unwrap();
+            let mut legacy = DocumentMacro::default();
+            legacy.add_replacement("원본", "변경").unwrap();
+            store.insert_recording(workspace, "z-legacy", &legacy).unwrap();
+            let records = records_dir.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let original_records = std::fs::read(&records).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let seeded = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성 원본",
+            }).unwrap();
+            let source = scratch.path().join(format!("paper-source.{ext}"));
+            let bytes = editor.encode_document(seeded, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let (version, section, original) = current();
+            let mut before = original;
+            before.margins.right = PageLength(original.margins.right.0 + 300);
+            window.state.preview.borrow_mut().apply_page_setup(version, section, before).unwrap();
+            let mut redo = before;
+            redo.margins.bottom = PageLength(before.margins.bottom.0 + 300);
+            let version = current().0;
+            window.state.preview.borrow_mut().apply_page_setup(version, section, redo).unwrap();
+            history(false);
+            assert_eq!(current().2, before);
+            let mut after = before;
+            after.margins.left = PageLength(before.margins.left.0 + 700);
+            set_macro_test_input(Some(&crate::page_setup_dialog::format_mm(after.margins.left)));
+            let stable = current();
+            let selection = stamp();
+
+            run(true, false);
+            assert_eq!(current(), stable);
+            let lock_path = records_dir.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(lock_path).unwrap();
+            run(true, true);
+            drop(blocker);
+            assert_eq!(current(), stable);
+            assert_eq!(stamp(), selection);
+            assert_eq!(std::fs::read(&records).unwrap(), original_records);
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+            let dir = records_dir.clone();
+            let legacy_claim = legacy.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                MacroStore::open(&dir).unwrap().insert_recording(workspace, name, &legacy_claim).unwrap();
+            })));
+            run(true, true);
+            assert_eq!(current(), stable);
+            assert_eq!(stamp(), selection);
+            assert_eq!(store.load_recording(workspace, name).unwrap(), Some(legacy));
+            std::fs::write(&records, &original_records).unwrap();
+
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(true, true);
+            assert_eq!(current(), stable);
+            assert_eq!(stamp(), selection);
+            assert_eq!(std::fs::read(&records).unwrap(), original_records);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("original"), &source).unwrap();
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            history(true);
+            assert_eq!(current().2, redo);
+            history(false);
+            assert_eq!(current().2, before);
+            history(false);
+            assert_eq!(current().2, original);
+            history(true);
+            assert_eq!(current().2, before);
+
+            let author = current().0;
+            run(true, true);
+            assert_eq!(current().0.revision, author.revision + 1);
+            assert_eq!(current().2, after);
+            let saved_records = std::fs::read(&records).unwrap();
+            let output = scratch.path().join(format!("paper-approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.section_page_setup(reopened, section), Ok(after));
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("합성 원본"));
+            history(false);
+            assert_eq!(current().2, before);
+
+            let replay = current();
+            run(false, false);
+            assert_eq!(current(), replay);
+            let lock_path = records_dir.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let blocker = std::fs::OpenOptions::new().write(true).share_mode(0).open(lock_path).unwrap();
+            run(false, true);
+            drop(blocker);
+            assert_eq!(current().0.revision, replay.0.revision + 1);
+            assert_eq!(current().2, after);
+            assert_eq!(std::fs::read(&records).unwrap(), saved_records);
+            history(false);
+            assert_eq!(current().2, before);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+        set_macro_test_input(None);
     });
 }

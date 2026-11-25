@@ -5423,6 +5423,12 @@ impl WindowState {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let record = matches!(action, MacroLibraryAction::RecordSection(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
                         let (version, section, before) = self.preview.borrow().current_page_setup()
                             .map_err(|_| "현재 구역의 용지 설정을 읽을 수 없습니다.")?;
@@ -5432,22 +5438,31 @@ impl WindowState {
                         }
                         self.preview.borrow().preview_section_macro(version, section, updated)
                     } else {
-                        let recording = store.load_recording(workspace, definition.name())?
-                            .ok_or("이 정의에 저장된 구역 기록이 없습니다.")?;
-                        self.preview.borrow().preview_recorded_section(&recording)
+                        let recording = saved.as_ref().ok_or("이 정의에 저장된 구역 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_section(recording)
                     }.map_err(|_| "현재 구역의 위치와 변경 전 용지 설정을 확인하세요.")?;
                     if !confirm_section_macro_edit(hwnd, proposal.review())? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let recording = self.preview.borrow_mut().apply_section_macro(proposal.approve())
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_section_macro(proposal.approve(), publish)
                         .map_err(|_| "승인한 구역 변경을 적용하지 못했습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 구역 용지 변경을 취소했습니다."));
+                    }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.view.set(View::fit());
                     self.refresh_file_view(hwnd);
-                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
-                        return Ok(Some("구역을 변경했지만 업무에 기록을 저장하지 못했습니다."));
-                    }
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::BasicDraft(kind) => {

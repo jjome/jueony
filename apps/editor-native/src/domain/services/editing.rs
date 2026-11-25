@@ -2209,6 +2209,13 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_section_page_setup_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        setup: SectionPageSetup, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| engine.set_section_page_setup(doc, section, setup), publish)
+    }
+
     pub(crate) fn set_all_section_page_setup(
         &self,
         document: &mut EngineDocument<E>,

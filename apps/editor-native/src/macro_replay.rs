@@ -611,6 +611,26 @@ impl ApprovedSectionPageSetup {
     pub fn section(&self) -> usize {
         self.0.change.section
     }
+
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        self.0.change.apply(editor, version)
+    }
+
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let change = self.0.change;
+        if editor.section_page_setup(version, change.section).map_err(document_error).map_err(ReplayError::Recipe)? != change.before {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetSectionPageSetup(change)] };
+        editor.set_section_page_setup_with_recording(version, change.section, change.after, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

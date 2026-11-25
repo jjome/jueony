@@ -1806,6 +1806,14 @@ impl Host {
         self.editing.set_section_page_setup(doc, version, section, setup)
     }
 
+    pub(crate) fn set_section_page_setup_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_setup_with_recording(doc, version, section, setup, publish)
+    }
+
     pub(crate) fn set_all_section_page_setup(
         &mut self,
         version: DocumentVersion,

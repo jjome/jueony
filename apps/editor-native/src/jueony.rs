@@ -2203,6 +2203,13 @@ impl Jueony {
         self.host.set_section_page_setup(version, section, setup)
     }
 
+    pub(crate) fn set_section_page_setup_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_page_setup_with_recording(version, section, setup, publish)
+    }
+
     pub fn set_all_section_page_setup(
         &mut self,
         version: DocumentVersion,

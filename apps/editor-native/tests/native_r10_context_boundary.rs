@@ -33,6 +33,7 @@ mod preview {
     pub(crate) mod table_cell_size {
         pub(crate) enum PreparedCellWidth {}
         pub(crate) enum PreparedSimpleRow {}
+        pub(crate) enum PreparedEmptyRowDelete {}
         pub(crate) enum PreparedSimpleColumn {}
     }
 

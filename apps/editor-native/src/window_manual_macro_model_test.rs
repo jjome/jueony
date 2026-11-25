@@ -1285,10 +1285,20 @@ fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str)
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_paper_replays_and_publishes_atomically() {
+    exercise_model_section_recording::<false>("G088PaperAi");
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn g088_model_section_background_replays_and_publishes_atomically() {
+    exercise_model_section_recording::<true>("G088BackgroundAi");
+}
+
+fn exercise_model_section_recording<const BACKGROUND: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{PageLength, ParagraphAlignment, TextPosition, macro_replay::{DocumentMacro, SectionPageSetupProposal}};
-    on_test_desktop("G088PaperAi", |desktop| {
+    use jueony_editor_native::{PageLength, ParagraphAlignment, TextPosition, macro_replay::{DocumentMacro, SectionBackgroundProposal, SectionPageSetupProposal}};
+    on_test_desktop(desktop_name, |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
@@ -1328,7 +1338,8 @@ fn g088_model_section_paper_replays_and_publishes_atomically() {
         let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Center).unwrap();
         let seed = editor.insert_section_break(version, TextPosition { paragraph, byte: original.len() }).unwrap().version;
         {
-            let plan = r#"{"steps":[{"command":"set_section_page_setup","slot":1}]}"#;
+            let plan = if BACKGROUND { r#"{"steps":[{"command":"set_section_background","slot":1}]}"# }
+                else { r#"{"steps":[{"command":"set_section_page_setup","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let workspace_name = format!("합성 구역 {ext}");
                 let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
@@ -1344,6 +1355,10 @@ fn g088_model_section_paper_replays_and_publishes_atomically() {
                 let original_version = editor.open_file(input.clone()).unwrap();
                 let before_setup = editor.section_page_setup(original_version, 0).unwrap();
                 let other_setup = editor.section_page_setup(original_version, 1).unwrap();
+                let original_layout = editor.page_layout(original_version, 0..2).unwrap();
+                let before_color = editor.section_solid_background(original_version, 0).unwrap();
+                let other_color = editor.section_solid_background(original_version, 1).unwrap();
+                let after_color = Some([207, 229, 250]);
                 let mut after_setup = before_setup;
                 after_setup.margins.left = PageLength(before_setup.margins.left.0 + 700);
                 after_setup.margins.bottom = PageLength(before_setup.margins.bottom.0 + 300);
@@ -1358,9 +1373,25 @@ fn g088_model_section_paper_replays_and_publishes_atomically() {
                 ).unwrap();
                 let name = "로컬 전용 정의 이름";
                 store.save(workspace, name, "전", "후").unwrap();
-                SectionPageSetupProposal::preview(&editor, original_version, 0, after_setup).unwrap().approve()
-                    .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
-                    .unwrap().unwrap();
+                if BACKGROUND {
+                    SectionBackgroundProposal::preview(&editor, original_version, 0, after_color).unwrap().approve()
+                        .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                        .unwrap().unwrap();
+
+                    use jueony_editor_native::macro_replay::manual_model::{ManualContext, ManualTarget, PreparedManualRequest};
+                    let mut complex = jueony_editor_native::open();
+                    let version = complex.open_document(&original_bytes).unwrap();
+                    let gradient = jueony_editor_native::PageGradient { start: [10, 20, 30], end: [80, 90, 100], angle: 45 };
+                    let version = complex.set_section_page_gradient(version, 0, None, gradient).unwrap();
+                    assert!(complex.section_solid_background(version, 0).is_err());
+                    assert!(PreparedManualRequest::prepare(&store, name, &complex, ManualContext {
+                        workspace, tab: 1, version, format, target: ManualTarget::SectionBackground(0),
+                    }).is_err());
+                } else {
+                    SectionPageSetupProposal::preview(&editor, original_version, 0, after_setup).unwrap().approve()
+                        .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                        .unwrap().unwrap();
+                }
                 let revision = || state.preview.borrow().current_page_setup().unwrap().0;
                 let active_tab = state.active_document_tab();
                 let records = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
@@ -1526,7 +1557,14 @@ fn g088_model_section_paper_replays_and_publishes_atomically() {
                 state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                 eprintln!("{ext}: synthetic source {} bytes, saved copy {} bytes", original_bytes.len(), std::fs::metadata(&saved).unwrap().len());
                 let saved_version = editor.open_file(saved).unwrap();
-                assert_eq!(editor.section_page_setup(saved_version, 0), Ok(after_setup));
+                if BACKGROUND {
+                    assert_eq!(editor.section_solid_background(saved_version, 0), Ok(after_color));
+                    assert_eq!(editor.section_solid_background(saved_version, 1), Ok(other_color));
+                }
+                assert_eq!(editor.section_page_setup(saved_version, 0), Ok(if BACKGROUND { before_setup } else { after_setup }));
+                let reopened = editor.page_layout(saved_version, 0..2).unwrap();
+                assert_eq!(reopened.total_pages, original_layout.total_pages);
+                assert_eq!(reopened.pages[1], original_layout.pages[1]);
                 assert_eq!(editor.section_page_setup(saved_version, 1), Ok(other_setup));
                 assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
                 assert_eq!(editor.paragraph(saved_version, Paragraph { section: 1, index: 0 }), Ok(other));
@@ -1534,6 +1572,9 @@ fn g088_model_section_paper_replays_and_publishes_atomically() {
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
                 assert_eq!(state.preview.borrow().current_page_setup().unwrap().2, before_setup);
+                if BACKGROUND {
+                    assert_eq!(state.preview.borrow().current_solid_background(None).unwrap().1, before_color);
+                }
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
                 set_macro_test_input(None);

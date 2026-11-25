@@ -1,4 +1,4 @@
-use jueony_editor_native::{DocumentVersion, Jueony, PageLength};
+use jueony_editor_native::{DocumentError, DocumentFormat, DocumentVersion, Jueony, PageLength};
 
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
@@ -15,10 +15,14 @@ pub(crate) struct ApprovedRowHeight(RowHeightReview);
 impl RowHeightReview {
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, height: PageLength) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
+        // Rounded HWPUNIT endpoints of the G050 1–300 mm contract.
+        if format == DocumentFormat::Hwpx && !(283..=85_039).contains(&height.0) {
+            return Err(AgentEditError::InvalidRange);
+        }
         let old = sizes(editor, selection)?;
         let (width, original) = old[usize::from(cell.row * 2 + cell.column)];
         if height == original {
-            return Err(AgentEditError::InvalidRange);
+            return Err(AgentEditError::Engine(DocumentError::TableRowWouldChangeLayout));
         }
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         let mut expected = old;
@@ -26,7 +30,7 @@ impl RowHeightReview {
             expected[index].1 = height;
         }
         preflight_document(editor, version, format, |copy, version| {
-            let changed = copy.set_table_cell_size(version, cell, (width, height)).map_err(document_error)?;
+            let changed = apply_height(copy, version, cell, format, width, height)?;
             if sizes(copy, Selection { version: changed, ..selection })? != expected {
                 return Err(AgentEditError::PreflightReadback);
             }
@@ -61,10 +65,20 @@ impl ApprovedRowHeight {
         let Selection { version, page, cell, format } = selection;
         let review = self.0;
         review.owner.verify(editor, version, page, Some(cell), format)?;
-        editor.set_table_cell_size(version, cell, (review.width, review.height)).map_err(document_error)
+        apply_height(editor, version, cell, format, review.width, review.height)
     }
 }
 
 #[cfg(all(test, windows))]
 #[path = "agent_review/row_height_tests.rs"]
 mod tests;
+
+fn apply_height(
+    editor: &mut Jueony, version: DocumentVersion, cell: jueony_editor_native::CellParagraph,
+    format: DocumentFormat, width: PageLength, height: PageLength,
+) -> Result<DocumentVersion, AgentEditError> {
+    match format {
+        DocumentFormat::Hwpx => editor.set_exact_table_row_height(version, cell, height),
+        DocumentFormat::Hwp => editor.set_table_cell_size(version, cell, (width, height)),
+    }.map_err(document_error)
+}

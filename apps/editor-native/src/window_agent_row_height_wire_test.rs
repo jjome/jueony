@@ -33,20 +33,32 @@ fn native_openai_a033_row_height_release_menu() {
         for (case, format, ext) in [
             ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
             ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("color", DocumentFormat::Hwpx, "hwpx"),
-            ("height", DocumentFormat::Hwpx, "hwpx"), ("missing", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
-            ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
+            ("height", DocumentFormat::Hwpx, "hwpx"), ("date", DocumentFormat::Hwpx, "hwpx"), ("date-input", DocumentFormat::Hwpx, "hwpx"), ("slack", DocumentFormat::Hwpx, "hwpx"), ("missing", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
+            ("stale", DocumentFormat::Hwpx, "hwpx"), ("file", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
             ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
+            ("tsf", DocumentFormat::Hwpx, "hwpx"),
         ] {
-            let original = editor.encode_document(parsed, format).unwrap();
+            println!("1812 {ext}/{case}");
+            let original = if case == "slack" { fixture::fixture_with_common_height(3500, 9700, false) }
+                else { editor.encode_document(parsed, format).unwrap() };
             let path = scratch.path().join(format!("{case}.{ext}"));
             std::fs::write(&path, &original).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
-            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            window_tabs_test::click_table_cell(&window, u16::from(case == "slack"), 0, false);
             let command = MenuCommand::ModelRowHeight;
-            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 행 높이 제안", Some("17.639"), None);
+            let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 행 높이 제안", Some(if case == "date-input" { "2026-11-26" } else { "31.125" }), None);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
+            if matches!(case, "slack" | "date-input") {
+                invoke();
+                assert!(!state.model_session.has_request());
+                assert_eq!(stamp(), before);
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(path).unwrap(), original);
+                continue;
+            }
             if case == "deny" {
                 decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
                 assert!(!state.model_session.has_request());
@@ -68,7 +80,7 @@ fn native_openai_a033_row_height_release_menu() {
                 assert_eq!(stamp(), before);
                 continue;
             }
-            let args = match case { "coordinates" => json!({"slot":0,"row":1}), "color" => json!({"slot":0,"color":"red"}), "height" => json!({"slot":0,"height":100}), "missing" => json!({}), _ => json!({"slot":0}) };
+            let args = match case { "date" => json!({"slot":0,"height":"2026-11-26"}), "coordinates" => json!({"slot":0,"row":1}), "color" => json!({"slot":0,"color":"red"}), "height" => json!({"slot":0,"height":100}), "missing" => json!({}), _ => json!({"slot":0}) };
             let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
             let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
             let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
@@ -88,6 +100,10 @@ fn native_openai_a033_row_height_release_menu() {
                 std::fs::write(&replacement, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(replacement)));
             }
+            if case == "file" {
+                std::fs::rename(&path, scratch.path().join("original-file.hwp")).unwrap();
+                std::fs::write(&path, &original).unwrap();
+            }
             let active = stamp();
             release.send(()).unwrap();
             server.join().unwrap();
@@ -100,25 +116,35 @@ fn native_openai_a033_row_height_release_menu() {
                 "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
                 "required":["slot"],"additionalProperties":false
             }));
-            if matches!(case, "duplicate" | "coordinates" | "color" | "height" | "missing") {
+            if matches!(case, "duplicate" | "coordinates" | "color" | "height" | "date" | "missing") {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                 assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 assert_eq!(stamp(), before);
                 continue;
+            }
+            if case == "tsf" {
+                assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+                assert!(state.tsf_is_composing());
             }
             let apply = case == "apply";
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             unsafe { let _ = KillTimer(Some(owner), 127); }
-            assert_eq!(REVIEW_ACTION.take().is_some(), matches!(case, "stale" | "tab"));
-            if matches!(case, "stale" | "tab") {
+            assert_eq!(REVIEW_ACTION.take().is_some(), matches!(case, "stale" | "tab" | "file" | "tsf"));
+            if case == "tsf" {
+                let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+                assert!(!state.tsf_is_composing());
+            }
+            if matches!(case, "stale" | "tab" | "file" | "tsf") {
+                assert_eq!(stamp(), active);
+                menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
             } else {
                 let [title, old, proposed] = OBSERVED.take().unwrap();
                 assert_eq!(title, "AI 행 높이 변경 확인");
                 assert!(old.contains(&format!("{case}.{ext}")));
-                assert!(proposed.contains("17.639 mm"));
+                assert!(proposed.contains("31.126 mm"));
             }
             if apply {
                 assert_eq!(stamp().revision, before.revision + 1);
@@ -126,11 +152,18 @@ fn native_openai_a033_row_height_release_menu() {
                 let table = editor.tables(initial, fixture::BODY).unwrap()[0];
                 let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
                 let old = editor.table_cell_size(initial, cell).unwrap();
-                for (phase, height) in [("changed", jueony_editor_native::PageLength(5000)), ("undo", old.1)] {
+                for (phase, height) in [("changed", jueony_editor_native::PageLength(8823)), ("undo", old.1)] {
                     if phase == "undo" { menu(owner, MenuCommand::Undo); }
                     let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let version = editor.open_file(output).unwrap();
+                    if format == DocumentFormat::Hwpx && phase == "changed" {
+                        let reopened = editor.page_layout(version, 0..1).unwrap().pages.remove(0);
+                        assert_eq!(&reopened, state.preview.borrow().page().unwrap());
+                        for region in reopened.table_cells.iter().filter(|region| region.row == 0) {
+                            assert!((region.bounds.height - 117.64).abs() < 0.05);
+                        }
+                    }
                     for row in 0..2 {
                         for column in 0..2 {
                             let target = jueony_editor_native::CellParagraph { row, column, ..cell };

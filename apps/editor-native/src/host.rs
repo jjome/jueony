@@ -1278,6 +1278,13 @@ impl Host {
         self.editing.equalize_columns(doc, version, table, rows, columns)
     }
 
+    pub(crate) fn set_exact_table_row_height(
+        &mut self, version: DocumentVersion, cell: CellParagraph, height: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_exact_table_row_height(doc, version, cell, height)
+    }
+
     pub(crate) fn set_table_cell_size(
         &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1574,6 +1574,62 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn set_exact_table_row_height(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        cell: CellParagraph, height: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (width, current) = self.table_cell_size(document, cell)?;
+        if height == current {
+            return Err(DocumentError::TableRowWouldChangeLayout);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            let before = engine.layout(document, 0..1)?;
+            let rollback = engine.checkpoint(document)?;
+            engine.set_table_cell_size(document, cell, (width, height))?;
+            let validate = (|| {
+                let after = engine.layout(document, 0..1)?;
+                let ([original], [changed]) = (before.pages.as_slice(), after.pages.as_slice()) else {
+                    return Err(DocumentError::TableRowWouldChangeLayout);
+                };
+                if before.total_pages != 1 || after.total_pages != 1
+                    || original.table_cells.len() != 4 || changed.table_cells.len() != 4
+                    || !original.merged_cells.is_empty() || !changed.merged_cells.is_empty()
+                {
+                    return Err(DocumentError::TableRowWouldChangeLayout);
+                }
+                // Same 96-DIP reference and tolerance as the G050 HWND check.
+                const TOLERANCE: f64 = 0.05;
+                let expected_height = f64::from(height.0) * 96.0 / 7200.0;
+                for row in 0..2 {
+                    for column in 0..2 {
+                        let find = |page: &crate::DocumentPage| page.table_cells.iter().find(|region|
+                            region.table == cell.table && region.row == row && region.column == column).copied();
+                        let (Some(old), Some(new)) = (find(original), find(changed)) else {
+                            return Err(DocumentError::TableRowWouldChangeLayout);
+                        };
+                        let target_height = if row == cell.row { expected_height } else { old.bounds.height };
+                        if !((new.bounds.height - target_height).abs() < TOLERANCE
+                            && (new.bounds.width - old.bounds.width).abs() < TOLERANCE
+                            && (new.bounds.x - old.bounds.x).abs() < TOLERANCE)
+                        {
+                            return Err(DocumentError::TableRowWouldChangeLayout);
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = validate {
+                engine.restore(document, &rollback)?;
+                return Err(error);
+            }
+            Ok(())
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn set_table_cell_size(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         cell: CellParagraph, size: (PageLength, PageLength),

@@ -2027,7 +2027,7 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::RowHeight((tab, target, review, _))) = &openai_edit {
-            if self.active_document_tab() != Some(*tab) || !self.active_document_allows_cell_edit()
+            if self.active_document_tab() != Some(*tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit()
                 || self.preview.borrow().verify_agent_row_height(target, review).is_err()
             {
                 return self.set_notice(hwnd, "확인한 행 또는 문서가 변경되어 전송하지 않았습니다.");

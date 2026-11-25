@@ -198,7 +198,7 @@ impl WindowState {
         let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 행 높이 제안", "새 행 높이(mm)를 입력하세요.", "");
         let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
         let height = crate::page_setup_dialog::parse_mm(&value).ok_or("유효한 행 높이(mm)를 입력하세요.")?;
-        if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
         let preview = self.preview.borrow();
@@ -396,7 +396,7 @@ impl WindowState {
     pub(super) fn confirm_prepared_row_height(&self, hwnd: HWND, (tab, target, review, comparison): crate::preview::table_cell_size::PreparedRowHeight) {
         if self.file_prompt.get() || self.tsf_is_composing() || self.active_document_tab() != Some(tab)
             || !self.active_document_allows_cell_edit()
-            || self.preview.borrow().verify_table_cell_target(&target).is_err()
+            || self.preview.borrow().verify_agent_row_height(&target, &review).is_err()
         {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
@@ -419,6 +419,7 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_agent_row_height(target, review.approve()) {
                 Ok(_) => preview.show_notice("선택한 행의 높이를 변경했습니다."),
+                Err(jueony_editor_native::DocumentError::TableRowWouldChangeLayout) => preview.show_notice("내용 또는 표 배치 때문에 지정한 실제 행 높이를 유지할 수 없습니다."),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
             }
         });

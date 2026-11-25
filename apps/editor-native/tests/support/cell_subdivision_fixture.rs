@@ -5,6 +5,10 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 pub const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 
 pub fn fixture(height: u32, with_zone: bool) -> Vec<u8> {
+    fixture_with_common_height(height, height * 2, with_zone)
+}
+
+pub fn fixture_with_common_height(height: u32, common_height: u32, with_zone: bool) -> Vec<u8> {
     let mut editor = open();
     let version = editor.create_document().unwrap();
     let version = editor.insert_table(version, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
@@ -27,7 +31,7 @@ pub fn fixture(height: u32, with_zone: bool) -> Vec<u8> {
             let mut updates = table.descendants().filter_map(|node| {
                 let value = match node.tag_name().name() {
                     "cellSz" => height,
-                    "sz" if node.parent() == Some(table) => height * 2,
+                    "sz" if node.parent() == Some(table) => common_height,
                     _ => return None,
                 };
                 let attribute = node.attributes().find(|attr| attr.name() == "height").unwrap();

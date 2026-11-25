@@ -1693,6 +1693,12 @@ impl Jueony {
         self.host.equalize_columns(version, table, rows, columns)
     }
 
+    pub fn set_exact_table_row_height(
+        &mut self, version: DocumentVersion, cell: CellParagraph, height: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_exact_table_row_height(version, cell, height)
+    }
+
     pub fn set_table_cell_size(
         &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

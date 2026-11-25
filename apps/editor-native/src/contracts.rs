@@ -34,6 +34,7 @@ pub enum DocumentError {
     InvalidDocument,
     InvalidImage,
     HeaderFooterAlreadyDeclared,
+    TableRowWouldChangeLayout,
     TableColumnWouldChangeLayout,
     TableCreationWouldChangeLayout,
     ImageLimit,

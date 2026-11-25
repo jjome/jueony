@@ -162,6 +162,7 @@ impl fmt::Display for AgentEditError {
             Self::PreflightReadback => "저장한 임시 사본을 다시 열거나 문서 구조를 검증할 수 없습니다.",
             Self::SourceChanged => "디스크의 원본 파일이 바뀌었습니다. 다시 연 뒤 변경을 검토하세요.",
             Self::SourceUnavailable => "디스크의 원본 파일을 확인할 수 없어 승인한 변경을 적용하지 않았습니다.",
+            Self::Engine(DocumentError::TableRowWouldChangeLayout) => "내용 또는 표 배치 때문에 지정한 실제 행 높이를 유지할 수 없습니다.",
             Self::Engine(_) => "선택한 본문 변경을 적용할 수 없습니다.",
         })
     }

@@ -122,6 +122,12 @@ impl TsfSession {
         self.state.redraw.replace(false)
     }
 
+    #[cfg(all(test, feature = "model-loopback-tests"))]
+    pub(crate) fn set_test_composition(&self, composing: bool) -> bool {
+        let mut store = self.state.projection.borrow_mut();
+        if composing { store.begin_composition() } else { store.end_composition() }
+    }
+
     #[cfg(test)]
     pub fn staging_view(&self) -> (Vec<u16>, Selection) {
         let projection = self.state.projection.borrow();

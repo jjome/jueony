@@ -247,8 +247,8 @@ impl DocumentFileSession<'_> {
     }
 
     fn with_save_policy(
-        &self, path: &Path, new_file: bool, save: impl FnOnce(&Path) -> Result<(), FileError>,
-    ) -> Result<(), FileError> {
+        &self, path: &Path, new_file: bool, save: impl FnOnce(&Path) -> std::result::Result<(), FileError>,
+    ) -> std::result::Result<(), FileError> {
         use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let denied = |_| FileError::PermissionDenied;
         let directory = if let Some(directory) = super::workspace_session_fixture() {

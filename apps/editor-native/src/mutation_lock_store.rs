@@ -40,9 +40,14 @@ impl MutationLockStore {
     /// Keep this read guard through the mutation, alongside the existing
     /// file guards. The callback must not reenter this store.
     pub fn with_policy<T>(&self, inspect: impl FnOnce(&MutationLocks) -> io::Result<T>) -> io::Result<T> {
+        let (_guard, locks) = self.hold_policy()?;
+        inspect(&locks)
+    }
+
+    pub(crate) fn hold_policy(&self) -> io::Result<(File, MutationLocks)> {
         let guard = self.guard()?;
         guard.lock_shared()?;
-        inspect(&self.load()?)
+        Ok((guard, self.load()?))
     }
 
     /// Store the identity from an already validated file or directory handle.

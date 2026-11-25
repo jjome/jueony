@@ -25,3 +25,19 @@ mod work_root;
 pub use work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
 mod mutation_service;
 pub use mutation_service::{PreparedWorkspaceCopy, PreparedWorkspaceEdit, WorkspaceMutations, save_owner};
+pub(crate) use mutation_service::WorkspaceEditHold;
+
+pub(crate) fn hold_document_edit(profile: &std::path::Path, file: &std::path::Path)
+    -> std::io::Result<Option<WorkspaceEditHold>> {
+    use std::io;
+    let store = WorkspaceStore::open(profile).map_err(io::Error::other)?;
+    let roots = store.state().workspaces().iter()
+        .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+    if roots.clone().next().is_none() {
+        return Ok(None);
+    }
+    let target = file.canonicalize()?;
+    let Some((owner, root, relative)) = save_owner(&target, roots)? else { return Ok(None) };
+    let service = WorkspaceMutations::for_workspace(root, profile, owner)?;
+    service.hold_edit(service.prepare_edit(relative)?).map(Some)
+}

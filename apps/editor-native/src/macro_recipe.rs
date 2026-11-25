@@ -38,6 +38,8 @@ impl fmt::Display for MacroRecipeError {
             Self::StaleRevision => output.write_str("검토하는 동안 문서가 편집되었습니다."),
             Self::ChangedSource => output.write_str("검토한 원본 파일을 확인할 수 없습니다. 문서를 다시 여세요."),
             Self::ChangedMatches => output.write_str("검토한 찾기 결과와 현재 본문이 다릅니다."),
+            Self::Document(DocumentError::ProtectedDocument) =>
+                output.write_str("수정 금지 상태이거나 보호 정책을 확인할 수 없습니다."),
             Self::Document(_) => output.write_str("본문 반복 치환을 처리할 수 없습니다."),
         }
     }

@@ -1656,6 +1656,13 @@ impl Host {
         Ok(receipt)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn bind_edit_policy(&mut self, version: DocumentVersion, profile: Option<PathBuf>, path: PathBuf) {
+        if let Some(document) = self.documents.get_mut(&version.document) {
+            document.edit_policy = Some((profile, path));
+        }
+    }
+
     pub(crate) fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
         self.current_document(version)?;
         self.documents.remove(&version.document);

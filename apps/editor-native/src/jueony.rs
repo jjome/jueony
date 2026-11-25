@@ -1996,6 +1996,11 @@ impl Jueony {
         self.host.export_new_pdf(version, pages, path)
     }
 
+    #[cfg(windows)]
+    pub fn bind_workspace_edit_policy(&mut self, version: DocumentVersion, profile: Option<PathBuf>, path: PathBuf) {
+        self.host.bind_edit_policy(version, profile, path);
+    }
+
     pub fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
         self.host.save_document(version)
     }

@@ -64,6 +64,12 @@ pub struct PreparedWorkspaceCopy {
     decision: Decision,
 }
 
+pub(crate) struct WorkspaceEditHold {
+    pub(crate) file: OpenedWorkspaceFile,
+    _policy: std::fs::File,
+    _policy_directory: CheckedDirectory,
+}
+
 impl<'a> WorkspaceMutations<'a> {
     /// The policy directory must be the private directory of the active workspace.
     pub fn new(root: &'a WorkspaceRoot, policy_directory: PathBuf) -> io::Result<Self> {
@@ -116,12 +122,17 @@ impl<'a> WorkspaceMutations<'a> {
     pub fn apply_edit<T>(
         &self, prepared: PreparedWorkspaceEdit, apply: impl FnOnce(&OpenedWorkspaceFile) -> io::Result<T>,
     ) -> io::Result<T> {
+        let held = self.hold_edit(prepared)?;
+        apply(&held.file)
+    }
+
+    pub(crate) fn hold_edit(&self, prepared: PreparedWorkspaceEdit) -> io::Result<WorkspaceEditHold> {
         self.check_policy_directory(&prepared.policy_directory)?;
-        self.locks.with_policy(|locks| {
-            let (file, endpoint) = self.inspect_edit(&prepared.relative, locks)?;
-            prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
-            apply(&file)
-        })
+        let directory = CheckedDirectory::open_for_store(&self.policy_directory).map_err(io::Error::other)?;
+        let (policy, locks) = self.locks.hold_policy()?;
+        let (file, endpoint) = self.inspect_edit(&prepared.relative, &locks)?;
+        prepared.decision.recheck(|_| Ok::<_, io::Error>(endpoint_once(&endpoint))).map_err(denied)?;
+        Ok(WorkspaceEditHold { file, _policy: policy, _policy_directory: directory })
     }
 
     pub fn prepare_copy(&self, relative: FolderRelativePath) -> io::Result<PreparedWorkspaceCopy> {

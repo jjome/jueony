@@ -4418,6 +4418,7 @@ impl Preview {
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let version = self.editor.open_file(path.clone())?;
         self.activate_document(version).map_err(FileError::Document)?;
+        self.bind_workspace_edit_policy(version, &path);
         self.saved_version = Some(version);
         self.file = Some(path);
         self.recovered_format = None;
@@ -4496,8 +4497,27 @@ impl Preview {
 
     pub fn save_new_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let receipt = self.editor.save_new_file(self.version, path)?;
+        self.bind_workspace_edit_policy(receipt.version, &receipt.path);
         self.mark_saved(receipt);
         Ok(())
+    }
+
+    fn bind_workspace_edit_policy(&mut self, version: DocumentVersion, path: &Path) {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        #[cfg(test)]
+        {
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            if crate::profile_directory::MACRO_TEST_PROFILE.with_borrow(Option::is_none) {
+                return;
+            }
+            #[cfg(not(feature = "native-isolated-desktop-tests"))]
+            return;
+        }
+        #[allow(unreachable_code)]
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)
+            .and_then(|profile| profile.ensure()).ok();
+        #[allow(unreachable_code)]
+        self.editor.bind_workspace_edit_policy(version, profile, path.to_owned());
     }
 
     pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
@@ -4794,6 +4814,7 @@ impl Preview {
                     .or_else(|_| first_page(&self.editor, version));
                 self.publish_body_edit(EditReceipt { version, caret }, page);
             }
+            Err(DocumentError::ProtectedDocument) => self.show_notice("수정 금지 상태이거나 보호 정책을 확인할 수 없습니다."),
             Err(_) => self.show_notice("입력 변경을 적용할 수 없습니다."),
         }
     }
@@ -5896,6 +5917,41 @@ mod tests {
         preview.restore_history(false);
         assert!(preview.page().unwrap().table_cells.is_empty());
         assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(START.paragraph));
+    }
+
+    #[test]
+    fn bound_workspace_rejects_direct_input_and_a_macro_prepared_before_lock() {
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+        let profile = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(profile.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(id_a) = store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap()
+            else { panic!("expected workspace A") };
+        store.set_work_root(id_a, Some(a.path())).unwrap();
+        let WorkspaceChange::WorkspaceCreated(id_b) = store.apply(WorkspaceCommand::CreateWorkspace { name: "B" }).unwrap()
+            else { panic!("expected workspace B") };
+        store.set_work_root(id_b, Some(b.path())).unwrap();
+        let path = a.path().join("input.hwpx");
+        let mut preview = Preview::new().unwrap();
+        for unit in "이전 본문".encode_utf16() { preview.committed_unit(unit); }
+        preview.save_new_file(path.clone()).unwrap();
+        let version = preview.version;
+        preview.editor.bind_workspace_edit_policy(version, Some(profile.path().to_owned()), path.clone());
+        let recipe = BodyReplacementRecipe::new("이전", "변경").unwrap();
+        let proposal = preview.preview_macro(&recipe, &BTreeMap::new()).unwrap();
+        let root = store.state().workspace(id_a).unwrap().work_root().unwrap();
+        let service = WorkspaceMutations::for_workspace(root, profile.path(), id_a).unwrap();
+        service.protect_directory(&FolderRelativePath::root(), true).unwrap();
+        assert_eq!(store.state().active_workspace(), Some(id_b));
+        preview.committed_unit('X' as u16);
+        assert_eq!(preview.version, version);
+        assert_eq!(preview.apply_macro(proposal.approve()), Err(MacroRecipeError::Document(DocumentError::ProtectedDocument)));
+        assert_eq!(preview.version, version);
+        assert_eq!(preview.text_snapshot().unwrap().text, "이전 본문");
+        service.protect_directory(&FolderRelativePath::root(), false).unwrap();
+        preview.committed_unit('X' as u16);
+        assert_ne!(preview.version, version);
     }
 
     #[test]

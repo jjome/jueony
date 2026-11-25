@@ -34,9 +34,18 @@ pub(crate) struct OpenDocument<D, C> {
     document: D,
     version: DocumentVersion,
     history: History<C>,
+    #[cfg(windows)]
+    pub(crate) edit_policy: Option<(Option<std::path::PathBuf>, std::path::PathBuf)>,
 }
 
 impl<D, C> OpenDocument<D, C> {
+    #[cfg(windows)]
+    fn hold_edit_policy(&self) -> Result<Option<crate::workspaces::WorkspaceEditHold>, DocumentError> {
+        let Some((profile, path)) = &self.edit_policy else { return Ok(None) };
+        let profile = profile.as_ref().ok_or(DocumentError::ProtectedDocument)?;
+        crate::workspaces::hold_document_edit(profile, path).map_err(|_| DocumentError::ProtectedDocument)
+    }
+
     pub(crate) fn document(&self) -> &D { &self.document }
 
     pub(crate) fn version(&self) -> DocumentVersion {
@@ -380,6 +389,8 @@ impl<E: DocumentEngine> Editing<E> {
             document,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            #[cfg(windows)]
+            edit_policy: None,
         })
     }
 
@@ -392,6 +403,8 @@ impl<E: DocumentEngine> Editing<E> {
             document: self.engine.open(bytes)?,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            #[cfg(windows)]
+            edit_policy: None,
         })
     }
 
@@ -541,6 +554,8 @@ impl<E: DocumentEngine> Editing<E> {
         }
 
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         // Right-to-left keeps the remaining UTF-8 offsets anchored to the reviewed revision.
         for request in changes.into_iter().rev() {
@@ -1436,6 +1451,8 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
         let end = page.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         let edit = crate::model::TableSpanEdit::Split { cell: (cell.row, cell.column) };
         let result = self.engine.edit_table_span(&mut document.document, cell.table, edit)
@@ -1568,6 +1585,8 @@ impl<E: DocumentEngine> Editing<E> {
         change: impl FnOnce(&E, &mut E::Document) -> Result<(Outcome, bool), DocumentError>,
     ) -> Result<(DocumentVersion, Outcome), DocumentError> {
         let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         let (result, changed) = change(&self.engine, &mut document.document)?;
         if changed {
@@ -1588,6 +1607,8 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
         let target = document.history.target(direction).ok_or(DocumentError::HistoryUnavailable)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         self.engine.restore(&mut document.document, target)?;
         document.history.record_restore(direction, previous);
@@ -1754,6 +1775,8 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         let changed = match edit(&self.engine, &mut document.document) {
             Ok(changed) => changed,

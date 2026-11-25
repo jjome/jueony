@@ -207,6 +207,38 @@ impl Preview {
         self.editor.paragraph_style(self.version, self.caret.paragraph).ok().filter(|id| *id != 0)
     }
 
+    pub(crate) fn prepare_next_style_review(
+        &self, source: u8, next: u8, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::next_paragraph_style::NextStyleReview, crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, next_paragraph_style::NextStyleReview};
+        if self.current_style_rename_id() != Some(source) {
+            return Err(AgentEditError::OutsideScope);
+        }
+        let review = NextStyleReview::prepare(&self.editor, self.version, self.caret, source, next,
+            self.preferred_format(), scope)?;
+        review.preflight(&self.editor, self.version)?;
+        Ok(review)
+    }
+
+    pub(crate) fn check_next_style_review(
+        &self, review: &crate::agent_review::next_paragraph_style::NextStyleReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::AgentReviewText, crate::agent_review::AgentEditError> {
+        self.current_style_rename_id().ok_or(crate::agent_review::AgentEditError::OutsideScope)?;
+        review.check(&self.editor, self.version, self.caret, scope)?;
+        review.comparison(&self.editor)
+    }
+
+    pub(crate) fn apply_next_style_review(
+        &mut self, review: crate::agent_review::next_paragraph_style::NextStyleReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        self.check_next_style_review(&review, scope)?;
+        let version = review.approve().apply(&mut self.editor, self.version, self.caret, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn check_reviewed_style_rename(
         &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_rename::RenameReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {

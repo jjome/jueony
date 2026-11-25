@@ -201,6 +201,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_next_style(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::next_paragraph_style::NextStyleReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let comparison = preview.check_next_style_review(&target, scope).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::NextStyle(target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -238,6 +248,7 @@ impl ModelSession {
 
     pub(crate) fn apply_document_review(
         &self, id: usize, preview: &RefCell<Preview>, tab: Option<u64>, blocked: impl FnOnce() -> bool,
+        next_style_scope: impl FnOnce() -> Result<crate::agent_review::next_paragraph_style::NextStyleScope, String>,
     ) -> ReviewApplication {
         let Some(review) = self.take_review(id) else { return ReviewApplication::Ignored };
         if blocked() {
@@ -279,6 +290,9 @@ impl ModelSession {
             }
             PendingDocumentEdit::LineNumbers(target) => preview.apply_agent_line_numbers(tab, target)
                 .map_err(|error| error.to_string()),
+            PendingDocumentEdit::NextStyle(target) => next_style_scope()
+                .and_then(|scope| preview.apply_next_style_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_reviewed_style_rename(tab, target.approve_fixed()).map_err(|error| error.to_string()))

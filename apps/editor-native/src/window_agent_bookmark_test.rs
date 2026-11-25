@@ -200,3 +200,6 @@ fn native_agent_point_bookmark_approval() {
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_line_numbers_winhttp_test.rs"]
 mod line_numbers_winhttp_test;
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_next_style_winhttp_test.rs"]
+mod next_style_winhttp_test;

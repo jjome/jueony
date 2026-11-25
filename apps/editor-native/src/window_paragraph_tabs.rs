@@ -180,7 +180,7 @@ impl WindowState {
         });
     }
 
-    fn formatting_workspace(&self) -> Result<Option<(Option<WorkspaceId>, u64)>, Box<dyn std::error::Error>> {
+    pub(super) fn formatting_workspace(&self) -> Result<Option<(Option<WorkspaceId>, u64)>, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let Some(profile) = profile.as_ref() else { return Ok(None) };
         let Some(directory) = profile.with_area(ProfileArea::Workspaces).existing()? else { return Ok(None) };

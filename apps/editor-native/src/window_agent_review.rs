@@ -332,6 +332,42 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn next_style_scope(&self) -> Result<crate::agent_review::next_paragraph_style::NextStyleScope, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        Ok((Some(tab), self.formatting_workspace().map_err(|error| error.to_string())?))
+    }
+
+    pub(super) fn capture_agent_next_style(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::next_paragraph_style::NextStyleReview>, String> {
+        let scope = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let review_scope = self.next_style_scope()?;
+        let (source, choices) = {
+            let preview = self.preview.borrow();
+            let source = preview.current_style_rename_id().ok_or("현재 본문 문단 스타일을 확인하세요.")?;
+            let (_, choices) = preview.stored_body_styles().map_err(|_| "문단 스타일 목록을 읽을 수 없습니다.")?;
+            (source, choices)
+        };
+        let point = super::window_body_style::style_menu_position()?;
+        let selected = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &choices, None)
+            .map_err(|_| "다음 문단 스타일 목록을 열 수 없습니다.")?;
+        let Some(next) = selected else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &scope) {
+            return Err("선택 중 문서나 업무가 바뀌었습니다.".into());
+        }
+        preview.prepare_next_style_review(source, next, review_scope).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn review_agent_next_style(
+        &self, hwnd: HWND, target: crate::agent_review::next_paragraph_style::NextStyleReview,
+    ) {
+        let staged = self.next_style_scope().and_then(|scope| {
+            self.model_session.prepare_next_style(&self.preview.borrow(), scope, target)
+        });
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn capture_agent_style_rename(
         &self, hwnd: HWND,
     ) -> Result<Option<(crate::agent_review::style_rename::RenameReview, AgentReviewText)>, String> {
@@ -393,7 +429,7 @@ impl WindowState {
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
         match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             self.file_prompt.get() || self.tsf_is_composing()
-        }) {
+        }, || self.next_style_scope()) {
             ReviewApplication::Ignored => {}
             ReviewApplication::Notice(message) => self.set_notice(hwnd, message),
             ReviewApplication::Changed => {

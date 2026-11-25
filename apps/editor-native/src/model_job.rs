@@ -26,6 +26,7 @@ pub(crate) enum ModelOutput {
     OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     OpenAiHeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
+    OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -53,6 +54,7 @@ pub(crate) enum OpenAiEditRequest {
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
+    NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
 }
 
@@ -73,6 +75,7 @@ impl OpenAiEditRequest {
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
+            Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
@@ -207,6 +210,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiLineNumbers(target)),
                 OpenAiEditRequest::StyleRename(target, comparison) => provider.generate_style_rename(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiStyleRename(target, comparison)),
+                OpenAiEditRequest::NextStyle(target) => provider.generate_next_style(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiNextStyle(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
                 OpenAiEditRequest::ReplacePrimary(target) => provider.generate_replace_primary(request, &key, cancellation, REQUEST_TIMEOUT)

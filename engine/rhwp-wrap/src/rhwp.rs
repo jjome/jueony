@@ -774,6 +774,7 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
+            basic_rectangle_pair: include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten(),
             basic_rectangle: include_content.then(|| objects::preview_basic_rectangle(&self.core, &tree.root, size)).flatten(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;

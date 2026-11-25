@@ -275,6 +275,10 @@ impl DocumentFileSession<'_> {
                 (snapshot.rectangle_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_rectangle_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.rectangle_pair(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_rectangle_pair_view(fingerprint, selection);
             }
             if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
@@ -322,7 +326,11 @@ impl DocumentFileSession<'_> {
         let view = self.view.get();
         let rectangle = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_view(fingerprint));
-        if rectangle.is_some() || binding.snapshot.rectangle_selection().is_some() {
+        let pair = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_rectangle_pair_view(fingerprint));
+        if rectangle.is_some() || pair.is_some() || binding.snapshot.rectangle_selection().is_some()
+            || binding.snapshot.rectangle_pair().is_some()
+        {
             let active = self.profile.borrow().as_ref()
                 .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
                 .and_then(|directory| WorkspaceStore::open(&directory).ok())
@@ -330,6 +338,14 @@ impl DocumentFileSession<'_> {
             if active != Some(binding.workspace) {
                 return;
             }
+        }
+        if let Some(pair) = pair {
+            if let Ok(committed) = binding.store.save_document_rectangle_pair(
+                &binding.snapshot, view.preference(), view.saved_scroll(), pair,
+            ) {
+                binding.snapshot = committed;
+            }
+            return;
         }
         if let Some(rectangle) = rectangle {
             if let Ok(committed) = binding.store.save_document_rectangle_state(
@@ -371,6 +387,7 @@ impl DocumentFileSession<'_> {
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()
             && binding.snapshot.rectangle_selection().is_none()
+            && binding.snapshot.rectangle_pair().is_none()
         {
             return;
         }

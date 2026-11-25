@@ -451,6 +451,7 @@ pub struct DocumentPage {
     pub text_boxes: Vec<PageTextBox>,
     /// Paint data only. Selection must also validate the active page, owner, and viewport.
     pub basic_rectangle: Option<PageBasicRectangle>,
+    pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

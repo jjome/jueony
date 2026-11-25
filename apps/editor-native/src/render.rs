@@ -62,6 +62,7 @@ pub struct Frame<'a> {
     pub search: &'a [jueony_editor_native::CellSearchFragment],
     pub cell_block: &'a [jueony_editor_native::PageRect],
     pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
+    pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
 }
 
@@ -377,7 +378,9 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {
+                for rectangle in document_page.into_iter().flat_map(|document| {
+                    document.basic_rectangle.into_iter().chain(document.basic_rectangle_pair.into_iter().flatten())
+                }) {
                     let bounds = document_rect(rectangle.bounds, &page);
                     if let Some([r, g, b]) = rectangle.fill {
                         self.paper.SetColor(&rgb(r, g, b));
@@ -388,8 +391,11 @@ impl Surface {
                         self.target.DrawRectangle(&bounds, &self.paper, width as f32 * page.zoom, None::<&ID2D1StrokeStyle>);
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
-                    if frame.selected_rectangle == Some(rectangle.owner) {
-                        self.target.DrawRectangle(&bounds, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
+                    if frame.selected_rectangle == Some(rectangle.owner)
+                        || frame.selected_rectangle_pair.contains(&Some(rectangle.owner))
+                    {
+                        let width = if frame.selected_rectangle_pair[1] == Some(rectangle.owner) { 2.0 } else { 1.0 };
+                        self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }
                 }
                 for picture in pictures {

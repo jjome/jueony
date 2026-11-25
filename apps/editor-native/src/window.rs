@@ -669,7 +669,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN if state.begin_text_drag(hwnd, lparam) => (),
+        WM_LBUTTONDOWN if state.begin_text_drag(hwnd, wparam, lparam) => (),
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => (),
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => state.text_drag.set(None),
@@ -2403,6 +2403,7 @@ impl WindowState {
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
+                    selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
@@ -2464,9 +2465,13 @@ impl WindowState {
         });
     }
 
-    fn begin_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+    fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
         self.cancel_text_drag(hwnd);
-        let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
+        let extend = input.0 & MK_CONTROL != 0;
+        let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
+            preview.begin_rectangle_pair_drag(x, y, extend)
+                .or_else(|| preview.begin_text_drag(x, y))
+        }) else {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 preview.clear_rectangle_focus();
                 preview.clear_cell_input_field_focus();

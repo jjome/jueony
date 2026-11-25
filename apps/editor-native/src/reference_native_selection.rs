@@ -149,10 +149,11 @@ impl NativeSources {
         let source = self.source(&citation)?;
         let relative_path = source.path.clone();
         let source_sha256 = source.digest.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        let source_identity = source.identity.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
         self.read(&citation)?;
         Ok(SelectedWorkspaceCitation {
             profile: self.profile, workspace: self.workspace, workspace_revision: self.revision, folder: self.folder,
-            relative_path, source_sha256, index: self.index, citation,
+            relative_path, source_sha256, source_identity, index: self.index, citation,
         })
     }
 }

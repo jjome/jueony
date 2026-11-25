@@ -974,7 +974,7 @@ mod original_preview_tests {
     use jueony_editor_native::{CellParagraph, CellTextRange, Paragraph, ReplaceCellText, TextPosition,
         workspaces::{WorkspaceChange, WorkspaceCommand}};
     use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
-        WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}};
+        WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow, WM_TIMER}};
 
     #[test]
     fn linked_original_button_keeps_the_selected_body_and_rejects_path_replacement() {
@@ -1032,8 +1032,11 @@ mod original_preview_tests {
                 assert!(original_source_text(&token, &mut store.borrow_mut()).is_err());
             }
             let sources = RefCell::new(native::NativeSources::new(&store.borrow(), workspace, revision, folder, vec![relative]).unwrap());
-            let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath|
-                store.read_linked_original_snapshot(workspace, folder, path);
+            let reads = Cell::new(0);
+            let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
+                reads.set(reads.get() + 1);
+                store.read_linked_original_snapshot(workspace, folder, path)
+            };
             let find = |query: &str, question| {
                 let hits = sources.borrow_mut().search(&mut store.borrow_mut(), &reader, query, question)?;
                 Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, sources.borrow().unavailable_count()))
@@ -1051,19 +1054,20 @@ mod original_preview_tests {
                 OriginalBinding::Native(token) => original_source_text(token, &mut store.borrow_mut()),
                 _ => panic!("native token"),
             };
-            let search = Search {
+            let state = DialogState::new(Stage::Search(Search {
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
                 last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
                 selected: RefCell::new(None), insufficient: Cell::new(false),
-            };
+            }));
+            let Stage::Search(search) = &state.stage else { unreachable!() };
             let template = dialog_template("합성", 296, &SEARCH_CONTROLS);
             let module = unsafe { GetModuleHandleW(None) }.unwrap();
             let window = unsafe {
-                CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None, None, LPARAM(0))
+                CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                    Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
             }.unwrap();
             let result = (|| -> windows::core::Result<()> {
-                search.initialize(window)?;
                 assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
                 set_text(window, QUERY, "47000")?;
                 search.handle(window, SEARCH, 0)?;
@@ -1109,6 +1113,10 @@ mod original_preview_tests {
                     assert_eq!(changed_id, original_id);
                     assert_ne!(sha2::Sha256::digest(&observed_bytes), sha2::Sha256::digest(&bytes));
 
+                    let before_timer = reads.get();
+                    unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(1)), None) };
+                    assert_eq!(reads.get(), before_timer);
+                    assert_eq!(current_hit(), prior);
                     assert!(unsafe { IsWindowEnabled(control(window, REFRESH)?) }.as_bool());
                     search.handle(window, REFRESH, 0)?;
                     let updated = current_hit();

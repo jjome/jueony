@@ -11,7 +11,7 @@ param(
     [string]$PdfInfo,
     [string]$SparsePdfFixture,
     [switch]$ReverseSparsePdf,
-    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1663,1664,1665,1702)][int]$ConsentMenu = 1702,
+    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1663,1664,1665,1666,1667,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
@@ -95,7 +95,7 @@ if ($SparsePdfFixture) {
 } elseif ($ReverseSparsePdf) { throw 'Specify a five-page fixture for reverse order.' }
 if ($Probe -eq 'Candidate') {
     if ($ConsentMenu -ne 1702 -and !$ConsentDocument) { throw 'This proposal requires an explicit synthetic document fixture.' }
-    if ($ConsentMenu -eq 1664 -and !$ConsentSelection) { throw 'Supply an interior anchor in a synthetic body paragraph.' }
+    if ($ConsentMenu -in 1664,1666,1667 -and !$ConsentSelection) { throw 'Supply an interior anchor in a synthetic body paragraph.' }
     if ($ConsentDocument) {
         if ([IO.Path]::GetExtension($ConsentDocument) -ine ".$format") { throw 'Synthetic document format differs from the probe.' }
         $fixture = $ConsentDocument
@@ -171,7 +171,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
         Use-Document $document {
             param($editor,$window)
-            $verifyTabs = $ConsentMenu -in 1663,1664,1665
+            $verifyTabs = $ConsentMenu -in 1663,1664,1665,1666,1667
             $tabsBefore = if ($verifyTabs) { [JueonyPortableQa.Menu]::TabCount($window) }
             if ($ConfirmRectangleCells) {
                 $geometry = [RectangleProbeGeometry]::Read($window)
@@ -216,7 +216,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 }
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
-                if ($ConsentMenu -eq 1664) {
+                if ($ConsentMenu -in 1664,1666,1667) {
                     [ProbeEditMenu]::Key($window,0x27) # Collapse the match to an ordinary body caret.
                 }
             }
@@ -234,11 +234,22 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 1663 { 'OpenAI 새 문서 본문 초안…' }
                 1664 { 'OpenAI 본문 여러 문단 삽입 제안…' }
                 1665 { 'OpenAI 표 쪽 나눔 모드 변경 제안…' }
+                1666 { 'OpenAI 본문 구역 나누기 제안…' }
+                1667 { 'OpenAI 이전 구역과 합치기 제안…' }
             }
             if ($label -and [JueonyPortableQa.Menu]::CommandId($window,$label) -ne $ConsentMenu) {
                 throw "The installed menu did not map '$label' to $ConsentMenu."
             }
             [JueonyPortableQa.Menu]::Command($window,$ConsentMenu)
+            if ($ConsentMenu -eq 1666) {
+                try { $target = Wait-EditorWindow $editor '구역 나누기 대상 확인' } catch {
+                    Save-ProbeWindow $window 'local-proposal-status.png'
+                    throw
+                }
+                if ([JueonyPortableQa.Menu]::Owner($target) -ne $window -or
+                    [JueonyPortableQa.Menu]::DialogText($target,65535) -notlike "*$ConsentSelection*" -or
+                    ![InstalledLocalMenu]::ClickButton($target,6)) { throw 'The synthetic split target could not be confirmed.' }
+            }
             $settings = switch ($ConsentMenu) {
                 1641 { @{ title='AI 문단 스타일 새 이름'; value='합성 변경 이름' } }
                 1642 { @{ title='OpenAI 열 너비 제안'; value='44.097' } }
@@ -336,9 +347,12 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 1663 { $draftPrompt }
                 1664 { '로컬 슬롯의 본문 여러 문단 삽입을 제안하세요.' }
                 1665 { '로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.' }
+                1666 { '로컬에서 확인한 본문 구역 나누기를 제안하세요.' }
+                1667 { '로컬에서 확인한 인접 본문 구역 합치기를 제안하세요.' }
             }
             if (($expectedPrompt -and !$disclosure.TrimEnd().EndsWith($expectedPrompt,[StringComparison]::Ordinal)) -or
-                ($ConsentMenu -eq 1664 -and $disclosure.Contains('합성 삽입',[StringComparison]::Ordinal))) {
+                ($ConsentMenu -eq 1664 -and $disclosure.Contains('합성 삽입',[StringComparison]::Ordinal)) -or
+                ($ConsentMenu -in 1666,1667 -and $disclosure.Contains($ConsentSelection,[StringComparison]::Ordinal))) {
                 throw 'The external disclosure differed from the expected prompt.'
             }
             if ($malformed) {

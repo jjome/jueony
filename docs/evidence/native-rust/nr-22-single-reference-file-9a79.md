@@ -11,3 +11,11 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 ```
 
 제품 UI, 색인·인용 연결, 표시명 변경, 설치 검수는 후속 범위다.
+
+## Windows 실행 결과
+
+구현 커밋 `401ea6e423af2cca6bde9318cd9241de89e6882e`에서 현재 작업트리의 `workspaces` 모듈과 테스트를 독립 하니스로 링크했다. Rust 1.93.1과 기존 256패치 Windows GNU 라이브러리 캐시를 재사용했다. 하니스에서 모델 설정의 비공개 생성자 호출을 기존 공개 공급자별 생성자에 연결했고, 제품 코드나 업무 저장 구현은 바꾸지 않았다. 전체 편집기는 링크하지 않았다.
+
+`build/nr22-single-file/harness.exe single_file_link_reopens_with_its_name_and_never_grants_neighbor_access --nocapture --test-threads=1` 결과는 1건 성공, 0건 실패, 23건 필터링, 0.11초였다. Windows에서 표시명 재열기, 중복 연결 거절, 두 업무 간 격리, 동일 바이트 교체 거절, 연결 해제 후 이전 저장소 인스턴스의 읽기 거절 및 원본·이웃 파일 바이트 보존을 확인했다.
+
+`build/nr22-single-file/run.log` SHA-256 `4e9da21c77dd669d3154c23ea5af592a32ad6e7e5dae989006f234e3f4a7da68`.

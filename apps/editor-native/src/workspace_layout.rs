@@ -1,0 +1,90 @@
+use std::ops::Range;
+
+pub(super) const MIN_RIGHT_DIP: i32 = 200;
+pub(super) const MAX_RIGHT_DIP: i32 = 720;
+const MIN_DOCUMENT_DIP: i32 = 320;
+const LEFT_DIP: i32 = 240;
+const RIGHT_HANDLE_DIP: i32 = 28;
+
+pub(super) struct WorkspaceLayout {
+    pub(super) left: Range<i32>,
+    pub(super) document: Range<i32>,
+    pub(super) right_handle: Range<i32>,
+    pub(super) right: Range<i32>,
+    pub(super) right_limit_dip: Option<i32>,
+}
+
+/// Empty ranges indicate folded or width-suppressed panes. The caller retains
+/// requested visibility, so widening the window restores suppressed panes.
+pub(super) fn workspace_layout(
+    width_px: i32, dpi: u32, left_requested: bool, right_width_dip: Option<i32>, document_focus: bool,
+) -> WorkspaceLayout {
+    let width = width_px.max(0);
+    let minimum = scale(MIN_DOCUMENT_DIP, dpi);
+    let left_width = scale(LEFT_DIP, dpi);
+    let left_end = if left_requested && !document_focus && width - minimum >= left_width {
+        left_width
+    } else {
+        0
+    };
+    let handle = scale(RIGHT_HANDLE_DIP, dpi);
+    let available = width - left_end - minimum - handle;
+    let available_dip = unscale(width - left_end, dpi) - MIN_DOCUMENT_DIP - RIGHT_HANDLE_DIP;
+    let right_limit_dip = right_width_dip.filter(|_| !document_focus && available_dip >= MIN_RIGHT_DIP
+        && available >= scale(MIN_RIGHT_DIP, dpi))
+        .map(|_| available_dip.min(unscale(available, dpi).max(MIN_RIGHT_DIP)).min(MAX_RIGHT_DIP));
+    let right_width = right_width_dip.zip(right_limit_dip)
+        .map_or(0, |(requested, limit)| scale(requested.clamp(MIN_RIGHT_DIP, limit), dpi));
+    let right_start = width - right_width;
+    let document_end = if right_width == 0 { width } else { right_start - handle };
+    WorkspaceLayout {
+        left: 0..left_end,
+        document: left_end..document_end,
+        right_handle: document_end..right_start,
+        right: right_start..width,
+        right_limit_dip,
+    }
+}
+
+pub(super) fn scale(dip: i32, dpi: u32) -> i32 {
+    ((i64::from(dip) * i64::from(dpi.max(1)) + 48) / 96) as i32
+}
+
+pub(super) fn unscale(pixels: i32, dpi: u32) -> i32 {
+    (i64::from(pixels) * 96 / i64::from(dpi.max(1))) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partitions_client_pixels_and_preserves_document_width_at_supported_dpis() {
+        for dpi in [96, 120, 144, 168, 192] {
+            for dip in [0, 319, 320, 548, 560, 788, 1100, 1600] {
+                let width = scale(dip, dpi);
+                let layout = workspace_layout(width, dpi, true, Some(360), false);
+                assert_eq!(layout.left.start, 0);
+                assert_eq!(layout.left.end, layout.document.start);
+                assert_eq!(layout.document.end, layout.right_handle.start);
+                assert_eq!(layout.right_handle.end, layout.right.start);
+                assert_eq!(layout.right.end, width);
+                assert!(layout.document.len() >= width.min(scale(MIN_DOCUMENT_DIP, dpi)) as usize);
+            }
+        }
+    }
+
+    #[test]
+    fn folds_each_side_independently_and_restores_after_narrow_or_focus_layout() {
+        let right = Some(360);
+        let wide = workspace_layout(1100, 96, true, right, false);
+        assert_eq!(wide.left, 0..240);
+        assert_eq!(wide.right, 740..1100);
+        assert!(workspace_layout(1100, 96, false, right, false).left.is_empty());
+        assert!(workspace_layout(1100, 96, true, None, false).right.is_empty());
+        assert!(workspace_layout(700, 96, true, right, false).right.is_empty());
+        assert!(workspace_layout(400, 96, true, right, false).left.is_empty());
+        assert_eq!(workspace_layout(1100, 96, true, right, true).document, 0..1100);
+        assert_eq!(workspace_layout(1100, 96, true, right, false).document, wide.document);
+    }
+}

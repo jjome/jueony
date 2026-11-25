@@ -24,14 +24,16 @@ use windows::{
 };
 
 use super::*;
+use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
+#[cfg(test)]
+use workspace_layout::scale;
+
+#[path = "workspace_layout.rs"]
+mod workspace_layout;
 
 const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
 const VIEW_FILE: &str = "chat-pane-view-v1.txt";
 const DEFAULT_WIDTH: i32 = 360;
-const MIN_WIDTH: i32 = 200;
-const MAX_WIDTH: i32 = 720;
-const MIN_DOCUMENT: i32 = 320;
-const HANDLE_WIDTH: i32 = 28;
 
 #[derive(Clone, Copy)]
 struct Controls {
@@ -91,9 +93,9 @@ impl Default for ChatPane {
 impl WindowState {
     pub(super) fn document_client_size(&self, owner: HWND) -> Option<D2D_SIZE_U> {
         let mut size = client_size(owner)?;
-        if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
-            size.width -= (width + handle) as u32;
-        }
+        let layout = self.chat_pane.layout(size.width, dpi(owner));
+        debug_assert!(layout.left.is_empty());
+        size.width = layout.document.len() as u32;
         Some(size)
     }
 
@@ -286,28 +288,20 @@ impl WindowState {
 
 impl ChatPane {
     fn limits(&self, width: u32, dpi: u32) -> Option<i32> {
-        if self.view.get().focused {
-            return None;
-        }
-        self.controls.get()?;
-        let available = unscale(width as i32, dpi) - MIN_DOCUMENT - HANDLE_WIDTH;
-        (available >= MIN_WIDTH).then_some(available.min(MAX_WIDTH))
+        self.layout(width, dpi).right_limit_dip
     }
 
     fn extent(&self, width: u32, dpi: u32) -> Option<(i32, i32)> {
-        let limit = self.limits(width, dpi)?;
-        Some((scale(self.width.get().min(limit), dpi), scale(HANDLE_WIDTH, dpi)))
+        let layout = self.layout(width, dpi);
+        layout.right_limit_dip?;
+        Some((layout.right.end - layout.right.start, layout.right_handle.end - layout.right_handle.start))
+    }
+
+    fn layout(&self, width: u32, dpi: u32) -> workspace_layout::WorkspaceLayout {
+        let right = self.controls.get().map(|_| self.width.get());
+        workspace_layout(width as i32, dpi, false, right, self.view.get().focused)
     }
 }
-
-fn scale(dip: i32, dpi: u32) -> i32 {
-    (dip * dpi as i32 + 48) / 96
-}
-
-fn unscale(pixels: i32, dpi: u32) -> i32 {
-    pixels * 96 / dpi as i32
-}
-
 impl Controls {
     fn create(owner: HWND, state: &WindowState, transcript: &[u16]) -> Result<Self> {
         let make = |class: PCWSTR, label: PCWSTR, style| unsafe {

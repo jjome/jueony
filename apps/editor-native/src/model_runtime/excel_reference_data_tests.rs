@@ -13,6 +13,50 @@ mod workbook_fixture;
 use workbook_fixture::fixture;
 
 #[test]
+fn registered_excel_reference_preserves_selected_cell_and_rejects_old_approval() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let external = scratch.path().join("external");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir(&external).unwrap();
+    let path = external.join("selected.xlsx");
+    let bytes = fixture("worksheets/current.xml", "이전", "48000.00");
+    fs::write(&path, &bytes).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(other) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap()
+    else { panic!("workspace") };
+    let WorkspaceChange::WorkspaceCreated(owner) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "선택 업무" }).unwrap()
+    else { panic!("workspace") };
+    let id = store.attach_reference_file(owner, &path, "검토용 예산").unwrap();
+    let book = ExcelReference::attach_registered(&mut store, id).unwrap();
+    let citation = book.cite_cell(&mut store, "현행", "b1").unwrap().unwrap();
+    assert_eq!((citation.sheet(), citation.cell(), citation.bytes()), ("현행", "B1", 0..8));
+    assert_eq!(book.load_citation(&mut store, &citation).unwrap(), bytes);
+    let model = ModelSelection::openai("synthetic-excel".into()).unwrap();
+    let review = book.capture_review(&mut store, &model, &citation).unwrap();
+    assert_eq!((review.label(), review.excerpt()), ("검토용 예산", "48000.00"));
+    let approved = review.approve();
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+    assert!(ExcelReference::attach_registered(&mut store, id).is_err());
+    assert!(book.read_citation(&mut store, &citation).is_err());
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+    assert!(book.consume_approval(&mut store, &model, approved).is_err());
+    let book = ExcelReference::attach_registered(&mut store, id).unwrap();
+    let citation = book.cite_cell(&mut store, "현행", "B1").unwrap().unwrap();
+    let parked = external.join("old.xlsx");
+    fs::rename(&path, &parked).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(book.load_citation(&mut store, &citation).is_err());
+    fs::remove_file(&path).unwrap();
+    fs::rename(parked, &path).unwrap();
+    store.detach_reference_file(owner, id).unwrap();
+    assert!(book.read_citation(&mut store, &citation).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
 fn excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value() {
     use serde_json::{Value, json};
 

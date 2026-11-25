@@ -3,7 +3,7 @@ use std::ops::Range;
 use super::*;
 use crate::{
     model_runtime::ModelReferenceData, reference_transfer::MAX_EXCERPT_BYTES,
-    workspaces::{FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFileSnapshot},
+    workspaces::{FolderId, FolderRelativePath, LinkedFileId, LinkedFileIdentity, LinkedFileSnapshot},
 };
 
 #[path = "excel_workbook.rs"]
@@ -17,8 +17,15 @@ pub struct ExcelReference {
     scope: TemporaryReferences,
     source: Source,
     linked: Option<(FolderId, FolderRelativePath, LinkedFileIdentity)>,
+    registered: Option<RegisteredWorkbook>,
     label: String,
     sheets: BTreeMap<String, Sheet>,
+}
+
+struct RegisteredWorkbook {
+    id: LinkedFileId,
+    revision: u64,
+    identity: LinkedFileIdentity,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,6 +107,31 @@ impl ExcelReference {
         Self::from_source(scope, path.as_path(), &bytes, Some((folder, path.clone(), identity)))
     }
 
+    /// Index a single workbook explicitly connected to the active workspace.
+    pub fn attach_registered(
+        store: &mut WorkspaceStore, id: LinkedFileId,
+    ) -> Result<Self, TemporaryReferenceError> {
+        let scope = TemporaryReferences::new(store)?;
+        let revision = store.state().revision();
+        let file = store.state().workspace(scope.workspace)
+            .and_then(|workspace| workspace.linked_reference_files().iter().find(|file| file.id() == id))
+            .ok_or(TemporaryReferenceError::SourceChanged)?;
+        let path = file.path().to_owned();
+        let label = file.display_name().to_owned();
+        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx")) {
+            return Err(TemporaryReferenceError::InvalidExcelDocument);
+        }
+        let (bytes, identity) = store.read_reference_file(scope.workspace, id)
+            .map_err(|_| TemporaryReferenceError::SourceChanged)?;
+        if store.state().revision() != revision {
+            return Err(TemporaryReferenceError::SourceChanged);
+        }
+        let mut reference = Self::from_source(scope, &path, &bytes, None)?;
+        reference.label = label;
+        reference.registered = Some(RegisteredWorkbook { id, revision, identity });
+        Ok(reference)
+    }
+
     fn from_source(
         scope: TemporaryReferences, path: &Path, bytes: &[u8], linked: Option<(FolderId, FolderRelativePath, LinkedFileIdentity)>,
     ) -> Result<Self, TemporaryReferenceError> {
@@ -111,7 +143,7 @@ impl ExcelReference {
         }
         let sheets = workbook::extract(bytes)?;
         let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
-        Ok(Self { scope, source, linked, label, sheets })
+        Ok(Self { scope, source, linked, registered: None, label, sheets })
     }
 
     pub fn close(&mut self) {
@@ -240,7 +272,19 @@ impl ExcelReference {
             .and_then(|value| value.get(citation.bytes.clone())).ok_or_else(stale)
     }
 
-    fn verified_bytes(&self, store: &WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
+    fn verified_bytes(&self, store: &mut WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
+        if let Some(registered) = &self.registered {
+            if store.state().revision() != registered.revision {
+                return Err(TemporaryReferenceError::SourceChanged);
+            }
+            let (bytes, identity) = store.read_reference_file(self.scope.workspace, registered.id)
+                .map_err(|_| TemporaryReferenceError::SourceChanged)?;
+            if store.state().revision() != registered.revision || identity != registered.identity {
+                return Err(TemporaryReferenceError::SourceChanged);
+            }
+            check_fingerprint(&self.source, &bytes)?;
+            return Ok(bytes);
+        }
         let Some((folder, path, expected_identity)) = &self.linked else { return verified_source(&self.source) };
         let (bytes, identity) = store.read_linked_original_snapshot(self.scope.workspace, *folder, path)
             .map_err(TemporaryReferenceError::LinkedRead)?;

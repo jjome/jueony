@@ -162,13 +162,14 @@ impl NativeSources {
         let source_identity = source.identity.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
         self.read(&citation)?;
         Ok(SelectedWorkspaceCitation {
-            profile: self.profile, workspace: self.workspace, workspace_revision: self.revision, folder: self.folder,
-            relative_path, source_sha256, source_identity, index: self.index, citation,
+            profile: self.profile, workspace: self.workspace, workspace_revision: self.revision,
+            origin: crate::reference_approval::WorkspaceCitationOrigin::Folder(self.folder, relative_path),
+            source_sha256, source_identity, index: self.index, citation,
         })
     }
 }
 
-fn check_scope(profile: &Path, workspace: WorkspaceId, revision: u64, store: &mut WorkspaceStore) -> Result<(), String> {
+pub(super) fn check_scope(profile: &Path, workspace: WorkspaceId, revision: u64, store: &mut WorkspaceStore) -> Result<(), String> {
     if store.directory() != profile {
         return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
     }
@@ -347,9 +348,8 @@ mod tests {
             assert_eq!(sources.preview(&mut store, &reader, target).unwrap(), selected_text);
             let selection = sources.into_selection(target.clone()).unwrap();
             assert_eq!(selection.citation, *target);
-            assert_eq!(selection.relative_path, path);
+            assert_eq!(selection.origin, crate::reference_approval::WorkspaceCitationOrigin::Folder(folder, path));
             assert_eq!(selection.workspace, workspace);
-            assert_eq!(selection.folder, folder);
             assert_eq!(selection.source_sha256, <[u8; 32]>::from(Sha256::digest(&original)));
             assert_eq!(selection.index.read(workspace, &selection.citation).unwrap(), (name, selected_text));
             assert_eq!(std::fs::read(linked.join(name)).unwrap(), original);

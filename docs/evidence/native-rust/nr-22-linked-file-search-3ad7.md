@@ -1,0 +1,11 @@
+# NR-22 단일 연결 파일 검색과 인용
+
+기준 `3ad719079bd469a95eaefbeaea5759d79e984caa`. 현재 업무의 연결 HWP/HWPX는 기존 참고 자료 선택 창의 연결 폴더 목록 아래에 표시되고 한 파일씩 검색한다. 사용자 표시명, 기존 정확 문자열·질문 랭킹, 원문 좌표, 읽기 전용 미리보기 및 기존 인용 승인 화면을 사용한다. 연결 ID로 원본을 읽으며, 파일이 있는 폴더의 목록과 이웃 파일 읽기 권한은 부여하지 않는다.
+
+각 검색은 새 색인 ID를 생성한다. 원본 확인과 인용 검토에서 현재 업무 개정, 연결 ID, 파일 ID 및 SHA-256을 검증한다. 창에서 원본 검증에 실패하면 해당 색인을 폐기한다. 승인 후에는 검증한 파일 핸들을 전송 데이터 생성까지 유지한다. Excel/PDF/Word 단일 파일 연결 검색은 후속 범위다. 이 첫 경로에서 단일 파일 검색은 동기식이다.
+
+Windows GNU, Rust 1.93.1 및 기존 오프라인 의존성에서 네이티브 라이브러리와 편집기 `main.rs --test` 메타데이터 타입 검사가 통과했다. 로그는 `build/nr22-linked-file-search/result.log`다. 추가한 합성 HWP/HWPX 테스트는 내용 수정, 동일 경로 교체, 업무를 전환했다 돌아온 경우, 연결 해제, 원본 바이트를 확인한다. 엔진 표적과 설치 UI는 실행 대기다.
+
+```powershell
+cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native linked_file_search_rejects_old_hits_on_edit_replacement_switch_and_detach -- --test-threads=1
+```

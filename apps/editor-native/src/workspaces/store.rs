@@ -335,6 +335,13 @@ impl WorkspaceStore {
     pub fn read_reference_file(
         &mut self, workspace: WorkspaceId, id: LinkedFileId,
     ) -> Result<(Vec<u8>, LinkedFileIdentity), WorkspaceStoreError> {
+        let (bytes, identity, _) = self.read_reference_file_held(workspace, id)?;
+        Ok((bytes, identity))
+    }
+
+    pub fn read_reference_file_held(
+        &mut self, workspace: WorkspaceId, id: LinkedFileId,
+    ) -> Result<(Vec<u8>, LinkedFileIdentity, super::LinkedDocumentHold), WorkspaceStoreError> {
         self.refresh()?;
         if self.state.active_workspace() != Some(workspace) {
             return Err(WorkspaceStoreError::Command(WorkspaceError::InactiveReferenceWorkspace));
@@ -342,12 +349,12 @@ impl WorkspaceStore {
         let revision = self.state.revision();
         let file = self.state.workspace(workspace).and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
             .ok_or(WorkspaceStoreError::Command(WorkspaceError::ReferenceFileNotInWorkspace))?;
-        let (bytes, identity, _hold) = file.read().map_err(WorkspaceStoreError::Folder)?;
+        let (bytes, identity, hold) = file.read().map_err(WorkspaceStoreError::Folder)?;
         self.refresh()?;
         if self.state.revision() != revision || self.state.active_workspace() != Some(workspace) {
             return Err(WorkspaceStoreError::StaleState);
         }
-        Ok((bytes, identity))
+        Ok((bytes, identity, hold))
     }
 
     pub fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceStoreError> {

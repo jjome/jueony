@@ -16,6 +16,9 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 mod office;
 #[path = "reference_native_selection.rs"]
 mod native;
+#[path = "reference_linked_file_selection.rs"]
+mod linked_file;
+use jueony_editor_native::workspaces::LinkedFileId;
 use native::worker::{MAX_AUTO_SOURCES, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
@@ -124,6 +127,9 @@ pub(crate) fn select_workspace_citation(
         workspace,
         pdf: pdf.is_some(),
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
+        files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
+            .filter(|file| path_format(file.path()).is_some()).map(|file| file.id()).collect(),
+        selected_file: Cell::new(None),
         cursor: RefCell::new(None),
         selected: RefCell::new(None),
         attach: Cell::new(false),
@@ -141,6 +147,9 @@ pub(crate) fn select_workspace_citation(
             return Ok(None);
         };
         return select_temporary(owner, store, &path, revision);
+    }
+    if let Some(id) = browser.selected_file.get() {
+        return linked_file::select(owner, store, workspace, revision, id);
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
     if paths.iter().all(|path| is_office(path.as_path())) {
@@ -338,6 +347,8 @@ struct Browser<'a> {
     store: &'a WorkspaceStore,
     workspace: WorkspaceId,
     roots: Vec<FolderId>,
+    files: Vec<LinkedFileId>,
+    selected_file: Cell<Option<LinkedFileId>>,
     pdf: bool,
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
@@ -364,17 +375,23 @@ impl Browser<'_> {
     fn initialize(&self, window: HWND) -> windows::core::Result<()> {
         let workspace = self.store.state().workspace(self.workspace).ok_or_else(display_error)?;
         set_text(window, WORKSPACE, &format!("현재 업무  {}", visible_text(workspace.name())))?;
-        set_rows(window, ROOTS, workspace.linked_folders().iter().map(|root| display_path(root.directory())))?;
+        set_rows(window, ROOTS, workspace.linked_folders().iter().map(|root| display_path(root.directory()))
+            .chain(workspace.linked_reference_files().iter().filter(|file| self.files.contains(&file.id()))
+                .map(|file| format!("[파일] {}", visible_text(file.display_name())))))?;
         if let Some(root) = self.roots.first().copied() {
             send(window, ROOTS, LB_SETCURSEL, Some(WPARAM(0)), None)?;
             self.list(window, root, FolderRelativePath::root())
+        } else if let Some(id) = self.files.first().copied() {
+            send(window, ROOTS, LB_SETCURSEL, Some(WPARAM(0)), None)?;
+            self.show_file(window, id)
         } else {
             set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, false)])?;
-            set_text(window, STATUS, "현재 업무에 연결된 폴더가 없습니다.")
+            set_text(window, STATUS, "현재 업무에 검색할 연결 자료가 없습니다.")
         }
     }
 
     fn list(&self, window: HWND, root: FolderId, relative: FolderRelativePath) -> windows::core::Result<()> {
+        self.selected_file.set(None);
         let (entries, notice) = match self.store.list_folder(self.workspace, root, &relative) {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
@@ -406,6 +423,17 @@ impl Browser<'_> {
         set_text(window, STATUS, &notice)
     }
 
+    fn show_file(&self, window: HWND, id: LinkedFileId) -> windows::core::Result<()> {
+        let file = self.store.state().workspace(self.workspace).and_then(|workspace|
+            workspace.linked_reference_files().iter().find(|file| file.id() == id)).ok_or_else(display_error)?;
+        self.cursor.replace(None);
+        self.selected_file.set(Some(id));
+        set_rows(window, FILES, std::iter::empty())?;
+        set_text(window, FOLDER_PATH, &display_path(file.path()))?;
+        set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, true)])?;
+        set_text(window, STATUS, "연결된 원본 파일 한 개를 검색합니다.")
+    }
+
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
         if id == PASTE_FILE && notification == 0 {
             let path = crate::clipboard::with_file_drop(window, single_drop_file).ok().flatten();
@@ -416,11 +444,16 @@ impl Browser<'_> {
             return Ok(true);
         }
         if id == ROOTS && notification == LBN_SELCHANGE {
-            if let Some(root) = selected_row(window, ROOTS)?.and_then(|row| self.roots.get(row).copied()) {
-                self.list(window, root, FolderRelativePath::root())?;
+            if let Some(row) = selected_row(window, ROOTS)? {
+                if let Some(root) = self.roots.get(row).copied() {
+                    self.list(window, root, FolderRelativePath::root())?;
+                } else if let Some(id) = row.checked_sub(self.roots.len()).and_then(|row| self.files.get(row)).copied() {
+                    self.show_file(window, id)?;
+                }
             }
             return Ok(false);
         }
+        if self.selected_file.get().is_some() { return Ok(id == CHOOSE && notification == 0); }
         let held = self.cursor.borrow();
         let Some(cursor) = held.as_ref() else { return Ok(false) };
         if id != FILES && (notification != 0 || !matches!(id, CHOOSE | PARENT | OPEN_FOLDER)) {
@@ -559,6 +592,7 @@ impl<'a> BackgroundSearch<'a> {
 
 enum OriginalBinding {
     Native(LinkedOriginal),
+    LinkedFile(Citation),
     Excel(ExcelOriginal),
 }
 
@@ -899,9 +933,13 @@ impl Search<'_> {
 
 fn original_source_text(binding: &LinkedOriginal, store: &mut WorkspaceStore) -> Result<String, String> {
     let snapshot = binding.open(store).map_err(|error| error.to_string())?;
+    original_text(&snapshot.bytes, snapshot.location)
+}
+
+fn original_text(bytes: &[u8], location: DocumentSourceLocation) -> Result<String, String> {
     let mut editor = open();
-    let document = editor.open_document(&snapshot.bytes).map_err(|_| "원본 문서를 미리 볼 수 없습니다.".to_owned())?;
-    editor.source_text(document, snapshot.location).map(str::to_owned)
+    let document = editor.open_document(bytes).map_err(|_| "원본 문서를 미리 볼 수 없습니다.".to_owned())?;
+    editor.source_text(document, location).map(str::to_owned)
         .map_err(|_| "선택한 원본 위치를 확인할 수 없습니다.".to_owned())
 }
 
@@ -1159,7 +1197,7 @@ const TEXT_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0
 const BROWSER_CONTROLS: [Control; 14] = [
     (CANCEL, BUTTON, [312, 248, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
-    (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더"),
+    (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더 및 파일"),
     (ROOTS, LIST, [12, 43, 142, 142], LIST_BOX, ""),
     (LABEL, STATIC, [164, 30, 222, 10], 0, "참고 파일 (Ctrl/Shift로 여러 개 선택)"),
     (FILES, LIST, [164, 43, 222, 142], LIST_BOX | LBS_EXTENDEDSEL as u32, ""),

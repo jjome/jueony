@@ -8,7 +8,7 @@ use jueony_editor_native::{
         ApprovedTemporaryReferences, ExcelCitation, ExcelReference, MixedReferenceCitation,
         TemporaryReferenceReview, TemporaryReferences, WordCitation, WordReference,
     },
-    workspaces::{FolderId, FolderRelativePath, LinkedDocumentHold, LinkedFileIdentity, WorkspaceId, WorkspaceStore},
+    workspaces::{FolderId, FolderRelativePath, LinkedDocumentHold, LinkedFileId, LinkedFileIdentity, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
 
@@ -16,12 +16,17 @@ pub(crate) struct SelectedWorkspaceCitation {
     pub(crate) profile: std::path::PathBuf,
     pub(crate) workspace: WorkspaceId,
     pub(crate) workspace_revision: u64,
-    pub(crate) folder: FolderId,
-    pub(crate) relative_path: FolderRelativePath,
+    pub(crate) origin: WorkspaceCitationOrigin,
     pub(crate) source_sha256: [u8; 32],
     pub(crate) source_identity: LinkedFileIdentity,
     pub(crate) index: ReferenceIndex,
     pub(crate) citation: Citation,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WorkspaceCitationOrigin {
+    Folder(FolderId, FolderRelativePath),
+    File(LinkedFileId),
 }
 
 pub(crate) enum SelectedReference {
@@ -69,7 +74,10 @@ fn check_reference_source(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
 ) -> Result<LinkedDocumentHold, Box<dyn Error>> {
     check_reference_scope(store, source)?;
-    let (bytes, identity, hold) = store.read_linked_original_held(source.workspace, source.folder, &source.relative_path)?;
+    let (bytes, identity, hold) = match &source.origin {
+        WorkspaceCitationOrigin::Folder(folder, path) => store.read_linked_original_held(source.workspace, *folder, path)?,
+        WorkspaceCitationOrigin::File(id) => store.read_reference_file_held(source.workspace, *id)?,
+    };
     check_reference_scope(store, source)?;
     let digest: [u8; 32] = Sha256::digest(bytes).into();
     if digest != source.source_sha256 || identity != source.source_identity {
@@ -126,8 +134,9 @@ mod tests {
         let relative_path = FolderRelativePath::parse(std::path::Path::new(name)).unwrap();
         let (_, source_identity) = store.read_linked_original_snapshot(workspace, folder, &relative_path).unwrap();
         let source = SelectedWorkspaceCitation {
-            profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(), folder,
-            relative_path, source_sha256: Sha256::digest(&bytes).into(), source_identity, index, citation,
+            profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(),
+            origin: WorkspaceCitationOrigin::Folder(folder, relative_path),
+            source_sha256: Sha256::digest(&bytes).into(), source_identity, index, citation,
         };
         let model = ModelSelection::openai("synthetic-reference".into()).unwrap();
         let cancelled = review_native::<std::io::Error>(&mut store, &source, &model, |_| Ok(None)).unwrap();

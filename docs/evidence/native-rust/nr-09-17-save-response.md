@@ -22,3 +22,9 @@
 | `build/nr17-save-response/metadata.log` | `4546ecdbc41af4ecf28da85c172d92cbf288b2b5466ebefe10d8d58be55c7042` |
 | `build/nr17-save-response/preflight/inputs.jsonl` | `f2ba2edd115771d9f688c4de87ecfb619c972abf300f9eccab659c676f783cef` |
 | `build/nr17-save-response/preflight/load.jsonl` | `0bfd22e095ae4c8bfa46b2ff15a873abb06b31a859fd2dc69499a5e33293addd` |
+
+## 계측 상태와 재개
+
+호스트 대기 2분 동안 10초 간격 표본 12개에서 빌드가 매번 1–3개였다. 가용 메모리 범위는 1,697,188–4,683,452 KiB였다. `build/nr17-save-response/host-wait.jsonl` SHA-256은 `3b1a2b9257fd2d8e082387542ff9ea1c3260ba4f6e639608100bb06875165a15`다. 외부 빌드가 없는 시점이 없어 프로브 실행은 0회였다. 콜드·웜 시간 범위, 출력 재열기, pack 잠금 동시 저장은 미검증이다.
+
+기존 의존성은 작업트리 `c923/jueony/build/nr25/release-888b4e2b`, 합성 파일 두 개는 `79ef/jueony/build/rhwp-wrap/g127-sparse-c214161a`에 보존되어 있다. 환경 조건을 만족하면 [빌드 스크립트](nr-09-17-save-response-build.ps1)에 릴리스 캐시, 기존 `.tools` 및 새 무시 경로를 전달한다. 메타데이터 검사만 재현할 때는 `-MetadataOnly`를 붙인다. 좁은 링크에 성공하면 [실행기](nr-09-17-save-response-run.ps1)에 생성된 `probe.exe`, `73-pages-hwp.hwp`, `73-pages-hwpx.hwpx`, 새 출력 경로를 전달한다. 원시 결과와 샘플별 크기는 `samples.log`에 기록된다.

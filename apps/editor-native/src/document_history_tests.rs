@@ -22,6 +22,7 @@ fn native_workspace_history() {
     fs::create_dir(&root_b).unwrap();
     store.set_work_root(a, Some(&root_a)).unwrap();
     store.set_work_root(b, Some(&root_b)).unwrap();
+    assert!(WorkspaceHistory::open_existing(&mut store, a).unwrap().is_none());
     assert!(!temp.path().join("DocumentHistory").exists());
 
     let mut editor = open();
@@ -44,10 +45,22 @@ fn native_workspace_history() {
         assert_eq!(saved.receipt.version, version);
         saved.history.unwrap();
         let first = fs::read(&path).unwrap();
-        let history_a = WorkspaceHistory::open(&mut store, a).unwrap();
+        let history_a = WorkspaceHistory::open_existing(&mut store, a).unwrap().unwrap();
         assert_eq!(history_a.read("문서", format, "v1").unwrap().as_deref(), Some(first.as_slice()));
+        let versions = history_a.versions("문서", format).unwrap();
+        let [version_row] = versions.as_slice() else { panic!("expected one saved version") };
+        assert_eq!(version_row.name, "v1");
+        assert!(version_row.saved_at_ms.is_some());
+        assert_eq!(history_a.read_version("문서", format, &version_row.id).unwrap(), Some(first.clone()));
+        let other_format = match format {
+            DocumentFormat::Hwp => DocumentFormat::Hwpx,
+            DocumentFormat::Hwpx => DocumentFormat::Hwp,
+        };
+        assert_eq!(history_a.read_version("문서", other_format, &version_row.id).unwrap(), None);
+        assert_eq!(history_a.read_version("다른 문서", format, &version_row.id).unwrap(), None);
         let history_b = WorkspaceHistory::open(&mut store, b).unwrap();
         assert_eq!(history_b.read("문서", format, "v1").unwrap(), None);
+        assert_eq!(history_b.read_version("문서", format, &version_row.id).unwrap(), None);
 
         let next = editor.replace_text(ReplaceText {
             version, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "다음 ",

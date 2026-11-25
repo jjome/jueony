@@ -9,6 +9,24 @@ use std::{
 pub struct WorkspaceHistory(History);
 
 impl WorkspaceHistory {
+    /// Opens a history for browsing without initializing directories or lock files.
+    pub fn open_existing((profile, workspace): (&Path, NonZeroU64)) -> Result<Option<Self>, Error> {
+        if !profile.is_absolute() || !is_directory(&fs::symlink_metadata(profile).map_err(Error::Io)?) {
+            return Err(Error::InvalidDirectory);
+        }
+        let directory = profile.join("DocumentHistory");
+        let repository = directory.join(format!("workspace-{workspace}.git"));
+        for path in [&directory, &repository] {
+            match fs::symlink_metadata(path) {
+                Ok(metadata) if is_directory(&metadata) => {}
+                Ok(_) => return Err(Error::InvalidDirectory),
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(Error::Io(error)),
+            }
+        }
+        History::open(&repository).map(|history| Some(Self(history)))
+    }
+
     /// Opens this workspace's history below the verified WorkspaceStore directory.
     /// The caller must supply the scope returned by the currently authorized store.
     pub fn open((profile, workspace): (&Path, NonZeroU64)) -> Result<Self, Error> {

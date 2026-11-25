@@ -1,6 +1,11 @@
 use super::{BUTTON, BUTTON_STYLE, ControlSpec, DIALOG_STATE, LIST, LIST_STYLE, STATIC,
     control, native_template, run_native_dialog};
 use std::{cell::Cell, fmt};
+use jueony_editor_native::{
+    DocumentFormat,
+    document_history::{HistoryError, WorkspaceHistory},
+    workspaces::{WorkspaceId, WorkspaceStore},
+};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, FILETIME, HWND, LPARAM, SYSTEMTIME, WPARAM},
@@ -47,6 +52,41 @@ impl<E: fmt::Display> fmt::Display for ChooseError<E> {
             Self::Read(error) => write!(output, "문서 버전을 읽을 수 없습니다. {error}"),
         }
     }
+}
+
+/// Browses the caller's current document. The callback rechecks the tab's document ID and
+/// format after the modal closes. The store independently rechecks the active workspace.
+pub(crate) fn choose_workspace_version(
+    owner: HWND,
+    store: &mut WorkspaceStore,
+    workspace: WorkspaceId,
+    document: &str,
+    format: DocumentFormat,
+    document_is_current: impl FnOnce() -> bool,
+) -> Result<Option<Vec<u8>>, ChooseError<HistoryError>> {
+    let history = WorkspaceHistory::open_existing(store, workspace).map_err(ChooseError::Read)?;
+    if store.state().active_workspace() != Some(workspace) {
+        return Err(ChooseError::Stale);
+    }
+    let versions = history.as_ref().map(|history| history.versions(document, format))
+        .transpose().map_err(ChooseError::Read)?.unwrap_or_default();
+    let rows: Vec<_> = versions.into_iter().map(|version| VersionRow {
+        id: version.id, name: version.name, saved_at_ms: version.saved_at_ms,
+    }).collect();
+    choose_version(owner, &rows, |id| {
+        if !document_is_current() {
+            return Ok(None);
+        }
+        let history = match WorkspaceHistory::open_existing(store, workspace) {
+            Err(HistoryError::MissingWorkspace) => return Ok(None),
+            result => result?,
+        };
+        if store.state().active_workspace() != Some(workspace) {
+            return Ok(None);
+        }
+        let Some(history) = history else { return Ok(None) };
+        history.read_version(document, format, id)
+    })
 }
 
 /// Rows are the current document's ordered history snapshot. On confirmation, `read_current`
@@ -186,3 +226,7 @@ mod tests {
         assert_eq!(String::from_utf16_lossy(&label[..label.len() - 1]), "저장 시각 없음    버전�이름");
     }
 }
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "document_history_dialog_test.rs"]
+mod git_hwnd_test;

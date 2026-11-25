@@ -3,7 +3,8 @@ use crate::{
     workspaces::{FolderRelativePath, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceRootError, WorkspaceStore, WorkspaceStoreError},
 };
 use jueony_document_history_gix::{Format, WorkspaceHistory as Repository};
-use std::path::Path;
+pub use jueony_document_history_gix::{Version, VersionId};
+use std::{fmt, path::Path};
 
 #[derive(Debug)]
 pub enum HistoryError {
@@ -11,6 +12,17 @@ pub enum HistoryError {
     MissingWorkspace,
     WorkRoot(WorkspaceRootError),
     Backend(jueony_document_history_gix::Error),
+}
+
+impl fmt::Display for HistoryError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Workspace(_) => "업무 상태를 확인할 수 없습니다.",
+            Self::MissingWorkspace => "업무를 찾을 수 없습니다.",
+            Self::WorkRoot(_) => "업무 작업 폴더를 확인할 수 없습니다.",
+            Self::Backend(_) => "Git 이력 저장소를 확인할 수 없습니다.",
+        })
+    }
 }
 
 pub(crate) fn authorize_save_path(
@@ -31,6 +43,12 @@ pub struct WorkspaceSaveOutcome {
 pub struct WorkspaceHistory(Repository);
 
 impl WorkspaceHistory {
+    pub fn open_existing(store: &mut WorkspaceStore, workspace: WorkspaceId) -> Result<Option<Self>, HistoryError> {
+        let scope = store.history_scope(workspace).map_err(HistoryError::Workspace)?
+            .ok_or(HistoryError::MissingWorkspace)?;
+        Repository::open_existing(scope).map(|history| history.map(Self)).map_err(HistoryError::Backend)
+    }
+
     pub fn open(store: &mut WorkspaceStore, workspace: WorkspaceId) -> Result<Self, HistoryError> {
         let scope = store.history_scope(workspace).map_err(HistoryError::Workspace)?
             .ok_or(HistoryError::MissingWorkspace)?;
@@ -45,6 +63,14 @@ impl WorkspaceHistory {
 
     pub fn read(&self, document: &str, format: DocumentFormat, name: &str) -> Result<Option<Vec<u8>>, HistoryError> {
         self.0.read(document, history_format(format), name).map_err(HistoryError::Backend)
+    }
+
+    pub fn versions(&self, document: &str, format: DocumentFormat) -> Result<Vec<Version>, HistoryError> {
+        self.0.versions(document, history_format(format)).map_err(HistoryError::Backend)
+    }
+
+    pub fn read_version(&self, document: &str, format: DocumentFormat, id: &VersionId) -> Result<Option<Vec<u8>>, HistoryError> {
+        self.0.read_version(document, history_format(format), id).map_err(HistoryError::Backend)
     }
 }
 

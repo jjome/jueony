@@ -28,7 +28,7 @@ use windows::core::{Error, PCWSTR, Result as WinResult};
 use crate::{
     n_up::{NUpLayout, NUpMode, NUpPage, NUpSize},
     page::Sheet,
-    print_raster::{PrintRasterError, PrintRasterPage, render_pages},
+    print_raster::{PrintRasterError, PrintRasterPage, render_page_sequence},
 };
 
 #[path = "print_preview_pdf.rs"]
@@ -91,9 +91,9 @@ impl std::error::Error for PrintPreviewError {
     }
 }
 
-/// The owned PDF starts with the first approved document page of this zero-based range.
+/// The owned PDF begins at first_page. document_pages contains zero-based original indices.
 pub(crate) fn show_print_preview(
-    owner: HWND, pdf: Vec<u8>, document_pages: Range<u32>,
+    owner: HWND, pdf: Vec<u8>, first_page: u32, document_pages: Vec<u32>,
 ) -> Result<(), PrintPreviewError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -101,12 +101,13 @@ pub(crate) fn show_print_preview(
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(PrintPreviewError::InvalidOwner);
     }
-    if document_pages.is_empty() {
+    if document_pages.is_empty() || document_pages.iter().any(|&page| page < first_page || page == u32::MAX) {
         return Err(PrintPreviewError::InvalidRange);
     }
     let state = PreviewState {
         pdf: Arc::new(pdf),
-        document_pages,
+        pages: Arc::new(document_pages.into_iter().map(|page| page - first_page).collect()),
+        first_page,
         mode: Cell::new(NUpMode::One),
         offset: Cell::new(0),
         job: RefCell::new(None),
@@ -147,7 +148,8 @@ struct DisplayedPage {
 
 struct PreviewState {
     pdf: Arc<Vec<u8>>,
-    document_pages: Range<u32>,
+    pages: Arc<Vec<u32>>,
+    first_page: u32,
     mode: Cell<NUpMode>,
     offset: Cell<u32>,
     job: RefCell<Option<PageJob>>,
@@ -160,7 +162,7 @@ struct PreviewState {
 }
 
 impl PreviewState {
-    fn count(&self) -> u32 { self.document_pages.end - self.document_pages.start }
+    fn count(&self) -> u32 { self.pages.len() as u32 }
 
     fn sheet_count(&self) -> u32 { self.count().div_ceil(self.mode.get().pages_per_sheet()) }
 
@@ -170,16 +172,21 @@ impl PreviewState {
         first..first.saturating_add(length).min(self.count())
     }
 
+    fn sheet_indices(&self, offset: u32) -> &[u32] {
+        let range = self.sheet_pages(offset);
+        &self.pages[range.start as usize..range.end as usize]
+    }
+
     fn request(&self, window: HWND, offset: u32, dpi: u32) -> Result<(), PrintPreviewError> {
         let pdf = self.pdf.clone();
-        let count = self.count();
+        let sequence = self.pages.clone();
         let pages = self.sheet_pages(offset);
         self.bitmap.borrow_mut().take();
         #[cfg(test)]
         self.painted.set(None);
         // The worker owns its input reference. It never retains or calls the window handle.
         let thread = thread::Builder::new().name("jueony-print-preview".into())
-            .spawn(move || render_sheet(&pdf, pages, count, dpi))
+            .spawn(move || render_sheet(&pdf, &sequence[pages.start as usize..pages.end as usize], dpi))
             .map_err(PrintPreviewError::Worker)?;
         self.offset.set(offset);
         self.job.replace(Some(PageJob { dpi, thread }));
@@ -204,7 +211,7 @@ impl PreviewState {
             let job = self.job.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
             let rasters = job.thread.join().map_err(|_| PrintPreviewError::WorkerFailed)?
                 .map_err(PrintPreviewError::Render)?;
-            if !rasters.iter().map(|page| page.index).eq(self.sheet_pages(self.offset.get()))
+            if !rasters.iter().map(|page| page.index).eq(self.sheet_indices(self.offset.get()).iter().copied())
                 || !rasters.iter().all(valid_raster)
             {
                 return Err(PrintPreviewError::Render(PrintRasterError::UnexpectedBitmap));
@@ -235,9 +242,9 @@ impl PreviewState {
             }
         };
         let source = self.pdf.clone();
-        let count = self.count();
+        let sequence = self.pages.clone();
         let worker = thread::Builder::new().name("n-up-pdf".into())
-            .spawn(move || pdf_copy::save_copy(&source, count, mode, path))
+            .spawn(move || pdf_copy::save_copy(&source, &sequence, mode, path))
             .map_err(PrintPreviewError::Worker)?;
         self.export.replace(Some(worker));
         self.export_notice.replace(None);
@@ -268,13 +275,12 @@ impl PreviewState {
         let offset = self.offset.get();
         let loading = self.job.borrow().is_some();
         let exporting = self.export.borrow().is_some();
-        let pages = self.sheet_pages(offset);
-        let first = self.document_pages.start + pages.start + 1;
-        let last = self.document_pages.start + pages.end;
+        let pages = self.sheet_indices(offset);
+        let first = self.first_page + pages[0] + 1;
         let mut caption = match self.mode.get() {
             NUpMode::One => format!("문서 {first}쪽 ({}/{})", offset + 1, self.count()),
             mode => {
-                let range = if first == last { format!("{first}쪽") } else { format!("{first}~{last}쪽") };
+                let range = pages.iter().map(|page| (self.first_page + page + 1).to_string()).collect::<Vec<_>>().join(", ") + "쪽";
                 format!("A4 세로 · {}쪽 모아 보기 · {}/{}장 · 문서 {range}",
                     mode.pages_per_sheet(), offset + 1, self.sheet_count())
             }
@@ -313,25 +319,22 @@ impl PreviewState {
     }
 }
 
-fn render_sheet(pdf: &[u8], pages: Range<u32>, count: u32, dpi: u32) -> Result<Vec<PrintRasterPage>, PrintRasterError> {
-    if pages.is_empty() || pages.end > count || pages.end - pages.start > NUpMode::Four.pages_per_sheet() {
+fn render_sheet(pdf: &[u8], pages: &[u32], dpi: u32) -> Result<Vec<PrintRasterPage>, PrintRasterError> {
+    if pages.is_empty() || pages.len() > NUpMode::Four.pages_per_sheet() as usize {
         return Err(PrintRasterError::InvalidPageRange);
     }
-    let mut rasters = Vec::with_capacity((pages.end - pages.start) as usize);
-    let mut remaining = if pages.end - pages.start == 1 { usize::MAX } else { MAX_PREVIEW_BYTES };
-    // Validate the full approved range. Stop decoding as soon as this sheet is complete.
-    let result = render_pages(pdf, pages.start..count, dpi, |page| {
+    let mut rasters = Vec::with_capacity(pages.len());
+    let mut remaining = if pages.len() == 1 { usize::MAX } else { MAX_PREVIEW_BYTES };
+    let result = render_page_sequence(pdf, pages.iter().copied(), dpi, |page| {
         let Some(budget) = remaining.checked_sub(page.bgrx.len()) else { return ControlFlow::Break(()); };
         remaining = budget;
-        let complete = page.index + 1 == pages.end;
         rasters.push(page);
-        if complete { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+        ControlFlow::Continue(())
     });
     match result {
-        Err(PrintRasterError::Cancelled) if rasters.len() == (pages.end - pages.start) as usize => Ok(rasters),
         Err(PrintRasterError::Cancelled) => Err(PrintRasterError::RasterTooLarge),
         Err(error) => Err(error),
-        Ok(()) => Err(PrintRasterError::UnexpectedBitmap),
+        Ok(()) => Ok(rasters),
     }
 }
 
@@ -555,20 +558,22 @@ mod tests {
     #[test]
     fn real_winrt_raster_renders_only_the_requested_page_and_validates_boundaries() {
         let pdf = synthetic_pdf();
-        let first = render_sheet(&pdf, 0..1, 2, 96).unwrap().remove(0);
-        let last = render_sheet(&pdf, 1..2, 2, 144).unwrap().remove(0);
+        let first = render_sheet(&pdf, &[0], 96).unwrap().remove(0);
+        let last = render_sheet(&pdf, &[1], 144).unwrap().remove(0);
         assert!(valid_raster(&first) && valid_raster(&last));
         assert_eq!((first.index, first.width, first.height), (0, 240, 480));
         assert_eq!((last.index, last.width, last.height), (1, 720, 360));
         assert_eq!(center_color(&first), [0, 0, 255]);
         assert_eq!(center_color(&last), [255, 0, 0]);
-        let group = render_sheet(&pdf, 0..2, 2, 96).unwrap();
+        let group = render_sheet(&pdf, &[0, 1], 96).unwrap();
         assert_eq!(group.iter().map(center_color).collect::<Vec<_>>(), [[0, 0, 255], [255, 0, 0]]);
         assert_four_up_pixels(&group);
-        assert!(matches!(render_sheet(&pdf, 0..1, 3, 96), Err(PrintRasterError::InvalidPageRange)));
-        assert!(matches!(render_sheet(&pdf, 1..1, 1, 96), Err(PrintRasterError::InvalidPageRange)));
-        assert!(render_sheet(b"invalid PDF fixture", 0..1, 1, 96).is_err());
-        assert!(matches!(show_print_preview(HWND::default(), pdf, 0..2), Err(PrintPreviewError::InvalidOwner)));
+        let reversed = render_sheet(&pdf, &[1, 0], 96).unwrap();
+        assert!(reversed.iter().map(center_color).eq([[255, 0, 0], [0, 0, 255]]));
+        assert!(matches!(render_sheet(&pdf, &[0, 2], 96), Err(PrintRasterError::InvalidPageRange)));
+        assert!(matches!(render_sheet(&pdf, &[], 96), Err(PrintRasterError::InvalidPageRange)));
+        assert!(render_sheet(b"invalid PDF fixture", &[0], 96).is_err());
+        assert!(matches!(show_print_preview(HWND::default(), pdf, 0, vec![0, 1]), Err(PrintPreviewError::InvalidOwner)));
     }
 
     fn assert_four_up_pixels(group: &[PrintRasterPage]) {
@@ -617,7 +622,7 @@ mod tests {
                 let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
                 for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
                     for format in ["hwp", "hwpx"] {
-                        let pdf = std::fs::read(root.join(format!("{stock}-{format}-preview.pdf"))).unwrap();
+                        let pdf = std::fs::read(root.join(format!("{stock}-{format}.pdf"))).unwrap();
                         exercise_modal(pdf, false);
                         println!("{stock} {format}: actual preview painted 1-, 2-, and 4-up");
                     }
@@ -651,12 +656,16 @@ mod tests {
             #[cfg(feature = "native-isolated-desktop-tests")]
             saved_copy: RefCell::new(None),
         };
-        assert!(matches!(show_print_preview(owner.0, Vec::new(), 3..3), Err(PrintPreviewError::InvalidRange)));
+        assert!(matches!(show_print_preview(owner.0, Vec::new(), 3, vec![]), Err(PrintPreviewError::InvalidRange)));
         unsafe {
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
             assert_ne!(SetTimer(Some(owner.0), DRIVER_TIMER, 25, Some(drive_modal)), 0);
         }
-        let result = show_print_preview(owner.0, pdf, 2..4);
+        let result = if color_fixture {
+            show_print_preview(owner.0, pdf, 2, vec![2, 3])
+        } else {
+            show_print_preview(owner.0, pdf, 0, vec![4, 2])
+        };
         unsafe {
             let _ = KillTimer(Some(owner.0), DRIVER_TIMER);
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
@@ -718,11 +727,12 @@ mod tests {
             send_command(dialog, ONE_UP);
             return Ok(());
         }
+        let (first, second) = if driver.color_fixture { (3, 4) } else { (5, 3) };
         let expected = match phase {
-            1 => "문서 4쪽 (2/2)",
-            3 => "A4 세로 · 2쪽 모아 보기 · 1/1장 · 문서 3~4쪽",
-            4 => "A4 세로 · 4쪽 모아 보기 · 1/1장 · 문서 3~4쪽",
-            _ => "문서 3쪽 (1/2)",
+            1 => format!("문서 {second}쪽 (2/2)"),
+            3 | 4 => format!("A4 세로 · {}쪽 모아 보기 · 1/1장 · 문서 {first}, {second}쪽",
+                if phase == 3 { 2 } else { 4 }),
+            _ => format!("문서 {first}쪽 (1/2)"),
         };
         let mut label = [0; 64];
         let length = unsafe { GetDlgItemTextW(dialog, i32::from(PAGE_LABEL), &mut label) } as usize;
@@ -754,7 +764,7 @@ mod tests {
                 let [first, second] = displayed.rasters.as_slice() else { return Err("missing source pages") };
                 let ink = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[0] < 128).count();
                 let (first_ink, second_ink) = (ink(first), ink(second));
-                if (first.index, second.index) != (0, 1) || first_ink == 0 || first_ink >= second_ink {
+                if (first.index, second.index) != (4, 2) || second_ink == 0 || first_ink <= second_ink {
                     return Err("the two source labels did not retain their order on the imposed sheet");
                 }
             }

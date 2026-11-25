@@ -4445,18 +4445,39 @@ impl WindowState {
     }
 
     fn preview_print(&self, hwnd: HWND) {
-        let content = {
-            let preview = self.preview.borrow();
-            preview.page_count().and_then(|count| {
-                let range = 0..count;
-                preview.print_pdf(range.clone()).map(|pdf| (pdf, range))
-            })
+        let Ok(count) = self.preview.borrow().page_count() else {
+            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 읽을 수 없습니다.");
         };
-        let (pdf, range) = match content {
-            Ok(content) => content,
-            Err(_) => return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다."),
+        if count == 0 {
+            return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
+        }
+        let input = match crate::story_dialog::edit_single_line(
+            hwnd, "인쇄 미리보기 범위", "문서 쪽 번호 또는 범위 (예: 1,3,5 또는 1-5)", &format!("1-{count}"),
+        ) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if let Err(error) = show_print_preview(hwnd, pdf, range) {
+        let Some(pages) = crate::print_dialog::parse_page_list(&input, count) else {
+            return self.set_notice(hwnd, "문서에 있는 쪽 번호나 오름차순 범위를 입력하세요.");
+        };
+        let order = match crate::print_dialog::select_page_order(hwnd, "미리 보기") {
+            Ok(Some(order)) => order,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "쪽 순서 설정을 열 수 없습니다."),
+        };
+        let pages = match crate::print_workflow::ordered_pages(pages, order) {
+            Ok(pages) => pages,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let Some((first, last)) = pages.iter().min().zip(pages.iter().max()) else {
+            return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
+        };
+        let first = *first;
+        let Ok(pdf) = self.preview.borrow().print_pdf(first..*last + 1) else {
+            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
+        };
+        if let Err(error) = show_print_preview(hwnd, pdf, first, pages) {
             self.set_notice(hwnd, error.to_string());
         }
     }

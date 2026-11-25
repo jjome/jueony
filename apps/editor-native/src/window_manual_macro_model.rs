@@ -35,11 +35,11 @@ impl WindowState {
                 [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
                     preview.prepare_manual_model(&store, definition.name(), context).ok().map(|request| (kind, request))
-                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 빈 행·열 편집 기록을 선택하세요.")?
+                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 지원되는 표 편집 기록을 선택하세요.")?
             };
             let save_as = if save {
                 if !prepared.can_save_table() {
-                    return Err("별도 저장은 빈 행·열 기록에서만 사용할 수 있습니다.".into());
+                    return Err("별도 저장은 지원되는 표 편집 기록에서만 사용할 수 있습니다.".into());
                 }
                 let Some(name) = crate::story_dialog::edit_single_line(hwnd, "AI 재생 기록 저장 대상",
                     "같은 업무의 정의 이름 또는 새 이름을 입력하세요.", "")? else { return Ok(()) };

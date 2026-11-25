@@ -1689,6 +1689,14 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(CellEditReceipt { version, caret })
     }
 
+    pub(crate) fn replace_cell_text_with_recording<P>(
+        &self, doc: &mut EngineDocument<E>, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(doc, request.version, |engine, document| {
+            engine.replace_cell_text(document, request.range, request.replacement).map(|(_, changed)| changed)
+        }, publish)
+    }
+
     pub(crate) fn set_body_character_format(
         &self,
         document: &mut EngineDocument<E>,

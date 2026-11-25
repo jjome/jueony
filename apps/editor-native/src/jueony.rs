@@ -1846,6 +1846,12 @@ impl Jueony {
         self.host.replace_cell_text(request)
     }
 
+    pub(crate) fn replace_cell_text_with_recording<P>(
+        &mut self, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.replace_cell_text_with_recording(request, publish)
+    }
+
     pub fn set_body_character_format(&mut self, request: FormatBodyText) -> Result<DocumentVersion, DocumentError> {
         self.host.set_body_character_format(request)
     }

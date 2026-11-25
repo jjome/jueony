@@ -64,6 +64,7 @@ enum Step {
     InsertEmptyColumn { slot: u8 },
     DeleteEmptyRow { slot: u8 },
     DeleteEmptyColumn { slot: u8 },
+    ReplaceCell { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -79,6 +80,7 @@ pub struct PreparedManualRequest {
     recipe: DocumentMacro,
     plan: Plan,
     save_as: Option<MacroDefinition>,
+    cell_source: Option<[u8; 32]>,
 }
 
 pub struct ApprovedManualTransmission(PreparedManualRequest);
@@ -91,7 +93,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -104,19 +106,24 @@ impl PreparedManualRequest {
             [Command::InsertSimpleTableColumn(_)] => Step::InsertEmptyColumn { slot },
             [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
+            [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
         };
+        let cell_source = if matches!(step, Step::ReplaceCell { .. }) {
+            let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
+            Some(review_flat_cell(&recipe, editor, &context, cell)?)
+        } else { None };
         let prepared = Self {
-            owner: editor.host_identity(), context, name: name.into(), recipe, plan: Plan { steps: [step] }, save_as: None,
+            owner: editor.host_identity(), context, name: name.into(), recipe, plan: Plan { steps: [step] }, save_as: None, cell_source,
         };
         prepared.check(store, editor, &prepared.context)?;
         Ok(prepared)
     }
 
     pub fn with_table_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
-        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. } | Step::DeleteEmptyRow { .. } | Step::DeleteEmptyColumn { .. })
+        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. } | Step::DeleteEmptyRow { .. } | Step::DeleteEmptyColumn { .. } | Step::ReplaceCell { .. })
         {
             return Err(ManualModelError::InvalidPlan);
         }
@@ -146,6 +153,12 @@ impl PreparedManualRequest {
         crate::macro_recipe::check_bound_source(editor, current.version)
             .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(error)))?;
         match &current.target {
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::ReplaceCell { .. }) => {
+                if self.cell_source != Some(review_flat_cell(&self.recipe, editor, current, *cell)?) {
+                    return Err(ManualModelError::ChangedContext);
+                }
+                Ok(())
+            }
             ManualTarget::Table(cell) => {
                 self.table_review(editor, current, *cell)?;
                 Ok(())
@@ -211,6 +224,12 @@ impl ApprovedManualTransmission {
 
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
+        if let [Command::ReplaceCellParagraph(change)] = self.0.recipe.commands.as_slice() {
+            let cell = change.target;
+            let label = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
+                cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            return Ok((format!("{label}\n{}", change.before), format!("{label}\n{}", change.after)));
+        }
         if let ManualTarget::Table(cell) = self.0.context.target {
             let (position, dims, row, delete) = self.0.table_review(editor, &self.0.context, cell)?;
             let address = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
@@ -258,6 +277,11 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
+            Step::ReplaceCell { .. } => {
+                let request = cell_request(&self.0.recipe, version)?;
+                editor.replace_cell_text_with_recording(request, || publish(&self.0.recipe))
+                    .map_err(document_error).map_err(ReplayError::Recipe)
+            }
             _ => return Err(ManualModelError::InvalidPlan),
         };
         result.map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store)
@@ -282,6 +306,11 @@ impl ApprovedManualReplay {
                 Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply_delete(editor, version, *cell, current.format))
                     .map_err(ManualModelError::Replay),
+                Step::ReplaceCell { .. } => {
+                    let request = cell_request(&self.0.recipe, version)?;
+                    editor.replace_cell_text(request).map(|receipt| receipt.version)
+                        .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))
+                }
                 _ => Err(ManualModelError::InvalidPlan),
             },
             ManualTarget::Body(range) => {
@@ -295,4 +324,60 @@ impl ApprovedManualReplay {
                 .map_err(ManualModelError::Replay),
         }
     }
+}
+
+fn cell_request(recipe: &DocumentMacro, version: DocumentVersion) -> Result<ReplaceCellText<'_>, ManualModelError> {
+    let [Command::ReplaceCellParagraph(change)] = recipe.commands.as_slice() else {
+        return Err(ManualModelError::InvalidPlan);
+    };
+    Ok(ReplaceCellText { version, range: CellTextRange { paragraph: change.target, bytes: 0..change.before.len() }, replacement: &change.after })
+}
+
+fn review_flat_cell(recipe: &DocumentMacro, editor: &Jueony, context: &ManualContext, cell: CellParagraph)
+    -> Result<[u8; 32], ManualModelError>
+{
+    let failure = |error| ManualModelError::Replay(ReplayError::Recipe(document_error(error)));
+    let proposal = recipe.preview_recorded_cell(editor, context.version, cell).map_err(ManualModelError::Replay)?;
+    let change = proposal.review();
+    if cell.paragraph != 0 || change.before.is_empty() || change.after.is_empty() || change.before == change.after
+        || change.after.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(ManualModelError::InvalidPlan);
+    }
+    let table = editor.comparison_source_table(context.version, 256).map_err(failure)?
+        .filter(|table| table.address == crate::adapters::engine_table(cell.table))
+        .ok_or(ManualModelError::ChangedContext)?;
+    if table.cells.iter().any(|entry| entry.span != (1, 1) || entry.paragraphs.len() != 1) {
+        return Err(ManualModelError::ChangedContext);
+    }
+    let bytes = editor.encode_document(context.version, context.format).map_err(failure)?;
+    let mut copy = crate::open();
+    let source = copy.open_document(&bytes).map_err(failure)?;
+    let geometry = cell_geometry(&copy, source, cell).map_err(ManualModelError::Replay)?;
+    let properties = |editor: &Jueony, version| -> Result<_, crate::DocumentError> {
+        use crate::CellCharacterFormat::{Bold, FontSize, TextColor};
+        Ok((editor.cell_alignment(version, cell)?, [
+            editor.cell_character_format(version, cell, Bold(false))?,
+            editor.cell_character_format(version, cell, FontSize(0))?,
+            editor.cell_character_format(version, cell, TextColor([0; 3]))?,
+        ]))
+    };
+    let style = properties(&copy, source).map_err(failure)?;
+    let edited = copy.replace_cell_text(cell_request(recipe, source)?).map_err(failure)?.version;
+    let saved = copy.encode_document(edited, context.format).map_err(failure)?;
+    let reopened = copy.open_document(&saved).map_err(failure)?;
+    let result = copy.comparison_source_table(reopened, 256).map_err(failure)?
+        .filter(|result| result.address == table.address && result.dimensions == table.dimensions)
+        .ok_or(ManualModelError::ChangedContext)?;
+    if result.cells.len() != table.cells.len()
+        || !result.cells.iter().zip(&table.cells).all(|(after, before)| {
+            let expected = if before.start == (cell.row, cell.column) { change.after.as_str() } else { before.paragraphs[0] };
+            after.start == before.start && after.span == before.span && after.paragraphs == [expected]
+        })
+        || cell_geometry(&copy, reopened, cell).map_err(ManualModelError::Replay)? != geometry
+        || properties(&copy, reopened).map_err(failure)? != style
+    {
+        return Err(ManualModelError::ChangedContext);
+    }
+    Ok(Sha256::digest(&bytes).into())
 }

@@ -1412,6 +1412,13 @@ impl Host {
         self.editing.replace_cell_text(doc, request)
     }
 
+    pub(crate) fn replace_cell_text_with_recording<P>(
+        &mut self, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_text_with_recording(doc, request, publish)
+    }
+
     pub(crate) fn set_body_character_format(&mut self, request: FormatBodyText) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_body_character_format(doc, request)

@@ -14,6 +14,8 @@ pub(crate) struct AutoRecovery {
     sent: Option<PublishJob>,
     retry_after: Option<Instant>,
     activation: Option<(u64, u64)>,
+    #[cfg(test)]
+    pub(crate) after_v3: Option<Box<dyn FnOnce() + Send>>,
 }
 
 struct PublishJob {
@@ -43,11 +45,19 @@ impl AutoRecovery {
     }
 
     fn with_activation(location: ProfileDirectory, activation: Option<(u64, u64)>) -> Self {
-        Self { location, observed: None, published: None, sent: None, retry_after: None, activation }
+        Self { location, observed: None, published: None, sent: None, retry_after: None, activation,
+            #[cfg(test)]
+            after_v3: None,
+        }
     }
 
     pub(crate) fn for_another_document(&self) -> Self {
         Self::with_activation(self.location.clone(), self.activation)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_published(&self, version: DocumentVersion) -> bool {
+        self.published.as_ref().is_some_and(|(saved, _)| *saved == version)
     }
 
     pub(crate) fn poll(
@@ -83,6 +93,8 @@ impl AutoRecovery {
             .map(|(_, id)| id.clone());
         let location = self.location.clone();
         let activation = self.activation;
+        #[cfg(test)]
+        let after_v3 = self.after_v3.take();
         let worker = thread::Builder::new().name("jueony-auto-recovery".into()).spawn(move || {
             let directory = location.ensure().ok()?;
             let store = DraftRecovery::open(&directory).ok()?;
@@ -90,6 +102,10 @@ impl AutoRecovery {
                 Err(error) if error.is_missing_entry() => store.publish(None, &snapshot).ok(),
                 result => result.ok(),
             }?;
+            #[cfg(test)]
+            if let Some(after_v3) = after_v3 {
+                after_v3();
+            }
             if let Some((workspace, generation)) = activation {
                 store.publish_prepared_selection(&id, &snapshot, || {
                     let path = location.with_area(ProfileArea::Workspaces).existing().ok()??;

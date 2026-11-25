@@ -1281,3 +1281,264 @@ fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str)
         set_institutional_policy_fixture(None);
     });
 }
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn g088_model_section_paper_replays_and_publishes_atomically() {
+    use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{PageLength, ParagraphAlignment, TextPosition, macro_replay::{DocumentMacro, SectionPageSetupProposal}};
+    on_test_desktop("G088PaperAi", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 별도 업무" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&macro_path).unwrap();
+        let policy = scratch.path().join("policy.json");
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let window = Window::create().unwrap();
+        let (owner, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        unsafe { let _ = SetFocus(Some(owner)); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(provider);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let original = "비공개 합성 원문";
+        let other = "둘째 구역 원문";
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: &format!("{original}{other}"),
+        }).unwrap();
+        let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Center).unwrap();
+        let seed = editor.insert_section_break(version, TextPosition { paragraph, byte: original.len() }).unwrap().version;
+        {
+            let plan = r#"{"steps":[{"command":"set_section_page_setup","slot":1}]}"#;
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let workspace_name = format!("합성 구역 {ext}");
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &workspace_name }).unwrap()
+                    else { panic!("workspace") };
+                let root = scratch.path().join(format!("work-{ext}"));
+                std::fs::create_dir(&root).unwrap();
+                workspaces.set_work_root(workspace, Some(&root)).unwrap();
+                let input = root.join(format!("private-source.{ext}"));
+                let original_bytes = editor.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &original_bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(input.clone())));
+                let original_version = editor.open_file(input.clone()).unwrap();
+                let before_setup = editor.section_page_setup(original_version, 0).unwrap();
+                let other_setup = editor.section_page_setup(original_version, 1).unwrap();
+                let mut after_setup = before_setup;
+                after_setup.margins.left = PageLength(before_setup.margins.left.0 + 700);
+                after_setup.margins.bottom = PageLength(before_setup.margins.bottom.0 + 300);
+                let (fingerprint, first_selection) = {
+                    let preview = state.preview.borrow();
+                    let fingerprint = preview.view_source().unwrap().1;
+                    (fingerprint, preview.capture_view_selection(fingerprint).unwrap())
+                };
+                let second = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+                let second_selection = jueony_editor_native::view_preferences::StoredBodySelection::capture(
+                    fingerprint, second, second, |paragraph| editor.paragraph(original_version, paragraph).ok(),
+                ).unwrap();
+                let name = "로컬 전용 정의 이름";
+                store.save(workspace, name, "전", "후").unwrap();
+                SectionPageSetupProposal::preview(&editor, original_version, 0, after_setup).unwrap().approve()
+                    .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                    .unwrap().unwrap();
+                let revision = || state.preview.borrow().current_page_setup().unwrap().0;
+                let active_tab = state.active_document_tab();
+                let records = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+                let initial_records = std::fs::read(&records).unwrap();
+                assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, 0);
+                let saved_name = "별도 업무 기록";
+                store.save(workspace, saved_name, "전", "후").unwrap();
+                let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+                let held = std::rc::Rc::new(RefCell::new(None));
+                for case in ["decline-send", "decline-edit", "wrong-plan", "late-section", "late-tab", "late-workspace", "late-recipe", "late-source", "late-lock", "composing", "publish-failure", "apply-without-save", "apply"] {
+                    let before = revision();
+                    set_macro_test_input(Some(saved_name));
+                    let launch = || {
+                        let steps = if case == "apply-without-save" {
+                            VecDeque::from([("저장된 반복 치환", 658)])
+                        } else {
+                            VecDeque::from([("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize)])
+                        };
+                        run_macro_steps(&window, steps, None, true);
+                    };
+                    EDIT_ACCEPT.set(case != "decline-edit");
+                    EDIT_REVIEWS.set(0);
+                    let timer = unsafe { SetTimer(Some(owner), 6093, 20, Some(answer_edit)) };
+                    assert_ne!(timer, 0);
+                    if case == "decline-send" {
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(port));
+                        decline_network_review(owner, provider, model, launch);
+                        assert_eq!(OPENAI_WIRE.take(), Some(port));
+                        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    } else {
+                        let response = if case == "wrong-plan" { plan.replace("slot\":1", "slot\":2") } else { plan.into() };
+                        let response = json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed",
+                            "content":[{"type":"output_text","text":response}]}]});
+                        let (release, gate) = mpsc::channel();
+                        let (port, observed, server) = openai_server_with_statuses(
+                            vec![("200 OK", response.to_string().into_bytes())], false, Some(gate));
+                        OPENAI_WIRE.set(Some(port));
+                        with_review_driver(owner, provider, Some(model), None, None, launch);
+                        let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                        assert_eq!(request["input"], plan);
+                        assert_eq!(request["store"], false);
+                        assert!(!request.to_string().contains(name));
+                        assert!(!request.to_string().contains(saved_name));
+                        assert!(!request.to_string().contains(original));
+
+                        assert!(!request.to_string().contains("private-source"));
+                        release.send(()).unwrap();
+                        server.join().unwrap();
+                        wait_for_worker(state);
+                        if case == "publish-failure" {
+                            let held = std::rc::Rc::clone(&held);
+                            let path = publish_gate.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                use std::os::windows::fs::OpenOptionsExt;
+                                *held.borrow_mut() = Some(std::fs::OpenOptions::new().write(true)
+                                    .create(true).truncate(false).share_mode(0).open(path).unwrap());
+                            })));
+                        }
+                        let composition = (case == "composing").then(|| {
+                            let service = std::rc::Rc::new(state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
+                            let during_approval = service.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || assert!(during_approval.start().unwrap()))));
+                            service
+                        });
+                        if case == "late-source" {
+                            let source = input.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let moved = source.with_extension("original");
+                                std::fs::rename(&source, &moved).unwrap();
+                                std::fs::copy(moved, source).unwrap();
+                            })));
+                        }
+                        let set_protection = move |profile: &Path, locked| {
+                            use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+                            let policies = WorkspaceStore::open(profile).unwrap();
+                            let root = policies.state().workspace(workspace).unwrap().work_root().unwrap();
+                            WorkspaceMutations::for_workspace(root, profile, workspace).unwrap()
+                                .protect_directory(&FolderRelativePath::root(), locked).unwrap();
+                        };
+                        if case == "late-section" {
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                                let mut preview = state.preview.borrow_mut();
+                                preview.restore_view_selection(fingerprint, second_selection);
+                                assert_eq!(preview.current_page_setup().unwrap().1, 1);
+                            })));
+                        }
+                        if case == "late-tab" {
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                                state.change_tab_during_test_prompt(owner);
+                            })));
+                        }
+                        if case == "late-workspace" {
+                            let profile = workspace_path.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                WorkspaceStore::open(&profile).unwrap().apply(
+                                    WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                            })));
+                        }
+                        if case == "late-recipe" {
+                            let mut other = DocumentMacro::default();
+                            other.add_replacement("전", "교체").unwrap();
+                            let mut snapshot: Value = serde_json::from_slice(&initial_records).unwrap();
+                            snapshot["definitions"].as_array_mut().unwrap()[0]["recipe"] = serde_json::to_value(other).unwrap();
+                            let records = records.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || std::fs::write(records, snapshot.to_string()).unwrap())));
+                        }
+                        if case == "late-lock" {
+                            let profile = workspace_path.clone();
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || set_protection(&profile, true))));
+                        }
+                        let id = state.model_session.test_worker().unwrap().id;
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                        if case == "late-lock" {
+                            set_protection(&workspace_path, false);
+                        }
+                        if case == "late-section" {
+                            let mut preview = state.preview.borrow_mut();
+                            preview.restore_view_selection(fingerprint, first_selection);
+                            assert_eq!(preview.current_page_setup().unwrap().1, 0);
+                        }
+                        if case == "late-tab" {
+                            assert_ne!(state.active_document_tab(), active_tab);
+                            state.cycle_document_tab(owner, true);
+                            assert_eq!(state.active_document_tab(), active_tab);
+                        }
+                        if case == "late-workspace" {
+                            workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+                            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                        }
+                        if case == "late-recipe" {
+                            assert_ne!(std::fs::read(&records).unwrap(), initial_records);
+                            std::fs::write(&records, &initial_records).unwrap();
+                        }
+                        if let Some(composition) = composition {
+                            assert!(state.tsf_is_composing());
+                            composition.end().unwrap();
+                        }
+                        if case == "late-source" {
+                            std::fs::remove_file(&input).unwrap();
+                            std::fs::rename(input.with_extension("original"), &input).unwrap();
+                        }
+                        if case == "publish-failure" {
+                            assert!(held.borrow_mut().take().is_some());
+                        }
+                    }
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert!(!state.model_session.has_request(), "{ext}/{case}");
+                    assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
+                    assert_eq!(revision().revision, before.revision + u64::from(matches!(case, "apply" | "apply-without-save")), "{ext}/{case}");
+                    assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+                    if case == "apply-without-save" { menu(owner, MenuCommand::Undo); }
+                    assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, 0);
+                    assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
+                }
+
+                assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                let saved = scratch.path().join(format!("approved.{ext}"));
+                state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                eprintln!("{ext}: synthetic source {} bytes, saved copy {} bytes", original_bytes.len(), std::fs::metadata(&saved).unwrap().len());
+                let saved_version = editor.open_file(saved).unwrap();
+                assert_eq!(editor.section_page_setup(saved_version, 0), Ok(after_setup));
+                assert_eq!(editor.section_page_setup(saved_version, 1), Ok(other_setup));
+                assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
+                assert_eq!(editor.paragraph(saved_version, Paragraph { section: 1, index: 0 }), Ok(other));
+                assert_eq!(editor.paragraph_alignment(saved_version, paragraph), Ok(ParagraphAlignment::Center));
+                menu(owner, MenuCommand::Undo);
+                let undone = revision();
+                assert_eq!(state.preview.borrow().current_page_setup().unwrap().2, before_setup);
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(revision(), undone);
+                set_macro_test_input(None);
+            }
+        }
+        set_institutional_policy_fixture(None);
+    });
+}

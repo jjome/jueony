@@ -30,11 +30,24 @@ impl Preview {
     pub(crate) fn capture_character_style_selection(
         &self,
     ) -> Result<(CharacterStyleSelection, Vec<(u8, String)>), DocumentError> {
+        let selection = self.current_character_style_selection()?;
+        let declarations = self.editor.character_style_declarations(self.version)?;
+        if declarations.is_empty() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((selection, declarations))
+    }
+
+    fn current_character_style_selection(&self) -> Result<CharacterStyleSelection, DocumentError> {
         let selection = if let Some(focus) = self.active_cell_view() {
             let anchor = focus.text_anchor.ok_or(DocumentError::InvalidRange)? as usize;
             let (address, caret) = nested_text_position(&focus.path, focus.location)
                 .ok_or(DocumentError::InvalidRange)?;
-            self.editor.nested_cell_text(self.version, &address)?;
+            let text = self.editor.nested_cell_text(self.version, &address)?;
+            let bytes = anchor.min(caret)..anchor.max(caret);
+            if text.get(bytes).is_none_or(str::is_empty) {
+                return Err(DocumentError::InvalidRange);
+            }
             CharacterStyleSelection::NestedCell { address, anchor, caret }
         } else {
             let anchor = self.selection.anchor().ok_or(DocumentError::InvalidRange)?;
@@ -45,16 +58,15 @@ impl Preview {
             }
             CharacterStyleSelection::Body { anchor, caret: self.caret }
         };
-        let declarations = self.editor.character_style_declarations(self.version)?;
-        if declarations.is_empty() {
-            return Err(DocumentError::Unsupported);
-        }
-        Ok((selection, declarations))
+        Ok(selection)
     }
 
     pub(crate) fn apply_character_style_selection(
         &mut self, selection: CharacterStyleSelection, style: u8,
     ) -> Result<(), DocumentError> {
+        if self.current_character_style_selection()? != selection {
+            return Err(DocumentError::InvalidRange);
+        }
         let version = self.editor.apply_character_style(self.version, selection, style)?;
         if version != self.version {
             let nested = self.formatting_cell_view();

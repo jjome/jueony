@@ -1491,7 +1491,11 @@ mod tests {
                 .iter().map(|(_, font)| (*font).to_owned()).collect()
         }
 
-        on_test_desktop("CharacterStyleMenu", |_| {
+        on_test_desktop("CharacterStyleMenu", |desktop| {
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(
+                desktop: windows::Win32::Foundation::HANDLE,
+            ) -> windows::core::BOOL);
+            assert!(unsafe { SetThreadDesktop(windows::Win32::Foundation::HANDLE(desktop as _)) }.as_bool());
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -1600,6 +1604,15 @@ mod tests {
                 assert_eq!(version(), start);
                 assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
                 assert_ne!(selection("nested stale selection"), reverse);
+                {
+                    let mut preview = state.preview.borrow_mut();
+                    let style = preview.capture_character_style_selection().unwrap().1[0].0;
+                    assert_eq!(
+                        preview.apply_character_style_selection(reverse.clone(), style),
+                        Err(jueony_editor_native::DocumentError::InvalidRange),
+                    );
+                }
+                assert_eq!(version(), start);
                 shortcut(state, hwnd, VK_LEFT.0, false, true);
                 operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
                 assert_eq!(version().revision, start.revision + 1);
@@ -1617,7 +1630,11 @@ mod tests {
                 assert_ne!(styled[3], fonts[3]);
                 send_command(hwnd, MenuCommand::Undo);
                 assert_eq!(save_nested(&mut editor, "undo"), fonts);
+                let restored = version();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), restored);
                 assert!(std::fs::read(nested_path).unwrap() == nested_bytes);
+                println!("{ext}: stale range rejected, exact nested style round-tripped, original preserved, one Undo");
             }
         });
     }

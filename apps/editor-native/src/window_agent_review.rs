@@ -447,6 +447,43 @@ impl WindowState {
         });
     }
 
+    pub(super) fn review_local_cell_bold(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
+            || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)
+        {
+            return;
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "현재 문서의 편집 잠금을 확인하세요.");
+        }
+        let tab = self.active_document_tab();
+        let prepared = self.preview.borrow().prepare_agent_cell_bold();
+        let (target, review, comparison) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(true) => {}
+            Ok(false) => return self.set_notice(hwnd, "셀 글자 굵기 변경을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        }
+        if self.active_document_tab() != tab || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_agent_cell_bold(target, review) {
+            Ok(true) => preview.show_notice("선택한 셀의 글자 굵기를 변경했습니다."),
+            _ => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+        });
+    }
+
     pub(super) fn review_local_cell_padding(&self, hwnd: HWND, units: [i16; 4]) {
         if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
             || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)

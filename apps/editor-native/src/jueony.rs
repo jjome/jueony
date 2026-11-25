@@ -1549,6 +1549,16 @@ impl Jueony {
         self.host.set_table_default_padding(version, table, padding)
     }
 
+    pub fn cell_bold(&self, version: DocumentVersion, cell: CellParagraph) -> Result<bool, DocumentError> {
+        self.host.cell_bold(version, cell)
+    }
+
+    pub fn set_cell_bold(
+        &mut self, version: DocumentVersion, cell: CellParagraph, bold: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_bold(version, cell, bold)
+    }
+
     pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.host.table_cell_padding(version, cell)
     }

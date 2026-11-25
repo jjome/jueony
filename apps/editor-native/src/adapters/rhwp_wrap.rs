@@ -862,6 +862,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_default_padding(engine_table(table), padding).map_err(edit_error)
     }
 
+    fn cell_bold(&self, document: &Document, cell: CellParagraph) -> Result<bool, DocumentError> {
+        document.cell_bold(engine_cell(cell)).map_err(edit_error)
+    }
+
+    fn set_cell_bold(&self, document: &mut Document, cell: CellParagraph, bold: bool) -> Result<bool, DocumentError> {
+        document.set_cell_bold(engine_cell(cell), bold).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
     }

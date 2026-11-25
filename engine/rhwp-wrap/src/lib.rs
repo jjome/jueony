@@ -2056,6 +2056,14 @@ impl Document {
         self.inner.insert_inline_png(at, width, height, png)
     }
 
+    pub fn cell_bold(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.cell_bold(target)
+    }
+
+    pub fn set_cell_bold(&mut self, target: CellParagraph, bold: bool) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_bold(target, bold)
+    }
+
     pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {
         self.inner.cell_paragraph_text(paragraph)
     }

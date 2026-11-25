@@ -41,6 +41,7 @@ mod table_integers;
 mod table_nested;
 mod table_cell_size;
 mod table_cell_padding;
+mod cell_bold;
 mod table_pagination;
 mod table_rows;
 mod table_spans;

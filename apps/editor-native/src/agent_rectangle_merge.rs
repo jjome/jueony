@@ -29,7 +29,7 @@ impl RectangleMergeTarget {
         Ok(Self { seal, context })
     }
 
-    fn verify(&self, editor: &Jueony, context: RectangleMergeContext) -> Result<(), AgentEditError> {
+    pub(crate) fn verify(&self, editor: &Jueony, context: RectangleMergeContext) -> Result<(), AgentEditError> {
         if context != self.context {
             return Err(AgentEditError::ChangedContext);
         }

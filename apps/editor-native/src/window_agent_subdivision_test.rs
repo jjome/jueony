@@ -102,3 +102,7 @@ mod row_delete_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_empty_column_delete_wire_test.rs"]
 mod column_delete_wire;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_rectangle_merge_wire_test.rs"]
+mod rectangle_merge_wire;

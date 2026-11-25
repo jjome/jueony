@@ -22,6 +22,7 @@ pub(crate) enum ModelOutput {
     OpenAiEmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
+    OpenAiRectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
@@ -55,6 +56,7 @@ pub(crate) enum OpenAiEditRequest {
     EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
+    RectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
     PageHide(crate::agent_review::PageHideTarget),
@@ -82,6 +84,7 @@ impl OpenAiEditRequest {
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
+            Self::RectangleMerge(..) => OpenAiResponses::RECTANGLE_MERGE_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
@@ -222,6 +225,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSimpleColumn(target)),
                 OpenAiEditRequest::CellWidth(target) => provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiCellWidth(target)),
+                OpenAiEditRequest::RectangleMerge(tab, target) => provider.generate_rectangle_merge(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiRectangleMerge(tab, target)),
                 OpenAiEditRequest::JoinTables(target) => provider.generate_join_tables(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::SolidBackground(tab, target) => provider.generate_solid_background(request, &key, cancellation, REQUEST_TIMEOUT)

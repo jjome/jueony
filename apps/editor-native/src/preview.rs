@@ -2638,6 +2638,10 @@ impl Preview {
         crate::agent_review::RectangleMergeTarget::capture(&self.editor, self.agent_rectangle_merge_context(tab)?)
     }
 
+    pub(crate) fn check_agent_rectangle_merge(&self, tab: u64, target: &crate::agent_review::RectangleMergeTarget) -> Result<(), AgentEditError> {
+        target.verify(&self.editor, self.agent_rectangle_merge_context(tab)?)
+    }
+
     pub(crate) fn propose_agent_rectangle_merge(&self, tab: u64, target: crate::agent_review::RectangleMergeTarget)
         -> Result<(crate::agent_review::RectangleMergeReview, crate::agent_review::AgentReviewText), AgentEditError>
     {

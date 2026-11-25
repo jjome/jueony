@@ -193,9 +193,9 @@ impl WindowState {
     }
 
     pub(super) fn reference_focus_key(&self, message: u32, input: WPARAM) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
-        message == WM_KEYDOWN && input.0 == usize::from(VK_F6.0)
-            && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F7, VK_MENU, VK_SHIFT};
+        message == WM_KEYDOWN && input.0 == usize::from(VK_F7.0)
+            && pressed(VK_CONTROL.0) && pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
             && self.chat_pane.reference_pane.borrow().as_ref().is_some_and(ReferencePane::is_visible)
     }
 

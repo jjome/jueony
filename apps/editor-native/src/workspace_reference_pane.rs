@@ -211,27 +211,24 @@ mod tests {
             IDCANCEL, IsWindowVisible, KillTimer, LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN, PostQuitMessage, SetTimer},
     };
 
-    fn dispatch_reference_shortcut(window: &Window) {
+    fn dispatch_chord(window: &Window, key: u16, shift: bool) {
         use windows::Win32::UI::{
-            Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_F6, VK_SHIFT},
-            WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, TranslateMessage},
+            Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_SHIFT},
+            WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, PostMessageW},
         };
         let mut original = [0; 256];
         unsafe { GetKeyboardState(&mut original) }.unwrap();
         let mut keys = original;
         keys[VK_CONTROL.0 as usize] = 0x80;
-        keys[VK_SHIFT.0 as usize] = 0;
+        keys[VK_SHIFT.0 as usize] = if shift { 0x80 } else { 0 };
         let mut message = MSG::default();
         unsafe {
-            PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(VK_F6.0.into()), LPARAM(1)).unwrap();
+            PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(key.into()), LPARAM(1)).unwrap();
             assert!(PeekMessageW(&mut message, Some(window.hwnd), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool());
-            assert_eq!(message.wParam.0, usize::from(VK_F6.0));
+            assert_eq!(message.wParam.0, usize::from(key));
             SetKeyboardState(&keys).unwrap();
             assert!(super::super::super::pressed(VK_CONTROL.0));
-            if !window.state.route_tsf_key(&message) {
-                let _ = TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
+            window.dispatch_message(&message);
             SetKeyboardState(&original).unwrap();
         }
     }
@@ -361,25 +358,36 @@ mod tests {
             let enter = || unsafe { SendMessageW(list, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None) };
             let select = |row| unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None) };
             let _ = unsafe { SetFocus(Some(hwnd)) };
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F6, VK_F7, VK_TAB};
             let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
             assert!(service.start().unwrap());
             service.set_text(0, 0, "한").unwrap();
             assert!(state.tsf_is_composing());
-            dispatch_reference_shortcut(&window);
+            dispatch_chord(&window, VK_F7.0, true);
             assert_eq!(unsafe { GetFocus() }, hwnd);
             assert!(state.tsf_is_composing());
             service.end().unwrap();
             unsafe { SendMessageW(hwnd, super::super::super::TSF_UPDATE_MESSAGE, None, None); }
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
             assert!(state.reference_pane_focus_available());
-            dispatch_reference_shortcut(&window);
+            let indent = || {
+                let bytes = state.preview.borrow().serialize_for_page_approval_test(jueony_editor_native::DocumentFormat::Hwpx);
+                let mut engine = jueony_editor_native::open();
+                let version = engine.open_document(&bytes).unwrap();
+                engine.paragraph_geometry(version, Paragraph { section: 0, index: 0 }).unwrap().indent
+            };
+            let before = indent();
+            dispatch_chord(&window, VK_F6.0, false);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(indent(), before + 200);
+            dispatch_chord(&window, VK_F7.0, true);
             assert_eq!(unsafe { GetFocus() }, list);
             unsafe { SendMessageW(list, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0.into())), None); }
             assert_eq!(unsafe { GetFocus() }, hwnd);
             let first_tab = state.active_document_tab();
             assert!(state.create_document_tab(hwnd, None));
             assert_ne!(state.active_document_tab(), first_tab);
-            window_tabs_test::shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0, true, false);
+            dispatch_chord(&window, VK_TAB.0, false);
             assert_eq!(state.active_document_tab(), first_tab);
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
             let manage = |row, folder, detach| {

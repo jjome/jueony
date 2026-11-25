@@ -477,30 +477,33 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
             match GetMessageW(&mut message, None, 0, 0).0 {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
-                _ => {
-                    if window.state.route_find_dialog(&message) {
-                        continue;
-                    }
-                    if message.hwnd == window.hwnd
-                        && (window_special_input::special_character(message.message, message.wParam).is_some()
-                            || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
-                            || (window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
-                                && !window.state.reference_focus_key(message.message, message.wParam)))
-                    {
-                        DispatchMessageW(&message);
-                        continue;
-                    }
-                    if window.state.route_tsf_key(&message)
-                        || window.state.route_object_properties_key(window.hwnd, &message)
-                    {
-                        continue;
-                    }
-                    if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
-                        let _ = TranslateMessage(&message);
-                    }
-                    DispatchMessageW(&message);
-                }
+                _ => window.dispatch_message(&message),
             }
+        }
+    }
+}
+
+impl Window {
+    fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_find_dialog(message) {
+            return;
+        }
+        if message.hwnd == self.hwnd
+            && (window_special_input::special_character(message.message, message.wParam).is_some()
+                || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
+                || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
+        {
+            unsafe { DispatchMessageW(message) };
+            return;
+        }
+        if self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message) {
+            return;
+        }
+        unsafe {
+            if message.message != WM_KEYDOWN || word_delete_direction(message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)).is_none() {
+                let _ = TranslateMessage(message);
+            }
+            DispatchMessageW(message);
         }
     }
 }
@@ -710,11 +713,6 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
-        WM_KEYDOWN if state.reference_focus_key(message, wparam) => {
-            if lparam.0 & PREVIOUS_KEY_STATE == 0 {
-                state.focus_reference_pane();
-            }
-        }
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         WM_KEYDOWN if state.handle_default_body_style(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
@@ -2684,6 +2682,12 @@ impl WindowState {
     }
 
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
+        if self.reference_focus_key(WM_KEYDOWN, input) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.focus_reference_pane();
+            }
+            return true;
+        }
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);

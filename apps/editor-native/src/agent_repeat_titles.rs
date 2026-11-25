@@ -108,6 +108,18 @@ mod tests {
 
     #[test]
     fn a006_repeat_only_approval_preserves_title_owners_and_body() {
+        check_repeat_transition(true, &[(DocumentFormat::Hwp, "hwp", 1), (DocumentFormat::Hwpx, "hwpx", 2)]);
+    }
+
+    #[test]
+    fn a006_enable_repeat_preserves_original_rows_and_page_order() {
+        check_repeat_transition(false, &[
+            (DocumentFormat::Hwp, "hwp", 1), (DocumentFormat::Hwp, "hwp", 2),
+            (DocumentFormat::Hwpx, "hwpx", 1), (DocumentFormat::Hwpx, "hwpx", 2),
+        ]);
+    }
+
+    fn check_repeat_transition(initially_enabled: bool, cases: &[(DocumentFormat, &str, u16)]) {
         use rhwp_wrap as wrap;
 
         let mut fixture = wrap::new_document(wrap::NewDocument::default()).unwrap();
@@ -146,18 +158,29 @@ mod tests {
             cell: CellParagraph { table: merged_table, row: 0, column: 0, paragraph: 0 },
         }).is_err());
         let scratch = tempfile::tempdir().unwrap();
-        for (format, ext, titles) in [(DocumentFormat::Hwp, "hwp", 1), (DocumentFormat::Hwpx, "hwpx", 2)] {
-            let before = TablePagination { page_break: TablePageBreak::Row, header_rows: titles, repeat_header: true };
+        for &(format, ext, titles) in cases {
+            let before = TablePagination { page_break: TablePageBreak::Row, header_rows: titles, repeat_header: initially_enabled };
             let seeded = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
             let seeded = editor.set_table_pagination(seeded, table, before).unwrap();
             let bytes = editor.encode_document(seeded, format).unwrap();
-            let input = scratch.path().join(format!("source.{ext}"));
+            let input = scratch.path().join(format!("source-{titles}.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             let version = editor.open_file(input.clone()).unwrap();
             let context = RepeatTitlesContext { tab: 1, version, page: 0, cell, format };
+            if !initially_enabled {
+                for settings in [
+                    TablePagination { page_break: TablePageBreak::Cell, ..before },
+                    TablePagination { header_rows: 3, ..before },
+                ] {
+                    let candidate = editor.open_document(&bytes).unwrap();
+                    let candidate = editor.set_table_pagination(candidate, table, settings).unwrap();
+                    assert!(matches!(RepeatTitlesTarget::capture(&editor, RepeatTitlesContext { version: candidate, ..context }),
+                        Err(AgentEditError::ProtectedRange)));
+                }
+            }
             let seen = editor.page_layout(version, 0..2).unwrap();
             assert_eq!(seen.total_pages, 2);
-            assert!(seen.pages[1].text.iter().any(|run| run.text == "첫제목"));
+            assert_eq!(seen.pages[1].text.iter().any(|run| run.text == "첫제목"), initially_enabled);
             assert!(RepeatTitlesTarget::capture(&editor, RepeatTitlesContext { page: 1, ..context }).is_err());
             let propose = |editor: &Jueony| RepeatTitlesTarget::capture(editor, context).unwrap()
                 .propose(editor, context).unwrap().0;
@@ -171,19 +194,28 @@ mod tests {
             assert_eq!(stale.apply(&mut editor, RepeatTitlesContext { version: changed, ..context }),
                 Err(AgentEditError::ChangedContext));
 
-            let output = scratch.path().join(format!("copy.{ext}"));
+            let output = scratch.path().join(format!("copy-{titles}.{ext}"));
             editor.save_new_file(changed, output.clone()).unwrap();
             let mut reader = open();
             let saved = reader.open_file(output).unwrap();
-            assert_eq!(reader.table_pagination(saved, table), Ok(TablePagination { repeat_header: false, ..before }));
+            assert_eq!(reader.table_pagination(saved, table), Ok(TablePagination { repeat_header: !initially_enabled, ..before }));
             let after = reader.page_layout(saved, 0..2).unwrap();
             assert_eq!(after.total_pages, 2);
             assert!(after.pages[0].text.iter().any(|run| run.text == "첫제목"));
-            assert!(!after.pages[1].text.iter().any(|run| run.text == "첫제목"));
+            assert_eq!(after.pages[1].text.iter().filter(|run| run.text == "첫제목").count(), usize::from(!initially_enabled));
+            assert_eq!(after.pages[1].text.iter().filter(|run| run.text == "둘째제목").count(), usize::from(!initially_enabled && titles == 2));
+            let body_order = |pages: &[jueony_editor_native::DocumentPage]| {
+                pages.iter().flat_map(|page| &page.text)
+                    .filter(|run| run.text != "첫제목" && run.text != "둘째제목")
+                    .map(|run| run.text.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(body_order(&seen.pages), body_order(&after.pages));
+            assert_eq!(after.pages[0], seen.pages[0]);
+            let source = reader.open_document(&bytes).unwrap();
             for row in 0..12 {
                 for column in 0..2 {
                     let addr = CellParagraph { row, column, ..cell };
-                    assert_eq!(reader.cell_paragraph(saved, addr), editor.cell_paragraph(changed, addr));
+                    assert_eq!(reader.cell_paragraph(saved, addr), reader.cell_paragraph(source, addr));
                     assert!(reader.cell_paragraph(saved, addr).is_ok());
                 }
             }

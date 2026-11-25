@@ -14,3 +14,13 @@ $out = 'build/rhwp-wrap/nr23-n038-simple-row-ui'
 기존 GNU 256패치 래퍼 바이너리를 재사용한다. 합성 양형식의 실제 목록에서 기록·재생 승인/취소, 원본과 기록 유지 및 단일 Undo를 다루는 표적을 추가했다. 실행 결과는 별도 로그에 남긴다.
 
 현재 검증에서 앱 rlib 컴파일과 Win32 하니스 전체의 rustc 메타데이터 검사가 종료 0이었다. 링크는 다른 Cargo 빌드의 실행을 확인해 시작하지 않았다. lib.log와 check.log에 결과가 있다. 앞선 독립 라이브러리 표적 1건은 통과했으며, 이 커밋의 실제 Win32 조작과 v1/v2 UI 재실행은 남았다.
+
+## 6aee1d42 실행 검증
+
+기존 래퍼와 앱 캐시로 Win32 표적만 링크했다. 시작 시 가용 메모리는 6,323,204 KiB였으며 테스트 실행 파일은 170,055,168바이트였다. `bin.log`, `linked-run.log`, `exits.log`, `domain.log`는 위 경로에 있다.
+
+- `native_simple_row_macro_records_replays_and_undoes` 통과. HWP/HWPX 기존 MacroLibrary 기록·재생, 각 검토 취소, 실행 후 Undo 한 번과 추가 Undo 무효, 원본 파일 바이트 보존을 확인했다.
+- `reviewed_simple_table_row_round_trips_and_rejects_a_different_table_or_tab` 통과. 기존 독립 바이너리에서 두 형식의 직렬화 및 재열기, 다른 표·탭 거절, 원래 직렬화 바이트 복원을 확인했다.
+- 기존 `native_macro_v1_preview_cancel_approve_and_reopen_both_formats`, `native_final_two_line_macro_library_records_atomically`, `native_rectangle_axis_macro_records_and_replays_both_formats` 모두 통과했다. 기존 두 줄 및 사각형 G088 경로의 게시 실패 원복도 포함된다.
+
+새 빈 행 분기에서 게시 실패를 직접 주입하거나 실제 Win32 저장 대화상자로 사본을 저장하고 재열지는 않았다. 새 배포 패키지와 전체 빌드는 수행하지 않았다.

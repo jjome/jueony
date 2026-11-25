@@ -292,6 +292,7 @@ mod tests {
         for (paragraph, replacement) in [
             (cell(0, 0), "검사용 자재"), (selected, selected_text),
             (cell(0, 2), neighbor_text), (cell(1, 1), next_row_text),
+            (cell(1, 0), "다른 수량 147,500원"), (cell(1, 2), "다른 수량 47,500.50원"),
         ] {
             version = editor.replace_cell_text(ReplaceCellText {
                 version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,

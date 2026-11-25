@@ -204,6 +204,7 @@ impl ReferenceIndex {
     }
 
     /// Finds case-sensitive literal matches only in the explicitly selected attachments.
+    /// A bare ASCII numeric query in a table cell must match a complete numeric value.
     pub fn find(
         &self,
         workspace: WorkspaceId,
@@ -221,9 +222,18 @@ impl ReferenceIndex {
             Ok((reference, item))
         }).collect::<Result<Vec<_>, ReferenceError>>()?;
         let mut citations = Vec::new();
+        let numeric = needle.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && needle.as_bytes().last().is_some_and(u8::is_ascii_digit)
+            && needle.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'.'));
         for (reference, document) in selected {
             for (block, entry) in document.blocks.iter().enumerate() {
                 for (start, found) in entry.text.match_indices(needle) {
+                    let end = start + found.len();
+                    if numeric && matches!(entry.location, DocumentSourceLocation::Cell(_))
+                        && !whole_table_number(entry.text.as_bytes(), start, end)
+                    {
+                        continue;
+                    }
                     if citations.len() == MAX_MATCHES {
                         return Ok(ReferenceMatches { citations, has_more: true });
                     }
@@ -234,7 +244,7 @@ impl ReferenceIndex {
                         generation: document.generation,
                         block,
                         location: entry.location,
-                        bytes: start..start + found.len(),
+                        bytes: start..end,
                     });
                 }
             }
@@ -267,6 +277,36 @@ impl ReferenceIndex {
 
     fn block_count(&self) -> usize {
         self.references.values().map(|document| document.blocks.len()).sum()
+    }
+}
+
+// An adjacent digit, or a grouping/decimal mark followed by a digit, extends a cell value.
+fn whole_table_number(text: &[u8], start: usize, end: usize) -> bool {
+    fn extends_number(mut outward: impl Iterator<Item = u8>) -> bool {
+        match outward.next() {
+            Some(byte) if byte.is_ascii_digit() => true,
+            Some(b',' | b'.') => outward.next().is_some_and(|byte| byte.is_ascii_digit()),
+            _ => false,
+        }
+    }
+    !extends_number(text[..start].iter().rev().copied())
+        && !extends_number(text[end..].iter().copied())
+}
+
+#[cfg(test)]
+#[test]
+fn whole_table_number_distinguishes_adjacent_values_and_unit_suffixes() {
+    let number = "47,500";
+    for (text, expected) in [
+        ("승인 😀 47,500원", true),
+        ("47,500. 다음 항목", true),
+        ("147,500원", false),
+        ("47,500.50원", false),
+        ("1,47,500", false),
+        ("47,5000원", false),
+    ] {
+        let start = text.find(number).unwrap();
+        assert_eq!(whole_table_number(text.as_bytes(), start, start + number.len()), expected, "{text}");
     }
 }
 

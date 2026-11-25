@@ -16,7 +16,7 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 mod office;
 #[path = "reference_native_selection.rs"]
 mod native;
-use native::worker::{PendingSearch, PreparedSearch};
+use native::worker::{FileStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -64,6 +64,8 @@ const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const SEARCH_COMPLETION_TIMER: usize = 1;
+const AUTO_REFRESH_TIMER: usize = 2;
+const AUTO_REFRESH_INTERVAL_MS: u32 = 5_000;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
 
 #[derive(Debug)]
@@ -156,15 +158,25 @@ pub(crate) fn select_workspace_citation(
         let matches = sources.search(&mut store.borrow_mut(), &load_file, query, question)?;
         native_rows(sources, matches)
     };
-    let start = |generation, query, question| {
+    let start = |generation, query, question, stable| {
         let mut slot = sources.borrow_mut();
         let sources = match slot.take() {
             Some(sources) => sources,
             None => native::NativeSources::new(&store.borrow(), workspace, revision, folder, paths.clone())
                 .map_err(|error| error.to_string())?,
         };
-        PendingSearch::start(sources, generation, query, question, WorkspaceStore::read_linked_original_snapshot)
+        PendingSearch::start(sources, generation, query, question, stable, WorkspaceStore::read_linked_original_snapshot)
     };
+    let probe = || {
+        let mut slot = sources.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(native::NativeSources::new(&store.borrow(), workspace, revision, folder, paths.clone())
+                .map_err(|error| error.to_string())?);
+        }
+        PendingProbe::start(slot.as_ref().unwrap())
+    };
+    let verify_scope = || sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
+        .check_scope(&mut store.borrow_mut());
     let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
         let (current, matches, hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
         let rows = native_rows(&current, matches)?;
@@ -189,7 +201,11 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
-    let background = (count == 1).then(|| BackgroundSearch::new(&start, &finish));
+    let background = (count == 1).then(|| {
+        let mut background = BackgroundSearch::new(&start, &finish);
+        background.auto = Some(AutoRefresh::new(&probe, &verify_scope));
+        background
+    });
     let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original), background)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
@@ -486,7 +502,7 @@ impl SearchCitation {
 type SearchOutput = (Vec<(String, SearchCitation)>, bool, usize);
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<SearchOutput, String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
-type SearchStart<'a> = dyn Fn(u64, String, bool) -> Result<PendingSearch, String> + 'a;
+type SearchStart<'a> = dyn Fn(u64, String, bool, Option<FileStamp>) -> Result<PendingSearch, String> + 'a;
 type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
     -> Result<(), String> + 'a;
 
@@ -495,11 +511,40 @@ struct BackgroundSearch<'a> {
     publish: &'a SearchPublish<'a>,
     generation: Cell<u64>,
     pending: RefCell<Option<(u64, String, PendingSearch)>>,
+    auto: Option<AutoRefresh<'a>>,
+    deferred: Cell<Option<bool>>,
+}
+
+type ProbeStart<'a> = dyn Fn() -> Result<(PendingProbe, Option<FileStamp>), String> + 'a;
+
+struct AutoRefresh<'a> {
+    start: &'a ProbeStart<'a>,
+    verify_scope: &'a dyn Fn() -> Result<(), String>,
+    active: Cell<bool>,
+    queued: Cell<bool>,
+    observed: Cell<Option<FileStamp>>,
+    probe: RefCell<Option<(u64, PendingProbe, Option<FileStamp>)>>,
+}
+
+impl<'a> AutoRefresh<'a> {
+    fn new(start: &'a ProbeStart<'a>, verify_scope: &'a dyn Fn() -> Result<(), String>) -> Self {
+        Self { start, verify_scope, active: Cell::new(false), queued: Cell::new(false),
+            observed: Cell::new(None), probe: RefCell::new(None) }
+    }
+
+    fn stop(&self, window: HWND) {
+        self.active.set(false);
+        self.queued.set(false);
+        self.observed.set(None);
+        if let Some((_, probe, _)) = self.probe.borrow().as_ref() { probe.cancel(); }
+        let _ = unsafe { KillTimer(Some(window), AUTO_REFRESH_TIMER) };
+    }
 }
 
 impl<'a> BackgroundSearch<'a> {
     fn new(start: &'a SearchStart<'a>, publish: &'a SearchPublish<'a>) -> Self {
-        Self { start, publish, generation: Cell::new(0), pending: RefCell::new(None) }
+        Self { start, publish, generation: Cell::new(0), pending: RefCell::new(None),
+            auto: None, deferred: Cell::new(None) }
     }
 
     fn invalidate(&self) {
@@ -508,6 +553,8 @@ impl<'a> BackgroundSearch<'a> {
 
     fn cancel_outdated(&self, window: HWND) {
         self.invalidate();
+        self.deferred.set(None);
+        if let Some(auto) = &self.auto { auto.stop(window); }
         let mut pending = self.pending.borrow_mut();
         if let Some((_, _, job)) = pending.as_ref() {
             job.cancel();
@@ -592,36 +639,121 @@ impl Search<'_> {
             set_buttons(window, [(REFRESH, true)])?;
         }
         if let Some(background) = &self.background {
-            let mut pending = background.pending.borrow_mut();
-            if pending.is_some() {
-                return set_text(window, STATUS, "이전 검색이 끝나면 다시 검색하세요.");
+            background.cancel_outdated(window);
+            if background.pending.borrow().is_some()
+                || background.auto.as_ref().is_some_and(|auto| auto.probe.borrow().is_some())
+            {
+                background.deferred.set(Some(question));
+                return set_text(window, STATUS, "이전 작업이 끝나면 검색합니다.");
             }
-            background.invalidate();
-            let generation = background.generation.get();
-            if unsafe { SetTimer(Some(window), SEARCH_COMPLETION_TIMER, 50, None) } == 0 {
-                return set_text(window, STATUS, "검색 작업 상태 확인을 시작할 수 없습니다.");
-            }
-            match (background.start)(generation, query.clone(), question) {
-                Ok(job) => {
-                    *pending = Some((generation, query, job));
-                    return set_text(window, STATUS, "선택한 참고 자료를 검색하는 중입니다.");
-                }
-                Err(error) => {
-                    let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
-                    return set_text(window, STATUS, &error);
-                }
-            }
+            return self.start_search(window, background, query, question, None);
         }
         self.show_results(window, query.clone(), (self.find)(&query, question))
+    }
+
+    fn start_search(&self, window: HWND, background: &BackgroundSearch<'_>, query: String, question: bool,
+        stable: Option<FileStamp>) -> windows::core::Result<()> {
+        let generation = background.generation.get();
+        if unsafe { SetTimer(Some(window), SEARCH_COMPLETION_TIMER, 50, None) } == 0 {
+            return set_text(window, STATUS, "검색 작업 상태 확인을 시작할 수 없습니다.");
+        }
+        match (background.start)(generation, query.clone(), question, stable) {
+            Ok(job) => {
+                background.pending.replace(Some((generation, query, job)));
+                set_text(window, STATUS, "선택한 참고 자료를 검색하는 중입니다.")
+            }
+            Err(error) => {
+                let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+                set_text(window, STATUS, &error)
+            }
+        }
+    }
+
+    fn schedule_probe(&self, window: HWND) -> windows::core::Result<()> {
+        let Some(background) = &self.background else { return Ok(()) };
+        let Some(auto) = background.auto.as_ref().filter(|auto| auto.active.get()) else { return Ok(()) };
+        if background.pending.borrow().is_some() || auto.probe.borrow().is_some() {
+            auto.queued.set(true);
+            return Ok(());
+        }
+        auto.queued.set(false);
+        if unsafe { SetTimer(Some(window), SEARCH_COMPLETION_TIMER, 50, None) } == 0 {
+            auto.stop(window);
+            return set_text(window, STATUS, "참고 자료 상태 확인을 시작할 수 없습니다.");
+        }
+        match (auto.start)() {
+            Ok((probe, indexed)) => {
+                auto.probe.replace(Some((background.generation.get(), probe, indexed)));
+                Ok(())
+            }
+            Err(error) => {
+                auto.stop(window);
+                let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+                set_text(window, STATUS, &error)
+            }
+        }
+    }
+
+    fn complete_probe(&self, window: HWND, background: &BackgroundSearch<'_>, auto: &AutoRefresh<'_>)
+        -> windows::core::Result<()> {
+        let (generation, indexed, result) = {
+            let mut pending = auto.probe.borrow_mut();
+            let Some((generation, probe, indexed)) = pending.as_ref() else { return Ok(()) };
+            let Some(result) = probe.try_finish() else { return Ok(()) };
+            let response = (*generation, *indexed, result);
+            pending.take();
+            response
+        };
+        let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+        if let Some(question) = background.deferred.take() {
+            return self.find(window, question);
+        }
+        if generation != background.generation.get() || !auto.active.get() {
+            return Ok(());
+        }
+        let stamp = match result.and_then(|stamp| { (auto.verify_scope)()?; Ok(stamp) }) {
+            Ok(stamp) => stamp,
+            Err(error) => {
+                auto.stop(window);
+                self.reset(window)?;
+                return set_text(window, STATUS, &error);
+            }
+        };
+        if stamp == indexed && self.results.borrow().is_some() {
+            auto.observed.set(None);
+        } else if let Some(stamp) = stamp
+            && auto.observed.replace(Some(stamp)) == Some(stamp)
+            && let (Some(query), Some(question)) = (read_query(window)?, self.last_mode.get())
+        {
+            auto.observed.set(None);
+            return self.start_search(window, background, query, question, Some(stamp));
+        } else {
+            if stamp.is_none() { auto.observed.set(None); }
+            self.reset(window)?;
+            set_text(window, STATUS, "선택한 파일이 변경됐거나 읽을 수 없습니다. 원본 상태를 다시 확인합니다.")?;
+        }
+        if auto.queued.get() { self.schedule_probe(window)?; }
+        Ok(())
     }
 
     fn complete(&self, window: HWND) -> windows::core::Result<()> {
         let Some(background) = &self.background else { return Ok(()) };
         let mut pending = background.pending.borrow_mut();
-        let Some((_, _, job)) = pending.as_ref() else { return Ok(()) };
+        let Some((_, _, job)) = pending.as_ref() else {
+            drop(pending);
+            return match &background.auto {
+                Some(auto) => self.complete_probe(window, background, auto),
+                None => Ok(()),
+            };
+        };
         let Some(result) = job.try_finish() else { return Ok(()) };
         let (generation, query, _) = pending.take().unwrap();
+        drop(pending);
         let _ = unsafe { KillTimer(Some(window), SEARCH_COMPLETION_TIMER) };
+        if let Some(question) = background.deferred.take() {
+            drop(result);
+            return self.find(window, question);
+        }
         if generation != background.generation.get() {
             return set_text(window, STATUS, "검색어가 바뀌었습니다. 다시 검색하세요.");
         }
@@ -629,9 +761,17 @@ impl Search<'_> {
             (background.publish)(result, generation, &mut |rows| self.show_results(window, query.clone(), Ok(rows)))
         });
         match result {
-            Ok(()) => Ok(()),
-            Err(error) => set_text(window, STATUS, &error),
+            Ok(()) => {
+                if let Some(auto) = &background.auto
+                    && !auto.active.get()
+                {
+                    auto.active.set(unsafe { SetTimer(Some(window), AUTO_REFRESH_TIMER, AUTO_REFRESH_INTERVAL_MS, None) } != 0);
+                }
+            }
+            Err(error) => set_text(window, STATUS, &error)?,
         }
+        if background.auto.as_ref().is_some_and(|auto| auto.queued.get()) { self.schedule_probe(window)?; }
+        Ok(())
     }
 
     fn show_results(&self, window: HWND, query: String, results: Result<SearchOutput, String>) -> windows::core::Result<()> {
@@ -895,13 +1035,13 @@ unsafe extern "system" fn dialog_proc(
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message == WM_TIMER && word.0 == SEARCH_COMPLETION_TIMER {
+    if message == WM_TIMER && matches!(word.0, SEARCH_COMPLETION_TIMER | AUTO_REFRESH_TIMER) {
         let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
         if let Some(state) = unsafe { pointer.as_ref() }
             && let Stage::Search(search) = &state.stage
             && !state.busy.replace(true)
         {
-            let result = search.complete(window);
+            let result = if word.0 == AUTO_REFRESH_TIMER { search.schedule_probe(window) } else { search.complete(window) };
             state.busy.set(false);
             finish_command(window, state, result.map(|()| false));
         }
@@ -1111,6 +1251,9 @@ mod original_preview_tests {
         use std::{sync::mpsc, time::{Duration, Instant}};
         let scratch = tempfile::tempdir().unwrap();
         let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap()
+        else { panic!("workspace") };
         let WorkspaceChange::WorkspaceCreated(workspace) =
             store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 검색 창" }).unwrap()
         else { panic!("workspace") };
@@ -1121,19 +1264,21 @@ mod original_preview_tests {
         let document = editor.paste_body(blank, at, at, "합성 근거 47000").unwrap().version;
         let file = scratch.path().join("worker.hwpx");
         let bytes = editor.encode_document(document, DocumentFormat::Hwpx).unwrap();
+        let changed = editor.paste_body(document, at, at, "새 ").unwrap().version;
+        let changed = editor.encode_document(changed, DocumentFormat::Hwpx).unwrap();
         std::fs::write(&file, &bytes).unwrap();
         let relative = FolderRelativePath::parse(Path::new("worker.hwpx")).unwrap();
         let store = RefCell::new(store);
         let (entered, ready) = mpsc::channel();
         let release = RefCell::new(None);
-        let start = |generation, query, question| {
+        let start = |generation, query, question, stable| {
             let store = store.borrow();
             let sources = native::NativeSources::new(&store, workspace, store.state().revision(), folder, vec![relative.clone()])
                 .map_err(|error| error.to_string())?;
             let (resume, gate) = mpsc::channel();
             release.replace(Some(resume));
             let entered = entered.clone();
-            PendingSearch::start(sources, generation, query, question, move |store, workspace, folder, path| {
+            PendingSearch::start(sources, generation, query, question, stable, move |store, workspace, folder, path| {
                 let snapshot = store.read_linked_original_snapshot(workspace, folder, path);
                 entered.send(()).unwrap();
                 gate.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1141,14 +1286,24 @@ mod original_preview_tests {
             })
         };
         let published = Cell::new(0);
+        let current = RefCell::new(None);
         let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
             let (sources, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
             publish(native_rows(&sources, matches)?).map_err(|error| error.to_string())?;
+            current.replace(Some(sources));
             published.set(published.get() + 1);
             Ok(())
         };
+        let probes = Cell::new(0);
+        let probe = || {
+            probes.set(probes.get() + 1);
+            PendingProbe::start(current.borrow().as_ref().unwrap())
+        };
+        let verify = || current.borrow().as_ref().unwrap().check_scope(&mut store.borrow_mut());
+        let mut background = BackgroundSearch::new(&start, &finish);
+        background.auto = Some(AutoRefresh::new(&probe, &verify));
         let state = DialogState::new(Stage::Search(Search {
-            background: Some(BackgroundSearch::new(&start, &finish)),
+            background: Some(background),
             original: None, bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
             last_mode: Cell::new(None), find: &|_, _| panic!("search ran on the UI thread"),
             preview: &|_| panic!("no preview"), results: RefCell::new(None),
@@ -1184,12 +1339,48 @@ mod original_preview_tests {
         finish_pending();
         assert_eq!(published.get(), 1);
         assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), 1);
+        let wait_probes = || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while search.background.as_ref().unwrap().auto.as_ref().unwrap().probe.borrow().is_some() {
+                unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(SEARCH_COMPLETION_TIMER)), None) };
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let tick = || unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(AUTO_REFRESH_TIMER)), None) };
+        let probe_tick = || { tick(); wait_probes(); };
+        tick();
+        tick();
+        tick();
+        assert_eq!(probes.get(), 1);
+        wait_probes();
+        assert_eq!(probes.get(), 2);
+        assert_eq!(published.get(), 1);
+        std::fs::write(&file, &changed).unwrap();
+        probe_tick();
+        assert!(search.results.borrow().is_none());
+        std::fs::rename(&file, scratch.path().join("parked.hwpx")).unwrap();
         std::fs::write(&file, &bytes).unwrap();
+        probe_tick();
+        assert_eq!(published.get(), 1);
+        probe_tick();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        finish_pending();
+        assert_eq!(published.get(), 2);
+        tick();
+        store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        wait_probes();
+        assert!(search.results.borrow().is_none());
+        assert!(!search.background.as_ref().unwrap().auto.as_ref().unwrap().active.get());
+        let before = probes.get();
+        tick();
+        assert_eq!(probes.get(), before);
+        store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         begin();
         unsafe { DestroyWindow(window) }.unwrap();
         drop(state);
         release.take().unwrap().send(()).unwrap();
-        assert_eq!(published.get(), 1);
+        assert_eq!(published.get(), 2);
     }
 
     fn exercise_original(table_cell: bool) {

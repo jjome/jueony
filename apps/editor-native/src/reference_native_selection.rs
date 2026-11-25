@@ -36,15 +36,7 @@ impl NativeSources {
     }
 
     pub(super) fn check_scope(&self, store: &mut WorkspaceStore) -> Result<(), String> {
-        if store.directory() != self.profile {
-            return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
-        }
-        store.refresh().map_err(|error| error.to_string())?;
-        let state = store.state();
-        if state.active_workspace() != Some(self.workspace) || state.revision() != self.revision {
-            return Err("업무 또는 채팅이 바뀌었습니다. 참고 자료를 다시 선택하세요.".into());
-        }
-        Ok(())
+        check_scope(&self.profile, self.workspace, self.revision, store)
     }
 
     pub(super) fn search(
@@ -159,6 +151,18 @@ impl NativeSources {
             relative_path, source_sha256, source_identity, index: self.index, citation,
         })
     }
+}
+
+fn check_scope(profile: &Path, workspace: WorkspaceId, revision: u64, store: &mut WorkspaceStore) -> Result<(), String> {
+    if store.directory() != profile {
+        return Err("참고 자료를 선택한 프로필이 바뀌었습니다. 다시 선택하세요.".into());
+    }
+    store.refresh().map_err(|error| error.to_string())?;
+    let state = store.state();
+    if state.active_workspace() != Some(workspace) || state.revision() != revision {
+        return Err("업무 또는 채팅이 바뀌었습니다. 참고 자료를 다시 선택하세요.".into());
+    }
+    Ok(())
 }
 
 

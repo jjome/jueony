@@ -3406,7 +3406,7 @@ impl WindowState {
         MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
-        MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
+        MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
         true
     }
 

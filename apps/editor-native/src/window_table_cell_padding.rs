@@ -13,16 +13,22 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
-        let captured = self.preview.borrow().table_cell_padding_target();
-        let Some((target, current)) = captured else {
-            return self.set_notice(hwnd, "HWPX 일반 본문 표의 셀 하나를 선택하세요.");
-        };
-        let (title, initial, message) = if table_defaults {
-            (DEFAULT_TITLE, display(current.table_default), "왼쪽, 오른쪽, 위, 아래 (mm). 기본값을 따르는 셀에 적용.".to_owned())
+        let preview = self.preview.borrow();
+        let (target, title, initial, message) = if table_defaults {
+            let Some((target, current)) = preview.table_default_padding_target() else {
+                drop(preview);
+                return self.set_notice(hwnd, "지원되는 HWP 또는 HWPX 일반 본문 표의 셀 하나를 선택하세요.");
+            };
+            (target, DEFAULT_TITLE, display(current), "왼쪽, 오른쪽, 위, 아래 (mm). 기본값을 따르는 셀에 적용.".to_owned())
         } else {
+            let Some((target, current)) = preview.table_cell_padding_target() else {
+                drop(preview);
+                return self.set_notice(hwnd, "HWPX 일반 본문 표의 셀 하나를 선택하세요.");
+            };
             let initial = if current.custom { display(current.stored) } else { String::new() };
-            (TITLE, initial, format!("왼쪽, 오른쪽, 위, 아래 (mm). 비우면 표 기본값 {}.", display(current.table_default)))
+            (target, TITLE, initial, format!("왼쪽, 오른쪽, 위, 아래 (mm). 비우면 표 기본값 {}.", display(current.table_default)))
         };
+        drop(preview);
         self.file_prompt.set(true);
         let value = crate::story_dialog::edit_single_line(hwnd, title, &message, &initial);
         self.file_prompt.set(false);
@@ -193,6 +199,97 @@ mod tests {
             }
             assert_eq!(std::fs::read(input).unwrap(), bytes);
             assert_eq!(std::fs::read(hwp).unwrap(), hwp_bytes);
+        });
+    }
+
+    #[test]
+    fn native_g046_hwp_defaults_keep_fixed_grid_custom_cell_and_following_origin() {
+        on_test_desktop("G046HwpDefaults", |_| {
+            let mut editor = jueony_editor_native::open();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph: anchor, byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let with_body = editor.paste_body(blank, at, at, "\nFollowing").unwrap().version;
+            let created = editor.insert_table_with_width(with_body, at, 2, 2, PageLength(24000)).unwrap();
+            let table = created.table;
+            let inherited = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let custom = CellParagraph { column: 1, ..inherited };
+            let (width, _) = editor.table_cell_size(created.version, inherited).unwrap();
+            let mut seed = editor.set_table_cell_size(created.version, inherited, (width, PageLength(11000))).unwrap();
+            for (paragraph, replacement) in [(inherited, "상속 가나다라 마바사 아자차 카타파하 가나다라 마바사"), (custom, "Custom")] {
+                seed = editor.replace_cell_text(ReplaceCellText {
+                    version: seed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let hwpx = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+            let seed = editor.open_document(&hwpx).unwrap();
+            let seed = editor.set_table_cell_padding(seed, custom, Some([400, 500, 100, 200])).unwrap();
+            let seed = editor.set_cell_fill(seed, custom, Some([18, 116, 177])).unwrap();
+            let original = editor.encode_document(seed, DocumentFormat::Hwp).unwrap();
+            let input = editor.open_document(&original).unwrap();
+            let old = editor.table_default_padding(input, table).unwrap();
+            let before = editor.page_layout(input, 0..1).unwrap().pages.remove(0);
+
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join("source.hwp");
+            std::fs::write(&path, &original).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            state.open_document_path(hwnd, path.clone());
+            click_table_cell(&window, 0, 0, false);
+            let menu = MenuCommand::TableDefaultPadding;
+            assert!(edit_menu_enabled(hwnd, menu));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::TableCellPadding));
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let current = || state.preview.borrow().table_default_padding_target().unwrap().1;
+            let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+            let original_version = stamp();
+            for value in [None, Some("100, 100, 0, 0")] {
+                drive_single_line_dialog(&window, menu, DEFAULT_TITLE, value, None);
+                assert_eq!(stamp(), original_version);
+            }
+            let mut counts = Vec::new();
+            for (step, text) in ["13.406, 13.758, 0.706, 0.529", "0, 0, 0, 0"].into_iter().enumerate() {
+                let prior = current();
+                let version = stamp();
+                drive_single_line_dialog(&window, menu, DEFAULT_TITLE, Some(text), None);
+                assert_eq!(stamp().revision, version.revision + 1, "{:?}", state.preview.borrow().notice());
+                let expected = parse_padding(text).unwrap().unwrap();
+                assert_eq!(current(), expected);
+                command(MenuCommand::Undo);
+                assert_eq!(current(), prior);
+                command(MenuCommand::Redo);
+                assert_eq!(current(), expected);
+                let copy = scratch.path().join(format!("result-{step}.hwp"));
+                state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                let saved = editor.open_file(copy).unwrap();
+                assert_eq!(editor.table_default_padding(saved, table), Ok(expected));
+                assert_eq!(editor.cell_fill(saved, custom), Ok(Some([18, 116, 177])));
+                let layout = editor.page_layout(saved, 0..1).unwrap().pages.remove(0);
+                assert_eq!(layout.tables, before.tables);
+                assert_eq!(layout.cell_backgrounds[0].1, before.cell_backgrounds[0].1);
+                for row in 0..2 {
+                    for column in 0..2 {
+                        let cell = CellParagraph { row, column, ..inherited };
+                        assert_eq!(editor.table_cell_size(saved, cell), editor.table_cell_size(input, cell));
+                    }
+                }
+                let find = |page: &jueony_editor_native::DocumentPage, text: &str| {
+                    page.text.iter().find(|run| run.text == text).unwrap().clone()
+                };
+                assert_eq!(find(&layout, "Following"), find(&before, "Following"));
+                assert_eq!(find(&layout, "Custom").bounds.x, find(&before, "Custom").bounds.x);
+                assert_eq!(&layout, state.preview.borrow().page().unwrap());
+                counts.push(layout.text.len());
+            }
+            assert_eq!(current(), [0; 4]);
+            assert_ne!(old, [0; 4]);
+            assert!(counts[0] > counts[1], "{counts:?}");
+            assert_eq!(std::fs::read(path).unwrap(), original);
         });
     }
 

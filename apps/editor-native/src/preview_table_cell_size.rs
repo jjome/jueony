@@ -647,6 +647,12 @@ impl Preview {
         Some((target, size))
     }
 
+    pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
+        let target = self.single_table_cell_target()?;
+        let padding = self.editor.table_default_padding(self.version, target.cell.table).ok()?;
+        Some((target, padding))
+    }
+
     pub(crate) fn table_cell_padding_target(&self) -> Option<(TableCellTarget, jueony_editor_native::CellPadding)> {
         let target = self.single_table_cell_target()?;
         let padding = self.editor.table_cell_padding(self.version, target.cell).ok()?;

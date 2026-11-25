@@ -287,7 +287,9 @@ impl EngineDocument {
         text.replace_range(bytes, replacement);
         let mut baseline = source.clone();
         let styles = character_shapes(source).ok_or(EditDocumentError::UnsupportedContent)?;
-        let replaced_style = if count == 0 || replacement.is_empty() {
+        let picture_caption = matches!((&host.controls[owner.control], story),
+            (Control::Picture(_), ObjectStory::Caption));
+        let replaced_style = if !picture_caption || count == 0 || replacement.is_empty() {
             None
         } else {
             let selected_styles = &styles[start..start + count];
@@ -314,6 +316,21 @@ impl EngineDocument {
             if !replacement.is_empty() {
                 core.insert_text_in_cell_native(section, host_index, owner.control, cell, paragraph, start, replacement)
                     .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if let Some(style) = replaced_style {
+                let updated = story_paragraph(&core.document().sections[section].paragraphs[host_index],
+                    owner.control, story, paragraph)?;
+                let updated_styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
+                if updated_styles.get(start..new_end).ok_or(EditDocumentError::EditFailed)?
+                    .iter().any(|&id| id != style)
+                {
+                    #[cfg(test)]
+                    println!("picture caption replacement inherited {:?}; restoring character shape {style}",
+                        &updated_styles[start..new_end]);
+                    core.set_char_shape_id_in_cell_native(
+                        section, host_index, owner.control, cell, paragraph, start, new_end, style,
+                    ).map_err(|_| EditDocumentError::EditFailed)?;
+                }
             }
             let document = core.document();
             let actual = &document.sections[section];
@@ -688,17 +705,22 @@ mod tests {
             assert_eq!(doc.replace_body_caption_text(owner, 1, 0.."앞굵🙂".len(), "새"),
                 Err(EditDocumentError::UnsupportedContent), "{format:?}");
             assert_eq!(doc.encode(format).unwrap(), before);
-            assert_eq!(doc.replace_body_caption_text(owner, 1, "앞굵".len().."앞굵🙂".len(), "한𐐷"),
-                Ok(true), "{format:?}");
-            let saved = open_document(&doc.encode(format).unwrap()).unwrap();
-            assert_eq!(saved.body_caption_text(owner, 1), Ok("앞굵한𐐷은뒤"));
-            assert_eq!(styles(&saved), [0, bold, bold, bold, bold, 0], "{format:?}");
-            assert_eq!(saved.body_caption_text(owner, 0), Ok(numbered.as_str()));
-            assert_eq!(saved.body_objects(anchor).unwrap(), object);
-            assert_eq!(saved.paragraph_text(anchor).unwrap(), "본문🙂");
-            assert_eq!(saved.body_png_picture(picture).unwrap().png, png);
-            doc.restore_checkpoint(&checkpoint).unwrap();
-            assert_eq!(doc.encode(format).unwrap(), before);
+            for (range, expected, expected_styles) in [
+                ("앞굵".len().."앞굵🙂".len(), "앞굵한𐐷은뒤", vec![0, bold, bold, bold, bold, 0]),
+                ("앞".len().."앞굵🙂".len(), "앞한𐐷은뒤", vec![0, bold, bold, bold, 0]),
+            ] {
+                assert_eq!(doc.replace_body_caption_text(owner, 1, range.clone(), "한𐐷"),
+                    Ok(true), "{format:?} {range:?}");
+                let saved = open_document(&doc.encode(format).unwrap()).unwrap();
+                assert_eq!(saved.body_caption_text(owner, 1), Ok(expected));
+                assert_eq!(styles(&saved), expected_styles, "{format:?} {range:?}");
+                assert_eq!(saved.body_caption_text(owner, 0), Ok(numbered.as_str()));
+                assert_eq!(saved.body_objects(anchor).unwrap(), object);
+                assert_eq!(saved.paragraph_text(anchor).unwrap(), "본문🙂");
+                assert_eq!(saved.body_png_picture(picture).unwrap().png, png);
+                doc.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(doc.encode(format).unwrap(), before);
+            }
         }
     }
 

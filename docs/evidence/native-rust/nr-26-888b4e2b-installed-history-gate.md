@@ -5,3 +5,5 @@
 고정 소스의 기존 포터블 검수 스크립트에서 Windows Known Folder와 HWND 메뉴 드라이버를 재사용했다. 현재 프로세스에 빈 폐기용 Codex Known Folder가 제공됐다. `LOCALAPPDATA`를 바꾸는 별도 프로세스 대조에서 `SHGetKnownFolderPath`는 바뀌지 않았다. 데스크톱은 가시 윈도우 스테이션의 `WinSta0\Default`였으며, 제공된 격리 데스크톱은 확인되지 않았다. 드라이버는 이 지점에서 종료 코드 1로 중단했다. 편집기 시작, 합성 업무 생성, GUI 저장 및 비교는 미실행이다.
 
 작업트리의 `build/rhwp-wrap/validation-888b4e2b-history`에 `installed-history.ps1`, 고정 소스의 `portable-helper.ps1`, 자산·시료 해시, `isolation.log`, `driver.log`, `driver-exit.log`를 보관했다. 드라이버는 자산 해시와 두 격리 조건을 먼저 검사한다. 이후 분기는 합성 업무 루트에서 HWP·HWPX 사본에 정상 저장을 두 번 수행하고 업무 패널의 현재 문서 버전 이력 버튼(1706), 이력 목록(100), 비교 목록(110)을 확인하도록 구성했다. 비교 창을 닫은 뒤 합성 입력 및 마지막 저장 바이트를 대조한다. 이 GUI 분기의 실제 동작은 제공된 폐기 프로필과 격리 데스크톱이 동시에 있는 실행 환경에서 확인해야 한다. 새 Cargo 빌드나 설치, 레지스트리 및 파일 연결 변경은 없었다.
+
+후속 검수에서 저장소의 `on_worker_desktop`이 사용하는 것과 같은 `CreateDesktopW` 호출 및 접근 마스크 `0x0087`을 재사용했다. 드라이버 자식은 임시 데스크톱 생성이 성공한 경우에만 `STARTUPINFO.lpDesktop`으로 그 데스크톱에 연결하도록 구성했다. 폐기 Known Folder를 확인한 실행 환경에서 `CreateDesktopW`가 Win32 `5 (ERROR_ACCESS_DENIED)`를 반환했다. 자식 기동 전 종료했으며 창 메시지를 전송하지 않았다. 원시 로그는 같은 경로의 `private-desktop.log`, 실행기는 `launch-private.ps1`이다.

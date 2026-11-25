@@ -190,8 +190,6 @@ impl ReferenceIndex {
             query.iter().position(|term| term == unit).map_or(bits, |i| bits | 1 << i)
         });
         let historical = terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"));
-        let latest = !historical && terms(question).any(|(word, _)|
-            matches!(word, "현재" | "최신" | "최신본" | "현행"));
         let mut selected_ids = HashSet::new();
         let mut docs = Vec::new();
         let mut frequency = vec![0u32; query.len()];
@@ -227,6 +225,11 @@ impl ReferenceIndex {
             else { query.len().div_ceil(2).max(3) };
         let mut ranked = Vec::new();
         for (id, item, edition, coverage, blocks, rows) in docs {
+            // Keep the selected corpus's term weights, but never cite a known
+            // superseded edition in a current or unqualified answer.
+            if edition.superseded && !historical {
+                continue;
+            }
             if (coverage.count_ones() as usize) < minimum_coverage {
                 continue;
             }
@@ -262,9 +265,8 @@ impl ReferenceIndex {
             // Date-bearing original text precedes nearby supporting passages.
             passages.sort_unstable();
             let Some(&(false, Reverse(best), _)) = passages.first() else { continue };
-            // Apply explicit edition requests only to documents that passed both evidence floors.
-            // With no edition request, use metadata within the relevance band.
-            let edition_penalty = (latest && edition.superseded) || (historical && !edition.superseded);
+            // Prefer superseded editions for historical questions after the evidence checks.
+            let edition_penalty = historical && !edition.superseded;
             let date = edition.date;
             let date_key = if historical { date.map(|(y, m, d)| (u16::MAX - y, 12 - m, 31 - d)) } else { date };
             let revision = edition.revision.map(|number| if historical { u32::MAX - number } else { number });

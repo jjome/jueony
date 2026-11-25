@@ -325,9 +325,9 @@ fn question_search_ranks_labelled_editions_and_rechecks_the_source() {
 
     let literal = references.find(&mut store, &[old, new], "점검 주기").unwrap();
     assert_eq!(references.read_citation(&mut store, &literal.citations[0]).unwrap(), ("old.txt", "점검 주기"));
-    for (question, expected) in [("현재 점검 주기는?", "new.md"), ("이전 점검 주기는?", "old.txt")] {
+    for (question, expected, count) in [("현재 점검 주기는?", "new.md", 1), ("이전 점검 주기는?", "old.txt", 2)] {
         let ranked = references.find_question(&mut store, &[old, new], question).unwrap();
-        assert_eq!(ranked.citations.len(), 2);
+        assert_eq!(ranked.citations.len(), count);
         assert_eq!(references.read_citation(&mut store, &ranked.citations[0]).unwrap(), (expected, excerpt));
     }
     let insufficient = references.find_question(&mut store, &[old, new], "점검 장소는?").unwrap();
@@ -637,6 +637,9 @@ fn native_question_no_answer_distinguishes_identical_amounts_and_related_documen
     let cases = [
         ("latest", "수장고 보존 용기 교체 최신 신청 마감일", &[0, 2, 1][..], Some(("current.hwpx", "2026-10-24"))),
         ("historical", "수장고 보존 용기 교체 구본 신청 마감일", &[1, 2, 0][..], Some(("old.hwp", "2026-10-17"))),
+        ("historical-only-selected", "수장고 보존 용기 교체 구본 신청 마감일", &[0][..], Some(("old.hwp", "2026-10-17"))),
+        ("latest-without-current", "수장고 보존 용기 교체 최신 신청 마감일", &[0][..], None),
+        ("unqualified-without-current", "수장고 보존 용기 교체 신청 마감일", &[0][..], None),
         ("related-only", "수장고 보존 용기 교체 신청 마감일", &[2][..], None),
         ("unrelated-explicit-amount", "온실 배수 펌프 정비 비용 47000원", &[0, 1, 2][..], None),
         ("missing-qualification", "수장고 보존 용기 폐기 비용 상한", &[0, 1, 2][..], None),
@@ -682,6 +685,6 @@ fn native_question_no_answer_distinguishes_identical_amounts_and_related_documen
     store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
     assert!(other_refs.read_citation(&mut store, &other_hits[0]).is_err());
     assert!(refs.find(&mut store, &[other_id], "47000원").is_err());
-    println!("{}", json!({"top1":top1,"answerable":2,"false_positives":false_positives,"unanswerable":3}));
-    assert_eq!((top1, false_positives), (2, 0));
+    println!("{}", json!({"top1":top1,"answerable":3,"false_positives":false_positives,"unanswerable":5}));
+    assert_eq!((top1, false_positives), (3, 0));
 }

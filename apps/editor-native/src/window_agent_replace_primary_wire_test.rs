@@ -1,5 +1,6 @@
 use super::*;
 use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
+use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
 use jueony_editor_native::model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::check_configured_request};
 use serde_json::{Value, json};
 
@@ -10,7 +11,7 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
     use windows::{Win32::UI::WindowsAndMessaging::SetDlgItemTextW, core::w};
     let Some(dialog) = owned_popup(owner) else { return };
     let field = if unsafe { GetDlgItem(Some(dialog), 610) }.is_ok() {
-        Some((610, w!("2:둘")))
+        Some((610, if timer == 138 { w!("2:둘째") } else { w!("2:둘") }))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
         (timer != 139).then_some((102, w!("교체 문자열로 첫을 제안하세요.")))
     } else if unsafe { GetDlgItem(Some(dialog), 105) }.is_ok() {
@@ -31,13 +32,23 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
 fn native_openai_replace_primary_release_menu() {
     on_test_desktop("OpenAiReplacePrimaryRelease", |_| {
         use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let work = scratch.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "병합 셀".into() },
+        ).unwrap() else { panic!() };
+        store.set_work_root(workspace, Some(&work)).unwrap();
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -50,14 +61,18 @@ fn native_openai_replace_primary_release_menu() {
         std::fs::write(&policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
         }]}).to_string()).unwrap();
-        let (source, merged, primary) = split_primary_fixture();
+        let (mut source, merged, primary) = split_primary_fixture();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = source.encode_document(merged, format).unwrap();
-            for scenario in ["policy", "decline", "apply"] {
-                let path = scratch.path().join(format!("{scenario}.{ext}"));
+            let readback = source.open_document(&original).unwrap();
+            let original_layout = source.page_layout(readback, 0..1).unwrap();
+            for scenario in ["policy", "address", "decline", "stale-selection", "late-lock", "apply"] {
+                let filename = format!("{scenario}.{ext}");
+                let path = work.join(&filename);
                 std::fs::write(&path, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
                 click_table_cell(&window, 0, 0, true);
+                let before = state.preview.borrow().document_version();
                 let timer = unsafe { SetTimer(Some(owner), 138, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
                 if scenario == "policy" {
@@ -71,13 +86,17 @@ fn native_openai_replace_primary_release_menu() {
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert!(listener.accept().is_err());
                     assert!(!state.model_session.has_request());
+                    assert_eq!(state.preview.borrow().document_version(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
                     continue;
                 }
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-                let replacement = if scenario == "decline" { "첫\u{202E}ABC🙂" } else { "첫" };
+                let replacement = if scenario == "decline" { "첫\u{202E}ABC🙂" } else { "새말" };
+                let mut arguments = json!({"slot":0,"replacement":replacement});
+                if scenario == "address" { arguments["paragraph"] = json!(0); }
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"call_replace_release","name":TOOL,
-                    "arguments":json!({"slot":0,"replacement":replacement}).to_string()
+                    "arguments":arguments.to_string()
                 }]}).to_string();
                 let (port, wire, server) = openai_server(reply.into_bytes(), false);
                 OPENAI_WIRE.set(Some(port));
@@ -90,38 +109,71 @@ fn native_openai_replace_primary_release_menu() {
                 server.join().unwrap();
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
-                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                if scenario == "address" {
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+                    assert!(!state.model_session.has_review());
+                    assert_eq!(state.preview.borrow().document_version(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    continue;
+                }
+                let apply = scenario != "decline";
+                REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
                 let review = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(review, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
                 assert!(REVIEW_ACTION.take().is_none());
                 let [_, old, new] = OBSERVED.take().unwrap();
-                let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–3";
-                assert_eq!(old, format!("{location}\r\n둘"));
-                let expected = if scenario == "decline" { "첫\\u{202E}ABC🙂" } else { "첫" };
+                let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–6";
+                assert_eq!(old, format!("{location}\r\n둘째"));
+                let expected = if scenario == "decline" { "첫\\u{202E}ABC🙂" } else { "새말" };
                 assert_eq!(new, format!("{location}\r\n{expected}"));
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, scenario == "apply");
-                if queued {
+                assert_eq!(queued, apply);
+                if scenario == "stale-selection" {
+                    click_table_cell(&window, 1, 0, false);
                     unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().document_version(), before);
+                } else if scenario == "late-lock" {
+                    let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                    let mutations = WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap();
+                    let relative = FolderRelativePath::parse(std::path::Path::new(&filename)).unwrap();
+                    mutations.protect_file(&relative, true).unwrap();
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().document_version(), before);
+                    mutations.protect_file(&relative, false).unwrap();
+                } else if queued {
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
                     let mut reopened = jueony_editor_native::open();
-                    for (phase, expected) in [("changed", "첫째"), ("undo", "둘째")] {
+                    for (phase, expected) in [("changed", "새말"), ("undo", "둘째")] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
                         let output = scratch.path().join(format!("{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
                         assert_eq!(reopened.merged_primary_paragraph(version, CellParagraph { paragraph: 1, ..primary }), Ok(expected));
+                        assert_eq!(reopened.merged_primary_paragraph(version, primary), Ok("주 셀"));
+                        assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                        let mut layout = reopened.page_layout(version, 0..1).unwrap();
+                        let original_run = original_layout.pages[0].text.iter().find(|run| run.text == "둘째").unwrap();
+                        let edited = layout.pages[0].text.iter_mut().find(|run| run.text == expected).unwrap();
+                        edited.text.clone_from(&original_run.text);
+                        edited.bounds.width = original_run.bounds.width;
+                        assert_eq!(layout, original_layout);
                     }
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(undone));
+                } else {
+                    assert_eq!(state.preview.borrow().document_version(), before);
                 }
                 assert_eq!(std::fs::read(path).unwrap(), original);
             }
         }
         set_institutional_policy_fixture(None);
         FIXTURE.take();
+        MACRO_TEST_PROFILE.take();
     });
 }
 

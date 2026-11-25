@@ -3413,11 +3413,18 @@ impl WindowState {
             Ok(compared) => compared,
             Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
         };
-        let (before, mut after) = comparison_text(&compared);
+        let (mut before, mut after) = comparison_text(&compared);
         if let Some(name) = other_name {
             after = crate::model_dialog::comparison_heading(name, &after);
         }
-        let targets = comparison_targets(&compared);
+        let mut targets = comparison_targets(&compared);
+        let visible: Vec<_> = self.preview.borrow().comparison_target_visibility(&compared,
+            targets.iter().map(|(selection, _)| *selection)).collect();
+        if visible.contains(&false) {
+            before.push_str("\n\n이동할 위치가 확인되지 않은 병합 셀은 주소만 표시합니다.");
+        }
+        let mut visible = visible.into_iter();
+        targets.retain(|_| visible.next() == Some(true));
         let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
         let index = match show_document_comparison(hwnd, &before, &after, &labels) {
             Ok(Some(index)) => index,
@@ -3432,12 +3439,12 @@ impl WindowState {
         }
         let &(selection, _) = targets.get(index)?;
         let rect = self.preview.borrow_mut().follow_comparison(&compared, other, selection);
-        let Some(rect) = rect else {
+        let Some(bounds) = rect else {
             self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
             return None;
         };
         self.sync_active_tsf(&mut self.preview.borrow_mut());
-        self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+        self.reveal_search_match(hwnd, bounds[0].page_index, bounds);
         invalidate(hwnd);
         Some(compared)
     }

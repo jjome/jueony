@@ -22,11 +22,12 @@ pub(crate) fn comparison_targets(comparison: &DocumentComparison) -> Vec<(Compar
     let cells = comparison.flat_table().into_iter().flat_map(|table| match table {
         FlatTableComparison::Matched { changes, .. } => changes.as_slice(),
         _ => &[],
-    }).enumerate().map(|(change, cell)| (
-        ComparisonSelection::FlatTableCell { change },
-        format!("표 셀 변경 · {} · {}행 {}열", paragraph_label(cell.address.table.anchor),
-            cell.address.row + 1, cell.address.column + 1),
-    ));
+    }).enumerate().map(|(change, cell)| {
+        let label = if cell.span == (1, 1) { "표 셀 변경" } else { "병합 셀 시작 위치" };
+        (ComparisonSelection::FlatTableCell { change },
+            format!("{label} · {} · {}행 {}열", paragraph_label(cell.address.table.anchor),
+                cell.address.row + 1, cell.address.column + 1))
+    });
     let alignment = comparison.paragraph_alignment_changes().iter().enumerate().map(|(change, row)| (
         ComparisonSelection::ParagraphAlignment { change },
         format!("문단 정렬 변경 · {}", paragraph_label(row.before_address)),
@@ -154,7 +155,11 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
     }
     for cell in changes {
         let side = |text: &str| {
-            let mut display = format!("{}행 {}열\n", cell.address.row + 1, cell.address.column + 1);
+            let mut display = format!("{}행 {}열", cell.address.row + 1, cell.address.column + 1);
+            if cell.span != (1, 1) {
+                let _ = write!(display, " 시작 · 병합 {}행×{}열", cell.span.0, cell.span.1);
+            }
+            display.push('\n');
             if text.is_empty() {
                 display.push_str("(빈 셀 텍스트)");
             }

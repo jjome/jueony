@@ -142,6 +142,7 @@ pub struct ComparisonDestination {
 
 pub struct ComparedCell {
     pub address: CellParagraph,
+    pub span: (u16, u16),
     pub before: String,
     pub after: String,
 }
@@ -452,7 +453,9 @@ fn compare_flat_table(
         if left.paragraphs != right.paragraphs {
             let (row, column) = left.start;
             let address = CellParagraph { table, row, column, paragraph: 0 };
-            changes.push(ComparedCell { address, before: left.paragraphs.join("\n"), after: right.paragraphs.join("\n") });
+            changes.push(ComparedCell {
+                address, span: left.span, before: left.paragraphs.join("\n"), after: right.paragraphs.join("\n"),
+            });
         }
     }
     Ok(Matched { table, changes })

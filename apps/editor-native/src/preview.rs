@@ -4297,7 +4297,7 @@ impl Preview {
 
     pub(crate) fn follow_comparison(
         &mut self, comparison: &DocumentComparison, other: &Jueony, selection: ComparisonSelection,
-    ) -> Option<BodyCaretRect> {
+    ) -> Option<[BodyCaretRect; 2]> {
         if comparison.before_version() != self.version {
             return None;
         }
@@ -4307,17 +4307,63 @@ impl Preview {
                 let caret = TextPosition { paragraph, byte: 0 };
                 let rect = self.editor.caret_rect(self.version, caret).ok()?;
                 self.set_body_selection(caret, caret, true)?;
-                Some(rect)
+                Some([rect; 2])
             }
             DocumentSourceLocation::Cell(paragraph) => {
+                if comparison_cell_is_merged(comparison, selection) {
+                    let (focus, bounds) = self.comparison_merged_focus(paragraph)?;
+                    self.publish_cell_view(focus)?;
+                    self.show_notice("현재본의 병합 셀 시작 위치를 강조했습니다.");
+                    return Some(bounds);
+                }
                 let caret = CellTextPosition { paragraph, byte: 0 };
                 let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
                 let page = document_page(&self.editor, self.version, rect.page_index).ok()?;
                 self.set_cell_selection(caret, 0)?;
                 self.page = Some(page);
-                Some(rect)
+                Some([rect; 2])
             }
         }
+    }
+
+    pub(crate) fn comparison_target_visibility<'a>(
+        &'a self, comparison: &'a DocumentComparison, targets: impl Iterator<Item = ComparisonSelection> + 'a,
+    ) -> impl Iterator<Item = bool> + 'a {
+        let page = std::cell::OnceCell::new();
+        targets.map(move |selection| {
+            let Some(cell) = comparison_cell(comparison, selection).filter(|cell| cell.span != (1, 1)) else {
+                return true;
+            };
+            comparison.before_version() == self.version && page.get_or_init(|| self.comparison_merged_page()).as_ref()
+                .is_some_and(|page| comparison_merged_region(page, cell.address).is_some())
+        })
+    }
+
+    fn comparison_merged_page(&self) -> Option<DocumentPage> {
+        let layout = self.editor.page_layout(self.version, 0..1).ok()?;
+        if layout.total_pages != 1 {
+            return None;
+        }
+        validate_page(layout, 0).ok()
+    }
+
+    fn comparison_merged_focus(&self, paragraph: CellParagraph) -> Option<(CellViewFocus, [BodyCaretRect; 2])> {
+        let version = self.version;
+        let page = self.comparison_merged_page()?;
+        let region = comparison_merged_region(&page, paragraph)?;
+        let path = CellTablePath::new(paragraph.table, &[]).ok()?;
+        let cell = CellCoordinate { row: paragraph.row, column: paragraph.column };
+        let (owner_page, block) = self.editor.cell_view_resolver(version).ok()?.block(&path, cell, cell)?;
+        if owner_page != page.index || block.as_slice() != [region] {
+            return None;
+        }
+        let location = CellViewLocation::Block { anchor: cell, focus: cell };
+        let bounds = [region.x, region.x + region.width].map(|x| BodyCaretRect {
+            page_index: owner_page, x, y: region.y, height: region.height,
+        });
+        Some((CellViewFocus {
+            version, path, location, text_anchor: None, page: owner_page, caret: None, block, input_field: None,
+        }, bounds))
     }
 
     pub(crate) fn compare_body(&self, other: &Jueony, version: DocumentVersion) -> Result<DocumentComparison, DocumentCompareError> {
@@ -4940,6 +4986,28 @@ fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage,
 fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Result<DocumentPage, DocumentError> {
     let end = index.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
     validate_page(editor.page_layout(version, index..end)?, index)
+}
+
+fn comparison_cell(
+    report: &DocumentComparison, selection: ComparisonSelection,
+) -> Option<&jueony_editor_native::document_compare::ComparedCell> {
+    let ComparisonSelection::FlatTableCell { change } = selection else { return None };
+    let jueony_editor_native::document_compare::FlatTableComparison::Matched { changes, .. } = report.flat_table()? else {
+        return None;
+    };
+    changes.get(change)
+}
+
+fn comparison_cell_is_merged(report: &DocumentComparison, selection: ComparisonSelection) -> bool {
+    comparison_cell(report, selection).is_some_and(|cell| cell.span != (1, 1))
+}
+
+fn comparison_merged_region(page: &DocumentPage, address: CellParagraph) -> Option<jueony_editor_native::PageRect> {
+    let mut regions = page.merged_cells.iter().filter(|region| {
+        (region.table, region.row, region.column) == (address.table, address.row, address.column)
+    });
+    let bounds = regions.next()?.bounds;
+    (regions.next().is_none() && bounds.width > 0.0 && bounds.height > 0.0).then_some(bounds)
 }
 
 pub(crate) fn validate_page(layout: jueony_editor_native::PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {

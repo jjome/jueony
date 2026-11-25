@@ -380,3 +380,148 @@ fn workspace_pane_opens_history_after_normal_save_in_both_formats() {
         }
     });
 }
+
+#[test]
+fn history_comparison_highlights_merged_cells_and_keeps_ambiguous_addresses_read_only() {
+    use jueony_editor_native::{ReplaceText, TableSpanEdit, TextRange,
+        document_history::WorkspaceHistory, workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, GetWindowTextW, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER};
+
+    window_tabs_test::on_worker_desktop("history_comparison_highlights_merged_cells_and_keeps_ambiguous_addresses_read_only", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace {
+            name: "병합 비교",
+        }).unwrap() else { panic!("workspace") };
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
+        state.toggle_workspace_pane(hwnd);
+        let history_button = unsafe { GetDlgItem(Some(hwnd), 1706) }.unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut editor = jueony_editor_native::open();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (case, end, multi_page) in [("horizontal", (0, 1), false), ("vertical", (1, 0), false), ("multi", (0, 1), true)] {
+                let mut fixture = |text, baseline| {
+                    let blank = editor.create_document().unwrap();
+                    let prefix = if baseline && !multi_page { "X본문" } else { "본문" };
+                    let body = editor.replace_text(ReplaceText {
+                        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: prefix,
+                    }).unwrap();
+                    let split = editor.split_paragraph(body, TextPosition { paragraph, byte: prefix.len() }).unwrap();
+                    let version = editor.insert_table(split.version, split.caret, 2, 2).unwrap();
+                    let table = editor.tables(version, split.caret.paragraph).unwrap()[0];
+                    let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                    let version = editor.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: text,
+                    }).unwrap().version;
+                    let version = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end }).unwrap();
+                    if multi_page {
+                        editor.insert_page_break(version, TextPosition { paragraph, byte: 0 }).unwrap().version
+                    } else { version }
+                };
+                let current = fixture("현재 한글 🙂", false);
+                let past = fixture("과거 한글 🙂", true);
+                let bytes = editor.encode_document(current, format).unwrap();
+                let past_bytes = editor.encode_document(past, format).unwrap();
+                let path = root.join(case).with_extension(extension);
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                let initial = state.preview.borrow().serialize_for_page_approval_test(format);
+                assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+                state.run_file_command(hwnd, FileCommand::Save);
+                let saved = std::fs::read(&path).unwrap();
+                let document = state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap().unwrap();
+                let git = WorkspaceHistory::open_existing(&mut store, workspace).unwrap().unwrap();
+                assert_eq!(git.versions(&document, format).unwrap().len(), 1);
+                // An exact second Git row. Its timestamp is queried rather than assuming list order.
+                let repo = jueony_document_history_gix::WorkspaceHistory::open(
+                    (store.directory(), workspace.get().try_into().unwrap())).unwrap();
+                let git_format = if extension == "hwp" { jueony_document_history_gix::Format::Hwp }
+                    else { jueony_document_history_gix::Format::Hwpx };
+                repo.record(&document, git_format, "비교 과거", &past_bytes).unwrap();
+                let rows = git.versions(&document, format).unwrap();
+                let index = rows.iter().position(|row| row.name == "비교 과거").unwrap();
+                MERGED_HISTORY_DRIVE.set(Some((index, !multi_page, false, Instant::now() + Duration::from_secs(12))));
+                MERGED_HISTORY_REVIEW.set(false);
+                let timer = unsafe { SetTimer(Some(hwnd), 0x438, 20, Some(drive_merged_history)) };
+                let version = state.preview.borrow().document_version();
+                unsafe { SendMessageW(history_button, BM_CLICK, None, None) };
+                unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+                assert!(MERGED_HISTORY_REVIEW.take(), "{extension}/{case}: {:?}", state.preview.borrow().notice());
+                assert_eq!(state.preview.borrow().page_count().unwrap() > 1, multi_page, "{extension}/{case}");
+                let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
+                let mut units = [0; 1024];
+                let count = unsafe { GetWindowTextW(summary, &mut units) } as usize;
+                let summary = String::from_utf16_lossy(&units[..count]);
+                assert!(summary.contains("1행 1열 시작") && summary.contains("비교 과거"), "{summary}");
+                if multi_page {
+                    assert!(summary.contains("주소만 표시"));
+                    assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
+                    assert!(state.preview.borrow().cell_view_overlay().1.is_empty());
+                } else {
+                    let jump = unsafe { GetDlgItem(Some(hwnd), 1732) }.unwrap();
+                    unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+                    let preview = state.preview.borrow();
+                    let rendered = preview.page().unwrap().merged_cells.iter()
+                        .find(|region| (region.row, region.column) == (0, 0)).unwrap();
+                    let (caret, block) = preview.cell_view_overlay();
+                    assert!(caret.is_none() && block == [rendered.bounds], "{extension}/{case}");
+                    assert!(!preview.cell_has_focus());
+                    drop(preview);
+                    unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(b'Z' as usize)), Some(LPARAM(1))) };
+                }
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&path).unwrap(), saved);
+                state.preview.borrow_mut().restore_history(false);
+                let undone = state.preview.borrow().document_version();
+                assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), initial, "{extension}/{case}: Undo");
+                state.preview.borrow_mut().restore_history(false);
+                assert_eq!(state.preview.borrow().document_version(), undone);
+                assert_eq!(std::fs::read(&path).unwrap(), saved);
+            }
+        }
+    });
+}
+
+thread_local! {
+    static MERGED_HISTORY_DRIVE: Cell<Option<(usize, bool, bool, Instant)>> = const { Cell::new(None) };
+    static MERGED_HISTORY_REVIEW: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "system" fn drive_merged_history(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some((index, movable, review, deadline)) = MERGED_HISTORY_DRIVE.get() else { return };
+    let control = if review { 108 } else { 100 };
+    let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP).ok() }
+        .filter(|popup| *popup != owner && unsafe { GetDlgItem(Some(*popup), control) }.is_ok());
+    let Some(popup) = popup else {
+        if Instant::now() >= deadline { unsafe { PostQuitMessage(1) }; }
+        return;
+    };
+    let command = if review {
+        let mut text = [0; 1024];
+        let length = unsafe { GetDlgItemTextW(popup, 108, &mut text) } as usize;
+        let text = String::from_utf16_lossy(&text[..length]);
+        MERGED_HISTORY_REVIEW.set(text.contains("1행 1열 시작") && (movable || text.contains("주소만 표시")));
+        MERGED_HISTORY_DRIVE.set(None);
+        IDCANCEL
+    } else {
+        unsafe { SendDlgItemMessageW(popup, 100, LB_SETCURSEL, WPARAM(index), LPARAM(0)) };
+        MERGED_HISTORY_DRIVE.set(Some((index, movable, true, deadline)));
+        IDOK
+    };
+    unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
+}

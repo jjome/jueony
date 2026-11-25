@@ -117,7 +117,13 @@ impl WindowState {
     pub(super) fn publish_current_history_summary(
         &self, owner: HWND, scope: SummaryScope, report: DocumentComparison, saved: Jueony, names: [&str; 2],
     ) {
-        let (text, targets) = representative(&report, names, true);
+        let (mut text, mut targets) = representative(&report, names, true);
+        if let Some(selection) = targets[1]
+            && self.preview.borrow().comparison_target_visibility(&report, std::iter::once(selection)).next() == Some(false)
+        {
+            targets[1] = None;
+            text.push_str("\r\n병합 셀 강조 위치를 확인할 수 없어 주소만 표시합니다.\r\n");
+        }
         self.install_history_summary(owner, scope, &text, Some((report, saved, targets)));
     }
 
@@ -199,11 +205,13 @@ impl WindowState {
             let (_, selection) = nav.targets.iter().find(|(window, _)| *window == source)?;
             self.preview.borrow_mut().follow_comparison(&nav.report, &nav.saved, *selection)
         });
-        if let Some(rect) = rect {
+        if let Some(bounds) = rect {
             let _ = unsafe { SetFocus(Some(owner)) };
             self.sync_active_tsf(&mut self.preview.borrow_mut());
-            self.reveal_search_match(owner, rect.page_index, [rect; 2]);
+            self.reveal_search_match(owner, bounds[0].page_index, bounds);
             invalidate(owner);
+        } else if self.chat_pane.history_summary.present() {
+            self.set_notice(owner, "현재본의 위치를 확인할 수 없어 이동하지 않았습니다.");
         }
         true
     }
@@ -268,7 +276,10 @@ fn representative(
     if let Some(FlatTableComparison::Matched { changes, .. }) = report.flat_table()
         && let Some(cell) = changes.first()
     {
-        let location = format!("{} · {}행 {}열", paragraph(cell.address.table.anchor), cell.address.row + 1, cell.address.column + 1);
+        let mut location = format!("{} · {}행 {}열", paragraph(cell.address.table.anchor), cell.address.row + 1, cell.address.column + 1);
+        if cell.span != (1, 1) {
+            let _ = write!(location, " 시작 · 병합 {}행×{}열", cell.span.0, cell.span.1);
+        }
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }

@@ -135,3 +135,130 @@ fn credential_files() -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>
         (entry.file_name(), std::fs::read(entry.path()).unwrap())
     }).collect()
 }
+
+mod deletion {
+    use std::{sync::mpsc, time::Duration};
+
+    use super::*;
+    use crate::profile_directory::MACRO_TEST_PROFILE;
+    use jueony_editor_native::model_runtime::{
+        Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, NetworkConsent, ProviderPort,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, SW_SHOWNOACTIVATE, SendMessageW};
+
+    thread_local! {
+        static CONFIRM: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    unsafe extern "system" fn answer_confirmation(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("저장 모델 키 삭제")) }) else {
+            return;
+        };
+        let Some(accept) = CONFIRM.take() else { return };
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            let button = if accept { IDYES } else { IDNO };
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+        }
+    }
+
+    struct LocalProvider(mpsc::Receiver<()>);
+    impl ProviderPort for LocalProvider {
+        fn generate(
+            &self, _: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,
+        ) -> std::result::Result<GenerationOutcome, ModelFailure> {
+            let _ = self.0.recv_timeout(Duration::from_secs(10));
+            Err(ModelFailure::Cancelled)
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an inactive Win32 desktop and synthetic DPAPI"]
+    fn saved_key_menu_keeps_other_provider_and_pending_request() {
+        on_test_desktop("DeleteProviderCredential", |_| {
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let openai = ProviderId::OpenAiResponses;
+            let claude = ProviderId::AnthropicMessages;
+            let key = Arc::new(ApiKey::new("synthetic-delete-fixture".into()).unwrap());
+            let cache = |provider| state.model_preferences.borrow_mut().push(ModelPreferences {
+                provider, model: "synthetic-model".into(), key: Arc::clone(&key),
+            });
+            let cached = |provider| state.model_preferences.borrow().iter().any(|slot| slot.provider == provider);
+            let saved = |provider| load_saved_key(provider).unwrap().is_some();
+            let menu = |command: MenuCommand| unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+            };
+            let resolve = |command, accept| {
+                CONFIRM.set(Some(accept));
+                let timer = unsafe { SetTimer(Some(hwnd), 125, 15, Some(answer_confirmation)) };
+                assert_ne!(timer, 0);
+                menu(command);
+                unsafe { let _ = KillTimer(Some(hwnd), timer); }
+                assert!(CONFIRM.take().is_none(), "expected provider confirmation");
+            };
+            let notice = |expected| assert_eq!(state.preview.borrow().notice(), Some(expected));
+
+            remember_key(openai, &key).unwrap();
+            remember_key(claude, &key).unwrap();
+            cache(openai);
+            cache(claude);
+            state.last_provider.set(claude);
+            resolve(MenuCommand::DeleteOpenAiKey, false);
+            notice("저장 키 삭제를 취소했습니다.");
+            assert!(saved(openai) && cached(openai));
+
+            let selection = ModelSelection::openai("synthetic-model".into()).unwrap();
+            let consent = NetworkConsent::from_user_approval(&selection);
+            let (release, held) = mpsc::channel();
+            state.model_session.start(None, None, |_| {
+                ModelJob::spawn_with(LocalProvider(held), selection, "합성".into(), consent, Arc::clone(&key), None)
+                    .map_err(|_| "synthetic worker")
+            }).unwrap();
+            let worker = state.model_session.test_worker().unwrap();
+            menu(MenuCommand::DeleteOpenAiKey);
+            notice("진행 중인 AI 요청 또는 편집 검토가 끝난 뒤 저장 키를 삭제하세요.");
+            let still_pending = state.model_session.test_worker().unwrap();
+            assert_eq!(still_pending.id, worker.id);
+            assert!(!still_pending.finished);
+            assert!(!still_pending.cancellation.is_cancelled());
+            assert!(saved(openai) && cached(openai));
+            release.send(()).unwrap();
+            let (_, worker) = state.model_session.take_test_worker().unwrap();
+            let _ = worker.finish();
+
+            resolve(MenuCommand::DeleteOpenAiKey, true);
+            notice("OpenAI 저장 키를 삭제하고 이 창의 세션 키를 지웠습니다.");
+            assert!(!saved(openai) && !cached(openai));
+            cache(openai);
+            resolve(MenuCommand::DeleteOpenAiKey, true);
+            notice("OpenAI 저장된 키가 없어 이 창의 세션 키만 지웠습니다.");
+            assert!(!saved(openai) && !cached(openai));
+            remember_key(openai, &key).unwrap();
+            cache(openai);
+            assert!(delete_saved_key(openai).unwrap());
+            resolve(MenuCommand::DeleteOpenAiKey, true);
+            notice("OpenAI 저장된 키가 없어 이 창의 세션 키만 지웠습니다.");
+            assert!(!cached(openai));
+            resolve(MenuCommand::DeleteOpenAiKey, true);
+            notice("OpenAI 저장된 키가 없습니다.");
+
+            let directory = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials).unwrap().existing().unwrap().unwrap();
+            let blocked_slot = directory.join("openai-responses.dpapi");
+            std::fs::create_dir(&blocked_slot).unwrap();
+            cache(openai);
+            resolve(MenuCommand::DeleteOpenAiKey, true);
+            assert!(state.preview.borrow().notice().unwrap().starts_with("OpenAI 저장 키를 삭제하지 못했습니다."));
+            assert!(blocked_slot.is_dir() && cached(openai));
+            resolve(MenuCommand::DeleteClaudeKey, false);
+            assert!(saved(claude) && cached(claude));
+            assert_eq!(state.last_provider.get(), claude);
+            MACRO_TEST_PROFILE.take();
+        });
+    }
+}

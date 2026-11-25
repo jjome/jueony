@@ -1009,7 +1009,7 @@ impl WindowState {
     }
 
     fn confirm_saved_key_deletion(&self, hwnd: HWND, provider: ProviderId) {
-        if self.file_prompt.get() {
+        if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
         let busy = || self.model_session.has_request() || self.model_session.has_review();
@@ -1032,15 +1032,27 @@ impl WindowState {
         if answer != IDYES {
             return self.set_notice(hwnd, "저장 키 삭제를 취소했습니다.");
         }
+        if self.tsf_is_composing() {
+            return;
+        }
         if busy() {
             return self.set_notice(hwnd, busy_notice);
         }
         match delete_saved_key(provider) {
-            Ok(true) => {
-                self.model_preferences.borrow_mut().retain(|saved| saved.provider != provider);
-                self.set_notice(hwnd, format!("{label} 저장 키를 삭제했습니다."));
+            Ok(deleted) => {
+                let mut preferences = self.model_preferences.borrow_mut();
+                let previous = preferences.len();
+                preferences.retain(|saved| saved.provider != provider);
+                let cleared_session = preferences.len() != previous;
+                drop(preferences);
+                let outcome = match (deleted, cleared_session) {
+                    (true, true) => "저장 키를 삭제하고 이 창의 세션 키를 지웠습니다.",
+                    (true, false) => "저장 키를 삭제했습니다.",
+                    (false, true) => "저장된 키가 없어 이 창의 세션 키만 지웠습니다.",
+                    (false, false) => "저장된 키가 없습니다.",
+                };
+                self.set_notice(hwnd, format!("{label} {outcome}"));
             }
-            Ok(false) => self.set_notice(hwnd, format!("{label}에 저장된 키가 없습니다.")),
             Err(error) => self.set_notice(hwnd, format!("{label} 저장 키를 삭제하지 못했습니다. {error}")),
         }
     }

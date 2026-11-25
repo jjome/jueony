@@ -19,3 +19,12 @@ $env:LOCALAPPDATA = $p
 ```
 
 로그는 `build/g079-delete/`에 있다. `metadata.log` SHA-256 `a76a6ffd79cebaed8d97fbc3d2bab13097c2924f374fbe67c9bacacec9db2ae6`. `dpapi.log` SHA-256 `aec9895230a28f074c832989c44beede39b31175ebdea6a9cf47e3eaa6232a05`.
+
+## 저장 파일이 없는 경우와 Win32 회귀
+
+후속 변경은 삭제 확인 후 저장 파일 유무와 관계없이 선택한 제공자의 이 창 세션 캐시를 비운다. 저장 파일이 이미 삭제된 경우와 처음부터 세션만 사용한 경우를 같은 정책으로 처리하며, 세션만 지웠는지 저장 키도 지웠는지 결과를 구별한다. 취소하거나 저장소 오류가 나면 캐시를 유지한다. 활성 IME 조합 중에는 확인창을 열지 않으며, 확인 직후에도 조합과 요청·편집 검토 상태를 확인한다.
+
+`window_provider_credential_test::saved_key_menu_keeps_other_provider_and_pending_request`는 일반 메뉴의 확인·거절, 저장과 세션 동시 삭제, 세션 전용 키, 파일 선삭제, 양쪽 모두 없음, 잘못된 슬롯으로 인한 실패, 다른 제공자 슬롯과 선택 유지 및 요청 중 차단을 검사한다. 파일은 테스트 스레드 전용 폐기 프로필을 사용한다. 진행 중 요청은 채널에서 대기하는 로컬 가짜 제공자이며 네트워크를 구현하지 않는다.
+
+`build/g079-delete/tests-metadata.ps1`로 시험 기능 라이브러리를 준비한 뒤 `tests-recheck.ps1`로 `rustc --test --emit=metadata`를 실행했다. 최종 로그는 `build/g079-delete/tests-final.log`다. 신규 Win32 시험 EXE 링크와 실제 대화상자 조작, IME 재현은 후속 범위다.
+최종 시험 메타데이터 검사는 종료 코드 0이었다. 로그 SHA-256 a79bbd6709a0bfe4a17ab9fb4dad6ca7ab74ea96d24aae1a3da3a48374c59e6f.

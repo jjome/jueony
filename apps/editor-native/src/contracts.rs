@@ -980,6 +980,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn body_script_at(&self, _: &Self::Document, _: TextPosition) -> Result<crate::BodyScript, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_script(&self, _: &mut Self::Document, _: TextRange, _: crate::BodyScript) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_font_size_at(&self, _: &Self::Document, _: TextPosition) -> Result<i32, DocumentError> {
         Err(DocumentError::Unsupported)
     }

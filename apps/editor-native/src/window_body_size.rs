@@ -1,6 +1,6 @@
-use super::{HWND, WPARAM, WindowState, WM_KEYDOWN, pressed};
+use super::{HWND, LPARAM, PREVIOUS_KEY_STATE, WPARAM, WindowState, WM_KEYDOWN, pressed};
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{VK_CONTROL, VK_E, VK_MENU, VK_OEM_4, VK_OEM_6, VK_R, VK_SHIFT},
+    Input::KeyboardAndMouse::{VK_A, VK_CONTROL, VK_E, VK_MENU, VK_OEM_4, VK_OEM_6, VK_R, VK_RMENU, VK_SHIFT},
     WindowsAndMessaging::WM_SYSKEYDOWN,
 };
 
@@ -20,7 +20,24 @@ pub(super) fn body_size_shortcut(message: u32, input: WPARAM) -> Option<i32> {
     }
 }
 
+pub(super) fn body_script_shortcut(message: u32, input: WPARAM) -> bool {
+    matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN)
+        && input.0 == usize::from(VK_A.0)
+        && pressed(VK_CONTROL.0) && pressed(VK_MENU.0)
+        && !pressed(VK_SHIFT.0) && !pressed(VK_RMENU.0)
+}
+
 impl WindowState {
+    pub(super) fn handle_body_script(&self, hwnd: HWND, message: u32, input: WPARAM, state: LPARAM) -> bool {
+        if !body_script_shortcut(message, input) {
+            return false;
+        }
+        if state.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_body_format_shortcut(hwnd, super::Preview::cycle_selected_body_script);
+        }
+        true
+    }
+
     pub(super) fn handle_body_size(&self, hwnd: HWND, message: u32, input: WPARAM) -> bool {
         let Some(delta) = body_size_shortcut(message, input) else { return false };
         self.run_body_format_shortcut(hwnd, |preview| preview.adjust_selected_body_size(delta));

@@ -519,7 +519,8 @@ impl Window {
             && (window_special_input::special_character(message.message, message.wParam).is_some()
                 || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
                 || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
-                || window_body_size::body_size_shortcut(message.message, message.wParam).is_some())
+                || window_body_size::body_size_shortcut(message.message, message.wParam).is_some()
+                || window_body_size::body_script_shortcut(message.message, message.wParam))
         {
             unsafe { DispatchMessageW(message) };
             return;
@@ -745,6 +746,7 @@ unsafe extern "system" fn window_proc(
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         message if state.handle_body_size(hwnd, message, wparam) => (),
+        message if state.handle_body_script(hwnd, message, wparam, lparam) => (),
         WM_KEYDOWN if state.handle_default_body_style(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),

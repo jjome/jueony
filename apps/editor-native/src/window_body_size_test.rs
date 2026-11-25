@@ -1,6 +1,6 @@
 use super::*;
 use super::super::{MenuCommand, Window, WindowState, on_test_desktop, window_body_font::tests::send_command};
-use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, TextPosition, TextRange, open};
+use jueony_editor_native::{BodyScript, BodyUnderline, DocumentFormat, Paragraph, TextPosition, TextRange, open};
 use windows::Win32::{
     Foundation::LPARAM,
     UI::{
@@ -17,7 +17,7 @@ fn chord(window: &Window, key: u16, control: bool, alt: bool, shift: bool, repea
     let mut saved = [0; 256];
     unsafe { GetKeyboardState(&mut saved).unwrap() };
     let mut keys = saved;
-    for (key, down) in [(VK_CONTROL, control), (VK_MENU, alt), (VK_SHIFT, shift)] {
+    for (key, down) in [(VK_CONTROL, control), (VK_MENU, alt), (VK_SHIFT, shift), (VK_RMENU, false)] {
         keys[usize::from(key.0)] = if down { 0x80 } else { 0 };
     }
     let message = MSG {
@@ -62,6 +62,18 @@ fn g110_body_size_keys_repeat_and_save_in_both_formats() {
             assert_eq!(chord(&window, key, control, alt, shift, false, false), None);
         }
 
+        let mut saved_keys = [0; 256];
+        unsafe { GetKeyboardState(&mut saved_keys).unwrap() };
+        let mut altgr = saved_keys;
+        for key in [VK_CONTROL, VK_MENU, VK_RMENU] {
+            altgr[usize::from(key.0)] = 0x80;
+        }
+        altgr[usize::from(VK_SHIFT.0)] = 0;
+        unsafe { SetKeyboardState(&altgr).unwrap() };
+        let intercepted_altgr = body_script_shortcut(WM_KEYDOWN, WPARAM(VK_A.0.into()));
+        unsafe { SetKeyboardState(&saved_keys).unwrap() };
+        assert!(!intercepted_altgr);
+
         let scratch = tempfile::tempdir().unwrap();
         let mut seed = open();
         let blank = seed.create_document().unwrap();
@@ -79,11 +91,13 @@ fn g110_body_size_keys_repeat_and_save_in_both_formats() {
         let fixtures = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")]
             .map(|(format, ext)| (format, ext, seed.encode_document(source, format).unwrap()));
         let upper = seed.set_body_font_size(source, selected.clone(), 20_000).unwrap();
-        let limits = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")]
-            .map(|(format, ext)| (ext, seed.encode_document(upper, format).unwrap()));
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let upper_limits = formats.map(|format| seed.encode_document(upper, format).unwrap());
+        let lower = seed.set_body_font_size(upper, selected.clone(), 100).unwrap();
+        let lower_limits = formats.map(|format| seed.encode_document(lower, format).unwrap());
 
         let version = || state.preview.borrow().text_snapshot().unwrap().version;
-        let assert_saved = |name: &str, ext: &str, expected: i32| {
+        let assert_saved = |name: &str, ext: &str, expected: i32, script: BodyScript| {
             let path = scratch.path().join(format!("{name}.{ext}"));
             state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
             let mut readback = open();
@@ -95,11 +109,12 @@ fn g110_body_size_keys_repeat_and_save_in_both_formats() {
                 let inside = selected.bytes.contains(&byte);
                 assert_eq!(readback.body_font_size_at(saved, at(byte)), Ok(if inside { expected } else { outside }));
                 assert_eq!(readback.body_font_ids_at(saved, at(byte)), Ok(fonts));
+                assert_eq!(readback.body_script_at(saved, at(byte)), Ok(if inside { script } else { BodyScript::Normal }));
                 assert_eq!(readback.body_underline_at(saved, at(byte)), Ok(if inside { BodyUnderline::Single } else { BodyUnderline::Off }));
             }
         };
 
-        for ((_, ext, bytes), (_, limit_bytes)) in fixtures.into_iter().zip(limits) {
+        for (((_, ext, bytes), upper), lower) in fixtures.into_iter().zip(upper_limits).zip(lower_limits) {
             let input = scratch.path().join(format!("input.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             state.open_document_path(hwnd, input.clone());
@@ -142,22 +157,76 @@ fn g110_body_size_keys_repeat_and_save_in_both_formats() {
                 assert_eq!((snapshot.caret, snapshot.anchor), (start, Some(end)));
                 drop(preview);
             }
-            assert_saved("applied", ext, 1300);
+            assert_saved("applied", ext, 1300, BodyScript::Normal);
             send_command(hwnd, MenuCommand::Undo);
-            assert_saved("undo-last", ext, 1400);
+            assert_saved("undo-last", ext, 1400, BodyScript::Normal);
             send_command(hwnd, MenuCommand::Redo);
-            assert_saved("redo-last", ext, 1300);
+            assert_saved("redo-last", ext, 1300, BodyScript::Normal);
             assert_eq!(std::fs::read(&input).unwrap(), bytes);
 
             let limit_path = scratch.path().join(format!("limit.{ext}"));
-            std::fs::write(&limit_path, &limit_bytes).unwrap();
+            std::fs::write(&limit_path, &upper).unwrap();
             state.open_document_path(hwnd, limit_path);
             reverse_selection(state, "한🙂");
             let before = version();
             assert_eq!(chord(&window, VK_OEM_6.0, true, false, false, true, true), Some(100));
             assert_eq!(version(), before);
-            assert_saved("at-limit", ext, 20_000);
-            println!("{ext}: keys, repeat, selection, TSF/lock, roundtrip, Undo/Redo, and upper limit");
+            assert_saved("at-limit", ext, 20_000, BodyScript::Normal);
+            let lower_path = scratch.path().join(format!("lower-source.{ext}"));
+            std::fs::write(&lower_path, &lower).unwrap();
+            state.open_document_path(hwnd, lower_path);
+            reverse_selection(state, "한🙂");
+            let before = version();
+            assert_eq!(chord(&window, VK_OEM_4.0, true, false, false, true, true), Some(-100));
+            assert_eq!(version(), before);
+            assert_saved("at-lower", ext, 100, BodyScript::Normal);
+
+            state.open_document_path(hwnd, input.clone());
+            let cycle = |repeat| chord(&window, VK_A.0, true, true, false, repeat, true);
+            let before = version();
+            cycle(false);
+            assert_eq!(version(), before);
+            reverse_selection(state, TEXT);
+            cycle(false);
+            assert_eq!(version(), before);
+            reverse_selection(state, "한🙂");
+            state.sync_active_tsf(&mut state.preview.borrow_mut());
+            state.file_prompt.set(true);
+            cycle(false);
+            state.file_prompt.set(false);
+            assert_eq!(version(), before);
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            cycle(false);
+            assert!(state.tsf_is_composing());
+            assert_eq!(version(), before);
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+            assert_eq!(version(), before);
+
+            for (name, script) in [
+                ("script-up", BodyScript::Superscript),
+                ("script-down", BodyScript::Subscript),
+                ("script-normal", BodyScript::Normal),
+            ] {
+                let previous = version();
+                cycle(false);
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.version.revision, previous.revision + 1);
+                assert_eq!((snapshot.caret, snapshot.anchor), (start, Some(end)));
+                drop(preview);
+                let applied = version();
+                cycle(true);
+                assert_eq!(version(), applied);
+                assert_saved(name, ext, 1200, script);
+            }
+            send_command(hwnd, MenuCommand::Undo);
+            assert_saved("script-undo", ext, 1200, BodyScript::Subscript);
+            send_command(hwnd, MenuCommand::Redo);
+            assert_saved("script-redo", ext, 1200, BodyScript::Normal);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            println!("{ext}: script cycle, repeat protection, size limits, selection, TSF/lock, roundtrip, Undo/Redo");
         }
     });
 }

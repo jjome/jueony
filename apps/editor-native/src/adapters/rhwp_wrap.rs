@@ -1875,6 +1875,15 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_text_color(range, rgb).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_script_at(&self, document: &Document, at: TextPosition) -> Result<crate::BodyScript, DocumentError> {
+        document.body_script_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_script(&self, document: &mut Document, range: TextRange, script: crate::BodyScript) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_script(range, script).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn body_font_size_at(&self, document: &Document, at: TextPosition) -> Result<i32, DocumentError> {
         document.body_font_size_at(engine_position(at)).map_err(character_query_error)
     }

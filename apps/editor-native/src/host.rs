@@ -1451,6 +1451,20 @@ impl Host {
         self.editing.set_body_text_color(doc, version, range, rgb)
     }
 
+    pub(crate) fn body_script_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyScript, DocumentError> {
+        self.editing.body_script_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_script(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        script: crate::BodyScript,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_script(doc, version, range, script)
+    }
+
     pub(crate) fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
         self.editing.body_font_size_at(self.current_document(version)?, at)
     }

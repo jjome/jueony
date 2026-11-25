@@ -300,6 +300,14 @@ pub enum FontSlant {
 }
 
 /// Underline state exposed by the plain-body formatting contract.
+/// Baseline position for an editable body character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyScript {
+    Normal,
+    Superscript,
+    Subscript,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyUnderline {
     Off,
@@ -2382,6 +2390,14 @@ impl Document {
 
     pub fn set_body_text_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_text_color(range, rgb)
+    }
+
+    pub fn body_script_at(&self, at: TextPosition) -> Result<BodyScript, CharacterFormatQueryError> {
+        self.inner.body_script_at(at)
+    }
+
+    pub fn set_body_script(&mut self, range: TextRange, script: BodyScript) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_script(range, script)
     }
 
     /// Read the effective base font size in hundredths of a point.

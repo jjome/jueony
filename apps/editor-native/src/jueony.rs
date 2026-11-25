@@ -1880,6 +1880,17 @@ impl Jueony {
     }
 
     /// Reads the effective base font size in hundredths of a point.
+    pub fn body_script_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyScript, DocumentError> {
+        self.host.body_script_at(version, at)
+    }
+
+    /// Sets the baseline position for a UTF-8 body range.
+    pub fn set_body_script(&mut self, version: DocumentVersion, range: TextRange, script: crate::BodyScript)
+        -> Result<DocumentVersion, DocumentError>
+    {
+        self.host.set_body_script(version, range, script)
+    }
+
     pub fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
         self.host.body_font_size_at(version, at)
     }

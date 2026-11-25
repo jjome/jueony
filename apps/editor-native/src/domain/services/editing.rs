@@ -2153,6 +2153,33 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_script_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<crate::BodyScript, DocumentError> {
+        self.engine.body_script_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_script(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        script: crate::BodyScript,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_script(document, range, script)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_font_size_at(
         &self,
         document: &EngineDocument<E>,

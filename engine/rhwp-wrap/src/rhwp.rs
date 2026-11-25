@@ -300,6 +300,24 @@ impl EngineDocument {
         Ok(self.body_character_shape_at(at)?.text_color.to_le_bytes())
     }
 
+    pub(super) fn body_script_at(&self, at: TextPosition) -> Result<crate::BodyScript, CharacterFormatQueryError> {
+        body_script(self.body_character_shape_at(at)?).ok_or(CharacterFormatQueryError::UnsupportedContent)
+    }
+
+    pub(super) fn set_body_script(&mut self, range: TextRange, script: crate::BodyScript)
+        -> Result<AppliedEdit, EditDocumentError>
+    {
+        let superscript = script == crate::BodyScript::Superscript;
+        let subscript = script == crate::BodyScript::Subscript;
+        let properties = serde_json::json!({ "superscript": superscript, "subscript": subscript }).to_string();
+        let mods = ::rhwp::model::style::CharShapeMods {
+            superscript: Some(superscript), subscript: Some(subscript), ..Default::default()
+        };
+        self.apply_body_format(range, Some(&properties), Some(mods), |shape| {
+            body_script(shape).map(|current| current == script).ok_or(EditDocumentError::UnsupportedContent)
+        })
+    }
+
     pub(super) fn set_body_font_size(
         &mut self, range: TextRange, size: i32,
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -1356,6 +1374,15 @@ fn character_shape_ids_match(
 
 fn character_shape(core: &DocumentCore, shape_id: u32) -> Option<&CharShape> {
     core.document().doc_info.char_shapes.get(shape_id as usize)
+}
+
+fn body_script(shape: &CharShape) -> Option<crate::BodyScript> {
+    match (shape.superscript, shape.subscript) {
+        (false, false) => Some(crate::BodyScript::Normal),
+        (true, false) => Some(crate::BodyScript::Superscript),
+        (false, true) => Some(crate::BodyScript::Subscript),
+        (true, true) => None,
+    }
 }
 
 fn simple_strike(shape: &CharShape) -> Option<bool> {

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$ScratchDirectory,
-    [int[]]$Points = @(), [switch]$CapturePointerLayout, [switch]$RestoreDirection)
+    [int[]]$Points = @(), [switch]$CapturePointerLayout, [switch]$RestoreDirection, [switch]$SeedReadOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -46,6 +46,17 @@ public static class N016Window {
         public Rect caretBounds;
     }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id,ref Gui gui);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path,uint access,uint sharing,IntPtr security,uint disposition,uint flags,IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,System.Text.StringBuilder path,uint length,uint flags);
+    public static string Canonical(string path) {
+        using var handle=CreateFile(path,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero);
+        var text=new System.Text.StringBuilder(32768);
+        uint length=handle.IsInvalid ? 0 : GetFinalPathNameByHandle(handle,text,(uint)text.Capacity,0);
+        if (length==0 || length>=text.Capacity) throw new InvalidOperationException("Cannot canonicalize synthetic path.");
+        return text.ToString();
+    }
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr window,int index);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
     static extern IntPtr Send(IntPtr window,uint message,UIntPtr flags,IntPtr point,uint mode,uint ms,out UIntPtr result);
@@ -90,7 +101,7 @@ public static class N016Window {
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 $install = & (Join-Path $kitDirectory 'Install-NativeEditorPortable.ps1') -PackageDirectory $package `
     -ExpectedManifestSha256 $trusted -InstallRoot $scratch
-if ($RestoreDirection) {
+if ($RestoreDirection -or $SeedReadOnly) {
     $workspaceDirectory = (New-Item -ItemType Directory -Path (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
     $workspace = '{"schema":1,"state":{"revision":7,"next_id":3,"active_workspace":1,"workspaces":[{"id":1,"name":"합성 누름틀 업무","active_thread":2,"threads":[{"id":2,"title":"합성","messages":[]}]}]}}'
     [IO.File]::WriteAllText((Join-Path $workspaceDirectory 'workspaces.json'),$workspace)
@@ -188,6 +199,50 @@ function Is-Reverse($Coordinates) {
 }
 Convert-Copy $fixture (Join-Path $scratch 'field.hwp')
 Convert-Copy (Join-Path $scratch 'field.hwp') (Join-Path $scratch 'field.hwpx')
+if ($SeedReadOnly) {
+    $path = Join-Path $scratch 'field.hwpx'
+    $hash = Digest $path
+    $null = Owner-Fingerprint $path
+    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try { $xml = Read-Section $zip } finally { $zip.Dispose() }
+    $paragraphs = @($xml.DocumentElement.SelectNodes("./*[local-name()='p']"))
+    $controls = @($paragraphs[0].SelectNodes("./*[local-name()='run']/*"))
+    if (($controls.LocalName -join ',') -ne 'secPr,ctrl,tbl') { throw "Unexpected root anchor controls: $($controls.LocalName -join ',')" }
+    $view = (New-Item -ItemType Directory -Path (Join-Path $profile 'Jueony/ViewPreferences') -Force).FullName
+    $canonicalFile = [N016Window]::Canonical($path)
+    $canonicalView = [N016Window]::Canonical($view)
+    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+        [byte[]]([BitConverter]::GetBytes([uint64]1) + [Text.Encoding]::Unicode.GetBytes($canonicalFile)))).ToLowerInvariant()
+    $leaf = "document-view-$key"
+    $scope = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes("$canonicalView\$leaf.json"))
+    $record = [ordered]@{ schema=1; selection=[ordered]@{
+        fingerprint=[ordered]@{ scope=@($scope); content=@([Convert]::FromHexString($hash)) };
+        section=0; body_paragraph=0; table_control=2; row=0; column=0; cell_paragraph=0;
+        field_control=0; field_id=10; start=3; end=13;
+        value_fingerprint=@([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('가😀나')));
+        anchor=7; focus=0
+    } }
+    $destination = Join-Path $view "$leaf.cell-input-field.json"
+    $results = foreach ($id in 10,11) {
+        $record.selection.field_id = $id
+        [IO.File]::WriteAllText($destination,($record | ConvertTo-Json -Depth 6 -Compress))
+        [IO.File]::Copy($destination,(Join-Path $scratch "seed-$id.json"))
+        $editor = Start-TestProcess $install.EditorExecutable @($path) $scratch
+        try {
+            $window = Wait-EditorWindow $editor 'field.hwpx — Jueony'
+            $dialog = Open-Field $editor $window 0
+            $direction = [N016Window]::ObserveDirection($dialog)
+            Cancel-Field $editor $dialog
+            Close-Normally $editor
+            [ordered]@{ pid=$editor.Id; fieldId=$id; direction=$direction; reversed=(Is-Reverse $direction); exitCode=$editor.ExitCode }
+        } finally { Stop-TestProcess $editor; $editor.Dispose() }
+    }
+    if ((Digest $path) -ne $hash) { throw 'Input bytes changed.' }
+    [ordered]@{ manifest=$trusted; sourceSha256=$hash; recordPath=$destination; results=@($results) } |
+        ConvertTo-Json -Depth 6 | Tee-Object (Join-Path $scratch 'result.json')
+    if (!$results[0].reversed -or $results[1].reversed) { throw 'Seeded read acceptance/rejection was not established.' }
+    return
+}
 $results = foreach ($extension in 'hwpx','hwp') {
     $path = Join-Path $scratch "field.$extension"
     $inputHash = Digest $path

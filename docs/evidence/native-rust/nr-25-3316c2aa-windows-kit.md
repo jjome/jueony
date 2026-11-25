@@ -4,7 +4,13 @@
 
 경쟁 작업 종료와 가용 메모리 5,298,704,384바이트 확인 뒤 기존 전용 Windows GNU target에서 cargo build --release --locked --offline --jobs 1로 GUI와 두 CLI를 같은 호출에서 링크했다. build/nr25/release-3316c2aa 아래 build.ps1, receipt.json, wait.log, input-hashes.log, release.log와 kit를 남겼다. 기존 키트 경로는 그대로 보존했다.
 
-새 키트의 신뢰 매니페스트 및 전체 페이로드 지문 검증을 통과했다. 설치 없이 키트의 jueony-doc inspect로 합성 HWP·HWPX를 읽고, Test-NativeWorkspaceExport.ps1로 합성 업무 2개의 가져오기·재검사를 통과했다. 합성 HWP에서 내보낸 sample.pdf를 기존 Poppler pdfinfo로 독립 검사해 A4 1쪽 PDF 1.7을 확인했다. 내보내기에 글꼴 경고가 있었으며 글리프 시각 검수는 미실행이다. GUI는 정규 링크를 확인했다. 기존 사용자 프로필·설정·계정·설치·파일 연결은 변경하지 않았다.
+새 키트의 신뢰 매니페스트 및 전체 페이로드 지문 검증을 통과했다. 설치 없이 키트의 jueony-doc inspect로 합성 HWP·HWPX를 읽고, Test-NativeWorkspaceExport.ps1로 합성 업무 2개의 가져오기·재검사를 통과했다. 합성 HWP에서 내보낸 sample.pdf를 기존 Poppler pdfinfo로 독립 검사해 A4 1쪽 PDF 1.7을 확인했다. 내보내기에 D2Coding 대체 글꼴 경고가 있었다. GUI는 정규 링크를 확인했다. 기존 사용자 프로필·설정·계정·설치·파일 연결은 변경하지 않았다.
+
+## PDF 글리프 후속 검수
+
+같은 키트로 `apps/editor-native/tests/fixtures/win32-input-field.hwp`와 `win32-input-field.hwpx`를 각각 `jueony-doc.exe export-pdf <입력> <출력>`으로 내보냈다. 두 PDF의 SHA-256은 아래 `sample.pdf`와 일치했다. pypdf와 pdfplumber에서 `가😀기존나다`를 읽었다. Poppler `pdftoppm -png -r 360 -f 1 -l 1 -singlefile`의 실제 화면에서는 이모지가 뒤따르는 `기`의 초성을 가렸다.
+
+pdfplumber의 가로 좌표는 Segoe UI Emoji 이모지가 94.76–108.49 pt, 다음 Batang `기`가 99.76–109.76 pt였다. 기존 페이지 치수와 추출 텍스트는 일치했고 혼합 글리프의 시각 배치는 실패로 기록했다. 이 사례가 사용한 글꼴은 Batang과 Segoe UI Emoji다. 대체 글꼴 경고와 겹침의 원인 관계는 후속 진단 범위다.
 
 | 자산 | SHA-256 |
 | --- | --- |

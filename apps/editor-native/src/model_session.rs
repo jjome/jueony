@@ -39,6 +39,7 @@ pub(crate) enum PendingDocumentEdit {
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
+    SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     PageHide(crate::agent_review::PageHideTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
@@ -164,7 +165,7 @@ impl ModelSession {
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::RectangleMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) => Ok(()),
+            | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

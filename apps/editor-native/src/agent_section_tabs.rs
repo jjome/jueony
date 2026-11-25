@@ -21,6 +21,11 @@ pub(crate) struct SectionTabsReview {
 
 pub(crate) struct ApprovedSectionTabs(SectionTabsReview);
 
+pub(crate) struct SectionTabsTarget {
+    pub(crate) tab: Option<u64>,
+    pub(crate) review: SectionTabsReview,
+}
+
 impl SectionTabsReview {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, section: usize, after: PageLength,
@@ -46,28 +51,34 @@ impl SectionTabsReview {
     pub(crate) fn authorize(self, confirmed: bool) -> Option<ApprovedSectionTabs> {
         confirmed.then_some(ApprovedSectionTabs(self))
     }
+
+    pub(crate) fn check(
+        &self, editor: &Jueony, current: DocumentVersion, current_section: usize,
+    ) -> Result<(), AgentEditError> {
+        if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || self.version.document != current.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if self.version != current {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if self.section != current_section
+            || editor.section_default_tab_spacing(current, current_section).map_err(document_error)? != self.before
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        if source(editor, current)? != self.binding {
+            return Err(AgentEditError::SourceChanged);
+        }
+        Ok(())
+    }
 }
 
 impl ApprovedSectionTabs {
-    /// The caller passes the current body section from its live editor selection.
     pub(crate) fn apply(
         self, editor: &mut Jueony, current: DocumentVersion, current_section: usize,
     ) -> Result<DocumentVersion, AgentEditError> {
         let Self(review) = self;
-        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || review.version.document != current.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if review.version != current {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if review.section != current_section
-            || editor.section_default_tab_spacing(current, current_section).map_err(document_error)? != review.before
-        {
-            return Err(AgentEditError::ChangedContext);
-        }
-        if source(editor, current)? != review.binding {
-            return Err(AgentEditError::SourceChanged);
-        }
+        review.check(editor, current, current_section)?;
         preflight_document(
             editor, current, review.format,
             |copy, version| copy.set_section_default_tab_spacing(version, current_section, review.after).map_err(document_error),

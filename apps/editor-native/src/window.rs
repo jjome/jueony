@@ -321,6 +321,7 @@ enum ModelCommand {
     BookmarkDelete,
     SplitPrimary,
     RectangleMerge,
+    RepeatTitles,
     JoinTables,
     CellWidth,
     InsertSimpleRow,
@@ -942,6 +943,7 @@ impl WindowState {
             MenuCommand::ModelInsertSimpleColumn => self.run_model_command(hwnd, ModelCommand::InsertSimpleColumn, None),
             MenuCommand::ModelCellWidth => self.run_model_command(hwnd, ModelCommand::CellWidth, None),
             MenuCommand::ModelRectangleMerge => self.run_model_command(hwnd, ModelCommand::RectangleMerge, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelRepeatTitles => self.run_model_command(hwnd, ModelCommand::RepeatTitles, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
@@ -1055,7 +1057,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1103,11 +1105,12 @@ impl WindowState {
         let outline = command == ModelCommand::ParagraphOutline;
         let join_tables = command == ModelCommand::JoinTables;
         let rectangle_merge = command == ModelCommand::RectangleMerge;
+        let repeat_titles = command == ModelCommand::RepeatTitles;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::PageHide | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NextStyle | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1129,6 +1132,7 @@ impl WindowState {
                     else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
                     else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
                     else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
+                    else if repeat_titles { "제목행 반복 변경 제안에는 OpenAI 모델을 선택하세요." }
                     else if subdivision { "비병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else { "점 책갈피 제안에는 OpenAI 모델을 선택하세요." };
                 return self.set_notice(hwnd, notice);
@@ -1230,6 +1234,9 @@ impl WindowState {
                     ModelCommand::RectangleMerge => self.active_document_tab().map(|tab| tab.get())
                         .ok_or(crate::agent_review::AgentEditError::ChangedContext)
                         .and_then(|tab| preview.capture_agent_rectangle_merge(tab).map(|target| OpenAiEditRequest::RectangleMerge(tab, target))),
+                    ModelCommand::RepeatTitles => self.active_document_tab().map(|tab| tab.get())
+                        .ok_or(crate::agent_review::AgentEditError::ChangedContext)
+                        .and_then(|tab| preview.capture_agent_repeat_titles(tab).map(|target| OpenAiEditRequest::RepeatTitles(tab, target))),
                     ModelCommand::JoinTables => preview.capture_agent_join_tables().map(OpenAiEditRequest::JoinTables),
                     ModelCommand::Subdivision { rows, columns } => preview.capture_supported_agent_subdivision(rows, columns).map(OpenAiEditRequest::Subdivision),
                     ModelCommand::BookmarkDelete => preview.capture_supported_agent_bookmark_delete().map(OpenAiEditRequest::Delete),
@@ -1266,6 +1273,7 @@ impl WindowState {
             else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if repeat_titles { "제목행 반복 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if subdivision { "비병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else { "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." };
         let (session_model, key) = {
@@ -1464,7 +1472,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (section_tabs || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables || rectangle_merge) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if (section_tabs || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables || rectangle_merge || repeat_titles) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
@@ -1545,6 +1553,13 @@ impl WindowState {
         }
         if layout.as_ref().is_some_and(|(target, _)| !self.model_layout_audit_is_current(target)) {
             return self.set_notice(hwnd, "확인한 탭, 문서 또는 표시 쪽이 바뀌어 전송하지 않았습니다.");
+        }
+        if let Some(OpenAiEditRequest::RepeatTitles(tab, target)) = &openai_edit {
+            if self.active_document_tab().map(|current| current.get()) != Some(*tab)
+                || self.preview.borrow().check_agent_repeat_titles(*tab, target).is_err()
+            {
+                return self.set_notice(hwnd, "확인한 표 범위나 문서가 바뀌어 전송하지 않았습니다.");
+            }
         }
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
@@ -1675,6 +1690,13 @@ impl WindowState {
                     return self.set_notice(hwnd, "표를 선택한 문서 탭이 바뀌었습니다.");
                 }
                 let staged = self.model_session.prepare_rectangle_merge(&self.preview.borrow(), tab, target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiRepeatTitles(tab, target))) => {
+                if self.active_document_tab().map(|current| current.get()) != Some(tab) {
+                    return self.set_notice(hwnd, "표를 선택한 문서 탭이 바뀌었습니다.");
+                }
+                let staged = self.model_session.prepare_repeat_titles(&self.preview.borrow(), tab, target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiJoinTables(target))) => {

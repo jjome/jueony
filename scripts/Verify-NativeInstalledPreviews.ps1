@@ -11,7 +11,7 @@ param(
     [string]$PdfInfo,
     [string]$SparsePdfFixture,
     [switch]$ReverseSparsePdf,
-    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1702)][int]$ConsentMenu = 1702,
+    [ValidateSet(1641,1642,1643,1644,1645,1646,1654,1655,1656,1657,1658,1659,1660,1663,1664,1665,1702)][int]$ConsentMenu = 1702,
     [string]$ConsentDocument,
     [string]$ConsentSelection,
     [int[]]$ConsentCellPoint,
@@ -95,11 +95,12 @@ if ($SparsePdfFixture) {
 } elseif ($ReverseSparsePdf) { throw 'Specify a five-page fixture for reverse order.' }
 if ($Probe -eq 'Candidate') {
     if ($ConsentMenu -ne 1702 -and !$ConsentDocument) { throw 'This proposal requires an explicit synthetic document fixture.' }
+    if ($ConsentMenu -eq 1664 -and !$ConsentSelection) { throw 'Supply an interior anchor in a synthetic body paragraph.' }
     if ($ConsentDocument) {
         if ([IO.Path]::GetExtension($ConsentDocument) -ine ".$format") { throw 'Synthetic document format differs from the probe.' }
         $fixture = $ConsentDocument
     }
-    if ($ConsentMenu -in 1642,1645,1646,1656) {
+    if ($ConsentMenu -in 1642,1645,1646,1656,1665) {
         if (!$ConsentCellPoint -or $ConsentCellPoint.Count -ne 2) { throw 'Supply the page-relative DIP coordinates of the synthetic cell caret.' }
         if ($ConsentMenu -eq 1656 -and (!$ConsentRectangleEndPoint -or $ConsentRectangleEndPoint.Count -ne 2)) {
             throw 'Supply the page-relative DIP coordinates of the ending cell.'
@@ -170,6 +171,8 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
         Use-Document $document {
             param($editor,$window)
+            $verifyTabs = $ConsentMenu -in 1663,1664,1665
+            $tabsBefore = if ($verifyTabs) { [JueonyPortableQa.Menu]::TabCount($window) }
             if ($ConfirmRectangleCells) {
                 $geometry = [RectangleProbeGeometry]::Read($window)
                 "clientPx=$($geometry[0])x$($geometry[1]) originScreenPx=$($geometry[2]),$($geometry[3]) dpi=$($geometry[4])"
@@ -196,7 +199,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 End-Dialog $seedDialog 1
             }
             $selection = if ($ConsentSelection) { $ConsentSelection } elseif ($ConsentMenu -eq 1702) { '총사업비' }
-            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645,1646,1656) {
+            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645,1646,1656,1665) {
                 [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
                 if ($ConsentMenu -eq 1656) {
                     $startId = [JueonyPortableQa.Menu]::CommandId($window,'병합 시작 셀 지정')
@@ -213,6 +216,9 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 }
             } elseif ($selection) {
                 Select-BodyText $editor $window $selection
+                if ($ConsentMenu -eq 1664) {
+                    [ProbeEditMenu]::Key($window,0x27) # Collapse the match to an ordinary body caret.
+                }
             }
             if ($ConsentMenu -eq 1660) {
                 [JueonyPortableQa.Menu]::Invoke($window,'다음 쪽')
@@ -225,6 +231,9 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 1658 { 'OpenAI 머리말·꼬리말 한 줄 치환 제안…' }
                 1659 { 'OpenAI 현재 구역 기본 탭 간격 제안…' }
                 1660 { 'OpenAI 현재 쪽 표 넘침 읽기 제안…' }
+                1663 { 'OpenAI 새 문서 본문 초안…' }
+                1664 { 'OpenAI 본문 여러 문단 삽입 제안…' }
+                1665 { 'OpenAI 표 쪽 나눔 모드 변경 제안…' }
             }
             if ($label -and [JueonyPortableQa.Menu]::CommandId($window,$label) -ne $ConsentMenu) {
                 throw "The installed menu did not map '$label' to $ConsentMenu."
@@ -238,6 +247,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 1657 { @{ title='AI 문단 개요 수준'; value='1' } }
                 1658 { @{ title='AI 머리말·꼬리말 한 줄 치환'; value='합성 검수 한 줄 치환' } }
                 1659 { @{ title='구역 기본 탭 간격 제안 설정'; value='6500'; before='4000' } }
+                1664 { @{ title='본문 여러 문단 삽입 제안'; value="합성 삽입 첫 문단`r`n합성 삽입 둘째 문단" } }
             }
             if ($ConsentMenu -eq 1658) {
                 $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -271,6 +281,18 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                     ![JueonyPortableQa.Menu]::SetDialogText($local,610,$settings.value)) { throw 'Local proposal input was unavailable.' }
                 End-Dialog $local 1
             }
+            if ($ConsentMenu -eq 1665) {
+                $mode = Wait-EditorWindow $editor 'AI 표 쪽 나눔 모드 선택'
+                if ([JueonyPortableQa.Menu]::Owner($mode) -ne $window -or
+                    ![InstalledLocalMenu]::RadioChecked($mode,642) -or
+                    ![InstalledLocalMenu]::PressRadio($mode,644)) { throw 'The expected table page-break radio choice was unavailable.' }
+                $deadline = [DateTime]::UtcNow.AddSeconds(5)
+                while (![InstalledLocalMenu]::RadioChecked($mode,644)) {
+                    if ([DateTime]::UtcNow -ge $deadline) { throw 'Row mode did not become selected.' }
+                    Start-Sleep -Milliseconds 100
+                }
+                End-Dialog $mode 1
+            }
             try { $input = Wait-EditorWindow $editor 'OpenAI 요청' } catch {
                 if ($malformed -or $ConsentMenu -ne 1702) { Save-ProbeWindow $window 'local-proposal-status.png' }
                 if ($ConsentMenu -eq 1656) {
@@ -290,6 +312,12 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or
                 [JueonyPortableQa.Menu]::DialogText($input,100) -cne 'gpt-4.1-mini' -or
                 ![JueonyPortableQa.Menu]::SetDialogText($input,101,'synthetic-only-no-network')) { throw 'Synthetic OpenAI request dialog differed.' }
+            $draftPrompt = '합성 새 문서의 짧은 초안을 작성하세요.'
+            if ($ConsentMenu -eq 1663 -and
+                ([JueonyPortableQa.Menu]::DialogText($input,102) -ne '' -or
+                 ![JueonyPortableQa.Menu]::SetDialogText($input,102,$draftPrompt))) {
+                throw 'The draft prompt did not start empty or was unavailable.'
+            }
             if (![InstalledLocalMenu]::ClickButton($input,1)) { throw 'Could not continue to local network disclosure.' }
             $review = Wait-EditorWindow $editor 'OpenAI 외부 전송 확인'
             $disclosure = [JueonyPortableQa.Menu]::DialogText($review,106)
@@ -303,6 +331,15 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             if ($ConsentMenu -eq 1660 -and
                 ($disclosure -notmatch '"page_index"\s*:\s*1' -or $disclosure -notmatch 'table_cell_text_overflow')) {
                 throw 'The disclosure did not describe the expected second-page cell overflow.'
+            }
+            $expectedPrompt = switch ($ConsentMenu) {
+                1663 { $draftPrompt }
+                1664 { '로컬 슬롯의 본문 여러 문단 삽입을 제안하세요.' }
+                1665 { '로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.' }
+            }
+            if (($expectedPrompt -and !$disclosure.TrimEnd().EndsWith($expectedPrompt,[StringComparison]::Ordinal)) -or
+                ($ConsentMenu -eq 1664 -and $disclosure.Contains('합성 삽입',[StringComparison]::Ordinal))) {
+                throw 'The external disclosure differed from the expected prompt.'
             }
             if ($malformed) {
                 # The exact release always prompts about a new key before spawning a request.
@@ -326,6 +363,9 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
             }
             if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
                 throw 'External consent cancellation unexpectedly showed a response.'
+            }
+            if ($verifyTabs -and ($tabsBefore -ne 1 -or [JueonyPortableQa.Menu]::TabCount($window) -ne $tabsBefore)) {
+                throw 'Cancellation did not preserve the single open document tab.'
             }
             if ($SeedConsentMasterLine) {
                 [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')

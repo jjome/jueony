@@ -74,6 +74,15 @@ public static class InstalledLocalMenu {
         return button != IntPtr.Zero && IsWindowEnabled(button)
             && PostMessageW(dialog, WM_COMMAND, new IntPtr(id), button);
     }
+    public static bool PressRadio(IntPtr dialog, int id) {
+        var button = GetDlgItem(dialog, id);
+        return button != IntPtr.Zero && IsWindowEnabled(button)
+            && PostMessageW(button, 0x00f5, IntPtr.Zero, IntPtr.Zero);
+    }
+    public static bool RadioChecked(IntPtr dialog, int id) {
+        var button = GetDlgItem(dialog, id);
+        return button != IntPtr.Zero && SendMessageW(button, 0x00f0, IntPtr.Zero, IntPtr.Zero).ToInt64() == 1;
+    }
     public static IntPtr FindSearch(uint process) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((window, _) => {

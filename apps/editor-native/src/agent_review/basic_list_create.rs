@@ -5,9 +5,11 @@ use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, Paragraph, Par
 pub(crate) enum BasicListCreation {
     Numbering(BasicNumbering),
     Bullet(char),
+    StoredNumbering(Option<ParagraphNumbering>),
+    StoredBullet(Option<u16>),
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum BasicListState {
     Numbering(u16, Option<ParagraphNumbering>),
     Bullet(Vec<(u16, char)>, Option<u16>),
@@ -16,6 +18,17 @@ enum BasicListState {
 impl BasicListCreation {
     fn supported(self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<bool, AgentEditError> {
         match self {
+            Self::StoredNumbering(target) => {
+                let BasicListState::Numbering(_, before) = self.state(editor, version, paragraph)? else { unreachable!() };
+                let definitions = editor.cloneable_basic_numberings(version).map_err(document_error)?;
+                Ok(before != target && target.is_none_or(|number| {
+                    number.level < 7 && definitions.contains(&number.definition_id)
+                }))
+            }
+            Self::StoredBullet(target) => {
+                let BasicListState::Bullet(definitions, before) = self.state(editor, version, paragraph)? else { unreachable!() };
+                Ok(before != target && target.is_none_or(|id| definitions.iter().any(|entry| entry.0 == id)))
+            }
             Self::Numbering(plan) => Ok(plan.level < 7 && plan.start != 0
                 && editor.basic_numbering_is_supported(version, paragraph).map_err(document_error)?),
             Self::Bullet(character) => Ok(editor.new_basic_bullet_characters(version, paragraph)
@@ -25,7 +38,7 @@ impl BasicListCreation {
 
     fn state(self, editor: &Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<BasicListState, AgentEditError> {
         Ok(match self {
-            Self::Numbering(_) => {
+            Self::Numbering(_) | Self::StoredNumbering(_) => {
                 let reference = editor.paragraph_numbering(version, paragraph).map_err(document_error)?;
                 if reference.is_some_and(|number| !editor.cloneable_basic_numberings(version)
                     .is_ok_and(|ids| ids.contains(&number.definition_id)))
@@ -34,18 +47,22 @@ impl BasicListCreation {
                 }
                 BasicListState::Numbering(editor.paragraph_numbering_definition_count(version).map_err(document_error)?, reference)
             }
-            Self::Bullet(_) => BasicListState::Bullet(
+            Self::Bullet(_) | Self::StoredBullet(_) => BasicListState::Bullet(
                 editor.paragraph_bullet_declarations(version).map_err(document_error)?,
                 editor.paragraph_bullet(version, paragraph).map_err(document_error)?,
             ),
         })
     }
 
-    fn expected_state(self, before: BasicListState, id: u16) -> Result<BasicListState, AgentEditError> {
-        match (self, before) {
-            (Self::Numbering(plan), BasicListState::Numbering(count, None)) if count.checked_add(1) == Some(id) =>
+    fn expected_state(self, before: BasicListState, id: Option<u16>) -> Result<BasicListState, AgentEditError> {
+        match (self, before, id) {
+            (Self::StoredNumbering(target), BasicListState::Numbering(count, _), None) =>
+                Ok(BasicListState::Numbering(count, target)),
+            (Self::StoredBullet(target), BasicListState::Bullet(definitions, _), None) =>
+                Ok(BasicListState::Bullet(definitions, target)),
+            (Self::Numbering(plan), BasicListState::Numbering(count, None), Some(id)) if count.checked_add(1) == Some(id) =>
                 Ok(BasicListState::Numbering(id, Some(ParagraphNumbering { definition_id: id, level: plan.level }))),
-            (Self::Bullet(character), BasicListState::Bullet(mut definitions, None))
+            (Self::Bullet(character), BasicListState::Bullet(mut definitions, None), Some(id))
                 if id != 0 && definitions.last().is_none_or(|&(last, _)| last < id) =>
             {
                 definitions.push((id, character));
@@ -56,15 +73,21 @@ impl BasicListCreation {
     }
 
     fn edit(self, editor: &mut Jueony, version: DocumentVersion, paragraph: Paragraph)
-        -> Result<(DocumentVersion, u16), AgentEditError>
+        -> Result<(DocumentVersion, Option<u16>), AgentEditError>
     {
         match self {
-            Self::Numbering(plan) => editor.create_basic_numbering(version, paragraph, plan),
-            Self::Bullet(character) => editor.create_basic_bullet(version, paragraph, character),
+            Self::Numbering(plan) => editor.create_basic_numbering(version, paragraph, plan).map(|(version, id)| (version, Some(id))),
+            Self::Bullet(character) => editor.create_basic_bullet(version, paragraph, character).map(|(version, id)| (version, Some(id))),
+            Self::StoredNumbering(value) => editor.set_paragraph_numbering(version, paragraph, value).map(|version| (version, None)),
+            Self::StoredBullet(value) => editor.set_paragraph_bullet(version, paragraph, value).map(|version| (version, None)),
         }.map_err(document_error)
     }
 
-    fn description(self) -> String {
+    fn is_stored(self) -> bool {
+        matches!(self, Self::StoredNumbering(_) | Self::StoredBullet(_))
+    }
+
+    fn description(self, before: Option<&BasicListState>) -> String {
         match self {
             Self::Numbering(plan) => {
                 let start = plan.start;
@@ -75,9 +98,27 @@ impl BasicListCreation {
                 };
                 format!("새 번호 정의를 만들고 {} 수준으로 적용 · 시작 {example}", plan.level + 1)
             }
+            Self::StoredNumbering(value) => numbering_label(value),
+            Self::StoredBullet(value) => match before {
+                Some(BasicListState::Bullet(definitions, _)) => bullet_label(value, definitions),
+                _ => unreachable!(),
+            },
             Self::Bullet(character) => format!("새 글머리표 정의 ‘{character}’를 만들고 현재 문단에 적용"),
         }
     }
+}
+
+fn numbering_label(value: Option<ParagraphNumbering>) -> String {
+    value.map_or_else(|| "목록 없음".into(), |number| {
+        format!("문단 번호 · 정의 ID {} · 수준 {}", number.definition_id, number.level + 1)
+    })
+}
+
+fn bullet_label(value: Option<u16>, definitions: &[(u16, char)]) -> String {
+    value.map_or_else(|| "목록 없음".into(), |id| {
+        let mark = definitions.iter().find(|entry| entry.0 == id).map(|entry| entry.1).unwrap_or_default();
+        format!("글머리표 {mark} · 정의 ID {id}")
+    })
 }
 
 pub(crate) struct BasicListCreateReview {
@@ -86,6 +127,7 @@ pub(crate) struct BasicListCreateReview {
     caret: TextPosition,
     scope: NextStyleScope,
     list: BasicListCreation,
+    before: Option<BasicListState>,
     format: DocumentFormat,
 }
 
@@ -104,15 +146,25 @@ impl BasicListCreateReview {
         }
         editor.check_body_format_source(version, caret).map_err(document_error)?;
         verify_bound_source(editor, version)?;
-        Ok(Self { owner: editor.review_identity(), version, caret, scope, list, format })
+        let before = list.is_stored().then(|| list.state(editor, version, caret.paragraph)).transpose()?;
+        Ok(Self { owner: editor.review_identity(), version, caret, scope, list, before, format })
+    }
+
+    pub(crate) fn is_stored(&self) -> bool {
+        self.list.is_stored()
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let target = format!("구역 {} · 문단 {} · 리비전 {}",
             self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision);
+        let before = match &self.before {
+            Some(BasicListState::Numbering(_, value)) => numbering_label(*value),
+            Some(BasicListState::Bullet(definitions, value)) => bullet_label(*value, definitions),
+            None => "목록 없음".into(),
+        };
         AgentReviewText {
-            before: format!("{target}\n목록 없음"),
-            after: format!("{target}\n{}", self.list.description()),
+            before: format!("{target}\n{before}"),
+            after: format!("{target}\n{}", self.list.description(self.before.as_ref())),
             changed: 1,
         }
     }
@@ -133,6 +185,11 @@ impl BasicListCreateReview {
         editor.check_body_format_source(version, caret).map_err(document_error)?;
         if !review.list.supported(editor, version, caret.paragraph)? {
             return Err(AgentEditError::OutsideScope);
+        }
+        if let Some(expected) = &review.before {
+            if review.list.state(editor, version, caret.paragraph)? != *expected {
+                return Err(AgentEditError::ChangedContext);
+            }
         }
         verify_bound_source(editor, version)
     }

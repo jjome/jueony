@@ -410,6 +410,10 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn stored_numbering_choices(&self) -> Result<Vec<u16>, DocumentError> {
+        self.editor.cloneable_basic_numberings(self.version)
+    }
+
     pub(crate) fn prepare_basic_list_create_review(
         &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         list: crate::agent_review::basic_list_create::BasicListCreation,

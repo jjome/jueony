@@ -144,6 +144,7 @@ impl OpenAiEditRequest {
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
             Self::ApplyStyle(_) => OpenAiResponses::APPLY_STYLE_PROMPT,
+            Self::BasicListCreate(target) if target.is_stored() => OpenAiResponses::STORED_LIST_PROMPT,
             Self::BasicListCreate(_) => OpenAiResponses::BASIC_LIST_CREATE_PROMPT,
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
@@ -335,7 +336,7 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
                 OpenAiEditRequest::ApplyStyle(target) => provider.generate_apply_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiApplyStyle(target)),
-                OpenAiEditRequest::BasicListCreate(target) => provider.generate_basic_list_create(request, &key, cancellation, REQUEST_TIMEOUT)
+                OpenAiEditRequest::BasicListCreate(target) => provider.generate_basic_list_edit(request, &key, cancellation, REQUEST_TIMEOUT, target.is_stored())
                     .map(|()| ModelOutput::OpenAiBasicListCreate(target)),
                 OpenAiEditRequest::Outline(target) => provider.generate_outline(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiOutline(target)),

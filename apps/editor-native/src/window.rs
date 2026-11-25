@@ -367,6 +367,7 @@ enum ModelCommand {
     NextStyle,
     ApplyStyle,
     BasicListCreate { bullet: bool },
+    ChangeStoredList,
     ParagraphOutline,
     NumberingClone,
     Subdivision { rows: u16, columns: u16 },
@@ -997,6 +998,7 @@ impl WindowState {
             MenuCommand::ModelApplyStyle => self.run_model_command(hwnd, ModelCommand::ApplyStyle, None),
             MenuCommand::ModelBlankTable => self.run_model_command(hwnd, ModelCommand::BlankTable, None),
             MenuCommand::ModelCreateBasicNumbering => self.run_model_command(hwnd, ModelCommand::BasicListCreate { bullet: false }, None),
+            MenuCommand::ModelChangeStoredList => self.run_model_command(hwnd, ModelCommand::ChangeStoredList, None),
             MenuCommand::ModelCreateBasicBullet => self.run_model_command(hwnd, ModelCommand::BasicListCreate { bullet: true }, None),
             MenuCommand::ModelBodyParagraphInsert => self.run_model_command(hwnd, ModelCommand::BodyParagraphInsert, None),
             MenuCommand::ModelStyleCreate => self.run_model_command(hwnd, ModelCommand::StyleCreate, None),
@@ -1205,7 +1207,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1270,7 +1272,7 @@ impl WindowState {
         let body_insert = command == ModelCommand::BodyParagraphInsert;
         let next_style = command == ModelCommand::NextStyle;
         let apply_style = command == ModelCommand::ApplyStyle;
-        let basic_list_create = matches!(command, ModelCommand::BasicListCreate { .. });
+        let basic_list_create = matches!(command, ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList);
         let outline = command == ModelCommand::ParagraphOutline;
         let numbering_clone = command == ModelCommand::NumberingClone;
         let join_tables = command == ModelCommand::JoinTables;
@@ -1281,7 +1283,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1298,7 +1300,7 @@ impl WindowState {
                     else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
                     else if next_style { "다음 문단 스타일 제안에는 OpenAI 모델을 선택하세요." }
                     else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI 모델을 선택하세요." }
-                    else if basic_list_create { "기본 목록 생성 제안에는 OpenAI 모델을 선택하세요." }
+                    else if basic_list_create { "문단 목록 제안에는 OpenAI 모델을 선택하세요." }
                     else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI 모델을 선택하세요." }
                     else if style_create { "문단 스타일 생성 제안에는 OpenAI 모델을 선택하세요." }
                     else if style_rename { "스타일 이름 변경 제안에는 OpenAI 모델을 선택하세요." }
@@ -1412,8 +1414,8 @@ impl WindowState {
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
-            } else if let ModelCommand::BasicListCreate { bullet } = command {
-                match self.capture_agent_basic_list_create(hwnd, bullet) {
+            } else if basic_list_create {
+                match self.capture_agent_basic_list_edit(hwnd, command) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::BasicListCreate(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
@@ -1528,7 +1530,7 @@ impl WindowState {
             else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if next_style { "다음 문단 스타일 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if basic_list_create { "기본 목록 생성 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if basic_list_create { "문단 목록 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if style_create { "문단 스타일 생성 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if style_rename { "스타일 이름 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }

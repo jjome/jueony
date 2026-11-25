@@ -393,6 +393,7 @@ impl OpenAiResponses {
 
     pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
     pub const APPLY_STYLE_PROMPT: &str = "로컬 슬롯의 기존 문단 스타일 적용을 제안하세요.";
+    pub const STORED_LIST_PROMPT: &str = "로컬 슬롯에서 확인한 저장 문단 목록 변경을 제안하세요.";
     pub const BASIC_LIST_CREATE_PROMPT: &str = "로컬 슬롯에서 확인한 기본 목록 생성을 제안하세요.";
     pub const OUTLINE_PROMPT: &str = "로컬 슬롯의 구역 개요 수준 변경을 제안하세요.";
     pub const NUMBERING_CLONE_PROMPT: &str = "로컬 슬롯의 문단 번호 모양 복제를 제안하세요.";
@@ -449,14 +450,21 @@ impl OpenAiResponses {
             "Propose applying the locally chosen section columns at slot 0.")
     }
 
-    pub fn generate_basic_list_create(
+    pub fn generate_basic_list_edit(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        stored: bool,
     ) -> Result<(), ModelFailure> {
-        if request.prompt != Self::BASIC_LIST_CREATE_PROMPT {
+        let (prompt, tool, description) = if stored {
+            (Self::STORED_LIST_PROMPT, "change_stored_paragraph_list",
+                "Propose the locally selected stored paragraph list change at slot 0.")
+        } else {
+            (Self::BASIC_LIST_CREATE_PROMPT, "create_basic_paragraph_list",
+                "Propose the locally configured basic paragraph list creation at slot 0.")
+        };
+        if request.prompt != prompt {
             return Err(ModelFailure::InvalidPrompt);
         }
-        self.send_single_slot_tool(request, key, cancellation, timeout, "create_basic_paragraph_list",
-            "Propose the locally configured basic paragraph list creation at slot 0.")
+        self.send_single_slot_tool(request, key, cancellation, timeout, tool, description)
     }
 
     pub const SECTION_BREAK_PROMPT: &'static str = "로컬에서 확인한 본문 구역 나누기를 제안하세요.";

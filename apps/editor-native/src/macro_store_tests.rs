@@ -1273,3 +1273,76 @@ fn simple_table_row_g088_failed_publication_keeps_history_and_retry_records_once
         assert_eq!(editor.undo(baseline), Err(DocumentError::HistoryUnavailable));
     }
 }
+
+#[test]
+fn g088_master_position_recording_and_replay_recheck_workspace_protection() {
+    use crate::{DocumentError, DocumentFormat, PageLength};
+    use crate::macro_recipe::MacroRecipeError;
+    use crate::macro_replay::{MasterPositionProposal, ReplayError};
+    use crate::workspaces::{FolderRelativePath, WorkspaceMutations};
+
+    let profile = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(profile.path(), "합성 바탕쪽");
+    let mut workspaces = WorkspaceStore::open(profile.path()).unwrap();
+    workspaces.set_work_root(workspace, Some(files.path())).unwrap();
+    let root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+    let policy = WorkspaceMutations::for_workspace(root, profile.path(), workspace).unwrap();
+    let store = MacroStore::open(profile.path()).unwrap();
+    let recordings = store.workspace_path(workspace, "recordings.json").unwrap();
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let seeded = editor.set_section_master_line(blank, 0, Some("합성 바탕쪽")).unwrap();
+        let source = files.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+        let bound = editor.open_file(source.clone()).unwrap();
+        editor.bind_workspace_edit_policy(bound, Some(profile.path().to_owned()), source.clone());
+        let before = editor.encode_document(bound, format).unwrap();
+        let approve_record = |editor: &crate::Jueony| {
+            MasterPositionProposal::preview(editor, bound, 0, PageLength(2600)).unwrap().approve()
+        };
+        let file = FolderRelativePath::parse(Path::new(source.file_name().unwrap())).unwrap();
+        let before_recordings = snapshot_bytes(&recordings).unwrap();
+        let pending = approve_record(&editor);
+        policy.protect_file(&file, true).unwrap();
+        let rejected = pending.apply_with_recording(&mut editor, bound, |_| -> Result<(), MacroStoreError> { panic!("blocked recording must not publish") });
+        assert!(matches!(rejected, Err(ReplayError::Recipe(MacroRecipeError::Document(DocumentError::ProtectedDocument)))));
+        assert_eq!(snapshot_bytes(&recordings).unwrap(), before_recordings);
+        assert!(editor.encode_document(bound, format).unwrap() == before);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        policy.protect_file(&file, false).unwrap();
+        assert_eq!(editor.undo(bound), Err(DocumentError::HistoryUnavailable));
+
+        let recorded = approve_record(&editor).apply_with_recording(&mut editor, bound, |recipe| {
+            store.insert_recording(workspace, ext, recipe)
+        }).unwrap().unwrap();
+        assert_eq!(recorded.revision, bound.revision + 1);
+        let restored = editor.undo(recorded).unwrap();
+        let recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        let approve_replay = |editor: &crate::Jueony| {
+            recipe.preview_recorded_master_position(editor, restored, 0).unwrap().approve()
+        };
+        let pending = approve_replay(&editor);
+        let saved_recordings = snapshot_bytes(&recordings).unwrap();
+        policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+        assert!(matches!(pending.apply(&mut editor, restored), Err(ReplayError::Recipe(MacroRecipeError::Document(DocumentError::ProtectedDocument)))));
+        assert_eq!(snapshot_bytes(&recordings).unwrap(), saved_recordings);
+        assert!(editor.encode_document(restored, format).unwrap() == before);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+
+        let replayed = approve_replay(&editor).apply(&mut editor, restored).unwrap();
+        assert_eq!(replayed.revision, restored.revision + 1);
+        let output = files.path().join(format!("approved.{ext}"));
+        editor.save_new_file(replayed, output.clone()).unwrap();
+        let mut reopened = crate::open();
+        let version = reopened.open_file(output).unwrap();
+        assert_eq!(reopened.section_master_position(version, 0), Ok(PageLength(2600)));
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(snapshot_bytes(&recordings).unwrap(), saved_recordings);
+    }
+}

@@ -32,6 +32,10 @@ use super::window_history_summary::HistorySummaryPane;
 #[path = "window_work_tree.rs"]
 mod work_tree;
 
+#[path = "workspace_reference_pane.rs"]
+mod reference_pane;
+use reference_pane::ReferencePane;
+
 #[path = "workspace_layout.rs"]
 mod workspace_layout;
 
@@ -86,6 +90,7 @@ pub(super) struct ChatPane {
     workspace_button: Cell<Option<HWND>>,
     history_button: Cell<Option<HWND>>,
     work_tree: RefCell<Option<WorkDocumentTree>>,
+    reference_pane: RefCell<Option<ReferencePane>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
     view: Cell<PaneView>,
@@ -97,7 +102,8 @@ impl Default for ChatPane {
             history_summary: HistorySummaryPane::default(),
             controls: Cell::new(None), workspace_button: Cell::new(None), history_button: Cell::new(None),
             width: Cell::new(DEFAULT_WIDTH),
-            work_tree: RefCell::new(None), drag: Cell::new(None), view: Cell::default(),
+            work_tree: RefCell::new(None), reference_pane: RefCell::new(None),
+            drag: Cell::new(None), view: Cell::default(),
         }
     }
 }
@@ -120,6 +126,7 @@ impl WindowState {
         }
         if let Some(button) = self.chat_pane.workspace_button.take() {
             self.remove_work_document_tree(owner);
+            self.chat_pane.reference_pane.take();
             for control in [Some(button), self.chat_pane.history_button.take()].into_iter().flatten() {
                 if unsafe { GetFocus() } == control {
                     let _ = unsafe { SetFocus(Some(owner)) };
@@ -144,6 +151,10 @@ impl WindowState {
                         Err(error) => self.set_notice(owner, error.to_string()),
                     }
                     self.create_work_document_tree(owner);
+                    match ReferencePane::create(owner) {
+                        Ok(pane) => { self.chat_pane.reference_pane.replace(Some(pane)); }
+                        Err(error) => self.set_notice(owner, error.to_string()),
+                    }
                     self.refresh_workspace_pane_label();
                 }
                 Err(error) => self.set_notice(owner, error.to_string()),
@@ -174,6 +185,10 @@ impl WindowState {
         let Some(button) = self.chat_pane.workspace_button.get() else { return };
         let session = WorkspaceSession::existing(workspace_session_fixture());
         self.reload_work_document_tree(session.as_ref().ok().and_then(|session| session.as_ref()));
+        if let Some(pane) = self.chat_pane.reference_pane.borrow_mut().as_mut() {
+            let store = session.as_ref().ok().and_then(|session| session.as_ref()).map(WorkspaceSession::store);
+            let _ = pane.reload(store);
+        }
         let label = match session {
             Ok(Some(session)) => session.active_chat().map_or_else(
                 || "업무 관리".to_owned(), |(workspace, _)| format!("업무 관리 · {}", workspace.name()),
@@ -210,7 +225,16 @@ impl WindowState {
             }
             top += height;
         }
-        self.layout_work_document_tree(owner, layout.left.len() as i32, top, size.height as i32);
+        let height = size.height as i32;
+        let width = layout.left.len() as i32;
+        let mut tree_end = height;
+        if let Some(pane) = self.chat_pane.reference_pane.borrow().as_ref() {
+            let available = (height - top).max(0);
+            let reference_height = if available >= scale(180, dpi) { available / 3 } else { 0 };
+            tree_end -= reference_height;
+            pane.layout(width, tree_end, reference_height, scale(20, dpi));
+        }
+        self.layout_work_document_tree(owner, width, top, tree_end);
     }
 
     pub(super) fn layout_chat_pane(&self, owner: HWND) {

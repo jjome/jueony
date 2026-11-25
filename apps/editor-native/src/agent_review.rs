@@ -66,6 +66,8 @@ mod next_paragraph_style_tests;
 pub(crate) mod next_paragraph_style;
 #[path = "agent_review/paragraph_outline.rs"]
 pub(crate) mod paragraph_outline;
+#[path = "agent_review/numbering_clone.rs"]
+pub(crate) mod numbering_clone;
 #[cfg(all(test, windows))]
 #[path = "agent_review/style_rename_tests.rs"]
 mod style_rename_tests;

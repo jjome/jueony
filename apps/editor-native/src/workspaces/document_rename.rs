@@ -45,6 +45,13 @@ impl WorkspaceStore {
 
     /// Rename the checked file handle without replacing an existing destination.
     pub fn commit_document_rename(&mut self, prepared: PreparedDocumentRename) -> io::Result<()> {
+        self.commit_document_rename_checked(prepared, |_, _, _| Ok(())).map(|_| ())
+    }
+
+    pub(crate) fn commit_document_rename_checked(
+        &mut self, prepared: PreparedDocumentRename,
+        verify: impl FnOnce(&File, &Path, &Path) -> io::Result<()>,
+    ) -> io::Result<PathBuf> {
         if self.directory() != prepared.profile {
             return Err(Error::new(ErrorKind::PermissionDenied, "workspace profile changed"));
         }
@@ -59,7 +66,9 @@ impl WorkspaceStore {
             scopes.insert(0, LinkedFileIdentity::read(&file)?);
             let from = endpoint(&source, true, scopes, locks);
             prepared.decision.recheck(|side| resolve(*side, &from, &to)).map_err(denied)?;
-            rename_handle(&file, &target)
+            verify(&file, &source, &target)?;
+            rename_handle(&file, &target)?;
+            Ok(target)
         })
     }
 }
@@ -104,11 +113,11 @@ fn same_windows_name(left: &OsStr, right: &OsStr) -> bool {
 }
 
 fn open_rename_source(path: &Path) -> io::Result<File> {
-    const DELETE_AND_READ_ATTRIBUTES: u32 = 0x10000 | 0x80;
+    const DELETE_AND_READ: u32 = 0x10000 | 0x8000_0000;
     const SHARE_READ: u32 = 1;
     const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const REPARSE_POINT: u32 = 0x400;
-    let file = OpenOptions::new().access_mode(DELETE_AND_READ_ATTRIBUTES).share_mode(SHARE_READ)
+    let file = OpenOptions::new().access_mode(DELETE_AND_READ).share_mode(SHARE_READ)
         .custom_flags(OPEN_REPARSE_POINT).open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 || metadata.permissions().readonly() {
@@ -149,7 +158,7 @@ fn rename_handle(file: &File, destination: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
-    use crate::{DocumentFormat, document_history::WorkspaceHistory, open};
+    use crate::{DocumentFormat, Paragraph, ReplaceText, TextRange, document_history::WorkspaceHistory, open};
     use crate::workspaces::{WorkspaceChange, WorkspaceCommand};
 
     fn relative(path: &str) -> FolderRelativePath {
@@ -183,7 +192,23 @@ mod tests {
             let bytes = fs::read(&from)?;
             let identity = LinkedFileIdentity::read(&File::open(&from)?)?;
             let prepared = store.prepare_document_rename(workspace, relative(&source), &target)?;
-            store.commit_document_rename(prepared)?;
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let edited = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "미저장",
+            }).unwrap();
+            // Same path and identity with changed bytes must fail against the saved baseline.
+            fs::write(&from, b"external edit")?;
+            assert!(editor.rename_workspace_binding(edited, &mut store, prepared).is_err());
+            assert_eq!(fs::read(&from)?, b"external edit");
+            assert!(!to.exists());
+            fs::write(&from, &bytes)?;
+            let prepared = store.prepare_document_rename(workspace, relative(&source), &target)?;
+            assert!(editor.rename_workspace_binding(version, &mut store, prepared).is_err());
+            let prepared = store.prepare_document_rename(workspace, relative(&source), &target)?;
+            let renamed = editor.rename_workspace_binding(edited, &mut store, prepared)?;
+            assert_eq!(renamed, to.canonicalize()?);
+            assert_eq!(editor.paragraph(edited, paragraph).unwrap(), "미저장");
+            assert_eq!(editor.workspace_history_document_id(edited, &mut store, workspace)?, Some(id.clone()));
             assert!(!from.exists());
             assert_eq!(fs::read(&to)?, bytes);
             assert_eq!(LinkedFileIdentity::read(&File::open(&to)?)?, identity);

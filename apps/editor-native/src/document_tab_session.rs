@@ -158,6 +158,10 @@ impl DocumentTabSession {
         self.entries.iter().position(|entry| entry.id == self.active).ok_or(DocumentTabsError::UnknownSelection)
     }
 
+    pub(super) fn parked_document_mut(&mut self, id: DocumentTabId) -> Option<&mut TabDocument> {
+        self.parked.iter_mut().find(|(parked, _)| *parked == id).map(|(_, document)| document)
+    }
+
     pub(super) fn parked_preview(&self, id: DocumentTabId) -> Option<&Preview> {
         self.parked.iter().find(|(key, _)| *key == id).map(|(_, tab)| &tab.preview)
     }

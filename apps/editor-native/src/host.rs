@@ -1652,6 +1652,26 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn rename_workspace_binding(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        prepared: crate::workspaces::PreparedDocumentRename,
+    ) -> std::io::Result<PathBuf> {
+        use std::io::Error;
+        self.current_document(version).map_err(|error| Error::other(format!("{error:?}")))?;
+        let document = self.documents.get_mut(&version.document).expect("checked document");
+        let binding = self.files.get_mut(&version.document).ok_or_else(|| Error::other("파일 연결이 없습니다."))?;
+        let profile = store.directory().to_owned();
+        if let Some((bound_profile, source)) = &document.edit_policy {
+            if source != binding.path() || bound_profile.as_ref().and_then(|path| path.canonicalize().ok()).as_ref() != Some(&profile) {
+                return Err(Error::other("기존 문서의 저장 권한 연결을 확인할 수 없습니다."));
+            }
+        }
+        let target = binding.rename_work_document(store, prepared)?;
+        document.edit_policy = Some((Some(profile), target.clone()));
+        Ok(target)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn bound_save_path(&self, version: DocumentVersion) -> Result<&std::path::Path, FileError> {
         self.current_document(version).map_err(FileError::Document)?;
         self.files.get(&version.document).map(FileBinding::path).ok_or(FileError::NoFileBinding)

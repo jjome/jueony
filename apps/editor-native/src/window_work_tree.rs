@@ -95,13 +95,12 @@ impl WindowState {
             file.ok_or("선택한 작업 문서가 바뀌었습니다.")?
         };
         if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
-        if self.work_document_is_open(held.path()) {
-            return Err("열린 문서의 저장 경로를 안전하게 바꿀 수 없습니다. 문서 탭을 닫은 뒤 다시 시도하세요.".into());
-        }
+        let source = held.path().to_owned();
         let prepared = store.prepare_document_rename(workspace, path.clone(), &new_name)?;
+        if store.state().revision() != revision { return Err("업무가 바뀌었습니다.".into()) }
         let destination = FolderRelativePath::parse(&path.as_path().parent().ok_or("상위 폴더가 없습니다.")?.join(new_name))?;
         drop(held);
-        store.commit_document_rename(prepared)?;
+        self.rename_work_document_binding(store, prepared, &source)?;
         let tree = self.chat_pane.work_tree.borrow();
         let updated = tree.as_ref().is_some_and(|tree| {
             if tree.publish_renamed_row(token, destination).is_ok() { return true; }
@@ -109,18 +108,44 @@ impl WindowState {
             false
         });
         drop(tree);
+        self.refresh_file_view(owner);
         self.set_notice(owner, if updated { "작업 문서 이름을 변경했습니다." }
             else { "이름은 변경됐지만 목록 선택을 복원하지 못했습니다. 작업 문서 목록을 새로 고치세요." });
         Ok(())
     }
 
-    fn work_document_is_open(&self, source: &Path) -> bool {
+    fn rename_work_document_binding(
+        &self, store: &mut WorkspaceStore, prepared: jueony_editor_native::workspaces::PreparedDocumentRename,
+        source: &Path,
+    ) -> std::io::Result<()> {
         let matches = |preview: &Preview| preview.file_path().is_some_and(|path| {
             path == source || path.canonicalize().is_ok_and(|canonical| canonical == source)
         });
-        matches(&self.preview.borrow()) || self.tabs.borrow().as_ref().is_some_and(|tabs| {
-            tabs.session.entries().iter().any(|tab| tabs.session.parked_preview(tab.id).is_some_and(matches))
-        })
+        let mut active = self.preview.borrow_mut();
+        let active_matches = matches(&active);
+        let mut tabs = self.tabs.borrow_mut();
+        let mut parked = tabs.as_mut().and_then(|tabs| {
+            let session = &mut tabs.session;
+            let mut ids = session.entries().iter().map(|entry| entry.id)
+                .filter(|id| session.parked_preview(*id).is_some_and(matches));
+            let first = ids.next()?;
+            Some((first, ids.next().is_some()))
+        });
+        if parked.is_some_and(|(_, multiple)| multiple || active_matches) {
+            return Err(std::io::Error::other("같은 파일을 연 탭이 여러 개입니다. 중복 탭을 닫은 뒤 다시 시도하세요."));
+        }
+        if active_matches {
+            active.rename_workspace_binding(store, prepared)?;
+            self.document_view.take();
+        } else if let Some((id, _)) = parked.take() {
+            let document = tabs.as_mut().and_then(|tabs| tabs.session.parked_document_mut(id))
+                .ok_or_else(|| std::io::Error::other("선택한 문서 탭이 바뀌었습니다."))?;
+            document.preview.rename_workspace_binding(store, prepared)?;
+            document.document_view.take();
+        } else {
+            store.commit_document_rename(prepared)?;
+        }
+        Ok(())
     }
 
     pub(super) fn reload_work_document_tree(&self, session: Option<&WorkspaceSession>) {
@@ -394,7 +419,7 @@ mod tests {
             let root = scratch.path().join("work");
             std::fs::create_dir(&root).unwrap();
             store.set_work_root(workspace, Some(&root)).unwrap();
-            for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            for ext in ["hwp", "hwpx"] {
                 let name = format!("문서.{ext}");
                 let renamed = format!("변경.{ext}");
                 let occupied = format!("기존.{ext}");
@@ -402,8 +427,10 @@ mod tests {
                 let published = root.join(&renamed);
                 let mut editor = open();
                 let blank = editor.create_document().unwrap();
-                let bytes = editor.encode_document(blank, format).unwrap();
-                std::fs::write(&prior, &bytes).unwrap();
+                let (_, history) = editor.save_document_with_automatic_history(blank, Some(prior.clone()), &mut store, workspace).unwrap();
+                history.unwrap();
+                let git_id = editor.workspace_history_document_id(blank, &mut store, workspace).unwrap().unwrap();
+                let bytes = std::fs::read(&prior).unwrap();
                 std::fs::write(root.join(&occupied), &bytes).unwrap();
 
                 let window = Window::create().unwrap();
@@ -456,23 +483,61 @@ mod tests {
                 assert_eq!(selected.path(), published.canonicalize().unwrap());
                 drop(selected);
                 assert!(state.create_document_tab(owner, Some(published.clone())));
-                state.preview.borrow_mut().committed_unit('A' as u16);
-                let changed = state.preview.borrow().text_snapshot().unwrap().version;
-                let next = format!("재변경.{ext}");
-                assert!(run(&next, false, false).unwrap_err().to_string().contains("열린 문서"));
-                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, changed);
-                assert!(state.preview.borrow().has_unsaved_changes());
+                let current_path = |name: &str| root.join(name).canonicalize().unwrap();
+                let clean = format!("정리.{ext}");
+                run(&clean, false, false).unwrap();
+                assert_eq!(state.preview.borrow().file_path(), Some(current_path(&clean).as_path()));
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert!(!published.exists());
+                let active = state.active_document_tab().unwrap();
                 assert!(state.create_document_tab(owner, None));
-                assert!(run(&next, false, false).unwrap_err().to_string().contains("열린 문서"));
-                assert_eq!(std::fs::read(&published).unwrap(), bytes);
-                assert!(!root.join(next).exists());
+                let parked_clean = format!("보관.{ext}");
+                run(&parked_clean, false, false).unwrap();
+                state.cycle_document_tab(owner, true);
+                assert_eq!(state.active_document_tab(), Some(active));
+                assert_eq!(state.preview.borrow().file_path(), Some(current_path(&parked_clean).as_path()));
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                state.preview.borrow_mut().committed_unit('A' as u16);
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    let s = preview.text_snapshot().unwrap();
+                    (s.version, s.text.to_owned(), s.caret, s.anchor)
+                };
+                let dirty = snapshot();
+                let active_dirty = format!("편집중.{ext}");
+                run(&active_dirty, false, false).unwrap();
+                assert_eq!(snapshot(), dirty);
+                let next = format!("재변경.{ext}");
+                state.change_tab_during_test_prompt(owner);
+                run(&next, false, false).unwrap();
+                assert!(state.preview.borrow().file_path().is_none());
+                assert_eq!(std::fs::read(root.join(&next)).unwrap(), bytes);
+                assert!(!root.join(&clean).exists());
+                assert!(!root.join(&parked_clean).exists());
+                assert!(!root.join(&active_dirty).exists());
+                state.cycle_document_tab(owner, true);
+                assert_eq!(state.active_document_tab(), Some(active));
+                assert_eq!(snapshot(), dirty);
+                assert!(state.preview.borrow().has_unsaved_changes());
+                assert_eq!(state.preview.borrow().file_path(), Some(current_path(&next).as_path()));
+                state.preview.borrow_mut().restore_history(false);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+                state.preview.borrow_mut().restore_history(true);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "A");
+                assert_eq!(state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap(), Some(git_id.clone()));
+                state.preview.borrow_mut().save_workspace_file(None, &profile, workspace).unwrap();
+                assert_eq!(state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap(), Some(git_id));
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                let mut reader = open();
+                let saved = reader.open_file(root.join(&next)).unwrap();
+                assert_eq!(reader.paragraph(saved, Paragraph { section: 0, index: 0 }).unwrap(), "A");
                 drop(window);
                 // The owner posts WM_QUIT on destruction; isolate the next fixture's modal loop.
                 use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
                 let mut message = MSG::default();
                 unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
                 std::fs::remove_file(root.join(occupied)).unwrap();
-                std::fs::remove_file(published).unwrap();
+                std::fs::remove_file(root.join(next)).unwrap();
             }
             crate::profile_directory::MACRO_TEST_PROFILE.set(None);
         });

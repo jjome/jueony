@@ -2027,6 +2027,14 @@ impl Jueony {
 
     /// Resolves the permanent ID of the current verified binding for timeline lookup.
     #[cfg(windows)]
+    pub fn rename_workspace_binding(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        prepared: crate::workspaces::PreparedDocumentRename,
+    ) -> std::io::Result<std::path::PathBuf> {
+        self.host.rename_workspace_binding(version, store, prepared)
+    }
+
+    #[cfg(windows)]
     pub fn workspace_history_document_id(
         &self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
         workspace: crate::workspaces::WorkspaceId,

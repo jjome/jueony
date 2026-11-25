@@ -4375,6 +4375,15 @@ impl Preview {
         self.file.as_deref()
     }
 
+    pub(crate) fn rename_workspace_binding(
+        &mut self, store: &mut jueony_editor_native::workspaces::WorkspaceStore,
+        prepared: jueony_editor_native::workspaces::PreparedDocumentRename,
+    ) -> std::io::Result<()> {
+        let target = self.editor.rename_workspace_binding(self.version, store, prepared)?;
+        self.file = Some(target);
+        Ok(())
+    }
+
     pub(crate) fn workspace_history_document_id(
         &self, store: &mut jueony_editor_native::workspaces::WorkspaceStore,
         workspace: jueony_editor_native::workspaces::WorkspaceId,

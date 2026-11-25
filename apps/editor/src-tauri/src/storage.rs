@@ -276,6 +276,29 @@ impl DocumentFile {
         Ok(file.bytes)
     }
 
+    /// Check the saved baseline on the exact handle that will be renamed.
+    #[cfg(windows)]
+    pub(crate) fn verify_rename_handle(&self, file: &fs::File) -> io::Result<()> {
+        let Some(expected) = self.fingerprint else {
+            return Err(io::Error::other(BoundDocumentSourceConflict::Missing));
+        };
+        if expected.identity != entry_identity(file)? || file.metadata()?.len() > MAX_BYTES {
+            return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+        }
+        let mut hash = Sha256::new();
+        let mut reader = file.take(MAX_BYTES + 1);
+        let mut buffer = [0u8; 8192];
+        loop {
+            let count = reader.read(&mut buffer)?;
+            if count == 0 { break; }
+            hash.update(&buffer[..count]);
+        }
+        if reader.limit() == 0 || <[u8; 32]>::from(hash.finalize()) != expected.hash {
+            return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+        }
+        Ok(())
+    }
+
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.write_with(bytes, Write::write_all)
     }

@@ -116,6 +116,22 @@ impl FileBinding {
         self.file.history_stamp()
     }
 
+    #[cfg(windows)]
+    pub(crate) fn rename_work_document(
+        &mut self, store: &mut crate::workspaces::WorkspaceStore, prepared: crate::workspaces::PreparedDocumentRename,
+    ) -> std::io::Result<PathBuf> {
+        let path = store.commit_document_rename_checked(prepared, |file, source, destination| {
+            if (self.file.path != source && self.file.path.canonicalize()? != source)
+                || path_format(destination) != Some(self.format)
+            {
+                return Err(Error::other(BoundDocumentSourceConflict::Changed));
+            }
+            self.file.verify_rename_handle(file)
+        })?;
+        self.file.path = path.clone();
+        Ok(path)
+    }
+
     pub(crate) fn verify_source(&self) -> Result<(), FileError> {
         self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
     }

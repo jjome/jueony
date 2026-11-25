@@ -16,7 +16,7 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 mod office;
 #[path = "reference_native_selection.rs"]
 mod native;
-use native::worker::{SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
+use native::worker::{MAX_AUTO_SOURCES, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -196,7 +196,7 @@ pub(crate) fn select_workspace_citation(
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let mut background = BackgroundSearch::new(&start, &finish);
-    if count <= 2 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
+    if count <= MAX_AUTO_SOURCES { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
     let citation = match search_citation(owner, count, true, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
@@ -760,7 +760,15 @@ impl Search<'_> {
                     auto.active.set(unsafe { SetTimer(Some(window), AUTO_REFRESH_TIMER, AUTO_REFRESH_INTERVAL_MS, None) } != 0);
                 }
             }
-            Err(error) => set_text(window, STATUS, &error)?,
+            Err(error) => {
+                if error == LinkedFolderError::AutomaticReadBudgetExceeded.to_string()
+                    && let Some(auto) = &background.auto
+                {
+                    auto.stop(window);
+                    self.reset(window)?;
+                }
+                set_text(window, STATUS, &error)?;
+            }
         }
         if background.auto.as_ref().is_some_and(|auto| auto.queued.get()) { self.schedule_probe(window)?; }
         Ok(())

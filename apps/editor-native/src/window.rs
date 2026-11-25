@@ -5900,6 +5900,10 @@ mod window_section_break_test;
 mod window_section_merge_test;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_agent_paragraph_tabs_test.rs"]
+mod window_agent_paragraph_tabs_test;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_form_copy_test.rs"]
 mod window_form_copy_test;
 

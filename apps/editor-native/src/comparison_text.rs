@@ -41,9 +41,12 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
     let FlatTableComparison::Matched { table, changes } = comparison else {
-        let notice = "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.";
-        before.push_str(notice);
-        after.push_str(notice);
+        let notice = match comparison {
+            FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
+            _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
+        };
+        before.push_str(&notice);
+        after.push_str(&notice);
         return;
     };
     let scope = format!("\n\n표 셀 · {}구역 {}문단 개체 슬롯 {}\n", table.anchor.section + 1, table.anchor.index + 1, table.control + 1);
@@ -109,6 +112,18 @@ fn change_text(index: usize, label: &str, paragraphs: &[ComparedParagraph]) -> S
 mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+
+    #[test]
+    fn table_budget_notice_keeps_body_text_and_identifies_the_limit() {
+        use jueony_editor_native::document_compare::ComparisonSide;
+        let mut before = "이전 😀".to_owned();
+        let mut after = "이후 😀".to_owned();
+        append_flat_table(&mut before, &mut after, &FlatTableComparison::TextBudgetExceeded(ComparisonSide::After));
+        assert!(before.starts_with("이전 😀"));
+        assert!(after.starts_with("이후 😀"));
+        assert!(before.ends_with("비교 문서의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."));
+        assert_eq!(before.split_once("\n\n").unwrap().1, after.split_once("\n\n").unwrap().1);
+    }
 
     #[test]
     fn shows_only_changed_paragraphs_and_preserves_each_sources_words_and_address() {

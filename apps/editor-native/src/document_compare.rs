@@ -110,6 +110,7 @@ pub struct ComparedCell {
 
 pub enum FlatTableComparison {
     Unavailable,
+    TextBudgetExceeded(ComparisonSide),
     Matched { table: TableAddress, changes: Vec<ComparedCell> },
 }
 
@@ -176,14 +177,21 @@ fn compare(
     before_editor: &Jueony, before: DocumentVersion,
     after_editor: &Jueony, after: DocumentVersion, include_table: bool,
 ) -> Result<DocumentComparison, DocumentCompareError> {
+    compare_with_text_budget(before_editor, before, after_editor, after, include_table, MAX_TEXT_BYTES)
+}
+
+fn compare_with_text_budget(
+    before_editor: &Jueony, before: DocumentVersion,
+    after_editor: &Jueony, after: DocumentVersion, include_table: bool, text_budget: usize,
+) -> Result<DocumentComparison, DocumentCompareError> {
     let before_owner = before_editor.host_identity();
     let after_owner = after_editor.host_identity();
     if Arc::ptr_eq(&before_owner, &after_owner) && before.document == after.document {
         return Err(DocumentCompareError::SameDocument);
     }
 
-    let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before)?;
-    let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After)?;
+    let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before, text_budget)?;
+    let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After, text_budget)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
@@ -204,12 +212,12 @@ struct Snapshot {
 
 impl Snapshot {
     fn capture(
-        editor: &Jueony, owner: Arc<()>, version: DocumentVersion, side: ComparisonSide,
+        editor: &Jueony, owner: Arc<()>, version: DocumentVersion, side: ComparisonSide, text_budget: usize,
     ) -> Result<Self, DocumentCompareError> {
         let lookup = |error| DocumentCompareError::Unreadable { side, error };
         let locations = editor.source_locations(version).map_err(lookup)?;
         let mut paragraphs = Vec::new();
-        let mut remaining = MAX_TEXT_BYTES;
+        let mut remaining = text_budget;
         let mut first_table = None;
         let mut multiple_tables = false;
         for (index, location) in locations.enumerate() {
@@ -274,7 +282,10 @@ fn compare_flat_table(
             let right = after_editor.source_text(after.version, location);
             let (Ok(left), Ok(right)) = (left, right) else { return Ok(Unavailable) };
             for (index, (text, side)) in [(left, ComparisonSide::Before), (right, ComparisonSide::After)].into_iter().enumerate() {
-                remaining[index] = remaining[index].checked_sub(text.len()).ok_or(DocumentCompareError::TextTooLarge(side))?;
+                let Some(bytes_left) = remaining[index].checked_sub(text.len()) else {
+                    return Ok(FlatTableComparison::TextBudgetExceeded(side));
+                };
+                remaining[index] = bytes_left;
             }
             if left != right {
                 changes.push(ComparedCell { address, before: left.to_owned(), after: right.to_owned() });
@@ -505,6 +516,36 @@ mod tests {
         assert!(body.iter().any(|item| item.address.index > 1 && item.text == "테이블 뒤"));
         assert_eq!(report.hunks().len(), 1);
         assert_eq!(report.hunks()[0].kind, ParagraphChangeKind::Equal);
+    }
+
+    #[test]
+    fn optional_table_budget_does_not_discard_body_unicode_hunk() {
+        let budget = "앞😀é끝".len();
+        let mut original = open();
+        let mut revised = open();
+        let left = author(&mut original, &["앞😀é끝"]);
+        let right = author(&mut revised, &["앞😀나끝"]);
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let left = original.insert_table(left, at, 1, 1).unwrap();
+        let right = revised.insert_table(right, at, 1, 1).unwrap();
+        let cell = revised.source_locations(right).unwrap().find_map(|location| match location {
+            DocumentSourceLocation::Cell(cell) => Some(cell),
+            _ => None,
+        }).unwrap();
+        let right = revised.replace_cell_text(ReplaceCellText {
+            version: right, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "셀",
+        }).unwrap().version;
+        let budget = budget.max("앞😀나끝".len());
+        let body = compare_documents(&original, left, &revised, right).unwrap();
+        assert!(body.hunks().iter().any(|hunk| hunk.scalar_change ==
+            Some(ParagraphScalarChange { before: 2..3, after: 2..3 })));
+        let report = compare_with_text_budget(&original, left, &revised, right, true, budget).unwrap();
+        assert!(matches!(report.flat_table(), Some(FlatTableComparison::TextBudgetExceeded(ComparisonSide::After))));
+        assert_eq!(report.hunks(), body.hunks());
+        assert_eq!(report.before_paragraphs(), body.before_paragraphs());
+        assert_eq!(report.after_paragraphs(), body.after_paragraphs());
+        assert_eq!(compare_with_text_budget(&original, left, &revised, right, true, budget - 1).unwrap_err(),
+            DocumentCompareError::TextTooLarge(ComparisonSide::After));
     }
 
     #[test]

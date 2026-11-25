@@ -38,7 +38,7 @@ impl EngineDocument {
         if first.cell.paragraphs.len() != 1 || has_unmapped_annotations(first.paragraph) {
             return Err(InvalidDate);
         }
-        let date = Date::parse(&first.paragraph.text).ok_or(InvalidDate)?;
+        let (date, separator) = Date::parse(&first.paragraph.text).ok_or(InvalidDate)?;
         let count = dr.abs().max(dc.abs());
         (1..=count).map(|index| {
             let row = (i32::from(seed.row) + dr.signum() * index) as u16;
@@ -49,7 +49,7 @@ impl EngineDocument {
                 TableDateStep::Months(_) => date.shift_months(offset),
                 TableDateStep::Years(_) => date.shift_months(12 * offset),
             }.ok_or(InvalidDate)?;
-            Ok((CellParagraph { row, column, ..seed }, format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)))
+            Ok((CellParagraph { row, column, ..seed }, format!("{:04}{separator}{:02}{separator}{:02}", date.year, date.month, date.day)))
         }).collect()
     }
 }
@@ -62,9 +62,14 @@ struct Date {
 }
 
 impl Date {
-    fn parse(text: &str) -> Option<Self> {
-        let (year, rest) = text.split_once('-')?;
-        let (month, day) = rest.split_once('-')?;
+    fn parse(text: &str) -> Option<(Self, char)> {
+        let separator = match text.as_bytes().get(4)? {
+            b'-' => '-',
+            b'.' => '.',
+            _ => return None,
+        };
+        let (year, rest) = text.split_once(separator)?;
+        let (month, day) = rest.split_once(separator)?;
         for (part, length) in [(year, 4), (month, 2), (day, 2)] {
             if part.len() != length || !part.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
@@ -76,7 +81,7 @@ impl Date {
         {
             return None;
         }
-        Some(Self { year, month, day })
+        Some((Self { year, month, day }, separator))
     }
 
     fn shift_months(self, months: i64) -> Option<Self> {

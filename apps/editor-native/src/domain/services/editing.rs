@@ -2524,6 +2524,69 @@ impl Editing<crate::adapters::RhwpWrap> {
 
 #[cfg(test)]
 #[test]
+fn n010_date_fill_retains_seed_separator_in_both_formats() {
+    use crate::{CellTextRange, ReplaceCellText, TableDateStep, TableValueEdit, TableValueOutcome};
+
+    let host = Paragraph { section: 0, index: 0 };
+    let mut editor = crate::open();
+    for (seed, expected) in [
+        ("2024-01-31", Some(["2024-02-29", "2024-03-31"])),
+        ("2024.01.31", Some(["2024.02.29", "2024.03.31"])),
+        ("2024.01-31", None),
+        ("9999.12.31", None),
+    ] {
+        let blank = editor.create_document().unwrap();
+        let created = editor.insert_table(blank, TextPosition { paragraph: host, byte: 0 }, 3, 2).unwrap();
+        let table = editor.tables(created, host).unwrap()[0];
+        let at = |table, row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let seed_cell = at(table, 0, 0);
+        let original = editor.replace_cell_text(ReplaceCellText {
+            version: created, range: CellTextRange { paragraph: seed_cell, bytes: 0..0 }, replacement: seed,
+        }).unwrap().version;
+        let original = editor.replace_cell_text(ReplaceCellText {
+            version: original, range: CellTextRange { paragraph: at(table, 1, 1), bytes: 0..0 }, replacement: "보존",
+        }).unwrap().version;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(original, format).unwrap();
+            let base = editor.open_document(&bytes).unwrap();
+            let baseline = editor.encode_document(base, format).unwrap();
+            let table = editor.tables(base, host).unwrap()[0];
+            let seed_cell = at(table, 0, 0);
+            let step = TableDateStep::Months(1);
+            let through = (2, 0);
+            let request = TableValueEdit::FillDates { seed: seed_cell, through, step };
+            let preview = editor.preview_table_dates(base, seed_cell, through, step);
+            assert_eq!(editor.encode_document(base, format).unwrap(), baseline);
+            let Some(expected) = expected else {
+                assert_eq!(preview, Err(DocumentError::InvalidTableDate));
+                assert_eq!(editor.edit_table_values(base, request), Err(DocumentError::InvalidTableDate));
+                assert_eq!(editor.encode_document(base, format).unwrap(), baseline);
+                assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
+                continue;
+            };
+            assert_eq!(preview.unwrap(), expected);
+            let filled = editor.edit_table_values(base, request).unwrap();
+            assert_eq!(filled.outcome, TableValueOutcome::DatesFilled(2));
+            assert_eq!(filled.version.revision, base.revision + 1);
+            assert_eq!(editor.edit_table_values(base, request), Err(DocumentError::StaleVersion));
+            let output = editor.encode_document(filled.version, format).unwrap();
+            let mut reopened = crate::open();
+            let saved = reopened.open_document(&output).unwrap();
+            let table = reopened.tables(saved, host).unwrap()[0];
+            assert_eq!(reopened.cell_paragraph(saved, at(table, 0, 0)), Ok(seed));
+            assert_eq!(reopened.cell_paragraph(saved, at(table, 1, 0)), Ok(expected[0]));
+            assert_eq!(reopened.cell_paragraph(saved, at(table, 2, 0)), Ok(expected[1]));
+            assert_eq!(reopened.cell_paragraph(saved, at(table, 1, 1)), Ok("보존"));
+            let undone = editor.undo(filled.version).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            println!("{format:?} {seed}: preview, one Undo and same-format readback");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn recorded_edit_rolls_back_post_paste_validation_error() {
     let editing = Editing::new(crate::adapters::RhwpWrap);
     let mut editor = crate::open();

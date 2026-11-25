@@ -26,10 +26,14 @@ fn date_series_cross_leap_day_month_end_and_year_boundaries() {
         ("2024-02-28", TableDateStep::Days(1), ["2024-02-29", "2024-03-01", "2024-03-02"]),
         ("2024-01-31", TableDateStep::Months(1), ["2024-02-29", "2024-03-31", "2024-04-30"]),
         ("2024-02-29", TableDateStep::Years(-1), ["2023-02-28", "2022-02-28", "2021-02-28"]),
+        ("2024.02.28", TableDateStep::Days(1), ["2024.02.29", "2024.03.01", "2024.03.02"]),
+        ("2024.01.31", TableDateStep::Months(1), ["2024.02.29", "2024.03.31", "2024.04.30"]),
+        ("2024.02.29", TableDateStep::Years(-1), ["2023.02.28", "2022.02.28", "2021.02.28"]),
     ] {
         let (mut document, seed) = sample(date);
         let checkpoint = document.checkpoint().unwrap();
         let before = FORMATS.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.preview_table_dates(seed, (3, 0), step).unwrap(), expected);
         assert_eq!(document.fill_table_dates(seed, (3, 0), step), Ok(3));
         for format in FORMATS {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
@@ -60,9 +64,10 @@ fn date_fill_restores_earlier_targets_when_a_later_cell_is_merged() {
 
 #[test]
 fn invalid_date_and_out_of_range_series_are_rejected() {
-    for date in ["1900-02-29", "9999-12-31"] {
+    for date in ["1900-02-29", "9999-12-31", "1900.02.29", "9999.12.31", "2024.01-31", "2024-01.31", "2024.1.31"] {
         let (mut document, seed) = sample(date);
         let before = FORMATS.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.preview_table_dates(seed, (1, 0), TableDateStep::Days(1)), Err(TableDateFillError::InvalidDate));
         assert_eq!(document.fill_table_dates(seed, (1, 0), TableDateStep::Days(1)), Err(TableDateFillError::InvalidDate));
         assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
     }

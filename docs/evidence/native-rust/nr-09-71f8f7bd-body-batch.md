@@ -145,3 +145,19 @@ cargo test --offline --locked --no-run --jobs 1 --manifest-path "$source/apps/ed
 완료된 `WM_CHAR` 교체 구간은 모드마다 형식별 2개다. 양형식에서 기준 리플로·재조판·페이지 나누기는 각각 2회, local은 각각 1회였다. 캐럿 조회는 양쪽 모두 1회였다. 제품 자격 판단의 일반화와 시간 개선률은 검증하지 않아 적용을 보류한다.
 
 무시 경로 `build/rhwp-wrap/nr09-47baa048-verify`의 `build.log`, `baseline-launch.log`, `local-launch.log`, `compare-win32.log`에 명령과 판정 결과가 있다. 원시 로그의 SHA-256은 기준 `7ad60e6eec1e6600d6600f6e6aed40b74babc9ffae7b1d21cb7690f51ae7a9f9`, local `67ad5fe03579cf9a9e0797677a7c47a6abd51fbbc62a08a0497810d06435649f`다.
+
+### 일반 편집 경로 이식 검수
+
+기준은 `b2bf80f4cc842bf464d9eda10b7645e2a1b79eed`, 준비 엔진은 `14adbbf83c779371`이다. 공식 준비 매니페스트의 255개 패치와 준비 소스를 검증했다. 후보는 마우스 선택 양 끝에서 기존 캐럿 조회로 얻은 표시 쪽·문서 버전·끝 위치가 유지될 때만 `WM_CHAR`에 그 증거를 넘긴다. 래퍼는 제어 개체와 혼합 글자 모양이 없는 가로 한 단의 본문에서만 Unicode 8스칼라를 한 글자로 바꾸는 지역 편집을 시도한다. 검수 입력은 빈 첫 문단, 선택을 포함한 둘째 문단, 강제 쪽 나누기로 생긴 빈 후속 문단을 두 형식으로 저장한 합성 파일이다.
+
+무시 경로 `build/rhwp-wrap/nr09-production-candidate.patch`의 SHA-256은 `dc2d48b3637e6e8bd4c983b7553079cf93481ba496f4a36111e74c3ae997d589`이다. 고정 기준의 격리 사본에 이 패치를 적용한 뒤, 기존 Windows GNU 도구와 준비 엔진으로 아래 표적만 실행한다.
+
+~~~powershell
+cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target-r14 --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests --bin jueony-editor-native native_same_page_pointer_short_replacement_matches_regular_edit
+~~~
+
+첫 실행에서 HWPX 저장 바이트가 달랐다. 두 ZIP을 풀어 비교하면 `Contents/section0.xml`의 마지막 빈 문단에서 기존 경로가 출력한 `hp:linesegarray`가 후보 출력에는 빠졌다. 이 차이로 제품 이식을 보류한다.
+
+단계별 재실행은 종료 코드 101이며 불일치는 단일 글자 모양 HWPX의 첫 `WM_CHAR` 직후 한 건이었다. 두 ZIP은 각각 8,100바이트이고 첫 차이는 0부터 세어 3,538번째 바이트에 있다. HWP의 모든 단계, 양형식의 Undo·Redo, 혼합 글자 모양과 표시 쪽 전환 후의 기존 경로는 바이트가 일치했다. 양형식의 전 단계에서 재열기 전체 조판, 캐럿 좌표, 합성 원본 바이트 검사가 통과했다. 이번 일반 경로 후보에는 호출 수 계측을 붙이지 않았으므로, 앞 절의 리플로 횟수를 이 후보의 측정으로 사용하지 않는다. 다음 후보를 적용하기 전에 편집하지 않은 후속 문단도 기존 직렬화와 일치한다는 조건을 검증해야 한다.
+
+원시 로그는 무시 경로 `build/rhwp-wrap/nr09-production-win32-final.log`와 `build/rhwp-wrap/nr09-production-win32-phases.log`에 있다.

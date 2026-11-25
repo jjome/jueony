@@ -14,37 +14,47 @@ impl FileStamp {
     }
 }
 
+pub(in super::super) type SelectionStamp = [Option<FileStamp>; 2];
+
 pub(in super::super) struct PendingProbe {
-    receiver: Receiver<Result<Option<FileStamp>, String>>,
+    receiver: Receiver<Result<SelectionStamp, String>>,
     cancelled: Arc<AtomicBool>,
 }
 
 impl PendingProbe {
-    pub(in super::super) fn start(sources: &NativeSources) -> Result<(Self, Option<FileStamp>), String> {
-        let [source] = sources.slots.as_slice() else { return Err(ReferenceError::UnknownReference.to_string()) };
+    pub(in super::super) fn start(sources: &NativeSources) -> Result<(Self, SelectionStamp), String> {
+        if !(1..=2).contains(&sources.slots.len()) {
+            return Err(ReferenceError::UnknownReference.to_string());
+        }
         let profile = sources.profile.clone();
         let (workspace, revision, folder) = (sources.workspace, sources.revision, sources.folder);
-        let path = source.path.clone();
-        let indexed = source.identity.zip(source.digest).map(|(identity, digest)| FileStamp(identity, digest));
+        let paths: Vec<_> = sources.slots.iter().map(|source| source.path.clone()).collect();
+        let mut indexed = [None; 2];
+        for (stamp, source) in indexed.iter_mut().zip(&sources.slots) {
+            *stamp = source.identity.zip(source.digest).map(|(identity, digest)| FileStamp(identity, digest));
+        }
         let (sender, receiver) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancelled);
         thread::Builder::new().name("linked-reference-probe".into()).spawn(move || {
             let result = (|| {
                 let mut store = WorkspaceStore::open(&profile).map_err(|error| error.to_string())?;
+                let mut stamps = [None; 2];
+                for (stamp, path) in stamps.iter_mut().zip(&paths) {
+                    super::check_scope(&profile, workspace, revision, &mut store)?;
+                    if stop.load(Ordering::Acquire) { return Ok(stamps); }
+                    *stamp = store.read_linked_original_snapshot(workspace, folder, path).ok()
+                        .map(|(bytes, identity)| FileStamp::from_bytes(&bytes, identity));
+                }
                 super::check_scope(&profile, workspace, revision, &mut store)?;
-                if stop.load(Ordering::Acquire) { return Ok(None); }
-                let stamp = store.read_linked_original_snapshot(workspace, folder, &path).ok()
-                    .map(|(bytes, identity)| FileStamp::from_bytes(&bytes, identity));
-                super::check_scope(&profile, workspace, revision, &mut store)?;
-                Ok(stamp)
+                Ok(stamps)
             })();
             if !stop.load(Ordering::Acquire) { let _ = sender.send(result); }
         }).map_err(|error| error.to_string())?;
         Ok((Self { receiver, cancelled }, indexed))
     }
 
-    pub(in super::super) fn try_finish(&self) -> Option<Result<Option<FileStamp>, String>> {
+    pub(in super::super) fn try_finish(&self) -> Option<Result<SelectionStamp, String>> {
         match self.receiver.try_recv() {
             Ok(completion) => Some(completion),
             Err(TryRecvError::Empty) => None,
@@ -78,12 +88,12 @@ pub(in super::super) struct PreparedSearch {
 impl PendingSearch {
     pub(in super::super) fn start(
         mut sources: NativeSources, generation: u64, query: String, question: bool,
-        stable: Option<FileStamp>,
+        stable: Option<SelectionStamp>,
         reader: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
             -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + Send + 'static,
     ) -> Result<Self, String> {
         let count = sources.slots.len();
-        if count == 0 || (stable.is_some() && count != 1) {
+        if count == 0 || (stable.is_some() && count > 2) {
             return Err(ReferenceError::UnknownReference.to_string());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -92,6 +102,8 @@ impl PendingSearch {
         thread::Builder::new().name("linked-reference-search".into()).spawn(move || {
             let result = (|| {
                 let mut store = WorkspaceStore::open(&sources.profile).map_err(|error| error.to_string())?;
+                let position = Cell::new(0);
+                let unstable = Cell::new(false);
                 let mut matches = sources.search(&mut store, &|store, scope, folder, path| {
                     if stop.load(Ordering::Acquire) {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
@@ -100,13 +112,17 @@ impl PendingSearch {
                     if stop.load(Ordering::Acquire) {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
+                    let index = position.get();
+                    position.set(index + 1);
                     if let Some(expected) = stable
-                        && snapshot.as_ref().ok().map(|(bytes, identity)| FileStamp::from_bytes(bytes, *identity)) != Some(expected)
+                        && snapshot.as_ref().ok().map(|(bytes, identity)| FileStamp::from_bytes(bytes, *identity)) != expected[index]
                     {
+                        unstable.set(true);
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
                     }
                     snapshot
                 }, &query, question)?;
+                if unstable.get() { return Err(ReferenceError::StaleCitation.to_string()); }
                 let mut holds = Vec::with_capacity(count);
                 let mut withdrawn = false;
                 for position in 0..count {
@@ -128,7 +144,7 @@ impl PendingSearch {
                         });
                     match verified {
                         Ok(hold) => holds.push(hold),
-                        Err(error) if count == 1 => return Err(error),
+                        Err(error) if count == 1 || stable.is_some() => return Err(error),
                         Err(_) => {
                             sources.withdraw(position)?;
                             withdrawn = true;

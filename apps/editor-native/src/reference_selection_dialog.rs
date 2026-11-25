@@ -16,7 +16,7 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 mod office;
 #[path = "reference_native_selection.rs"]
 mod native;
-use native::worker::{FileStamp, PendingProbe, PendingSearch, PreparedSearch};
+use native::worker::{SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -196,7 +196,7 @@ pub(crate) fn select_workspace_citation(
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let mut background = BackgroundSearch::new(&start, &finish);
-    if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
+    if count <= 2 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
     let citation = match search_citation(owner, count, true, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
@@ -493,7 +493,7 @@ impl SearchCitation {
 type SearchOutput = (Vec<(String, SearchCitation)>, bool, usize);
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<SearchOutput, String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
-type SearchStart<'a> = dyn Fn(u64, String, bool, Option<FileStamp>) -> Result<PendingSearch, String> + 'a;
+type SearchStart<'a> = dyn Fn(u64, String, bool, Option<SelectionStamp>) -> Result<PendingSearch, String> + 'a;
 type SearchPublish<'a> = dyn Fn(PreparedSearch, u64, &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>)
     -> Result<(), String> + 'a;
 
@@ -506,15 +506,15 @@ struct BackgroundSearch<'a> {
     deferred: Cell<Option<bool>>,
 }
 
-type ProbeStart<'a> = dyn Fn() -> Result<(PendingProbe, Option<FileStamp>), String> + 'a;
+type ProbeStart<'a> = dyn Fn() -> Result<(PendingProbe, SelectionStamp), String> + 'a;
 
 struct AutoRefresh<'a> {
     start: &'a ProbeStart<'a>,
     verify_scope: &'a dyn Fn() -> Result<(), String>,
     active: Cell<bool>,
     queued: Cell<bool>,
-    observed: Cell<Option<FileStamp>>,
-    probe: RefCell<Option<(u64, PendingProbe, Option<FileStamp>)>>,
+    observed: Cell<Option<SelectionStamp>>,
+    probe: RefCell<Option<(u64, PendingProbe, SelectionStamp)>>,
 }
 
 impl<'a> AutoRefresh<'a> {
@@ -644,7 +644,7 @@ impl Search<'_> {
     }
 
     fn start_search(&self, window: HWND, background: &BackgroundSearch<'_>, query: String, question: bool,
-        stable: Option<FileStamp>) -> windows::core::Result<()> {
+        stable: Option<SelectionStamp>) -> windows::core::Result<()> {
         let generation = background.generation.get();
         if unsafe { SetTimer(Some(window), SEARCH_COMPLETION_TIMER, 50, None) } == 0 {
             return set_text(window, STATUS, "검색 작업 상태 확인을 시작할 수 없습니다.");
@@ -713,14 +713,14 @@ impl Search<'_> {
         };
         if stamp == indexed && self.results.borrow().is_some() {
             auto.observed.set(None);
-        } else if let Some(stamp) = stamp
+        } else if stamp.iter().any(Option::is_some)
             && auto.observed.replace(Some(stamp)) == Some(stamp)
             && let (Some(query), Some(question)) = (read_query(window)?, self.last_mode.get())
         {
             auto.observed.set(None);
             return self.start_search(window, background, query, question, Some(stamp));
         } else {
-            if stamp.is_none() { auto.observed.set(None); }
+            if stamp.iter().all(Option::is_none) { auto.observed.set(None); }
             self.reset(window)?;
             set_text(window, STATUS, "선택한 파일이 변경됐거나 읽을 수 없습니다. 원본 상태를 다시 확인합니다.")?;
         }
@@ -1327,7 +1327,7 @@ mod original_preview_tests {
         };
         let verify = || current.borrow().as_ref().unwrap().check_scope(&mut store.borrow_mut());
         let mut background = BackgroundSearch::new(&start, &finish);
-        if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify)); }
+        if count <= 2 { background.auto = Some(AutoRefresh::new(&probe, &verify)); }
         let state = DialogState::new(Stage::Search(Search {
             background: Some(background),
             original: None, bound_original: RefCell::new(None), count: paths.len(), questions: true, refresh: true,
@@ -1378,7 +1378,7 @@ mod original_preview_tests {
                 }).collect::<Vec<_>>();
             assert_eq!(labels, ["worker.hwpx", "alpha.hwpx"]);
         }
-        if count > 1 {
+        if count == 3 {
             let before_close = published.get();
             begin();
             unsafe { DestroyWindow(window) }.unwrap();
@@ -1415,6 +1415,7 @@ mod original_preview_tests {
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         finish_pending();
         assert_eq!(published.get(), 2);
+        assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), count);
         tick();
         store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
         wait_probes();

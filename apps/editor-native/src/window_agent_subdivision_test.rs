@@ -113,3 +113,7 @@ mod repeat_titles_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_table_page_break_wire_test.rs"]
 mod table_page_break_wire;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_section_break_wire_test.rs"]
+mod section_break_wire;

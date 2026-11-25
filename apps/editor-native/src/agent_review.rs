@@ -66,6 +66,22 @@ mod desktop_tests;
 mod next_paragraph_style_tests;
 #[path = "agent_review/next_paragraph_style.rs"]
 pub(crate) mod next_paragraph_style;
+pub(crate) struct SectionBreakTarget {
+    pub(crate) owner: std::sync::Arc<()>,
+    pub(crate) tab: u64,
+    pub(crate) version: DocumentVersion,
+    pub(crate) at: jueony_editor_native::TextPosition,
+    pub(crate) page: u32,
+    pub(crate) approval: jueony_editor_native::SectionBreakPreview,
+    pub(crate) text: AgentReviewText,
+}
+
+impl SectionBreakTarget {
+    pub(crate) fn comparison(&self) -> AgentReviewText {
+        AgentReviewText { before: self.text.before.clone(), after: self.text.after.clone(), changed: self.text.changed }
+    }
+}
+
 #[path = "agent_review/body_paragraph_insert.rs"]
 pub(crate) mod body_paragraph_insert;
 #[path = "agent_review/paragraph_outline.rs"]

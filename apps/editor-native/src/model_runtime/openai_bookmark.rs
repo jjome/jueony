@@ -393,6 +393,18 @@ impl OpenAiResponses {
             "Propose the locally specified next paragraph style at slot 0.")
     }
 
+    pub const SECTION_BREAK_PROMPT: &'static str = "로컬에서 확인한 본문 구역 나누기를 제안하세요.";
+
+    pub fn generate_section_break(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_BREAK_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "split_body_section",
+            "Propose splitting the locally verified body section at slot 0.")
+    }
+
     pub fn generate_page_hide(&self, request: GenerationRequest<'_>, key: &ApiKey,
         cancellation: &Cancellation, timeout: Duration) -> Result<(), ModelFailure> {
         self.send_single_slot_tool(

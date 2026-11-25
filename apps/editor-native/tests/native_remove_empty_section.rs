@@ -120,3 +120,54 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         assert_eq!(editor.encode_document(marked, format).unwrap(), stable);
     }
 }
+
+#[test]
+fn empty_final_section_returns_to_the_previous_last_paragraph() {
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let tail = fixture.insert_page_break(rhwp_wrap::TextPosition { paragraph: first, byte: 0 })
+        .unwrap().insertion_end.unwrap().paragraph;
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: tail, bytes: 0..0 }, replacement: "끝🙂임",
+    }).unwrap();
+    let empty = fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: tail, byte: "끝🙂".len() })
+        .unwrap().insertion_end.unwrap().paragraph;
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: empty, bytes: 0.."임".len() }, replacement: "",
+    }).unwrap();
+
+    let scratch = tempfile::tempdir().unwrap();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let mut editor = open();
+        let source_path = scratch.path().join(format!("source.{extension}"));
+        let source_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let layout = editor.page_layout(source, 0..3).unwrap();
+        let paper = editor.section_page_setup(source, 0).unwrap();
+        assert_eq!(layout.total_pages, 3);
+        let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+        let end = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: "끝🙂".len() };
+        assert!(editor.can_remove_empty_section(source, at), "{format:?}");
+        let edit = editor.remove_empty_section(source, at).unwrap();
+        assert_eq!(edit.caret, end);
+        assert_eq!(edit.version.revision, source.revision + 1);
+        let path = scratch.path().join(format!("result.{extension}"));
+        editor.save_new_file(edit.version, path.clone()).unwrap();
+        let reopened = editor.open_file(path).unwrap();
+        assert_eq!(editor.paragraph(reopened, end.paragraph), Ok("끝🙂"));
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(paper));
+        assert!(editor.section_page_setup(reopened, 1).is_err());
+        let retained = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(retained.total_pages, 2);
+        assert_eq!(retained.pages, layout.pages[..2]);
+        let restored = editor.undo(edit.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), before);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
+    }
+}

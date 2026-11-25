@@ -12,14 +12,14 @@ impl EngineDocument {
         self.empty_section_token(caret).is_ok()
     }
 
-    fn empty_section_token(&self, caret: TextPosition) -> Result<String, EditDocumentError> {
+    fn empty_section_token(&self, caret: TextPosition) -> Result<(String, TextPosition, usize), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let index = caret.paragraph.section;
         let doc = self.core.document();
         if caret.byte != 0 || caret.paragraph.paragraph != 0 || index >= doc.sections.len() {
             return Err(EditDocumentError::InvalidRange);
         }
-        if index == 0 || index + 1 == doc.sections.len() || !doc_info_can_rebuild(doc) {
+        if index == 0 || !doc_info_can_rebuild(doc) {
             return Err(unsupported);
         }
         let section = &doc.sections[index];
@@ -32,7 +32,7 @@ impl EngineDocument {
             || !raw_section_can_rebuild(section, &copy_section_model(section))
             || def.hide_header || def.hide_footer || def.hide_master_page || def.hide_border || def.hide_fill
             || def.first_page_border || def.first_page_fill || def.page_num != 0 || def.line_numbers.enabled
-            || [index - 1, index + 1].into_iter().any(|neighbor|
+            || [index - 1, index + 1].into_iter().filter(|&neighbor| neighbor < doc.sections.len()).any(|neighbor|
                 record_digest(&doc.sections[neighbor].section_def) != record_digest(def))
         {
             return Err(unsupported);
@@ -50,24 +50,33 @@ impl EngineDocument {
                 }
             }
         }
+        let (destination, offset) = if index + 1 < doc.sections.len() {
+            (TextPosition { paragraph: BodyParagraph { section: index, paragraph: 0 }, byte: 0 }, 0)
+        } else {
+            let previous = &doc.sections[index - 1].paragraphs;
+            let paragraph = previous.len().checked_sub(1).ok_or(unsupported)?;
+            let text = &previous[paragraph].text;
+            (TextPosition { paragraph: BodyParagraph { section: index - 1, paragraph }, byte: text.len() },
+                text.chars().count())
+        };
         let raw = self.core.get_empty_section_removal_plan_native(index).map_err(|_| unsupported)?;
         let plan: serde_json::Value = serde_json::from_str(&raw).map_err(|_| unsupported)?;
         if plan["ok"].as_bool() != Some(true) || plan["supported"].as_bool() != Some(true)
             || plan["section"].as_u64() != Some(index as u64)
             || plan["sectionCountBefore"].as_u64() != Some(doc.sections.len() as u64)
             || plan["pagesBefore"].as_u64() != Some(u64::from(self.core.page_count()))
-            || plan["cursorSection"].as_u64() != Some(index as u64)
-            || plan["cursorParagraph"].as_u64() != Some(0)
-            || plan["cursorOffset"].as_u64() != Some(0)
+            || plan["cursorSection"].as_u64() != Some(destination.paragraph.section as u64)
+            || plan["cursorParagraph"].as_u64() != Some(destination.paragraph.paragraph as u64)
+            || plan["cursorOffset"].as_u64() != Some(offset as u64)
         {
             return Err(unsupported);
         }
         plan["token"].as_str().filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_owned).ok_or(unsupported)
+            .map(|token| (token.to_owned(), destination, offset)).ok_or(unsupported)
     }
 
     pub(crate) fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
-        let token = self.empty_section_token(caret)?;
+        let (token, destination, offset) = self.empty_section_token(caret)?;
         let index = caret.paragraph.section;
         let original = self.core.document().clone();
         let sections = original.sections.len();
@@ -86,8 +95,9 @@ impl EngineDocument {
             properties.caret_char_pos = actual.doc_properties.caret_char_pos;
             if reply["ok"].as_bool() != Some(true)
                 || reply["removedSection"].as_u64() != Some(index as u64)
-                || reply["sectionIdx"].as_u64() != Some(index as u64)
-                || reply["paraIdx"].as_u64() != Some(0) || reply["charOffset"].as_u64() != Some(0)
+                || reply["sectionIdx"].as_u64() != Some(destination.paragraph.section as u64)
+                || reply["paraIdx"].as_u64() != Some(destination.paragraph.paragraph as u64)
+                || reply["charOffset"].as_u64() != Some(offset as u64)
                 || actual.sections.len() + 1 != sections || core.page_count() + 1 != pages
                 || other_section_state(actual, usize::MAX) != retained
                 || document_resource_state(actual) != resource_state(&original, &original.doc_info, &properties)
@@ -96,7 +106,6 @@ impl EngineDocument {
             }
             Ok(())
         })?;
-        let paragraph = BodyParagraph { section: index, paragraph: 0 };
-        Ok(AppliedEdit { changed: true, affected_from: paragraph, insertion_end: Some(TextPosition { paragraph, byte: 0 }) })
+        Ok(AppliedEdit { changed: true, affected_from: destination.paragraph, insertion_end: Some(destination) })
     }
 }

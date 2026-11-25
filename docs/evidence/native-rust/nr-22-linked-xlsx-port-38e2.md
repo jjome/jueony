@@ -7,3 +7,5 @@
 ```powershell
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib registered_excel_reference_preserves_selected_cell_and_rejects_old_approval
 ```
+
+통합 기준 `e6cf0c9a488828e9473eb08ef576c685b101b69a` 위의 포트 `f1888045f849bdc5fbedd1d75b4686e32d3a28a7`를 Windows GNU 독립 하니스에서 실행했다. 해당 Rust 테스트와 기존 XLSX 시료 모듈을 가져와 현재 네이티브 라이브러리에 링크했다. `build/nr22-xlsx-exec/harness.exe registered_excel_reference_preserves_selected_cell_and_rejects_old_approval --test-threads=1 --nocapture`는 1건 통과, 0건 실패, 0.14초였다. 시트·셀·발췌 범위, 읽기 전용 원본, 이전 승인 거절을 확인했다. 로그 SHA-256 `a3fbdb2a32c915202d2e3546da4780dfcece3d183e038c2ea60be512fbcded52`. 전체 앱 링크와 공급자 호출은 없었다.

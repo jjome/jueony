@@ -174,21 +174,12 @@ impl EngineDocument {
                 .ok_or(UnsupportedContent)?;
             let row_end = row.checked_add(cell.row_span).ok_or(UnsupportedContent)?;
             let col_end = col.checked_add(cell.col_span).ok_or(UnsupportedContent)?;
-            // The engine can fall back to equal division. Require surviving cells
-            // to establish the original sizes on every axis that is subdivided.
-            if (cell.row_span > 1 && !(row..row_end).all(|row| {
-                table.cells.iter().any(|cell| cell.row == row && cell.row_span == 1)
-            })) || (cell.col_span > 1 && !(col..col_end).all(|col| {
-                table.cells.iter().any(|cell| cell.col == col && cell.col_span == 1)
-            })) {
-                return Err(UnsupportedContent);
-            }
             expected_table.split_cell(row, col).map_err(|_| UnsupportedContent)?;
             if !supports_simple_table(&expected_table)
-                || expected_table.get_column_widths()[usize::from(col)..usize::from(col_end)]
-                    .iter().copied().map(u64::from).sum::<u64>() != u64::from(cell.width)
-                || expected_table.get_raw_row_heights()[usize::from(row)..usize::from(row_end)]
-                    .iter().copied().map(u64::from).sum::<u64>() != u64::from(cell.height)
+                || !preserves_split_axis(table, &expected_table.get_column_widths()[usize::from(col)..usize::from(col_end)],
+                    col, cell.width, |cell| (cell.col, cell.col_span, cell.width))
+                || !preserves_split_axis(table, &expected_table.get_raw_row_heights()[usize::from(row)..usize::from(row_end)],
+                    row, cell.height, |cell| (cell.row, cell.row_span, cell.height))
             {
                 return Err(UnsupportedContent);
             }
@@ -209,6 +200,27 @@ impl EngineDocument {
         take_table(&mut expected_section, address).ok_or(TableNotFound)?;
         Ok((expected_table, reflow_end, expected_section))
     }
+}
+
+fn preserves_split_axis(
+    table: &Table, sizes: &[u32], start: u16, original: u32,
+    axis: impl Fn(&::rhwp::model::table::Cell) -> (u16, u16, u32),
+) -> bool {
+    if sizes.iter().copied().map(u64::from).sum::<u64>() != u64::from(original) {
+        return false;
+    }
+    if sizes.len() == 1 {
+        return true;
+    }
+    // Equal-division fallback can produce the right total and wrong individual
+    // lengths. Every subdivided slot needs an independent, consistent witness.
+    sizes.iter().enumerate().all(|(offset, &size)| {
+        let slot = start + offset as u16;
+        let mut witnesses = table.cells.iter().map(&axis)
+            .filter(|&(index, span, _)| index == slot && span == 1)
+            .map(|(_, _, length)| length);
+        size > 0 && witnesses.next() == Some(size) && witnesses.all(|length| length == size)
+    })
 }
 
 fn valid_merged_paragraph_text(text: &str) -> bool {
@@ -242,6 +254,51 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n003_split_preserves_unequal_witnesses_after_hwpx_reopen() {
+        for vertical in [false, true] {
+            let mut document = if vertical {
+                crate::open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/g098-vertical-row.hwpx")).unwrap()
+            } else {
+                crate::open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx")).unwrap()
+            };
+            let address = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+            if !vertical {
+                let (_, height) = document.table_cell_size(address, (0, 0)).unwrap();
+                document.set_table_cell_size(address, (0, 0), (PageLength(16000), height)).unwrap();
+                document.merge_table_cells(address, (0, 0), (0, 1)).unwrap();
+            }
+            let format = DocumentFormat::Hwpx;
+            let original = document.encode(format).unwrap();
+            let mut document = crate::open_document(&original).unwrap();
+            let checkpoint = document.inner.checkpoint().unwrap();
+            let before = body_table(&document.inner.core, address).unwrap();
+            let text: Vec<_> = before.cells[0].paragraphs.iter().map(|p| p.text.clone()).collect();
+            let styles: Vec<_> = before.cells[0].paragraphs.iter()
+                .map(|p| (p.style_id, p.para_shape_id, p.char_shapes[0].char_shape_id)).collect();
+            let expected = if vertical {
+                before.get_raw_row_heights()
+            } else {
+                before.get_column_widths()
+            };
+            assert_ne!(expected[0], expected[1]);
+            document.split_table_cell(address, (0, 0)).unwrap();
+            let saved = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            let after = body_table(&saved.inner.core, address).unwrap();
+            assert_eq!(after.cells.len(), 4);
+            assert_eq!(if vertical { after.get_raw_row_heights() } else { after.get_column_widths() }, expected);
+            assert_eq!(after.cells[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>(), text);
+            assert_eq!(after.cells[0].paragraphs.iter()
+                .map(|p| (p.style_id, p.para_shape_id, p.char_shapes[0].char_shape_id)).collect::<Vec<_>>(), styles);
+            let blank = &after.cells[if vertical { 2 } else { 1 }].paragraphs[0];
+            assert!(blank.text.is_empty());
+            assert_eq!((blank.style_id, blank.para_shape_id, blank.char_shapes[0].char_shape_id), styles[0]);
+            assert_eq!(saved.layout(crate::PageRange(0..1)).unwrap().total_pages, 1);
+            document.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
 
     #[test]
     fn a005_rectangle_preserves_four_source_paragraphs_in_both_formats() {

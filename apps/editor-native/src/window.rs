@@ -3553,7 +3553,9 @@ impl WindowState {
                     Ok(Some(range)) => {
                         let captured = self.preview.borrow_mut().capture_cell_input_field_view(&focus, &value, range);
                         if let (true, Some(opened)) = (captured, opened) {
-                            self.persist_cell_input_field_view(opened, &focus, range);
+                            if self.persist_cell_input_field_view(opened, &focus, range).is_err() {
+                                self.set_notice(hwnd, "누름틀 선택 위치를 저장할 수 없습니다.");
+                            }
                         }
                     }
                     Ok(None) => {}

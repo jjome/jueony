@@ -1,4 +1,6 @@
 mod linked_folders;
+mod linked_file;
+pub use linked_file::{LinkedFileId, LinkedReferenceFile};
 pub(crate) use linked_folders::CheckedDirectory;
 mod model;
 mod legacy_import;

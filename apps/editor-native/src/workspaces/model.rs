@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::model_runtime::{ChatModelSettings, ModelSelection};
 
 use super::linked_folders::{FolderId, LinkedFolder};
+use super::{LinkedFileId, LinkedFileIdentity, LinkedReferenceFile};
+
+const MAX_LINKED_FILES: usize = 64;
 
 const MAX_WORKSPACES: usize = 128;
 const MAX_THREADS_PER_WORKSPACE: usize = 128;
@@ -90,11 +93,17 @@ pub struct Workspace {
     threads: Vec<ChatThread>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     linked_folders: Vec<LinkedFolder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked_reference_files: Vec<LinkedReferenceFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work_root: Option<WorkspaceRoot>,
 }
 
 impl Workspace {
+    pub fn linked_reference_files(&self) -> &[LinkedReferenceFile] {
+        &self.linked_reference_files
+    }
+
     pub fn id(&self) -> WorkspaceId {
         self.id
     }
@@ -163,6 +172,9 @@ pub enum WorkspaceError {
     ThreadNotInWorkspace,
     FolderNotInWorkspace,
     DuplicateFolder,
+    ReferenceFileNotInWorkspace,
+    DuplicateReferenceFile,
+    InactiveReferenceWorkspace,
     OverlappingWorkRoot,
     LimitReached,
     IdExhausted,
@@ -298,6 +310,28 @@ impl WorkspaceState {
         Ok(())
     }
 
+    pub(super) fn attach_reference_file(
+        &mut self, workspace: WorkspaceId, path: PathBuf, name: &str, identity: LinkedFileIdentity,
+    ) -> Result<LinkedFileId, WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let name = checked_name(name.trim())?;
+        let files = self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?.linked_reference_files();
+        if files.iter().any(|file| file.path() == path) { return Err(WorkspaceError::DuplicateReferenceFile); }
+        if files.len() >= MAX_LINKED_FILES { return Err(WorkspaceError::LimitReached); }
+        let id = LinkedFileId(self.reserve_ids(1)?);
+        self.workspace_mut(workspace)?.linked_reference_files
+            .push(LinkedReferenceFile::from_path(id, name.to_owned(), path, identity));
+        Ok(id)
+    }
+
+    pub(super) fn detach_reference_file(&mut self, workspace: WorkspaceId, id: LinkedFileId) -> Result<(), WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let files = &mut self.workspace_mut(workspace)?.linked_reference_files;
+        let index = files.iter().position(|file| file.id() == id).ok_or(WorkspaceError::ReferenceFileNotInWorkspace)?;
+        files.remove(index);
+        Ok(())
+    }
+
     fn create_workspace(&mut self, name: &str) -> Result<WorkspaceChange, WorkspaceError> {
         let name = name.trim();
         let name = checked_name(if name.is_empty() { "새 업무" } else { name })?;
@@ -313,6 +347,7 @@ impl WorkspaceState {
             active_thread: thread,
             threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), model_settings: None }],
             linked_folders: Vec::new(),
+            linked_reference_files: Vec::new(),
             work_root: None,
         });
         self.active_workspace = Some(workspace);
@@ -358,6 +393,7 @@ impl WorkspaceState {
         let mut add_id = |id| id > 0 && id < self.next_id && ids.insert(id);
         self.workspaces.iter().all(|workspace| {
             let mut paths = HashSet::new();
+            let mut file_paths = HashSet::new();
             add_id(workspace.id.0)
                 && checked_name(&workspace.name).is_ok()
                 && workspace.threads.len() <= MAX_THREADS_PER_WORKSPACE
@@ -375,6 +411,11 @@ impl WorkspaceState {
                 && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
                 && workspace.linked_folders.iter().all(|folder| {
                     add_id(folder.id().0) && folder.is_valid() && paths.insert(folder.directory())
+                })
+                && workspace.linked_reference_files.len() <= MAX_LINKED_FILES
+                && workspace.linked_reference_files.iter().all(|file| {
+                    add_id(file.id().0) && file.is_valid() && checked_name(file.display_name()).is_ok()
+                        && file_paths.insert(file.path())
                 })
         })
     }

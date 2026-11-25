@@ -10,6 +10,7 @@ use tempfile::NamedTempFile;
 use crate::model_runtime::{ChatModelApproval, ModelSelection, NetworkConsent};
 
 use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
+use super::{LinkedFileId, LinkedFileIdentity, LinkedReferenceFile};
 use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
 use super::work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
@@ -286,6 +287,46 @@ impl WorkspaceStore {
             let folder = next.attach_folder(workspace, directory).map_err(WorkspaceStoreError::Command)?;
             Ok((folder, true))
         })
+    }
+
+    /// Records only the selected file and its display name in the active workspace.
+    pub fn attach_reference_file(
+        &mut self, workspace: WorkspaceId, path: &Path, display_name: &str,
+    ) -> Result<LinkedFileId, WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.active_workspace() != Some(workspace) {
+            return Err(WorkspaceStoreError::Command(WorkspaceError::InactiveReferenceWorkspace));
+        }
+        let (path, identity, _hold) = LinkedReferenceFile::capture(path).map_err(WorkspaceStoreError::Folder)?;
+        self.update(|next| {
+            let id = next.attach_reference_file(workspace, path, display_name, identity).map_err(WorkspaceStoreError::Command)?;
+            Ok((id, true))
+        })
+    }
+
+    pub fn detach_reference_file(&mut self, workspace: WorkspaceId, id: LinkedFileId) -> Result<(), WorkspaceStoreError> {
+        self.update(|next| {
+            next.detach_reference_file(workspace, id).map_err(WorkspaceStoreError::Command)?;
+            Ok(((), true))
+        })
+    }
+
+    pub fn read_reference_file(
+        &mut self, workspace: WorkspaceId, id: LinkedFileId,
+    ) -> Result<(Vec<u8>, LinkedFileIdentity), WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.active_workspace() != Some(workspace) {
+            return Err(WorkspaceStoreError::Command(WorkspaceError::InactiveReferenceWorkspace));
+        }
+        let revision = self.state.revision();
+        let file = self.state.workspace(workspace).and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
+            .ok_or(WorkspaceStoreError::Command(WorkspaceError::ReferenceFileNotInWorkspace))?;
+        let (bytes, identity, _hold) = file.read().map_err(WorkspaceStoreError::Folder)?;
+        self.refresh()?;
+        if self.state.revision() != revision || self.state.active_workspace() != Some(workspace) {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        Ok((bytes, identity))
     }
 
     pub fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceStoreError> {

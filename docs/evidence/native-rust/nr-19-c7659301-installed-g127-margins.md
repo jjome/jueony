@@ -15,6 +15,8 @@
 
 ## 종료 실패
 
+이 절은 최초 관측을 기록한다. 아래 대기 방식 대조와 전체 재검수에서 정상 종료 기준을 통과했다.
+
 PDF 검증과 별개로 정규 종료 기준은 실패했다. 소유 주 창으로 `WM_CLOSE`를 보냈을 때 두 형식 모두 실제 프로세스 종료 코드 `2170`을 반환했다. 파일 메뉴 **창 닫기** 재시험에서도 양형식이 `2170`을 반환했다. HWP 대조군은 문서만 열고 파일 메뉴로 닫으면 코드 `0`, 미리보기 첫 장을 그린 뒤 저장 없이 닫으면 `2170`이었다. 따라서 이 환경에서 재현하는 데 PDF 저장은 필요하지 않았다. 원인과 일반 Windows 환경 재현 여부는 확인하지 못했다. 실제 프린터와 스풀러, Rust 전체 링크는 미실행이다.
 
 ## 재현과 원시 증거
@@ -31,3 +33,29 @@ PDF 검증과 별개로 정규 종료 기준은 실패했다. 소유 주 창으�
 | `c7659301-menu-hwpx.log` | `8755ba59298443fa7ad4930a47a9135d4c0dab96e94d78fad48a8affe8b06757` |
 | `c7659301-control-hwp.log` | `f43ba34bb842e34087a5589acf56d7e1ccf3950cf038493d8d6e0eb6b0f5445d` |
 | `c7659301-preview-hwp.log` | `3e6cef8cef0b19e252380f090a59727e27f8160d65314cd103380364a9f2b612` |
+
+## 종료 대기 방식 대조와 재검수
+
+같은 최소 드라이버, 합성 HWP, 별도의 비어 있는 폐기 Known Folder에서 설치 제품 `c76593013ef699c66c6ce575d895b91187387525`와 `b3d52ebc01b7e73cd47c9a6aec125428bd99981a`를 대조했다. 순서는 범위 취소, 다시 진입, 홀수·역순, 첫 미리보기 완성, 미리보기 닫기, 정확한 주 창에 `WM_CLOSE`였다. Win32 `IsWindow`로 닫힌 미리보기와 살아 있는 주 창을 확인하고 주 창 파괴와 프로세스 종료를 차례로 기록했다. 종료가 확인된 후 .NET `Process.ExitCode`와 같은 프로세스 핸들의 Win32 `GetExitCodeProcess`를 각각 읽었다. 모든 아래 대조에서 두 판독값이 일치했고 강제 종료 경로는 호출되지 않았다.
+
+| 설치 제품 | `WaitForExit(20)` 반복 | `HasExited` + 20 ms 간격 | 작업 17 기존 드라이버 |
+| --- | --- | --- | --- |
+| `b3d52ebc` | 2170 | 0 | 0, 136 ms |
+| `c7659301` | 2170 | 0 | 0, 130 ms |
+
+두 키트의 표에서 같은 비교 드라이버의 캡처 설정도 각 행 안에서 고정했다. `b3d52ebc`는 상속 stderr, `c7659301`은 캡처를 사용했다. 별도의 캡처 실행에서 두 키트의 stderr에는 동일한 D2Coding 대체 글꼴 경고만 있었다. 2170은 .NET 판독 오류가 아닌 이 호스트에서 실제로 관측한 코드다. 재현을 가르는 조건으로 검수기의 동기 대기가 확인됐다. 해당 대기에서 Windows가 2170을 반환하는 내부 원인은 확인하지 못했다.
+
+두 제품 사이의 `print_raster.rs`는 동일하다. 완성된 미리보기는 작업자의 `JoinHandle`을 회수한 다음 표시된다. 작업자의 WinRT 아파트는 렌더 범위에서 초기화·해제된다. 대조 중 `WM_CLOSE`는 이미 미리보기 창이 사라진 뒤 주 창에 보냈다. 제품의 정상 메시지 루프는 `WM_DESTROY`에서 `PostQuitMessage(0)`를 사용한다. 미리보기를 완성한 뒤 닫는 경로에서 제품·WinRT 수명 변경을 뒷받침하는 차이가 확인되지 않아 제품 파일은 수정하지 않았다.
+
+빌드 경로의 `run-installed.ps1`은 동기 대기를 없애고 제한 시간 내 `HasExited`를 폴링하도록 수정했다. `compare-shutdown.ps1`에서 `-PreviewOnly`가 동기 대기, `-PreviewOnly -PollOnly`가 폴링이다. 각 키트의 매니페스트 해시와 새 결과 폴더를 제공한다. `c7659301` 전체 HWP/HWPX 재검수는 `-PollOnly`로 2쪽·4쪽 미리보기, 저장 취소, 새 PDF, 792×612pt, 36pt 흰 여백, 5→3→1 및 빈 슬롯, 원본 해시와 종료 코드 0을 모두 확인했다. 두 PDF 해시는 위 최초 출력과 동일했다.
+
+| 추가 원시 파일 | SHA-256 |
+| --- | --- |
+| `isolate-samewait-b3-hwp.log` | `514478f121e204648384599fd53b8326b15c78893da296732eb6fb4710921a8e` |
+| `isolate-poll-b3-hwp.log` | `c9ac97bdfbe7e730dc80af0ed85cbcf6e90c499530f612f4aa58388883f6bd02` |
+| `isolate-samenowait-c765-hwp.log` | `6dee1efb38865c803f000114c0778e6cdbef648af8ba8cebec2bad41cffbc0a3` |
+| `isolate-samepoll-c765-hwp.log` | `f9d73fa6dc21839a7ddbe0f85ab6be8db0153a499ef5c8c4084900c30b1df9af` |
+| `compare-original-b3-hwp.log` | `310c3f7657d683d79cef8a952766336289cf5800bc5996f2e4fcaa9115257a7a` |
+| `compare-original-c765-hwp.log` | `d0d520496943d609c738a5560001840502c29f5d9bd11d71d2233d5cea287e63` |
+| `isolate-fullpoll-c765-hwp.log` | `84e2035647daa53bce76cefc2241a8f9b1c46c21cb69dfec098492bd91fff752` |
+| `isolate-fullpoll-c765-hwpx.log` | `2f2e96b77bd5480ca6f76fec3cb12dad626ae94c6de875553fa42bbae403b000` |

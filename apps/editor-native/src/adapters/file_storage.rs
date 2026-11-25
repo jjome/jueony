@@ -137,6 +137,20 @@ impl FileBinding {
     }
 
     #[cfg(windows)]
+    pub(crate) fn verified_history_source(
+        &self, version: DocumentVersion,
+    ) -> std::io::Result<(SaveReceipt, Vec<u8>)> {
+        let bytes = self.file.read_bound()?;
+        let receipt = SaveReceipt { version, format: self.format, path: self.file.path.clone() };
+        Ok((receipt, bytes))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn bound_content_hash(&self) -> Option<[u8; 32]> {
+        self.file.bound_content_hash()
+    }
+
+    #[cfg(windows)]
     pub(crate) fn view_source(&self) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
         use crate::view_preferences::DocumentContentFingerprint;
 

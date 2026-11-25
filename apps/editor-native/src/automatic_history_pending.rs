@@ -10,9 +10,9 @@ pub(crate) fn check_history_file(file: &fs::File) -> io::Result<()> {
 }
 
 pub(crate) fn record(
-    target: &Path, lock_path: &Path, new_event: impl FnOnce() -> io::Result<String>,
+    target: &Path, lock_path: &Path, new_event: Option<fn() -> io::Result<String>>,
     write: impl FnOnce(&str) -> io::Result<()>,
-) -> io::Result<String> {
+) -> io::Result<Option<String>> {
     let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(lock_path)?;
     check_history_file(&lock)?;
@@ -20,6 +20,7 @@ pub(crate) fn record(
     let event = match read_pending_event(target)? {
         Some(event) => event,
         None => {
+            let Some(new_event) = new_event else { return Ok(None) };
             let event = new_event()?;
             let mut stage = tempfile::NamedTempFile::new_in(target.parent().expect("pending history profile"))?;
             stage.write_all(event.as_bytes())?;
@@ -30,7 +31,7 @@ pub(crate) fn record(
     };
     write(&event)?;
     fs::remove_file(target)?;
-    Ok(event)
+    Ok(Some(event))
 }
 
 pub(crate) fn read_pending_event(path: &Path) -> io::Result<Option<String>> {

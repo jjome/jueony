@@ -1702,6 +1702,16 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn recover_bound_history(
+        &self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        registry: &crate::automatic_history::Registry,
+    ) -> std::io::Result<()> {
+        let Some(file) = self.files.get(&version.document) else { return Ok(()) };
+        let (Some(stamp), Some(hash)) = (file.history_stamp(), file.bound_content_hash()) else { return Ok(()) };
+        registry.recover_pending(store, stamp, file.format(), hash, || file.verified_history_source(version))
+    }
+
+    #[cfg(windows)]
     pub(crate) fn restore_bound_history(
         &mut self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
     ) -> Result<(SaveReceipt, Option<[u8; 32]>), FileError> {

@@ -10,7 +10,6 @@ use sha2::{Digest, Sha256};
 #[path = "automatic_history_pending.rs"]
 mod pending;
 use pending::{check_history_file, FILE_FLAG_OPEN_REPARSE_POINT};
-#[cfg(test)]
 use pending::read_pending_event;
 
 pub(crate) fn authorize(
@@ -93,9 +92,13 @@ impl Registry {
     }
 
     fn pending_path(&self, document: &str, format: DocumentFormat, bytes: &[u8]) -> io::Result<PathBuf> {
+        self.pending_path_for_hash(document, format, Sha256::digest(bytes).into())
+    }
+
+    fn pending_path_for_hash(&self, document: &str, format: DocumentFormat, hash: [u8; 32]) -> io::Result<PathBuf> {
         let extension = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
         Ok(self.profile.canonical_path().map_err(Error::other)?.join(format!(
-            "history-pending-v1-{}-{document}-{extension}-{}", self.workspace.get(), hex(&Sha256::digest(bytes)),
+            "history-pending-v1-{}-{document}-{extension}-{}", self.workspace.get(), hex(&hash),
         )))
     }
 
@@ -104,21 +107,50 @@ impl Registry {
         &self, store: &mut WorkspaceStore, document: &str, receipt: &SaveReceipt, bytes: &[u8],
     ) -> io::Result<String> {
         let target = self.pending_path(document, receipt.format, bytes)?;
-        let lock_path = target.with_file_name(format!("history-pending-v1-{}.lock", self.workspace.get()));
-        pending::record(&target, &lock_path, save_event, |event| {
-            let history_error = |error: HistoryError| Error::other(format!("{error:?}"));
-            let history = WorkspaceHistory::open(store, self.workspace).map_err(history_error)?;
-            match history.record_verified(document, event, receipt, bytes) {
-                Ok(()) => {}
-                Err(HistoryError::Backend(jueony_document_history_gix::Error::VersionExists)) => {
-                    if history.read(document, receipt.format, event).map_err(history_error)?.as_deref() != Some(bytes) {
-                        return Err(Error::new(ErrorKind::InvalidData, "pending history event bytes differ"));
-                    }
-                }
-                Err(error) => return Err(history_error(error)),
+        pending::record(&target, &self.pending_lock(&target), Some(save_event), |event| {
+            self.record_event(store, document, event, receipt, bytes)
+        })?.ok_or_else(|| Error::other("missing automatic history event"))
+    }
+
+    pub(crate) fn recover_pending(
+        &self, store: &mut WorkspaceStore, stamp: [u8; 32], format: DocumentFormat, hash: [u8; 32],
+        read_source: impl FnOnce() -> io::Result<(SaveReceipt, Vec<u8>)>,
+    ) -> io::Result<()> {
+        let Some(document) = self.lookup(stamp)? else { return Ok(()) };
+        let target = self.pending_path_for_hash(&document, format, hash)?;
+        // Avoid opening the source or taking the write lock on ordinary saves.
+        if read_pending_event(&target)?.is_none() {
+            return Ok(());
+        }
+        pending::record(&target, &self.pending_lock(&target), None, |event| {
+            let (receipt, bytes) = read_source()?;
+            if receipt.format != format || <[u8; 32]>::from(Sha256::digest(&bytes)) != hash {
+                return Err(Error::new(ErrorKind::InvalidData, "pending history source differs"));
             }
-            Ok(())
-        })
+            self.record_event(store, &document, event, &receipt, &bytes)
+        })?;
+        Ok(())
+    }
+
+    fn pending_lock(&self, target: &Path) -> PathBuf {
+        target.with_file_name(format!("history-pending-v1-{}.lock", self.workspace.get()))
+    }
+
+    fn record_event(
+        &self, store: &mut WorkspaceStore, document: &str, event: &str, receipt: &SaveReceipt, bytes: &[u8],
+    ) -> io::Result<()> {
+        let history_error = |error: HistoryError| Error::other(format!("{error:?}"));
+        let history = WorkspaceHistory::open(store, self.workspace).map_err(history_error)?;
+        match history.record_verified(document, event, receipt, bytes) {
+            Ok(()) => {}
+            Err(HistoryError::Backend(jueony_document_history_gix::Error::VersionExists)) => {
+                if history.read(document, receipt.format, event).map_err(history_error)?.as_deref() != Some(bytes) {
+                    return Err(Error::new(ErrorKind::InvalidData, "pending history event bytes differ"));
+                }
+            }
+            Err(error) => return Err(history_error(error)),
+        }
+        Ok(())
     }
 }
 
@@ -366,6 +398,32 @@ mod tests {
             let mut editor = open();
             let version = editor.open_file(path.clone()).unwrap();
             assert_eq!(editor.workspace_history_document_id(version, &mut store, workspace).unwrap().as_deref(), Some(permanent.as_str()));
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0.."원본".len() }, replacement: "미저장 편집",
+            }).unwrap();
+            let policy_store = WorkspaceStore::open(scratch.path()).unwrap();
+            let work_root = policy_store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let policy = WorkspaceMutations::for_workspace(work_root, scratch.path(), workspace).unwrap();
+            let relative = crate::workspaces::FolderRelativePath::parse(Path::new(path.file_name().unwrap())).unwrap();
+            for protect_parent in [false, true] {
+                let ticket = policy.prepare_edit(relative.clone()).unwrap();
+                let protect = |enabled| {
+                    if protect_parent {
+                        policy.protect_directory(&crate::workspaces::FolderRelativePath::root(), enabled)
+                    } else {
+                        policy.protect_file(&relative, enabled)
+                    }
+                };
+                protect(true).unwrap();
+                let result: io::Result<()> = policy.commit_existing(ticket, || {
+                    panic!("protected save must not reach history recovery")
+                });
+                assert!(result.is_err());
+                assert_eq!(fs::read(&path).unwrap(), failed_bytes);
+                assert_eq!(read_pending_event(&pending).unwrap().as_deref(), Some(pending_event.as_str()));
+                protect(false).unwrap();
+            }
             let mut prior_event = None;
             for _ in 0..2 {
                 let (receipt, event) = editor.save_document_with_automatic_history(version, None, &mut store, workspace).unwrap();
@@ -376,24 +434,32 @@ mod tests {
                 let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
                 let saved = fs::read(&path).unwrap();
                 assert_eq!(history.read(&permanent, format, &event).unwrap().unwrap(), saved);
-                if prior_event.is_none() {
-                    println!(
-                        "format={extension} bytes_match={} pending_event_recovered={} initial_sha256={} retry_sha256={}",
-                        saved == failed_bytes,
-                        event == pending_event,
-                        hex(&Sha256::digest(&failed_bytes)),
-                        hex(&Sha256::digest(&saved)),
-                    );
-                }
-                if saved == failed_bytes && prior_event.is_none() {
-                    assert_eq!(event, pending_event);
-                    assert!(!pending.exists());
-                } else if saved != failed_bytes && prior_event.is_none() {
-                    assert_ne!(event, pending_event);
-                    assert_eq!(read_pending_event(&pending).unwrap().as_deref(), Some(pending_event.as_str()));
-                }
+                assert_ne!(saved, failed_bytes);
+                assert_ne!(event, pending_event);
+                assert_eq!(history.read(&permanent, format, &pending_event).unwrap().unwrap(), failed_bytes);
+                assert!(!pending.exists());
+                let mut reopened = open();
+                let reopened_version = reopened.open_file(path.clone()).unwrap();
+                assert_eq!(reopened.source_text(reopened_version, crate::DocumentSourceLocation::Body(paragraph)).unwrap(), "미저장 편집");
                 prior_event = Some(event);
             }
+
+            let backend = scratch.path().join(format!("DocumentHistory/workspace-{}.git/jueony-history.lock", workspace.get()));
+            let writer_unavailable = fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&backend).unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "다시 ",
+            }).unwrap();
+            let (_, failed) = editor.save_document_with_automatic_history(version, None, &mut store, workspace).unwrap();
+            assert!(failed.is_err());
+            let blocked_bytes = fs::read(&path).unwrap();
+            let blocked = Registry::open(&mut store, workspace).unwrap()
+                .pending_path(&permanent, format, &blocked_bytes).unwrap();
+            let blocked_event = read_pending_event(&blocked).unwrap().unwrap();
+            let (receipt, failed) = editor.save_document_with_automatic_history(version, None, &mut store, workspace).unwrap();
+            assert_eq!(receipt.version, version);
+            assert!(failed.is_err());
+            assert_eq!(read_pending_event(&blocked).unwrap().as_deref(), Some(blocked_event.as_str()));
+            drop(writer_unavailable);
 
             let saved = fs::read(&path).unwrap();
             let replacement = root.join("replacement");
@@ -421,6 +487,8 @@ mod tests {
             assert_ne!(permanent, rebound);
             let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
             assert_eq!(history.read(&permanent, format, &event).unwrap(), None);
+            assert_eq!(history.read(&permanent, format, &blocked_event).unwrap(), None);
+            assert_eq!(read_pending_event(&blocked).unwrap().as_deref(), Some(blocked_event.as_str()));
             assert_eq!(history.read(&rebound, format, &event).unwrap().unwrap(), fs::read(&path).unwrap());
 
             let outside = scratch.path().join(format!("outside.{extension}"));

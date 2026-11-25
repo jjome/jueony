@@ -2079,13 +2079,20 @@ impl Jueony {
             None => self.host.bound_save_path(version)?,
         };
         let authorization = authorize(store, workspace, selected);
+        let recovery = if new_path.is_none() && authorization.is_ok() {
+            Registry::open(store, workspace)
+                .and_then(|registry| self.host.recover_bound_history(version, store, &registry))
+        } else {
+            Ok(())
+        };
         self.host.save_with_automatic_history(version, new_path, |receipt, bytes, before, after| {
             let _parent = authorization?;
             let _current_parent = authorize(store, workspace, &receipt.path)?;
             let registry = Registry::open(store, workspace)?;
             let after = after.ok_or_else(|| std::io::Error::other("missing verified file stamp"))?;
             let document = registry.advance(before, after)?;
-            registry.record_save(store, &document, receipt, bytes)
+            let recorded = registry.record_save(store, &document, receipt, bytes);
+            recovery.and(recorded)
         })
     }
 

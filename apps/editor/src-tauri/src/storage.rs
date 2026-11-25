@@ -202,6 +202,12 @@ impl DocumentFile {
         self.fingerprint.is_some()
     }
 
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn bound_content_hash(&self) -> Option<[u8; 32]> {
+        self.fingerprint.map(|fingerprint| fingerprint.hash)
+    }
+
     /// HWT bytes are owned and validated by the separate template workspace.
     /// Grant a user-selected copy target without admitting HWT into HWP opening.
     pub fn open_hwt_copy(path: PathBuf) -> io::Result<Self> {

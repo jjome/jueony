@@ -2612,6 +2612,50 @@ fn section_page_setup_recording_keeps_edit_and_publication_atomic() {
             history(false);
             assert_eq!(current().2, before);
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            let old = store.load_recording(workspace, name).unwrap().unwrap();
+            let definition = store.list(workspace).unwrap().into_iter().find(|item| item.name() == name).unwrap();
+            let mut competitor = DocumentMacro::default();
+            competitor.add_replacement("원본", "선점").unwrap();
+            let baseline = std::fs::read(&records).unwrap();
+            let mut concurrent: serde_json::Value = serde_json::from_slice(&baseline).unwrap();
+            let entries = concurrent["definitions"].as_array_mut().unwrap();
+            entries.iter_mut().find(|entry| entry["name"] == name).unwrap()["recipe"] =
+                serde_json::to_value(&competitor).unwrap();
+            let changed = serde_json::to_vec(&concurrent).unwrap();
+            let path = records.clone();
+            let published = changed.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || std::fs::write(path, published).unwrap())));
+            let unchanged = stamp();
+            run(true, true);
+            assert_eq!(stamp(), unchanged);
+            assert_eq!(current().2, before);
+            assert!(matches!(store.save_reviewed_recording(&definition, Some(&old), &old),
+                Err(jueony_editor_native::macro_store::MacroStoreError::ChangedRecording)));
+            assert!(matches!(store.insert_recording_for_reviewed_definition(&definition, &competitor),
+                Err(jueony_editor_native::macro_store::MacroStoreError::NameInUse)));
+            assert!(store.save_recording(workspace, name, &competitor).is_ok());
+            assert_eq!(std::fs::read(&records).unwrap(), changed);
+            std::fs::write(&records, &baseline).unwrap();
+
+            let mut next = after;
+            next.margins.left = PageLength(after.margins.left.0 + 300);
+            set_macro_test_input(Some(&crate::page_setup_dialog::format_mm(next.margins.left)));
+            run(true, true);
+            assert_eq!(stamp(), unchanged);
+            assert_eq!(current().2, before);
+            assert_eq!(std::fs::read(&records).unwrap(), baseline);
+
+            set_macro_test_input(Some(&crate::page_setup_dialog::format_mm(after.margins.left)));
+            run(true, true);
+            assert_eq!(current().2, after);
+            assert_eq!(std::fs::read(&records).unwrap(), baseline);
+            let replacement = scratch.path().join(format!("paper-rerecorded.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(replacement.clone()).unwrap();
+            let reopened = editor.open_file(replacement).unwrap();
+            assert_eq!(editor.section_page_setup(reopened, section), Ok(after));
+            history(false);
+            assert_eq!(current().2, before);
         }
         set_macro_test_input(None);
     });
@@ -2688,6 +2732,38 @@ fn section_background_recording_rolls_back_when_publication_fails() {
             assert_eq!(current().1, color);
             assert_eq!(std::fs::read(&path).unwrap(), saved);
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            window.state.preview.borrow_mut().restore_history(false);
+            let prior = current();
+            let old = store.load_recording(workspace, "a-background").unwrap().unwrap();
+            let gate = records_dir.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            set_macro_test_input(Some("#CFE5FA"));
+            let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+            run(true, true);
+            drop(lock);
+            assert_eq!(current(), prior);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            window.state.preview.borrow_mut().restore_history(true);
+            assert_eq!(current().1, color);
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current().1, before.1);
+            let prior = current();
+            set_macro_test_input(Some("#D8E8F0"));
+            run(true, true);
+            assert_eq!(current(), prior);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            set_macro_test_input(Some("#CFE5FA"));
+            run(true, true);
+            assert_eq!(current().1, color);
+            assert_eq!(store.load_recording(workspace, "a-background").unwrap().unwrap(), old);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            let replacement = scratch.path().join(format!("background-replaced.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(replacement.clone()).unwrap();
+            let reopened = editor.open_file(replacement).unwrap();
+            assert_eq!(editor.section_solid_background(reopened, 0), Ok(color));
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current().1, before.1);
+            set_macro_test_input(None);
         }
     });
 }

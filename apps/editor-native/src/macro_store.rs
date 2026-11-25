@@ -41,6 +41,7 @@ pub enum MacroStoreError {
     NameInUse,
     WrongWorkspace,
     ChangedDefinition,
+    ChangedRecording,
     UnsupportedSchema(u32),
     CorruptSnapshot,
     TooLarge,
@@ -59,6 +60,7 @@ impl fmt::Display for MacroStoreError {
             InvalidDefinition(error) => return write!(output, "{error}"),
             InvalidRecording => "기록된 명령과 변수 선언을 확인하세요.",
             NameInUse => "이 업무에 같은 이름의 반복 치환 정의가 있습니다.",
+            ChangedRecording => "승인한 업무 기록이 바뀌었습니다. 목록을 다시 확인하세요.",
             ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
             UnsupportedSchema(_) => "이 버전의 반복 치환 정의를 열 수 없습니다.",
             CorruptSnapshot => "저장된 반복 치환 정의를 확인할 수 없습니다.",
@@ -177,6 +179,12 @@ impl MacroDefinitionImport {
 
 pub struct MacroStore {
     directory: PathBuf,
+}
+
+enum RecordingWrite<'a> {
+    Insert,
+    AllowIdentical,
+    SaveReviewed(Option<&'a DocumentMacro>),
 }
 
 impl MacroStore {
@@ -304,17 +312,30 @@ impl MacroStore {
     pub fn save_recording(
         &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
-        self.save_recording_entry(workspace, name, recipe, true)
+        self.save_recording_entry(workspace, name, recipe, RecordingWrite::AllowIdentical)
     }
 
     pub fn insert_recording(
         &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
-        self.save_recording_entry(workspace, name, recipe, false)
+        self.save_recording_entry(workspace, name, recipe, RecordingWrite::Insert)
     }
 
     pub fn insert_recording_for_reviewed_definition(
         &self, destination: &MacroDefinition, recipe: &DocumentMacro,
+    ) -> Result<(), MacroStoreError> {
+        self.write_recording_for_reviewed_definition(destination, recipe, RecordingWrite::Insert)
+    }
+
+    /// Publishes a manual re-recording only while its reviewed definition and recipe still match.
+    pub fn save_reviewed_recording(
+        &self, destination: &MacroDefinition, expected: Option<&DocumentMacro>, recipe: &DocumentMacro,
+    ) -> Result<(), MacroStoreError> {
+        self.write_recording_for_reviewed_definition(destination, recipe, RecordingWrite::SaveReviewed(expected))
+    }
+
+    fn write_recording_for_reviewed_definition(
+        &self, destination: &MacroDefinition, recipe: &DocumentMacro, write: RecordingWrite<'_>,
     ) -> Result<(), MacroStoreError> {
         let workspace = destination.workspace();
         let _directory = CheckedDirectory::open_for_store(&self.directory)?;
@@ -322,11 +343,11 @@ impl MacroStore {
         if !self.list(workspace)?.contains(destination) {
             return Err(MacroStoreError::ChangedDefinition);
         }
-        self.insert_recording(workspace, destination.name(), recipe)
+        self.save_recording_entry(workspace, destination.name(), recipe, write)
     }
 
     fn save_recording_entry(
-        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro, allow_identical: bool,
+        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro, write: RecordingWrite<'_>,
     ) -> Result<(), MacroStoreError> {
         if !valid_name(name) {
             return Err(MacroStoreError::InvalidName);
@@ -340,8 +361,13 @@ impl MacroStore {
         let _writer = lock_writers(&lock)?;
         let previous = snapshot_bytes(&path)?;
         let mut recordings = decode_recordings(previous.as_deref(), workspace)?;
-        let insertion = match recordings.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
-            Ok(index) if allow_identical && &recordings[index].recipe == recipe => return Ok(()),
+        let position = recordings.binary_search_by(|entry| entry.name.as_str().cmp(name));
+        let existing = position.ok().map(|index| &recordings[index].recipe);
+        if matches!(write, RecordingWrite::SaveReviewed(expected) if expected != existing) {
+            return Err(MacroStoreError::ChangedRecording);
+        }
+        let insertion = match position {
+            Ok(index) if !matches!(write, RecordingWrite::Insert) && &recordings[index].recipe == recipe => return Ok(()),
             Ok(_) => return Err(MacroStoreError::NameInUse),
             Err(index) => index,
         };

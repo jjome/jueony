@@ -5393,9 +5393,6 @@ impl WindowState {
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let record = matches!(action, MacroLibraryAction::RecordBackground(_));
                     let saved = store.load_recording(workspace, definition.name())?;
-                    if record && saved.is_some() {
-                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
-                    }
                     let tab = self.active_document_tab();
                     let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
@@ -5423,7 +5420,7 @@ impl WindowState {
                         return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                        store.save_reviewed_recording(definition, saved.as_ref(), recipe)
                     });
                     let result = self.preview.borrow_mut().apply_background_recording(proposal.approve(), publish)
                         .map_err(|_| "승인한 구역 배경을 적용하지 못했습니다.")?;
@@ -5439,9 +5436,6 @@ impl WindowState {
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let record = matches!(action, MacroLibraryAction::RecordSection(_));
                     let saved = store.load_recording(workspace, definition.name())?;
-                    if record && saved.is_some() {
-                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
-                    }
                     let tab = self.active_document_tab();
                     let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
@@ -5468,7 +5462,7 @@ impl WindowState {
                         return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                        store.save_reviewed_recording(definition, saved.as_ref(), recipe)
                     });
                     let result = self.preview.borrow_mut().apply_section_macro(proposal.approve(), publish)
                         .map_err(|_| "승인한 구역 변경을 적용하지 못했습니다.")?;

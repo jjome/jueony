@@ -1,5 +1,6 @@
 use super::*;
 use crate::preview::ManualTargetKind;
+use jueony_editor_native::macro_store::MacroDefinition;
 use jueony_editor_native::{
     macro_replay::manual_model::{ApprovedManualTransmission},
     model_runtime::{GenerationRequest, institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request}},
@@ -13,6 +14,7 @@ pub(super) struct PendingManualModel {
     store: MacroStore,
     kind: ManualTargetKind,
     request: ApprovedManualTransmission,
+    save_as: Option<String>,
 }
 
 const CHANGED: &str = "승인한 업무, 기록, 탭 또는 문서 대상이 바뀌었습니다.";
@@ -20,7 +22,7 @@ const CHANGED: &str = "승인한 업무, 기록, 탭 또는 문서 대상이 바
 impl WindowState {
     pub(super) fn start_manual_macro_model(
         &self, hwnd: HWND, directory: PathBuf, workspace: WorkspaceId, revision: u64,
-        store: MacroStore, name: &str,
+        store: MacroStore, definition: &MacroDefinition, save: bool,
     ) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             if self.model_session.has_request() || self.model_session.has_review() {
@@ -28,12 +30,39 @@ impl WindowState {
             }
             let tab = self.active_document_tab().map_or(0, |tab| tab.get());
             let tab_epoch = self.manual_model_tab_epoch.get();
-            let (kind, prepared) = {
+            let (kind, mut prepared) = {
                 let preview = self.preview.borrow();
                 [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
-                    preview.prepare_manual_model(&store, name, context).ok().map(|request| (kind, request))
+                    preview.prepare_manual_model(&store, definition.name(), context).ok().map(|request| (kind, request))
                 }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 빈 행·열 편집 기록을 선택하세요.")?
+            };
+            let save_as = if save {
+                if !prepared.can_save_table() {
+                    return Err("별도 저장은 빈 행·열 기록에서만 사용할 수 있습니다.".into());
+                }
+                let Some(name) = crate::story_dialog::edit_single_line(hwnd, "AI 재생 기록 저장 대상",
+                    "같은 업무의 정의 이름 또는 새 이름을 입력하세요.", "")? else { return Ok(()) };
+                current_macro_workspace(&mut WorkspaceStore::open(&directory)?, workspace, revision)?;
+                if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED.into()); }
+                if store.load_recording(workspace, &name)?.is_some() {
+                    return Err("같은 이름에 이미 업무 기록이 있습니다.".into());
+                }
+                if !store.list(workspace)?.iter().any(|target| target.name() == name) {
+                    let body: Vec<_> = format!("‘{name}’ 빈 업무 정의를 먼저 만들까요?\n이후 재생을 취소해도 정의는 남습니다.")
+                        .encode_utf16().chain([0]).collect();
+                    if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("새 업무 정의 확인"),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION) } != IDYES {
+                        return Ok(());
+                    }
+                    current_macro_workspace(&mut WorkspaceStore::open(&directory)?, workspace, revision)?;
+                    if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED.into()); }
+                    store.save(workspace, &name, definition.needle_template(), definition.replacement_template())?;
+                }
+                prepared = prepared.with_table_recording_destination(&store, &name).map_err(|_| CHANGED)?;
+                Some(name)
+            } else {
+                None
             };
             let fixed_prompt = prepared.request_preview().map_err(|_| CHANGED)?;
             let provider = self.last_provider.get();
@@ -77,7 +106,7 @@ impl WindowState {
                     })
             })?;
             self.manual_model.replace(Some(PendingManualModel {
-                directory, workspace, workspace_revision: revision, tab_epoch, store, kind, request,
+                directory, workspace, workspace_revision: revision, tab_epoch, store, kind, request, save_as,
             }));
             self.set_notice(hwnd, "AI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             Ok(())
@@ -89,7 +118,7 @@ impl WindowState {
 
     pub(super) fn finish_manual_macro_model(&self, hwnd: HWND, pending: PendingManualModel, text: &str) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let PendingManualModel { directory, workspace, workspace_revision, tab_epoch, store, kind, request } = pending;
+            let PendingManualModel { directory, workspace, workspace_revision, tab_epoch, store, kind, request, save_as } = pending;
             let mut workspaces = WorkspaceStore::open(&directory)?;
             current_macro_workspace(&mut workspaces, workspace, workspace_revision)?;
             let current_context = || {
@@ -100,7 +129,10 @@ impl WindowState {
             let current = current_context()?;
             let review = self.preview.borrow().accept_manual_model_response(request, text, &store, &current)
                 .map_err(|_| "AI 응답이 승인한 계획과 다르거나 문서 대상이 변경됐습니다.")?;
-            let (before, after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
+            let (before, mut after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
+            if let Some(name) = &save_as {
+                after.push_str(&format!("\n\n업무 기록 저장 이름: {name}"));
+            }
             if !crate::model_dialog::confirm_manual_macro_model(hwnd, &before, &after)? {
                 return Ok(());
             }
@@ -113,11 +145,11 @@ impl WindowState {
                 return Err("한글 입력 조합 또는 반영 대기 중이라 기록 적용을 취소했습니다.".into());
             }
             let approved = review.approve();
-            self.preview.borrow_mut().apply_manual_model(approved, &store, &current)
+            self.preview.borrow_mut().apply_manual_model(approved, &store, &current, save_as.as_deref())
                 .map_err(|_| "문서 대상이 변경됐거나 편집할 수 없습니다.")?;
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
-            self.set_notice(hwnd, "승인한 기록을 재생했습니다.");
+            self.set_notice(hwnd, if save_as.is_some() { "승인한 편집과 업무 기록을 함께 저장했습니다." } else { "승인한 기록을 재생했습니다." });
             Ok(())
         })();
         if let Err(error) = result {

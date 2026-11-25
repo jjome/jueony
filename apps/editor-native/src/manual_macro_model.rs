@@ -1,5 +1,5 @@
 use super::*;
-use crate::macro_store::{MacroStore, MacroStoreError};
+use crate::macro_store::{MacroDefinition, MacroStore, MacroStoreError};
 use crate::workspaces::WorkspaceId;
 use serde::{Deserialize, Serialize};
 
@@ -78,7 +78,7 @@ pub struct PreparedManualRequest {
     name: String,
     recipe: DocumentMacro,
     plan: Plan,
-    save_as: Option<String>,
+    save_as: Option<MacroDefinition>,
 }
 
 pub struct ApprovedManualTransmission(PreparedManualRequest);
@@ -116,14 +116,17 @@ impl PreparedManualRequest {
     }
 
     pub fn with_table_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
-        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. })
-            || !store.list(self.context.workspace).map_err(ManualModelError::Store)?
-                .iter().any(|definition| definition.name() == name)
+        if !matches!(self.plan.steps[0], Step::InsertEmptyRow { .. } | Step::InsertEmptyColumn { .. } | Step::DeleteEmptyRow { .. } | Step::DeleteEmptyColumn { .. })
         {
-            return Err(ManualModelError::ChangedContext);
+            return Err(ManualModelError::InvalidPlan);
         }
-        self.save_as = Some(name.to_owned());
+        self.save_as = Some(store.list(self.context.workspace).map_err(ManualModelError::Store)?
+            .into_iter().find(|definition| definition.name() == name).ok_or(ManualModelError::ChangedContext)?);
         Ok(self)
+    }
+
+    pub fn can_save_table(&self) -> bool {
+        matches!(self.context.target, ManualTarget::Table(_))
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {
@@ -200,7 +203,7 @@ impl ApprovedManualTransmission {
     ) -> Result<ManualReplayReview, ManualModelError> {
         if response.len() > 512 || serde_json::from_str::<Plan>(response).ok() != Some(self.0.plan) {
             return Err(ManualModelError::InvalidPlan);
-        }
+        };
         self.0.check(store, editor, current)?;
         Ok(ManualReplayReview(self.0))
     }
@@ -239,17 +242,21 @@ impl ApprovedManualReplay {
     pub fn apply_and_save_table_as(
         self, store: &MacroStore, editor: &mut Jueony, current: &ManualContext, name: &str,
     ) -> Result<DocumentVersion, ManualModelError> {
-        if self.0.save_as.as_deref() != Some(name) {
+        let Some(destination) = self.0.save_as.as_ref().filter(|definition| definition.name() == name) else {
             return Err(ManualModelError::ChangedContext);
-        }
+        };
         self.0.check(store, editor, current)?;
         let ManualTarget::Table(cell) = current.target else { return Err(ManualModelError::InvalidPlan) };
         let version = current.version;
-        let publish = |recipe: &DocumentMacro| store.insert_recording_for_existing_definition(current.workspace, name, recipe);
+        let publish = |recipe: &DocumentMacro| store.insert_recording_for_reviewed_definition(destination, recipe);
         let result = match self.0.plan.steps[0] {
             Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell.table, current.format, publish)),
             Step::InsertEmptyColumn { .. } => self.0.recipe.preview_simple_table_column(editor, version, cell, current.format)
+                .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
+            Step::DeleteEmptyRow { .. } => self.0.recipe.preview_empty_table_row_delete(editor, version, cell, current.format)
+                .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
+            Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             _ => return Err(ManualModelError::InvalidPlan),
         };

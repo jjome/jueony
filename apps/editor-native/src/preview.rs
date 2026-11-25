@@ -3757,8 +3757,11 @@ impl Preview {
         request.accept_response(text, store, &self.editor, current)
     }
 
-    pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext) -> Result<(), ManualModelError> {
-        let version = approved.apply(store, &mut self.editor, current)?;
+    pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext, save_as: Option<&str>) -> Result<(), ManualModelError> {
+        let version = match save_as {
+            Some(name) => approved.apply_and_save_table_as(store, &mut self.editor, current, name)?,
+            None => approved.apply(store, &mut self.editor, current)?,
+        };
         self.cancel_pending_input();
         match &current.target {
             ManualTarget::Body(_) => {

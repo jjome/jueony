@@ -4523,10 +4523,11 @@ impl WindowState {
             };
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions, &recordings)? else { return Ok(None) };
             match action {
-                MacroLibraryAction::RequestManualModel(index) => {
+                MacroLibraryAction::RequestManualModel(index) | MacroLibraryAction::RequestManualModelSave(index) => {
                     let definition = definitions.get(index).ok_or("정의 목록에서 기록을 다시 선택하세요.")?;
                     let store = store.ok_or("업무 기록 저장소를 찾을 수 없습니다.")?;
-                    self.start_manual_macro_model(hwnd, directory, workspace, revision, store, definition.name());
+                    self.start_manual_macro_model(hwnd, directory, workspace, revision, store, definition,
+                        matches!(action, MacroLibraryAction::RequestManualModelSave(_)));
                     Ok(None)
                 }
                 MacroLibraryAction::ExportManual(index) => {

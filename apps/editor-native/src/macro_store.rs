@@ -313,15 +313,16 @@ impl MacroStore {
         self.save_recording_entry(workspace, name, recipe, false)
     }
 
-    pub(crate) fn insert_recording_for_existing_definition(
-        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
+    pub(crate) fn insert_recording_for_reviewed_definition(
+        &self, destination: &MacroDefinition, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
+        let workspace = destination.workspace();
         let _directory = CheckedDirectory::open_for_store(&self.directory)?;
         let _definitions = lock_writers(&self.workspace_path(workspace, "lock")?)?;
-        if !self.list(workspace)?.iter().any(|definition| definition.name() == name) {
-            return Err(MacroStoreError::InvalidEntry);
+        if !self.list(workspace)?.contains(destination) {
+            return Err(MacroStoreError::ChangedDefinition);
         }
-        self.insert_recording(workspace, name, recipe)
+        self.insert_recording(workspace, destination.name(), recipe)
     }
 
     fn save_recording_entry(

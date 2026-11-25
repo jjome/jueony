@@ -259,6 +259,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_outline(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::paragraph_outline::OutlineReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_outline_review(&target, scope).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::Outline(target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -357,6 +368,9 @@ impl ModelSession {
             PendingDocumentEdit::StyleCreate(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_style_creation(tab, target).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::Outline(target) => next_style_scope()
+                .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())

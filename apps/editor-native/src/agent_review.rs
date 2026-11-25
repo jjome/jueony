@@ -60,6 +60,8 @@ mod desktop_tests;
 mod next_paragraph_style_tests;
 #[path = "agent_review/next_paragraph_style.rs"]
 pub(crate) mod next_paragraph_style;
+#[path = "agent_review/paragraph_outline.rs"]
+pub(crate) mod paragraph_outline;
 #[cfg(all(test, windows))]
 #[path = "agent_review/style_rename_tests.rs"]
 mod style_rename_tests;
@@ -277,7 +279,7 @@ impl ApprovedAgentEdit {
     }
 }
 
-fn document_error(error: DocumentError) -> AgentEditError {
+pub(crate) fn document_error(error: DocumentError) -> AgentEditError {
     match error {
         DocumentError::DocumentNotFound => AgentEditError::StaleDocument,
         DocumentError::StaleVersion => AgentEditError::StaleRevision,

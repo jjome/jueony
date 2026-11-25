@@ -425,6 +425,33 @@ impl WindowState {
         Ok((Some(tab), self.formatting_workspace().map_err(|error| error.to_string())?))
     }
 
+    pub(super) fn capture_agent_outline(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::paragraph_outline::OutlineReview>, String> {
+        let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let scope = self.next_style_scope()?;
+        let (_, outline) = self.preview.borrow().current_paragraph_outline().map_err(|error| format!("{error:?}"))?;
+        let levels: Vec<_> = (0..7).filter(|&level| outline.supports_level(level)).map(|level| (level + 1).to_string()).collect();
+        let label = format!("구역 개요 {} · 지원 수준 {} · 해제 0", outline.definition_id, levels.join(", "));
+        let Some(value) = crate::story_dialog::edit_single_line(hwnd, "AI 문단 개요 수준", &label, "")
+            .map_err(|error| error.to_string())? else { return Ok(None) };
+        let level = match value.trim().parse::<u8>() {
+            Ok(0) => None,
+            Ok(level) if outline.supports_level(level - 1) => Some(level - 1),
+            _ => return Err("기존 구역 개요의 지원 수준을 입력하세요.".into()),
+        };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &target) || self.next_style_scope()? != scope {
+            return Err("선택 중 문서나 업무가 바뀌었습니다.".into());
+        }
+        preview.prepare_outline_review(outline.definition_id, level, scope).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn review_agent_outline(&self, hwnd: HWND, target: crate::agent_review::paragraph_outline::OutlineReview) {
+        let staged = self.next_style_scope().and_then(|scope| self.model_session.prepare_outline(&self.preview.borrow(), scope, target));
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn capture_agent_next_style(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::next_paragraph_style::NextStyleReview>, String> {

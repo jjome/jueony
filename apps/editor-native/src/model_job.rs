@@ -33,6 +33,7 @@ pub(crate) enum ModelOutput {
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -68,6 +69,7 @@ pub(crate) enum OpenAiEditRequest {
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    Outline(crate::agent_review::paragraph_outline::OutlineReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
     ReplacePrimaryChar(crate::agent_review::ReplacePrimaryTarget, String),
 }
@@ -96,6 +98,7 @@ impl OpenAiEditRequest {
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
+            Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
             Self::ReplacePrimaryChar(_, prompt) => prompt,
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
@@ -253,6 +256,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiStyleCreate(target, comparison)),
                 OpenAiEditRequest::NextStyle(target) => provider.generate_next_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
+                OpenAiEditRequest::Outline(target) => provider.generate_outline(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiOutline(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
                 OpenAiEditRequest::ReplacePrimaryChar(target, expected) => {

@@ -265,6 +265,35 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_outline_review(
+        &self, definition: u16, level: Option<u8>, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::paragraph_outline::OutlineReview, crate::agent_review::AgentEditError> {
+        self.current_paragraph_outline().map_err(crate::agent_review::document_error)?;
+        let review = crate::agent_review::paragraph_outline::OutlineReview::prepare(
+            &self.editor, self.version, self.caret, definition, level, self.preferred_format(), scope,
+        )?;
+        review.preflight(&self.editor)?;
+        Ok(review)
+    }
+
+    pub(crate) fn check_outline_review(
+        &self, review: &crate::agent_review::paragraph_outline::OutlineReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        self.current_paragraph_outline().map_err(crate::agent_review::document_error)?;
+        review.check(&self.editor, self.version, self.caret, scope)
+    }
+
+    pub(crate) fn apply_outline_review(
+        &mut self, review: crate::agent_review::paragraph_outline::OutlineReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        self.check_outline_review(&review, scope)?;
+        let version = review.approve().apply(&mut self.editor, self.version, self.caret, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn check_reviewed_style_rename(
         &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_rename::RenameReview,
     ) -> Result<(), crate::agent_review::AgentEditError> {

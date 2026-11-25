@@ -4,6 +4,131 @@ use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a011_outline_release_menu() {
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, workspaces::{WorkspaceCommand, WorkspaceStore}};
+    on_test_desktop("OpenAiOutlineRelease", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "로컬 업무 비공개" }).unwrap();
+        state.load_view_profile(profile);
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":ModelSelection::openai(MODEL.into()).unwrap().destination(),
+            "uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+        let text = seed.paste_body(blank, at, at, "로컬 원문이웃 구역").unwrap().version;
+        let split = seed.insert_section_break(text, TextPosition { paragraph, byte: "로컬 원문".len() }).unwrap();
+        let remote = split.caret.paragraph;
+        let (plain, remote_style) = seed.create_paragraph_style(split.version, 0, "로컬 이웃 스타일").unwrap();
+        let plain = seed.set_paragraph_style(plain, remote, remote_style).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (scenario, source_level, requested, goal) in [
+                ("deny-send", None, "2", Some(1)), ("decline", None, "2", Some(1)),
+                ("apply", None, "2", Some(1)), ("clear", Some(1), "0", None),
+            ] {
+                let native = seed.open_document(&seed.encode_document(plain, format).unwrap()).unwrap();
+                let native = seed.set_paragraph_outline(native, paragraph, source_level).unwrap();
+                let definition = seed.paragraph_outline(native, paragraph).unwrap().definition_id;
+                let bytes = seed.encode_document(native, format).unwrap();
+                let input = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(input.clone())));
+                let version = || state.preview.borrow().text_snapshot().unwrap().version;
+                let before = version();
+                let invoke = || super::super::super::window_tabs_test::answer_single_line_dialog(
+                    &window, MenuCommand::ModelParagraphOutline, "AI 문단 개요 수준", Some(requested));
+                if scenario == "deny-send" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert_eq!(version(), before);
+                    continue;
+                }
+                let reply = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"local_outline",
+                    "name":"set_paragraph_outline","arguments":"{\"slot\":0}",
+                }]}).to_string();
+                let (port, wire, server) = openai_server(reply.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                server.join().unwrap();
+                assert_eq!(payload["input"], OpenAiResponses::OUTLINE_PROMPT);
+                assert_eq!(payload["tools"][0]["parameters"], json!({
+                    "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
+                    "required":["slot"],"additionalProperties":false
+                }));
+                for private in ["로컬 원문", "로컬 업무 비공개", "로컬 이웃 스타일"] {
+                    assert!(!payload.to_string().contains(private));
+                }
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                let accept = scenario != "decline";
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(timer, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+                let [_, old, new] = OBSERVED.take().unwrap();
+                assert!(new.contains(&format!("개요 정의 {definition}")));
+                assert_ne!(old, new);
+                let mut message = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, accept);
+                if queued {
+                    unsafe { DispatchMessageW(&message); }
+                    assert_eq!(version().revision, before.revision + 1);
+                    let check = |label: &str, level| {
+                        let output = scratch.path().join(format!("{scenario}-{label}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let mut reopened = jueony_editor_native::open();
+                        let saved = reopened.open_file(output).unwrap();
+                        let outline = reopened.paragraph_outline(saved, paragraph).unwrap();
+                        assert_eq!((outline.definition_id, outline.level), (definition, level));
+                        assert_eq!(reopened.paragraph(saved, paragraph), Ok("로컬 원문"));
+                        assert_eq!(reopened.paragraph(saved, remote), Ok("이웃 구역"));
+                        assert_eq!(reopened.paragraph_style(saved, remote), Ok(remote_style));
+                    };
+                    check("applied", goal);
+                    menu(owner, MenuCommand::Undo);
+                    check("undo", source_level);
+                } else {
+                    assert_eq!(version(), before);
+                }
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}
+
 unsafe extern "system" fn drive_next_style_picker(owner: HWND, _: u32, timer: usize, _: u32) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_UP};
     unsafe {

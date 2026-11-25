@@ -266,7 +266,7 @@ fn native_html_clipboard_replaces_one_body_selection_in_both_formats() {
         let runs = [("가", false), ("🚀", true), ("나", false)];
         let send = |bytes| {
             SYNTHETIC_HTML.set(Some(bytes));
-            window_tabs_test::shortcut(state, hwnd, VK_V.0, true, false);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Paste as usize)), None) };
             assert!(SYNTHETIC_HTML.take().is_none());
         };
         let key = |key, control, shift| window_tabs_test::shortcut(state, hwnd, key, control, shift);
@@ -276,56 +276,68 @@ fn native_html_clipboard_replaces_one_body_selection_in_both_formats() {
             assert_eq!(editor.paste_inline_body(blank, range(3, 7), &runs), Err(DocumentError::StaleVersion));
             assert_eq!(editor.paste_inline_body(version, range(4, 7), &runs), Err(DocumentError::InvalidRange));
             assert_eq!(editor.encode_document(version, format).unwrap(), original);
-            let path = scratch.path().join(format!("html.{ext}"));
-            std::fs::write(&path, &original).unwrap();
-            state.open_document_path(hwnd, path.clone());
-            focus(hwnd);
-            window.draw_initial_frame().unwrap();
-            key(VK_RIGHT.0, false, false);
-            key(VK_RIGHT.0, false, false);
-            key(VK_LEFT.0, false, true);
-            let snapshot = || {
-                let preview = state.preview.borrow();
-                let text = preview.text_snapshot().unwrap();
-                (text.text.to_owned(), text.caret, text.anchor, text.version)
-            };
-            let before = snapshot();
-            assert_eq!((before.0.as_str(), before.1, before.2), ("한🙂글", 3, Some(7)));
-            for payload in [
-                synthetic_html("<b>잘린"),
-                synthetic_html("<table><tr><td>거절</td></tr></table>"),
-                vec![0; 256 * 1024 + 1],
-            ] {
-                send(payload);
-                assert_eq!(snapshot(), before);
-                assert_eq!(std::fs::read(&path).unwrap(), original);
-                state.paint(hwnd);
-                assert_eq!(state.paint_error.get(), None);
-            }
-            key(VK_Z.0, true, false);
-            assert_eq!(snapshot(), before);
-            send(synthetic_html("<p>가<strong>🚀</strong><script src='https://invalid.example/'>bad()</script><img src='https://invalid.example/img'/>나</p>"));
-            let after = snapshot();
-            assert_eq!((after.0.as_str(), after.1, after.2), ("한가🚀나글", 13, None));
-            assert_eq!(after.3.revision, before.3.revision + 1);
-            let mut reopened = open();
-            let check_saved = |reopened: &mut Jueony, expected, offsets: &[(usize, FontWeight)]| {
-                assert_saved(&window, reopened, &path, &[expected]);
-                let version = reopened.open_document(&std::fs::read(&path).unwrap()).unwrap();
-                for &(offset, weight) in offsets {
-                    assert_eq!(reopened.body_character_format_at(version, at(0, offset)).unwrap().weight, weight);
+            for reverse in [false, true] {
+                let path = scratch.path().join(format!("html-{reverse}.{ext}"));
+                std::fs::write(&path, &original).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                focus(hwnd);
+                window.draw_initial_frame().unwrap();
+                key(VK_RIGHT.0, false, false);
+                if reverse {
+                    key(VK_RIGHT.0, false, false);
+                    key(VK_LEFT.0, false, true);
+                } else {
+                    key(VK_RIGHT.0, false, true);
                 }
-            };
-            let expected = [(0, FontWeight::Regular), (3, FontWeight::Regular), (6, FontWeight::Bold),
-                (10, FontWeight::Regular), (13, FontWeight::Regular)];
-            check_saved(&mut reopened, "한가🚀나글", &expected);
-            key(VK_Z.0, true, false);
-            check_saved(&mut reopened, "한🙂글", &[(3, FontWeight::Regular)]);
-            key(VK_Z.0, true, false);
-            assert_eq!(snapshot().0, "한🙂글");
-            key(VK_Y.0, true, false);
-            check_saved(&mut reopened, "한가🚀나글", &expected);
-            println!("{ext}: HTML fragment rejected before edit or replaced reverse selection with bold; Undo/Redo and reopen verified");
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    let text = preview.text_snapshot().unwrap();
+                    (text.text.to_owned(), text.caret, text.anchor, text.version)
+                };
+                let before = snapshot();
+                assert_eq!((before.0.as_str(), before.1, before.2),
+                    if reverse { ("한🙂글", 3, Some(7)) } else { ("한🙂글", 7, Some(3)) });
+                let mut bad_utf8 = synthetic_html("<b>🚀</b>");
+                let invalid = bad_utf8.iter().position(|&byte| byte == 0xf0).unwrap();
+                bad_utf8[invalid] = 0xff;
+                for payload in [
+                    synthetic_html("<b>잘린"),
+                    bad_utf8,
+                    synthetic_html("<table><tr><td>거절</td></tr></table>"),
+                    synthetic_html("<img src='https://invalid.example/img'/>"),
+                    vec![0; 256 * 1024 + 1],
+                ] {
+                    send(payload);
+                    assert_eq!(snapshot(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    state.paint(hwnd);
+                    assert_eq!(state.paint_error.get(), None);
+                }
+                key(VK_Z.0, true, false);
+                assert_eq!(snapshot(), before);
+                send(synthetic_html("<p>가<strong>&#x1F680;</strong><script src='https://invalid.example/'>bad()</script><img src='https://invalid.example/img'/>&hellip;</p>"));
+                let after = snapshot();
+                assert_eq!((after.0.as_str(), after.1, after.2), ("한가🚀…글", 13, None));
+                assert_eq!(after.3.revision, before.3.revision + 1);
+                let mut reopened = open();
+                let check_saved = |reopened: &mut Jueony, expected, offsets: &[(usize, FontWeight)]| {
+                    assert_saved(&window, reopened, &path, &[expected]);
+                    let version = reopened.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    for &(offset, weight) in offsets {
+                        assert_eq!(reopened.body_character_format_at(version, at(0, offset)).unwrap().weight, weight);
+                    }
+                };
+                let expected = [(0, FontWeight::Regular), (3, FontWeight::Regular), (6, FontWeight::Bold),
+                    (10, FontWeight::Regular), (13, FontWeight::Regular)];
+                check_saved(&mut reopened, "한가🚀…글", &expected);
+                key(VK_Z.0, true, false);
+                check_saved(&mut reopened, "한🙂글", &[(3, FontWeight::Regular)]);
+                key(VK_Z.0, true, false);
+                assert_eq!(snapshot().0, "한🙂글");
+                key(VK_Y.0, true, false);
+                check_saved(&mut reopened, "한가🚀…글", &expected);
+                println!("{ext}: Paste command, reverse={reverse}, UTF-8 rejection and entity readback with Undo/Redo");
+            }
         }
     });
 }
@@ -377,7 +389,7 @@ fn native_html_clipboard_preserves_unsupported_cell_and_body_span() {
                     assert!(!before.5.is_empty());
                 }
                 SYNTHETIC_HTML.set(Some(synthetic_html("<b>바뀌면 안 됨</b>")));
-                key(VK_V.0, true, false);
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Paste as usize)), None) };
                 assert!(SYNTHETIC_HTML.take().is_none());
                 assert_eq!(current(), before);
                 key(VK_Z.0, true, false);

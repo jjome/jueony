@@ -39,7 +39,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<(String, bool)>, ClipboardError
         return Err(InvalidText);
     }
     let fragment = html.get(first - start..last - start).ok_or(InvalidText)?;
-    let wrapped = format!("<clipboard>{}</clipboard>", fragment.replace("&nbsp;", "&#160;"));
+    // Translate only the named entities supported in the inline format.
+    let fragment = fragment.replace("&nbsp;", "&#160;")
+        .replace("&hellip;", "&#8230;")
+        .replace("&mdash;", "&#8212;");
+    let wrapped = format!("<clipboard>{fragment}</clipboard>");
     let options = roxmltree::ParsingOptions { nodes_limit: 2048, ..Default::default() };
     let document = roxmltree::Document::parse_with_options(&wrapped, options).map_err(|_| InvalidText)?;
     let root = document.root_element();
@@ -227,6 +231,11 @@ mod tests {
     fn html_clipboard_offsets_and_inert_resources() {
         let input = envelope("<div>한 <strong>🙂&amp;</strong><script src='https://invalid.example/'>unsafe()</script><img src='https://invalid.example/a'/><a href='https://invalid.example/b'>글&nbsp;</a></div>");
         assert_eq!(decode(&input).unwrap(), [("한 ".into(), false), ("🙂&".into(), true), ("글\u{a0}".into(), false)]);
+        let embedded = envelope("<p>한<strong>&#x1F680;&hellip;</strong>&mdash;&amp;mdash;</p>");
+        assert_eq!(decode(&embedded).unwrap(), [
+            ("한".into(), false), ("🚀…".into(), true), ("—&mdash;".into(), false),
+        ]);
+        assert_eq!(decode(&envelope("<b>&undeclared;</b>")), Err(ClipboardError::InvalidText));
         let mut invalid = envelope("🙂");
         let fragment = invalid.windows(4).position(|bytes| bytes == "🙂".as_bytes()).unwrap();
         let field = invalid.windows(14).position(|bytes| bytes == b"StartFragment:").unwrap() + 14;

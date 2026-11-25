@@ -486,6 +486,20 @@ impl Host {
         self.editing.join_paragraphs(doc, version, first)
     }
 
+    pub(crate) fn section_break_fingerprint(
+        &self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<[u8; 32], DocumentError> {
+        self.current_document(version)?.engine_document().section_break_fingerprint(rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+            byte: at.byte,
+        }).map_err(|error| match error {
+            rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
+                DocumentError::InvalidRange,
+            rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+            _ => DocumentError::EngineFailure,
+        })
+    }
+
     pub(crate) fn insert_section_break(
         &mut self, version: DocumentVersion, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {

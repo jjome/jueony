@@ -115,6 +115,15 @@ impl PngBodyPageAppendPreview {
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
+/// Read-only approval evidence for a specific body section and caret.
+#[derive(Debug)]
+pub struct SectionBreakPreview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    at: TextPosition,
+    before: [u8; 32],
+}
+
 /// A read-only source and a distinct destination bound to their exact revisions.
 #[derive(Debug)]
 pub struct PngBodyPageTransferPreview {
@@ -526,6 +535,27 @@ impl Jueony {
     /// history entry. The receipt's caret is at the start of the new section.
     pub fn insert_section_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.insert_section_break(version, at)
+    }
+
+    /// Reviews an interior body caret for a section split without editing the document.
+    pub fn preview_section_break(
+        &self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<SectionBreakPreview, DocumentError> {
+        let before = self.host.section_break_fingerprint(version, at)?;
+        Ok(SectionBreakPreview { owner: self.host_identity(), version, at, before })
+    }
+
+    /// Applies a reviewed split only at the still-current body caret.
+    pub fn apply_section_break(
+        &mut self, approval: SectionBreakPreview, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approval.owner, &self.identity) || approval.version != version || approval.at != at {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.host.section_break_fingerprint(version, at)? != approval.before {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.insert_section_break(version, at)
     }
 
     /// Captures the supported physical page and its current hide flags.

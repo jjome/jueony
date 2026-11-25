@@ -2099,6 +2099,13 @@ impl Document {
 
     /// Splits inside a plain body paragraph and starts a new section with the
     /// current section's page setup. The resulting caret is at the new start.
+    /// Read-only fingerprint of the exact section accepted by manual section splitting.
+    pub fn section_break_fingerprint(&self, at: TextPosition) -> Result<[u8; 32], EditDocumentError> {
+        self.inner.section_break_fingerprint(at)
+    }
+
+    /// Splits inside a plain body paragraph and starts a new section with the
+    /// current section's page setup. The resulting caret is at the new start.
     pub fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.insert_section_break(at)
     }

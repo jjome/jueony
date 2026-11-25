@@ -52,6 +52,8 @@ fn native_openai_a011_outline_release_menu() {
                 let native = seed.open_document(&seed.encode_document(plain, format).unwrap()).unwrap();
                 let native = seed.set_paragraph_outline(native, paragraph, source_level).unwrap();
                 let definition = seed.paragraph_outline(native, paragraph).unwrap().definition_id;
+                let remote_outline = seed.paragraph_outline(native, remote).unwrap();
+                let definitions = seed.paragraph_numbering_definition_count(native).unwrap();
                 let bytes = seed.encode_document(native, format).unwrap();
                 let input = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&input, &bytes).unwrap();
@@ -102,7 +104,7 @@ fn native_openai_a011_outline_release_menu() {
                 let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, accept);
                 if queued {
-                    unsafe { DispatchMessageW(&message); }
+                    unsafe { DispatchMessageW(&message); DispatchMessageW(&message); }
                     assert_eq!(version().revision, before.revision + 1);
                     let check = |label: &str, level| {
                         let output = scratch.path().join(format!("{scenario}-{label}.{ext}"));
@@ -114,10 +116,13 @@ fn native_openai_a011_outline_release_menu() {
                         assert_eq!(reopened.paragraph(saved, paragraph), Ok("로컬 원문"));
                         assert_eq!(reopened.paragraph(saved, remote), Ok("이웃 구역"));
                         assert_eq!(reopened.paragraph_style(saved, remote), Ok(remote_style));
+                        assert_eq!(reopened.paragraph_outline(saved, remote), Ok(remote_outline));
+                        assert_eq!(reopened.paragraph_numbering_definition_count(saved), Ok(definitions));
                     };
                     check("applied", goal);
                     menu(owner, MenuCommand::Undo);
                     check("undo", source_level);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                 } else {
                     assert_eq!(version(), before);
                 }
@@ -242,7 +247,7 @@ fn native_openai_a013_numbering_clone_release_menu() {
                 let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, accept);
                 if queued {
-                    unsafe { DispatchMessageW(&message); }
+                    unsafe { DispatchMessageW(&message); DispatchMessageW(&message); }
                     assert_eq!(version().revision, before.revision + 1);
                     let check = |label: &str, numbering, definitions| {
                         let output = scratch.path().join(format!("{scenario}-{label}.{ext}"));
@@ -260,6 +265,7 @@ fn native_openai_a013_numbering_clone_release_menu() {
                     check("applied", Some(ParagraphNumbering { definition_id: count + 1, level: 0 }), count + 1);
                     menu(owner, MenuCommand::Undo);
                     check("undo", None, count);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                 } else if scenario != "stale-tab" {
                     assert_eq!(version(), before);
                 } else {

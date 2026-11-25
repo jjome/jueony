@@ -575,7 +575,7 @@ fn different_paper_body_page_is_a_separate_section_in_one_history_entry() {
         let source_before = editor.encode_document(source, format).unwrap();
         for boundary in [0, 2] {
             assert!(matches!(editor.preview_body_page_removal(target, boundary), Err(DocumentError::Unsupported)));
-            assert!(matches!(editor.preview_body_page_paper_paste(source, boundary, target, 1), Err(DocumentError::Unsupported)));
+            assert!(matches!(editor.preview_body_page_removal(source, boundary), Err(DocumentError::Unsupported)));
         }
         assert!(matches!(editor.preview_body_page_paper_paste(source, 1, source, 1), Err(DocumentError::InvalidRange)));
 
@@ -690,7 +690,11 @@ fn different_paper_body_page_approval_binds_independent_editing_hosts() {
         let mut origin = open();
         let mut foreign = open();
         let mut destination = open();
-        let source = origin.open_document(&source_bytes).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let source_ext = if format == rhwp_wrap::DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let source_path = scratch.path().join(format!("source.{source_ext}"));
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        let source = origin.open_file(source_path.clone()).unwrap();
         let unrelated = foreign.open_document(&source_bytes).unwrap();
         let target = destination.open_document(&target_bytes).unwrap();
         assert_eq!(source, unrelated);
@@ -717,5 +721,50 @@ fn different_paper_body_page_approval_binds_independent_editing_hosts() {
         assert_eq!(destination.page_layout(restored, 0..3).unwrap().total_pages, 3);
         assert_eq!(destination.undo(restored), Err(DocumentError::HistoryUnavailable));
         assert_eq!(origin.paragraph(source, at.paragraph).unwrap(), "복사본문");
+
+        let (app_format, ext) = match format {
+            rhwp_wrap::DocumentFormat::Hwp => (DocumentFormat::Hwp, "hwp"),
+            rhwp_wrap::DocumentFormat::Hwpx => (DocumentFormat::Hwpx, "hwpx"),
+        };
+        let original = origin.encode_document(source, app_format).unwrap();
+        let pristine = destination.encode_document(restored, app_format).unwrap();
+        let wrong_format = match format {
+            rhwp_wrap::DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwpx,
+            rhwp_wrap::DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwp,
+        };
+        let foreign_format = foreign.open_document(&target_doc.encode(wrong_format).unwrap()).unwrap();
+        let one_page = origin.open_document(&fixture("한 쪽", &[]).encode(format).unwrap()).unwrap();
+        assert!(origin.body_page_paper_source(one_page, 0).is_err());
+        let mut target = restored;
+        for (source_page, expected) in [(0, "처음"), (2, "끝")] {
+            let owner = Paragraph { section: 0, index: source_page as usize };
+            assert_eq!(origin.body_page_paper_source(source, source_page), Ok(owner));
+            assert!(origin.preview_body_page_removal(source, source_page).is_err());
+            assert!(origin.preview_body_page_text_copy(source, source_page, source, at).is_err());
+            assert!(origin.preview_body_page_weight_copy(source, source_page, 0..expected.len(), at).is_err());
+            assert!(foreign.preview_body_page_paper_paste_from(&origin, source, source_page, foreign_format, 1).is_err());
+
+            let approval = destination.preview_body_page_paper_paste_from(&origin, source, source_page, target, 1).unwrap();
+            assert_eq!(approval.source_text(), expected);
+            assert!(approval.restores_target_paper());
+            let applied = destination.apply_body_page_paper_paste_from(&origin, approval).unwrap();
+            assert_eq!(applied.version.revision, target.revision + 1);
+            let output = scratch.path().join(format!("source-edge-{source_page}.{ext}"));
+            destination.save_new_file(applied.version, output.clone()).unwrap();
+            let saved = std::fs::read(&output).unwrap();
+            let reopened = destination.open_file(output).unwrap();
+            assert_eq!(destination.page_layout(reopened, 0..4).unwrap().total_pages, 4);
+            assert_eq!(destination.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), expected);
+            assert_eq!(destination.section_page_setup(reopened, 1), origin.section_page_setup(source, 0));
+            assert_eq!(destination.section_page_setup(reopened, 0), destination.section_page_setup(reopened, 2));
+            let undone = destination.undo(applied.version).unwrap();
+            assert_eq!(destination.encode_document(undone, app_format).unwrap(), pristine);
+            assert_eq!(destination.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = destination.redo(undone).unwrap();
+            assert_eq!(destination.encode_document(redone, app_format).unwrap(), saved);
+            assert_eq!(origin.encode_document(source, app_format).unwrap(), original);
+            assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+            target = destination.undo(redone).unwrap();
+        }
     }
 }

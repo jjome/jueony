@@ -540,6 +540,12 @@ impl Host {
         }
     }
 
+    pub(crate) fn body_page_paper_source(&self, version: DocumentVersion, page: u32) -> Result<Paragraph, DocumentError> {
+        let paragraph = self.current_document(version)?.engine_document()
+            .body_page_paper_source(page).map_err(|_| DocumentError::Unsupported)?;
+        Ok(Paragraph { section: paragraph.section, index: paragraph.paragraph })
+    }
+
     pub(crate) fn preview_body_page_paper_paste(
         &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
     ) -> Result<rhwp_wrap::BodyPagePaperPaste, DocumentError> {

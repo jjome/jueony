@@ -26,6 +26,11 @@ impl BodyPagePaperPaste {
 }
 
 impl EngineDocument {
+    pub(crate) fn body_page_paper_source(&self, page: u32) -> Result<BodyParagraph, EditDocumentError> {
+        self.opened_format.ok_or(EditDocumentError::UnsupportedContent)?;
+        self.plain_body_page_for_paste(page)
+    }
+
     pub(crate) fn preview_body_page_paper_paste(
         &self, source: &Self, source_page: u32, target_page: u32,
     ) -> Result<BodyPagePaperPaste, EditDocumentError> {
@@ -35,7 +40,7 @@ impl EngineDocument {
         let target = self.plain_body_page_for_paste(target_page)?;
         let restores_target_paper = target_page + 1 < self.core.page_count();
         let sections_added = if restores_target_paper { 2 } else { 1 };
-        let source_owner = source.preview_body_page_removal(source_page)?;
+        let source_owner = source.plain_body_page_for_paste(source_page)?;
         let raw_plan = source.core.get_page_body_deletion_plan_native(source_page).map_err(|_| unsupported)?;
         let raw_plan: Value = serde_json::from_str(&raw_plan).map_err(|_| unsupported)?;
         let token = raw_plan["token"].as_str().ok_or(unsupported)?;
@@ -61,7 +66,7 @@ impl EngineDocument {
         }
         Ok(BodyPagePaperPaste {
             page: target_page, format, token: plan["token"].as_str().ok_or(unsupported)?.to_owned(),
-            restores_target_paper, source_paper, target_paper, source_text: source_owner.text().to_owned(), expected_pages, source_data,
+            restores_target_paper, source_paper, target_paper, source_text: source.core.document().sections[source_owner.section].paragraphs[source_owner.paragraph].text.clone(), expected_pages, source_data,
         })
     }
 

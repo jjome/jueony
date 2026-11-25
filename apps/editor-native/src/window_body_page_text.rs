@@ -8,6 +8,7 @@ pub(super) struct CapturedBodyPageText {
     version: DocumentVersion,
     page: u32,
     len: usize,
+    paper_only: bool,
 }
 
 enum PageTextPaste {
@@ -34,13 +35,22 @@ impl PageTextPaste {
 impl WindowState {
     pub(super) fn capture_body_page_text(&self, hwnd: HWND) {
         self.body_page_text.set(None);
-        let captured = self.preview.borrow().capture_body_page_text_source();
+        let (captured, paper_only) = {
+            let preview = self.preview.borrow();
+            match preview.capture_body_page_text_source() {
+                Ok(captured) => (Ok(captured), false),
+                Err(_) => (preview.capture_body_page_paper_source(), true),
+            }
+        };
         let Ok((version, page, len)) = captured else {
             return self.set_notice(hwnd, "지원되는 중간 쪽의 일반 본문에 선택 없이 캐럿을 놓으세요.");
         };
         self.body_page_text.set(Some(CapturedBodyPageText {
-            tab: self.active_document_tab(), version, page, len,
+            tab: self.active_document_tab(), version, page, len, paper_only,
         }));
+        if paper_only {
+            return self.set_notice(hwnd, "첫 쪽 또는 마지막 쪽 본문을 기억했습니다. 다른 탭에서 원본 용지 유지 붙이기를 사용하세요.");
+        }
         self.set_notice(hwnd, "쪽 본문을 기억했습니다. 같은 탭에서는 텍스트를, 다른 탭에서는 원본 용지를 유지해 붙일 수 있습니다.");
     }
 
@@ -104,6 +114,9 @@ impl WindowState {
         let Some(captured) = self.body_page_text.get() else {
             return self.set_notice(hwnd, "먼저 현재 쪽 본문을 기억하세요.");
         };
+        if captured.paper_only {
+            return self.set_notice(hwnd, "이 쪽은 다른 탭의 원본 용지 유지 붙이기에서 사용할 수 있습니다.");
+        }
         if self.active_document_tab() != captured.tab {
             return self.set_notice(hwnd, "본문을 기억한 문서 탭에서만 삽입할 수 있습니다.");
         }
@@ -307,9 +320,10 @@ mod tests {
 
             state.cycle_document_tab(hwnd, false);
             assert_eq!(state.active_document_tab(), source_tab);
-            for (page, target_text) in [(0, "대상첫"), (2, "대상끝")] {
-                place_caret(state, "복사본문");
+            for (page, target_text, source_text) in [(0, "대상첫", "원본첫"), (2, "대상끝", "원본끝")] {
+                place_caret(state, source_text);
                 dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+                assert!(state.body_page_text.get().is_some_and(|captured| captured.paper_only && captured.page == page));
                 state.cycle_document_tab(hwnd, false);
                 assert_eq!(state.active_document_tab(), target_tab);
                 let before = place_caret(state, target_text);
@@ -328,7 +342,7 @@ mod tests {
                     assert!(editor.section_page_setup(reopened, 2).is_err());
                     assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 2 }).unwrap(), "대상끝");
                 }
-                assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), source_text);
                 dispatch(hwnd, MenuCommand::Undo);
                 let restored = {
                     let preview = state.preview.borrow();
@@ -367,7 +381,11 @@ mod tests {
             );
             assert_ne!(source_tab, target_tab);
             assert_eq!(
-                origin.capture_body_page_text_source(),
+                if source.paper_only {
+                    origin.capture_body_page_paper_source()
+                } else {
+                    origin.capture_body_page_text_source()
+                },
                 Ok((source.version, source.page, source.len)),
                 "{format:?} {reply:?}: source version, display, and complete body ownership",
             );

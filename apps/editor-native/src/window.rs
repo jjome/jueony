@@ -194,6 +194,9 @@ use crate::{
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_cell_find_test.rs"]
 mod cell_find_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_comparison_test.rs"]
+mod comparison_test;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -3295,11 +3298,12 @@ impl WindowState {
     }
 
     fn compare_document(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
         let tab = self.active_document_tab();
-        let path = match file_dialog::open_document(hwnd) {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let selected = comparison_test::PICKER_RESULT.take().map_or_else(|| file_dialog::open_document(hwnd), Ok);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests")))]
+        let selected = file_dialog::open_document(hwnd);
+        let path = match selected {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),

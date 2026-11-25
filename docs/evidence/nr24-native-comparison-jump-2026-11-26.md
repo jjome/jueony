@@ -6,4 +6,18 @@
 
 Windows GNU Rust 1.93.1과 기존 오프라인 의존성으로 제품 `main.rs`를 `rustc --crate-type bin --emit metadata`로 검사했다. 별도 표적 하니스는 `comparison_text.rs`를 그대로 포함해 `display.exe --test-threads=1 --nocapture comparison_text::`로 실행한다. HWP/HWPX 합성 파일에서 본문 주소, 추가 전용 문단 제외, 정렬 주소, 평면 표 2행 1열, 변경된 버전 및 닫힌 상대 거절을 검사한다. 표 비교는 원본 파일 바이트, 두 인코딩과 빈 Undo 이력도 대조한다.
 
-작업트리의 무시 경로 `build/rhwp-wrap/nr24-compare-jump`에 하니스·명령 스크립트와 로그가 있다. 실제 비교창 마우스 선택·취소와 탭 전환은 실행하지 않았다.
+작업트리의 무시 경로 `build/rhwp-wrap/nr24-compare-jump`에 하니스·명령 스크립트와 로그가 있다.
+
+## 파일 메뉴 진입점 회귀
+
+`run_file_command`가 이미 `file_prompt`를 설정하고 TSF를 정리한다. 비교 명령의 같은 플래그 검사는 제거했다. 바깥 재진입 가드와 비교창 승인 시점의 탭·버전 검사는 유지한다.
+
+회귀는 메뉴가 호출하는 `run_file_command`에 `FileCommand::CompareBody`를 전달한다. 격리 데스크톱에서는 Shell 선택기의 폴더 변경 콜백을 받지 못해 실제 Shell 선택 완료를 확인할 수 없었다. 테스트에서만 선택기의 결과로 합성 절대 경로 또는 취소를 공급한다. 파일 열기와 비교, 목록·닫기·이동을 처리하는 HWND는 정규 코드를 사용한다. 탭 교체는 모달 중 기존 테스트 헬퍼로 강제한다.
+
+정규 Windows 빌드 환경에서 다음 표적을 실행한다. 이 작업트리에서는 기존 오프라인 Rust 캐시를 재사용한 `menu-isolated.ps1`로 해당 표적을 실행했다.
+
+```powershell
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests window::comparison_test::compare_body_menu_selects_cell_in_both_formats -- --ignored --exact --nocapture
+```
+
+`menu-isolated.log` 결과는 1건 통과다. HWP와 HWPX 각각에서 선택 결과 취소, HWND 비교창 취소, 2행 1열로 이동, 탭 교체 후 늦은 승인 거절, 문서 버전과 원본 파일 바이트 보존을 확인했다. 두 형식은 종료 시의 `WM_QUIT`가 다음 창에 전달되지 않도록 별도 메시지 큐에서 실행한다.

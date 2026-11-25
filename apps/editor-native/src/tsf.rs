@@ -818,7 +818,7 @@ mod tests {
         assert!(session.take_pending_edit_at(version, other).is_err());
         assert!(session.take_pending_edit(version, FIRST).is_err());
         assert_eq!(session.take_pending_edit_at(version, location).unwrap(), Some(LocatedPendingEdit {
-            expected: version, paragraph: location, bytes: 3..3, replacement: "가".into(), caret: 6,
+            expected: version, paragraph: location, bytes: 3..3, replacement: "가".into(), caret: 6, restored_anchor: None,
         }));
 
         // Same visible UTF-16 and selection still have a different geometry owner.
@@ -895,7 +895,7 @@ mod tests {
             store.UnadviseSink(&sink).unwrap();
         }
         assert_eq!(state.projection.borrow().pending_edit(version, FIRST).unwrap(), Some(PendingEdit {
-            expected: version, paragraph: FIRST, bytes: 3..3, replacement: "가".into(), caret: 6,
+            expected: version, paragraph: FIRST, bytes: 3..3, replacement: "가".into(), caret: 6, restored_anchor: None,
         }));
     }
 }

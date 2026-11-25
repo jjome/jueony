@@ -38,3 +38,36 @@ impl ScriptedComposition {
         unsafe { self.composition.OnEndComposition(None::<&ITfCompositionView>) }
     }
 }
+
+impl ScriptedComposition {
+    pub(crate) fn cancel_after_prior_write(
+        &self, at: i32, text: &str, selected: std::ops::Range<i32>,
+        preedit: &str, original: &str,
+    ) -> Result<()> {
+        let action = self.state.locks.borrow_mut().request(Access::ReadWrite, true, self.state.await_commit.get());
+        if action != LockAction::Grant {
+            return Err(Error::from_hresult(TS_E_SYNCHRONOUS));
+        }
+        // Model a TIP that batches an independent write and a composition in one lock.
+        let result = (|| {
+            let text: Vec<_> = text.encode_utf16().collect();
+            unsafe {
+                self.store.SetText(0, at, at, &text)?;
+                self.store.SetSelection(&[TS_SELECTION_ACP {
+                    acpStart: selected.start,
+                    acpEnd: selected.end,
+                    style: TS_SELECTIONSTYLE { ase: TS_AE_START, fInterimChar: BOOL(0) },
+                }])?;
+                assert!(self.composition.OnStartComposition(None::<&ITfCompositionView>)?.as_bool());
+                let preedit: Vec<_> = preedit.encode_utf16().collect();
+                self.store.SetText(0, selected.start, selected.end, &preedit)?;
+                self.composition.OnUpdateComposition(None::<&ITfCompositionView>, None::<&ITfRange>)?;
+                let original: Vec<_> = original.encode_utf16().collect();
+                self.store.SetText(0, selected.start, selected.start + preedit.len() as i32, &original)?;
+                self.composition.OnEndComposition(None::<&ITfCompositionView>)
+            }
+        })();
+        self.state.locks.borrow_mut().release();
+        result
+    }
+}

@@ -338,6 +338,15 @@ mod tests {
             assert_eq!(preview.apply_nested_word_with_save(approved, workspace, thread, |copy, version, path| {
                 save_called.set(true);
                 assert_eq!(copy.nested_cell_text(version, &address), Ok("가쪽"));
+                if format == DocumentFormat::Hwp {
+                    let layout = copy.page_layout(version, 0..1).unwrap();
+                    let page = &layout.pages[0];
+                    let mut altered = page.clone();
+                    let unrelated = altered.table_cells.iter_mut()
+                        .find(|cell| cell.table.anchor.index > address.anchor.index).unwrap();
+                    unrelated.bounds.y -= 4.0;
+                    assert!(!nested_word_hwp_readback::matches(page, &altered, &address));
+                }
                 std::fs::write(&path, b"occupied synthetic target").unwrap();
                 assert_eq!(copy.save_new_file(version, path), Err(jueony_editor_native::FileError::TargetExists));
                 Err(AgentEditError::PreflightSave)

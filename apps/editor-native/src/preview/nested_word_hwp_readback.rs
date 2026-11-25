@@ -1,7 +1,20 @@
 use jueony_editor_native::{DocumentPage, NestedCellAddress, PageRect};
 
-/// HWP can remove the four-DIP trailing gap after a nested text edit when
-/// reparsing stored line layout. Permit only that translation below the owner.
+// The observed HWP readback moves the entire tail up by 300 HWPUNIT.
+const TRAILING_SHIFT: f64 = 300.0 * 96.0 / 7200.0;
+const EPSILON: f64 = 1e-9;
+
+fn shifted(before: f64, after: f64) -> bool {
+    ((before - after) - TRAILING_SHIFT).abs() < EPSILON
+}
+
+fn contains(table: &PageRect, cell: &PageRect) -> bool {
+    cell.x >= table.x - EPSILON && cell.y >= table.y - EPSILON
+        && cell.x + cell.width <= table.x + table.width + EPSILON
+        && cell.y + cell.height <= table.y + table.height + EPSILON
+}
+
+/// Accept only the observed HWP translation of the flow below the owner.
 pub(super) fn matches(before: &DocumentPage, after: &DocumentPage, address: &NestedCellAddress) -> bool {
     let Some(owner) = address.path.first() else { return false };
     let Some(bottom) = before.table_cells.iter()
@@ -10,27 +23,36 @@ pub(super) fn matches(before: &DocumentPage, after: &DocumentPage, address: &Nes
     else {
         return false;
     };
-    fn restore_y(before: PageRect, after: &mut PageRect, bottom: f64) -> bool {
-        if before.y >= bottom && ((before.y - after.y) - 4.0).abs() < 1e-9 {
-            after.y = before.y;
-            true
-        } else {
-            false
-        }
-    }
     let mut normalized = after.clone();
+    let mut moved_text = false;
     for (left, right) in before.text.iter().zip(&mut normalized.text) {
-        if restore_y(left.bounds, &mut right.bounds, bottom)
-            && ((left.baseline_y - right.baseline_y) - 4.0).abs() < 1e-9
-        {
-            right.baseline_y = left.baseline_y;
+        if left.bounds.y < bottom {
+            continue;
         }
+        if !shifted(left.bounds.y, right.bounds.y) || !shifted(left.baseline_y, right.baseline_y) {
+            return false;
+        }
+        moved_text = true;
+        right.bounds.y = left.bounds.y;
+        right.baseline_y = left.baseline_y;
     }
     for (left, right) in before.tables.iter().zip(&mut normalized.tables) {
-        restore_y(*left, right, bottom);
+        if left.y >= bottom {
+            if !shifted(left.y, right.y) {
+                return false;
+            }
+            right.y = left.y;
+        }
     }
     for (left, right) in before.table_cells.iter().zip(&mut normalized.table_cells) {
-        restore_y(left.bounds, &mut right.bounds, bottom);
+        if left.bounds.y >= bottom {
+            if !shifted(left.bounds.y, right.bounds.y)
+                || !before.tables.iter().any(|table| table.y >= bottom && contains(table, &left.bounds))
+            {
+                return false;
+            }
+            right.bounds.y = left.bounds.y;
+        }
     }
-    before == &normalized
+    moved_text && before == &normalized
 }

@@ -168,6 +168,12 @@ pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box
     Ok(())
 }
 
+pub(crate) fn delete_saved_key(provider: ProviderId) -> Result<bool, Box<dyn std::error::Error>> {
+    let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
+    let Some(directory) = location.existing()? else { return Ok(false) };
+    Ok(CredentialStore::open(&directory)?.delete(provider)?)
+}
+
 pub(crate) struct ModelJob {
     cancellation: Cancellation,
     thread: JoinHandle<ModelResult>,

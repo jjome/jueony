@@ -98,6 +98,8 @@ mod window;
 mod workspace_chat_view;
 #[cfg(windows)]
 mod workspace_dialog;
+#[allow(dead_code)] // The left panel connects the control in a separate change.
+mod work_document_tree;
 #[cfg(windows)]
 mod workspace_session;
 

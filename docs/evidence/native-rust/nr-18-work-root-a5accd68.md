@@ -45,3 +45,11 @@ Windows GNU의 인증된 로컬 캐시로 `workspace_dialog.rs`, `folder_picker.
 기준 `532b532c`. `WorkspaceStore::list_work_root(workspace, relative)`는 업무 ID와 `FolderRelativePath::root()` 또는 펼칠 상대 폴더를 받는다. 최신 업무 스냅샷에 연결된 루트의 ID를 확인하고 해당 폴더의 핸들과 조상을 유지한 채 바로 아래 디렉터리 및 확장자가 HWP/HWPX인 일반 파일을 반환한다. 확장자는 대소문자를 구분하지 않으며 목록에서 문서를 열거나 구문을 검사하지 않는다. 폴더 우선, 같은 종류에서는 기존 상대경로 순서를 유지한다. 참고 자료의 `list_folder`와 연결 모델은 별도로 유지하되 `CheckedDirectory`의 기존 4,096개 열거 상한, 경로 한도, reparse 검사만 공유한다. 지원하지 않는 확장자는 목록에서 제외하고 reparse 등 안전 검사를 통과하지 못한 항목은 `skipped`에 포함한다.
 
 기존 Windows GNU 오프라인 의존성으로 단일 `workspaces` 표적을 링크하고 합성 자료만 실행했다. 27건 통과. 신규 회귀는 두 업무의 한글 하위 폴더, HWP/HWPX 대소문자, PDF의 참고 자료 목록 유지, 실제 NTFS junction의 숨김/직접 진입 거절, 루트 이동·같은 경로 교체·명시 해제, 이웃 업무 목록과 원본 바이트 보존을 확인했다. `build/rhwp-wrap/nr18-work-root-list-532b532c`의 `storage.ps1`, `storage.log`에 실행 기록이 있다. 공용 트리 연결과 정규 앱·설치본은 실행하지 않았다.
+
+## 왼쪽 Win32 작업 문서 트리 컨트롤
+
+기준 `9e4f3203`. 독립 `WorkDocumentTree`는 Win32 TreeView를 생성하고 실제 루트 디렉터리 이름을 표시한다. 펼치기 때만 `WorkspaceStore::list_work_root`를 호출해 하위 폴더와 HWP/HWPX를 추가한다. 문서 선택에서는 검증된 읽기 핸들로 파일 ID를 캡처한다. Enter 또는 현재 선택 항목 위의 더블클릭은 활성 업무·스냅샷과 파일 ID를 다시 확인한다. 업무 변경·루트 끊김·선택 뒤의 파일 교체는 열기 이벤트를 반환하지 않는다. 이벤트가 제공하는 열기 핸들은 부모 디렉터리를 잡고 있으므로 콜백에서 동기적으로 처리한다.
+
+01 연동은 `WorkDocumentTree::create(parent, id)`로 생성하고 `layout(x, y, width, height)`로 배치한다. 업무 전환, 작업 루트 설정·해제 및 명시 새로 고침 완료 뒤 최신 저장소로 `reload(&store)`를 호출한다. 프로필이 없어졌으면 컨트롤을 버린다. 소유자가 자신의 `WM_NOTIFY`에서 `notify(header, &fresh_store)`를 호출한다. `Selected(Some(relative))`는 문서 선택이고 `Selected(None)`은 폴더 또는 선택 해제다. `Open(OpenedWorkspaceFile)`은 검증된 읽기 핸들과 경로이며, 기존 문서 열기 흐름은 이 이벤트에서 호출한다. 열기 전에 이벤트를 지연시키거나 핸들을 먼저 버리면 다시 검증해야 한다. 펼치기 오류는 상태를 표시하고 Win32 알림 결과에 1을 반환한다. `window.rs` 및 `window_chat_pane.rs`는 변경하지 않았다. `main.rs`에는 독립 모듈 등록만 추가했다.
+
+격리 Windows GNU에서 전용 TreeView 하니스 1건 통과. 소유 HWND가 실제 알림을 받아 한글 루트·하위 폴더 펼치기, HWP/HWPX 선택 후 Enter 열기 콜백, 같은 경로의 파일 교체, 업무 전환, 루트 이동 후의 활성화 거절과 목록 비우기를 확인했다. 선택 파일은 읽기 콜백을 검증하는 합성 바이트다. 형식 파싱, 물리 마우스 더블클릭, 공용 패널과 실제 열기·편집 연결은 미검증이다. 첫 하니스에서 이전 래퍼가 기준 앱의 새 표 페이지 나누기 심볼을 제공하지 않아, 기준과 동일한 래퍼 소스의 기존 아티팩트로 교체했다. 전체 앱 링크는 실행하지 않았다. `build/rhwp-wrap/nr18-work-tree-9e4f3203/test.ps1` 및 `test-final.log`에 실제 실행 기록이 있다.

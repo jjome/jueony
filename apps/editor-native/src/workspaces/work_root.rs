@@ -138,6 +138,10 @@ impl OpenedWorkspaceFile {
     pub fn path(&self) -> &Path { &self.path }
 
     pub fn file(&self) -> &File { &self.file }
+
+    pub fn identity(&self) -> Result<LinkedFileIdentity, WorkspaceRootError> {
+        LinkedFileIdentity::read(&self.file).map_err(|error| LinkedFolderError::Io(error).into())
+    }
 }
 
 #[derive(Debug)]

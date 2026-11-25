@@ -56,13 +56,13 @@ impl EngineDocument {
         range.0.map(|index| {
             let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
             let mut page = TableCellPage { index, cells: Vec::new() };
-            self.collect_table_cells(&tree.root, false, None, &mut page.cells);
+            self.collect_table_cells(&tree.root, index, false, None, &mut page.cells);
             Ok(page)
         }).collect()
     }
 
     fn collect_table_cells(
-        &self, node: &RenderNode, in_body: bool,
+        &self, node: &RenderNode, page: u32, in_body: bool,
         enclosing: Option<(&ProjectedTableOwner, usize)>, cells: &mut Vec<ProjectedTableCell>,
     ) {
         if !node.visible || node.editor_only {
@@ -106,17 +106,23 @@ impl EngineDocument {
             })();
             if let Some((table, owner)) = resolved {
                 for child in &node.children {
-                    if let Some(cell) = project_cell(child, table, &owner) {
+                    if let Some(mut cell) = project_cell(child, table, &owner) {
                         let model_cell = cell.model_cell;
+                        if owner.ancestors.is_empty() && cell.rows.len() == 1 && cell.columns.len() == 1 {
+                            let address = crate::TableAddress { anchor: owner.anchor, control: owner.control };
+                            if !super::cell_geometry::is_direct_cell_owner_on_page(&self.core, address, table, model_cell, page) {
+                                cell.text.clear();
+                            }
+                        }
                         cells.push(cell);
-                        self.collect_table_cells(child, in_body, Some((&owner, model_cell)), cells);
+                        self.collect_table_cells(child, page, in_body, Some((&owner, model_cell)), cells);
                     }
                 }
             }
             return;
         }
         for child in &node.children {
-            self.collect_table_cells(child, in_body, enclosing, cells);
+            self.collect_table_cells(child, page, in_body, enclosing, cells);
         }
     }
 }
@@ -165,6 +171,12 @@ fn project_cell(node: &RenderNode, table: &Table, owner: &ProjectedTableOwner) -
     let rows = u32::from(cell.row)..u32::from(cell.row) + u32::from(cell.row_span);
     let columns = u32::from(cell.col)..u32::from(cell.col) + u32::from(cell.col_span);
     if !rows.contains(&u32::from(rendered.row)) || !columns.contains(&u32::from(rendered.col)) {
+        return None;
+    }
+    if owner.ancestors.is_empty() && rows.len() == 1 && columns.len() == 1
+        && (rendered.row_span != 1 || rendered.col_span != 1
+            || table.cell_index_at(cell.row, cell.col) != Some(model_cell))
+    {
         return None;
     }
     let mut text = Vec::new();

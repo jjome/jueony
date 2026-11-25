@@ -400,13 +400,13 @@ mod tests {
     }
 }
 
-/// Supplemental findings for cells with a nested owner or a merged grid span.
+/// Supplemental findings for runs with a verified table and cell owner.
 /// Legacy layout findings retain their existing coordinates and cell indices.
 pub mod projected_cells {
     use super::{DocumentError, Edges, Jueony, LayoutAuditReport, MAX_PAGES,
         MAX_CELL_PAIR_CHECKS, MAX_ISSUES, MAX_OVERLAP_CELLS_PER_PAGE, PageRect};
     use rhwp_wrap::{ProjectedTableCell, ProjectedTableOwner, Rect, TableCellPage};
-    use std::ops::Range;
+    use std::{collections::HashSet, ops::Range};
 
     const EDGE_TOLERANCE: f64 = 0.01;
     const MAX_RUN_CHECKS: usize = 16_384;
@@ -524,6 +524,12 @@ pub mod projected_cells {
             let coordinate = coordinates(cell)?;
             let (paragraph, byte, run_bounds) = match &issue.kind {
                 Kind::TextOutside { paragraph, characters, bounds } => {
+                    if !extended(cell) && (cell.page_fragment
+                        || page.cells.iter().filter(|candidate| same_direct_cell(candidate, cell)).count() != 1
+                        || contains(edges(cell.bounds)?, edges(*bounds)?))
+                    {
+                        return None;
+                    }
                     let run = cell.text.iter().find(|run| run.paragraph == *paragraph
                         && run.characters == *characters && run.bounds == *bounds)?;
                     ((*paragraph).try_into().ok()?, run.byte_start.try_into().ok()?, Some(run.bounds))
@@ -552,18 +558,37 @@ pub mod projected_cells {
         !cell.owner.ancestors.is_empty() || cell.rows.len() > 1 || cell.columns.len() > 1
     }
 
+    #[cfg(windows)]
+    fn same_direct_cell(first: &ProjectedTableCell, second: &ProjectedTableCell) -> bool {
+        first.owner == second.owner && (first.model_cell == second.model_cell
+            || (first.rows == second.rows && first.columns == second.columns))
+    }
+
     fn inspect(page: &TableCellPage, report: &mut Report, pairs: &mut usize, runs: &mut usize) {
         report.limited |= page.cells.len() > MAX_OVERLAP_CELLS_PER_PAGE;
         let mut cells: Vec<_> = page.cells.iter().take(MAX_OVERLAP_CELLS_PER_PAGE)
             .filter_map(|cell| edges(cell.bounds).map(|bounds| (cell, bounds))).collect();
+        let mut owners = HashSet::new();
+        let mut coordinates = HashSet::new();
+        let mut ambiguous_owners = HashSet::new();
+        let mut ambiguous_coordinates = HashSet::new();
+        let complete_scan = page.cells.len() <= MAX_OVERLAP_CELLS_PER_PAGE;
+        let direct_key = |cell: &ProjectedTableCell| (cell.owner.anchor.section, cell.owner.anchor.paragraph, cell.owner.control);
+        for cell in page.cells.iter().take(MAX_OVERLAP_CELLS_PER_PAGE).filter(|cell| !extended(cell)) {
+            let owner = (direct_key(cell), cell.model_cell);
+            let coordinate = (direct_key(cell), cell.rows.start, cell.columns.start);
+            if !owners.insert(owner) { ambiguous_owners.insert(owner); }
+            if !coordinates.insert(coordinate) { ambiguous_coordinates.insert(coordinate); }
+        }
         cells.sort_by(|(a, _), (b, _)| key(a).cmp(&key(b)));
         for group in cells.chunk_by(|a, b| a.0.owner == b.0.owner) {
-            if !group.iter().any(|(cell, _)| extended(cell)) {
-                continue;
-            }
+            let check_pairs = group.iter().any(|(cell, _)| extended(cell));
             for (offset, &(cell, bounds)) in group.iter().enumerate() {
                 // A page fragment has a page-cut boundary, which need not enclose the entire run.
-                if extended(cell) && !cell.page_fragment {
+                if !cell.page_fragment && (extended(cell) || (complete_scan
+                    && !ambiguous_owners.contains(&(direct_key(cell), cell.model_cell))
+                    && !ambiguous_coordinates.contains(&(direct_key(cell), cell.rows.start, cell.columns.start))))
+                {
                     for run in &cell.text {
                         if *runs == 0 {
                             report.limited = true;
@@ -577,6 +602,7 @@ pub mod projected_cells {
                         }
                     }
                 }
+                if !check_pairs { continue; }
                 for &(other, other_bounds) in &group[offset + 1..] {
                     if *pairs == 0 {
                         report.limited = true;
@@ -713,6 +739,96 @@ pub mod projected_cells {
                     assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
                     println!("{format:?}: overflow on page {}, owner {:?}, clean page {}",
                         ordinal + 1, issue.cell.owner, clean_page + 1);
+                }
+            }
+        }
+
+        #[test]
+        fn g125_ordinary_cell_overflow_matches_exact_owner() {
+            use crate::DocumentFormat;
+            mod fixture {
+                use crate as api;
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/layout_audit_fixture.rs"));
+            }
+            let mut editor = crate::open();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                for narrow in 0..2 {
+                    let (bytes, tables) = fixture::ordinary_two_page_seed(narrow, format);
+                    let version = editor.open_document(&bytes).unwrap();
+                    let before = editor.encode_document(version, format).unwrap();
+                    let checked = super::super::audit_layout(&editor, version, 0..2).unwrap();
+                    let report = audit(&editor, &checked).unwrap();
+                    let [issue] = report.issues.as_slice() else { panic!("{format:?}/{narrow}: {report:?}") };
+                    assert_eq!(issue.page_index, narrow as u32);
+                    assert_eq!(issue.cell.owner.anchor.paragraph, tables[narrow].anchor.index);
+                    assert_eq!(issue.cell.owner.control, tables[narrow].control);
+                    assert!(issue.cell.owner.ancestors.is_empty());
+                    assert_eq!((issue.cell.model_cell, &issue.cell.rows, &issue.cell.columns), (0, &(0..1), &(0..1)));
+                    assert!(matches!(&issue.kind, Kind::TextOutside { paragraph: 0, characters, .. } if characters == &(0..1)));
+                    #[cfg(windows)]
+                    {
+                        let (path, _, caret) = caret_target(&editor, &checked, issue).unwrap().unwrap();
+                        assert_eq!(path.root(), tables[narrow]);
+                        assert_eq!(caret.page_index, narrow as u32);
+                    }
+                    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                    assert_eq!(editor.encode_document(version, format).unwrap(), before);
+                    println!("{format:?}: only page {} reports ordinary cell {path:?}", narrow + 1, path = tables[narrow]);
+                }
+            }
+        }
+
+        #[test]
+        fn ordinary_runs_reject_duplicate_addresses_and_fragments() {
+            let mut original = cell(&[], 0, rect(0.0, 0.0, 10.0, 10.0));
+            original.text.push(ProjectedCellText {
+                paragraph: 0, characters: 0..1, byte_start: 0, bounds: rect(9.0, 2.0, 3.0, 4.0),
+            });
+            let mut duplicate = original.clone();
+            duplicate.model_cell = 1;
+            let mut fragment = original.clone();
+            fragment.owner.control = 1;
+            fragment.page_fragment = true;
+            let mut other = original.clone();
+            other.owner.anchor.paragraph = 5;
+            let page = TableCellPage { index: 1, cells: vec![original, duplicate, fragment, other] };
+            let mut result = Report::default();
+            let (mut pairs, mut runs) = (MAX_CELL_PAIR_CHECKS, MAX_RUN_CHECKS);
+            inspect(&page, &mut result, &mut pairs, &mut runs);
+            assert_eq!(result.issues.len(), 1);
+            assert_eq!(result.issues[0].cell.owner.anchor.paragraph, 5);
+        }
+
+        #[test]
+        fn outside_table_stories_are_not_projected_as_cell_runs() {
+            use crate::{BodyObjectAddress, BodyObjectStory, DocumentFormat, HeaderFooterKind, HeaderFooterPages, Paragraph, ReplaceHeaderFooterText};
+            let mut editor = crate::open();
+            let source = editor.open_document(include_bytes!("../tests/fixtures/object-stories.hwpx")).unwrap();
+            let table = editor.tables(source, Paragraph { section: 0, index: 1 }).unwrap()[0];
+            let caption = editor.body_object_text(source, BodyObjectAddress {
+                anchor: table.anchor, control: table.control,
+            }, BodyObjectStory::Caption, 1).unwrap().to_owned();
+            let header_source = editor.create_document().unwrap();
+            let created = editor.create_header_footer(header_source, 0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+            let header = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version: created.version, address: created.address, bytes: 0..0, replacement: "감사 머리말 표식",
+            }).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                for (version, marker) in [(source, caption.as_str()), (header, "감사 머리말 표식")] {
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let opened = editor.open_document(&bytes).unwrap();
+                    let count = editor.page_layout(opened, 0..0).unwrap().total_pages;
+                    let layout = editor.page_layout(opened, 0..count).unwrap();
+                    let projections = editor.project_table_cells(opened, 0..count).unwrap();
+                    let mut marker_seen = false;
+                    for (page, projected) in layout.pages.iter().zip(projections) {
+                        for run in page.text.iter().filter(|run| run.text == marker) {
+                            marker_seen = true;
+                            assert!(!projected.cells.iter().flat_map(|cell| &cell.text).any(|cell_run|
+                                cell_run.bounds == rect(run.bounds.x, run.bounds.y, run.bounds.width, run.bounds.height)));
+                        }
+                    }
+                    assert!(marker_seen, "{format:?}: {marker:?} must render for the negative check");
                 }
             }
         }

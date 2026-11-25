@@ -51,3 +51,22 @@ pub fn two_page_seed() -> (Vec<u8>, Vec<api::TableAddress>) {
     let seed = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
     (seed, tables)
 }
+
+pub fn ordinary_two_page_seed(narrow: usize, format: DocumentFormat) -> (Vec<u8>, [api::TableAddress; 2]) {
+    let mut editor = api::open();
+    let blank = editor.create_document().unwrap();
+    let at = |index| TextPosition { paragraph: Paragraph { section: 0, index }, byte: 0 };
+    let width = |ordinal| api::PageLength(if ordinal == narrow { 1200 } else { 16000 });
+    let first = editor.insert_table_with_width(blank, at(0), 1, 1, width(0)).unwrap();
+    let after = editor.insert_page_break(first.version, at(1)).unwrap();
+    let second = editor.insert_table_with_width(after.version, after.caret, 1, 1, width(1)).unwrap();
+    let tables = [first.table, second.table];
+    let mut version = second.version;
+    for table in tables {
+        let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: "한",
+        }).unwrap().version;
+    }
+    (editor.encode_document(version, format).unwrap(), tables)
+}

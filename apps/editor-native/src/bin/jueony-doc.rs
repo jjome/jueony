@@ -619,6 +619,38 @@ mod cli {
         }
 
         #[test]
+        fn g125_cli_reports_only_the_verified_ordinary_cell() {
+            mod fixture {
+                use jueony_editor_native as api;
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/layout_audit_fixture.rs"));
+            }
+            let scratch = tempfile::tempdir().unwrap();
+            for (format, ext) in [(jueony_editor_native::DocumentFormat::Hwp, "hwp"),
+                (jueony_editor_native::DocumentFormat::Hwpx, "hwpx")] {
+                for narrow in 0..2 {
+                    let (bytes, tables) = fixture::ordinary_two_page_seed(narrow, format);
+                    let path = scratch.path().join(format!("audit-{narrow}.{ext}"));
+                    fs::write(&path, &bytes).unwrap();
+                    let mut stdout = Vec::new();
+                    let args = ["audit".into(), path.as_os_str().to_owned(), "1-2".into()];
+                    run_with(&args, &mut stdout).unwrap();
+                    let report: Value = serde_json::from_slice(&stdout).unwrap();
+                    let [issue] = report["projected_cell_issues"].as_array().unwrap().as_slice() else {
+                        panic!("{ext}/{narrow}: {report}");
+                    };
+                    assert_eq!(issue["page"], json!(narrow + 1));
+                    assert_eq!(issue["kind"], "text_outside_cell");
+                    assert_eq!(issue["cell"]["table"]["paragraph"], json!(tables[narrow].anchor.index));
+                    assert_eq!(issue["cell"]["table"]["control"], json!(tables[narrow].control));
+                    assert_eq!(issue["cell"]["table"]["ancestors"], json!([]));
+                    assert_eq!(issue["cell"]["row_end"], 1);
+                    assert_eq!(issue["cell"]["column_end"], 1);
+                    assert_eq!(fs::read(path).unwrap(), bytes);
+                }
+            }
+        }
+
+        #[test]
         fn native_formats_keep_their_bytes_through_inspect_audit_and_pdf() {
             let scratch = tempfile::tempdir().unwrap();
             let (original_hwp, original_hwpx) = document_fixtures();

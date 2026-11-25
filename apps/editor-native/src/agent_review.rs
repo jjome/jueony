@@ -103,6 +103,7 @@ pub(crate) struct AgentEditCapture {
     range: TextRange,
     before: String,
     paragraph_digest: [u8; 32],
+    starts_after_shape_transition: bool,
 }
 
 impl AgentEditCapture {
@@ -120,11 +121,20 @@ impl AgentEditCapture {
         if before.chars().any(char::is_control) {
             return Err(AgentEditError::ProtectedRange);
         }
+        // The body replacement inserts after deletion and inherits the preceding
+        // character's shape when a selection starts on a stored shape boundary.
+        let starts_after_shape_transition = !before.is_empty()
+            && paragraph[..range.bytes.start].char_indices().next_back().is_some_and(|(previous, _)| {
+                editor.body_range_has_single_character_shape(version, TextRange {
+                    paragraph: range.paragraph, bytes: previous..range.bytes.end,
+                }) != Ok(true)
+            });
         Ok(Self {
             version,
             range,
             before: before.to_owned(),
             paragraph_digest: Sha256::digest(paragraph.as_bytes()).into(),
+            starts_after_shape_transition,
         })
     }
 
@@ -149,6 +159,12 @@ impl AgentEditCapture {
             || self.range.bytes.start.checked_add(replacement.len()).is_none()
         {
             return Err(AgentEditError::InvalidReplacement);
+        }
+        if self.starts_after_shape_transition
+            && (self.before.chars().count() != replacement.chars().count()
+                || self.before.encode_utf16().count() != replacement.encode_utf16().count())
+        {
+            return Err(AgentEditError::ProtectedRange);
         }
         Ok(AgentEditProposal { capture: self, replacement })
     }

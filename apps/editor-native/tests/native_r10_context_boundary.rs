@@ -469,3 +469,127 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         println!("{format:?}: scoped approval, atomic apply, copy readback and one Undo verified");
     }
 }
+
+#[test]
+fn a003_variable_length_preserves_character_runs_and_paragraph_direction() {
+    use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText, TextPosition};
+    const ORIGINAL: &str = "표앞한🧩뒤꼬";
+    let mut seed = open();
+    let version = fixture(&mut seed, ORIGINAL);
+    let styled = seed.set_body_character_format(FormatBodyText {
+        version,
+        range: TextRange { paragraph: PARAGRAPH, bytes: "표".len().."표앞한🧩뒤".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) },
+    }).unwrap();
+    let directed = with_rtl_paragraphs(&seed.encode_document(styled, DocumentFormat::Hwpx).unwrap());
+    let version = seed.open_document(&directed).unwrap();
+    let model = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
+    let consent = NetworkConsent::from_user_approval(&model);
+    let cancel = Cancellation::default();
+
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let bytes = seed.encode_document(version, format).unwrap();
+        for (prefix, selected, replacement) in [("표앞", "한🧩", "나"), ("표앞", "한🧩", "나🧪라"),
+            ("표", "앞한🧩", "나"), ("표", "앞한🧩", "나🧪라한")]
+        {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            fs::write(&source, &bytes).unwrap();
+            let mut editor = open();
+            let base = editor.open_file(source.clone()).unwrap();
+            let baseline = editor.encode_document(base, format).unwrap();
+            let paragraph_shape = body_rtl_shape(&editor.encode_document(base, DocumentFormat::Hwpx).unwrap());
+            let at = |byte| TextPosition { paragraph: PARAGRAPH, byte };
+            let regular = editor.body_character_format_at(base, at(0)).unwrap();
+            let bold = editor.body_character_format_at(base, at("표".len())).unwrap();
+            assert_ne!(regular, bold);
+            let range = TextRange { paragraph: PARAGRAPH, bytes: prefix.len()..prefix.len() + selected.len() };
+            let mut review = WindowAgentReview::capture(&editor, base, range.clone(), None).unwrap();
+            assert_eq!(review.selected_text(), selected);
+            let reply = OpenAiResponses::new().generate_body_tools_with(
+                GenerationRequest { selection: &model, prompt: review.selected_text(), consent: Some(&consent) },
+                &cancel, |wire| {
+                    assert_eq!(serde_json::from_slice::<Value>(&wire).unwrap()["input"], selected);
+                    let mut output: Value = serde_json::from_slice(&response()).unwrap();
+                    output["output"][0]["arguments"] = json!(json!({"slot":0,"replacement":replacement}).to_string());
+                    Ok(serde_json::to_vec(&output).unwrap())
+                },
+            ).unwrap();
+            let received = review.receive_openai_response(&reply, &cancel);
+            if prefix == "표" {
+                assert!(matches!(received, Err(agent_review::AgentToolPortError::Edit(agent_review::AgentEditError::ProtectedRange))));
+                assert_eq!(editor.encode_document(base, format).unwrap(), baseline);
+                assert_eq!(fs::read(&source).unwrap(), bytes);
+                assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
+                println!("{format:?}: blocked length change at the leading shape boundary");
+                continue;
+            }
+            assert_eq!(received.unwrap().changed, 1);
+            let session = ModelSession::default();
+            let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
+            assert!(session.take_review(id).is_none());
+            session.confirm_review(id).unwrap().unwrap();
+            let PendingDocumentEdit::ReplaceBody(approved) = session.take_review(id).unwrap()
+                else { panic!("body review") };
+            let (receipt, _) = approved.apply(&mut editor, base, Some(range.clone()), format, 0, preview::validate_page).unwrap();
+            assert_eq!(receipt.version.revision, base.revision + 1);
+            let mut expected = ORIGINAL.to_owned();
+            expected.replace_range(range.bytes, replacement);
+            let path = scratch.path().join(format!("reviewed.{extension}"));
+            editor.save_new_file(receipt.version, path.clone()).unwrap();
+            let saved = editor.open_file(path).unwrap();
+            assert_eq!(editor.paragraph(saved, PARAGRAPH), Ok(expected.as_str()));
+            for (index, (byte, _)) in expected.char_indices().enumerate() {
+                let expected_shape = if index == 0 || byte == expected.len() - "꼬".len() { regular } else { bold };
+                assert_eq!(editor.body_character_format_at(saved, at(byte)).unwrap(), expected_shape,
+                    "{format:?} {selected:?} -> {replacement:?} at byte {byte}");
+            }
+            assert_eq!(body_rtl_shape(&editor.encode_document(saved, DocumentFormat::Hwpx).unwrap()), paragraph_shape);
+            assert_eq!(fs::read(source).unwrap(), bytes);
+            let undone = editor.undo(receipt.version).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            println!("{format:?}: {selected} -> {replacement}; RTL, character shape, and one Undo verified");
+        }
+    }
+}
+
+fn with_rtl_paragraphs(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if entry.name() == "Contents/header.xml" {
+            let text = String::from_utf8(data).unwrap();
+            assert!(text.contains("<hh:paraPr "));
+            assert!(!text.contains("textDir="));
+            data = text.replace("<hh:paraPr ", "<hh:paraPr textDir=\"RTL\" ").into_bytes();
+        }
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        output.write_all(&data).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
+fn body_rtl_shape(bytes: &[u8]) -> (String, String) {
+    use std::io::{Cursor, Read};
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let read = |zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str| {
+        let mut xml = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    };
+    let section = read(&mut zip, "Contents/section0.xml");
+    let header = read(&mut zip, "Contents/header.xml");
+    let section = roxmltree::Document::parse(&section).unwrap();
+    let header = roxmltree::Document::parse(&header).unwrap();
+    let paragraph = section.descendants().find(|node| node.has_tag_name("p")).unwrap();
+    let id = paragraph.attribute("paraPrIDRef").unwrap();
+    let shape = header.descendants().find(|node| node.has_tag_name("paraPr") && node.attribute("id") == Some(id)).unwrap();
+    assert_eq!(shape.attribute("textDir"), Some("RTL"));
+    (paragraph.attribute("styleIDRef").unwrap().to_owned(), header.input_text()[shape.range()].to_owned())
+}

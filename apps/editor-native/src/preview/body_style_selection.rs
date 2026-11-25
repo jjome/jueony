@@ -255,6 +255,37 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn prepare_apply_style_review(
+        &self, style: u8, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::style_apply::ApplyStyleReview, crate::agent_review::AgentEditError> {
+        use crate::agent_review::{document_error, style_apply::ApplyStyleReview};
+        self.check_body_style_target().map_err(document_error)?;
+        let review = ApplyStyleReview::prepare(&self.editor, self.version, self.style_creation_selection()?,
+            style, self.preferred_format(), scope)?;
+        review.preflight(&self.editor)?;
+        Ok(review)
+    }
+
+    pub(crate) fn check_apply_style_review(
+        &self, review: &crate::agent_review::style_apply::ApplyStyleReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<crate::agent_review::AgentReviewText, crate::agent_review::AgentEditError> {
+        self.check_body_style_target().map_err(crate::agent_review::document_error)?;
+        review.check(&self.editor, self.version, self.style_creation_selection()?, scope)?;
+        review.comparison(&self.editor)
+    }
+
+    pub(crate) fn apply_reviewed_paragraph_style(
+        &mut self, review: crate::agent_review::style_apply::ApplyStyleReview,
+        scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        self.check_apply_style_review(&review, scope)?;
+        let selection = self.style_creation_selection()?;
+        let version = review.apply(&mut self.editor, self.version, selection, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn capture_style_creation(
         &self, tab: crate::document_tabs::DocumentTabId, source: u8, name: &str,
     ) -> Result<(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {

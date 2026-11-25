@@ -659,6 +659,40 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn capture_agent_apply_style(
+        &self, hwnd: HWND,
+    ) -> Result<Option<crate::agent_review::style_apply::ApplyStyleReview>, String> {
+        let scope = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let review_scope = self.next_style_scope()?;
+        let choices = {
+            let preview = self.preview.borrow();
+            let source = preview.current_body_style_id().ok_or("현재 본문 문단 스타일을 확인하세요.")?;
+            let (_, mut choices) = preview.stored_body_styles().map_err(|_| "문단 스타일 목록을 읽을 수 없습니다.")?;
+            let declarations = choices.clone();
+            choices.retain(|(id, _)| *id != source && crate::agent_review::style_apply::unique_name(&declarations, *id).is_ok());
+            if choices.is_empty() { return Err("적용할 기존 문단 스타일이 없습니다.".into()); }
+            choices
+        };
+        let point = super::window_body_style::style_menu_position()?;
+        let selected = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &choices, None)
+            .map_err(|_| "문단 스타일 목록을 열 수 없습니다.")?;
+        let Some(style) = selected else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &scope) {
+            return Err("선택 중 문서나 업무가 바뀌었습니다.".into());
+        }
+        preview.prepare_apply_style_review(style, review_scope).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn review_agent_apply_style(
+        &self, hwnd: HWND, target: crate::agent_review::style_apply::ApplyStyleReview,
+    ) {
+        let staged = self.next_style_scope().and_then(|scope| {
+            self.model_session.prepare_apply_style(&self.preview.borrow(), scope, target)
+        });
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn capture_agent_body_insert(
         &self, hwnd: HWND,
     ) -> Result<Option<(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview)>, String> {

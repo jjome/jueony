@@ -42,6 +42,7 @@ pub(crate) enum ModelOutput {
     OpenAiBodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    OpenAiApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiNumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
@@ -88,6 +89,7 @@ pub(crate) enum OpenAiEditRequest {
     BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
+    ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
     NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
@@ -125,6 +127,7 @@ impl OpenAiEditRequest {
             Self::BodyParagraphInsert(..) => OpenAiResponses::BODY_PARAGRAPH_INSERT_PROMPT,
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
+            Self::ApplyStyle(_) => OpenAiResponses::APPLY_STYLE_PROMPT,
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
@@ -305,6 +308,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiStyleCreate(target, comparison)),
                 OpenAiEditRequest::NextStyle(target) => provider.generate_next_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
+                OpenAiEditRequest::ApplyStyle(target) => provider.generate_apply_style(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiApplyStyle(target)),
                 OpenAiEditRequest::Outline(target) => provider.generate_outline(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiOutline(target)),
                 OpenAiEditRequest::NumberingClone(target) => provider.generate_numbering_clone(request, &key, cancellation, REQUEST_TIMEOUT)

@@ -295,6 +295,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_apply_style(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::style_apply::ApplyStyleReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let comparison = preview.check_apply_style_review(&target, scope).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::ApplyStyle(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_header_footer_creation(
         &self, preview: &Preview, tab: crate::document_tabs::DocumentTabId, kind: jueony_editor_native::HeaderFooterKind,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -589,6 +599,9 @@ impl ModelSession {
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::NextStyle(target) => next_style_scope()
                 .and_then(|scope| preview.apply_next_style_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::ApplyStyle(target) => next_style_scope()
+                .and_then(|scope| preview.apply_reviewed_paragraph_style(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::BodyParagraphInsert(captured_tab, target) => {
                 if tab != Some(captured_tab) {

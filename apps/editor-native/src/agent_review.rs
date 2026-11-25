@@ -104,6 +104,8 @@ mod style_rename_tests;
 #[cfg(windows)]
 #[path = "agent_review/style_create.rs"]
 pub(crate) mod style_create;
+#[path = "agent_review/style_apply.rs"]
+pub(crate) mod style_apply;
 #[cfg(windows)]
 #[path = "agent_review/style_rename.rs"]
 pub(crate) mod style_rename;

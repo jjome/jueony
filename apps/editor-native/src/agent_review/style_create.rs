@@ -11,14 +11,14 @@ pub(crate) struct StyleCreationSelection {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct StoredStyle {
+pub(super) struct StoredStyle {
     id: u8,
     name: String,
     shapes: (u16, u16),
     next: Option<u8>,
 }
 
-fn catalog(editor: &Jueony, version: DocumentVersion) -> Result<Vec<StoredStyle>, AgentEditError> {
+pub(super) fn catalog(editor: &Jueony, version: DocumentVersion) -> Result<Vec<StoredStyle>, AgentEditError> {
     editor.paragraph_style_declarations(version).map_err(document_error)?.into_iter()
         .map(|(id, name)| Ok(StoredStyle {
             id, name,

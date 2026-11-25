@@ -62,7 +62,7 @@ impl WindowState {
             return self.set_notice(hwnd, "원본과 대상 문서를 서로 다른 탭에 여세요.");
         };
         if source_tab == target_tab {
-            return self.set_notice(hwnd, "다른 문서의 중간 쪽 또는 마지막 쪽 뒤에 원본 용지를 유지해 붙일 수 있습니다.");
+            return self.set_notice(hwnd, "다른 문서의 첫 쪽, 중간 쪽 또는 마지막 쪽 뒤에 원본 용지를 유지해 붙일 수 있습니다.");
         }
         let review = (|| {
             let tabs = self.tabs.borrow();
@@ -75,7 +75,7 @@ impl WindowState {
             Ok::<_, DocumentError>((label(source_tab)?, label(target_tab)?, target, approval))
         })();
         let Ok((source_label, target_label, target, approval)) = review else {
-            return self.set_notice(hwnd, "원본 복사 상태를 확인하고 같은 형식의 다른 용지 문서에서 중간 또는 마지막 쪽의 일반 본문에 캐럿을 놓으세요.");
+            return self.set_notice(hwnd, "원본 복사 상태를 확인하고 같은 형식의 다른 용지 문서에서 첫 쪽, 중간 쪽 또는 마지막 쪽의 일반 본문에 캐럿을 놓으세요.");
         };
         let action = if approval.restores_target_paper() {
             "원본 용지로 새 구역을 만들고 뒤쪽 본문에는 대상 용지를 유지할까요?"
@@ -221,7 +221,7 @@ mod tests {
     };
 
     #[derive(Clone, Copy, Debug)]
-    enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, ChangeTab }
+    enum Reply { Cancel, Approve, EditTarget, TryTab, MoveCaret, MovePage, ChangeTab }
 
     #[test]
     fn native_page_text_menu_checks_tab_revision_cancel_and_undo() {
@@ -286,6 +286,8 @@ mod tests {
         let mut paper = target.section_page_setup(0).unwrap();
         paper.orientation = rhwp_wrap::PageOrientation::Landscape;
         paper.paper_height = rhwp_wrap::PageLength(paper.paper_height.0 + 8_000);
+        paper.margins.left = rhwp_wrap::PageLength(paper.margins.left.0 + 1500);
+        paper.margins.top = rhwp_wrap::PageLength(paper.margins.top.0 + 900);
         target.set_section_page_setup(0, paper).unwrap();
 
         let window = Window::create().unwrap();
@@ -331,6 +333,10 @@ mod tests {
             answer_paper(state, hwnd, format, Reply::MoveCaret, before, 1);
             assert!(state.preview.borrow().is_current_version(before));
             place_caret(state, "대상가운데");
+            answer_paper(state, hwnd, format, Reply::MovePage, before, 1);
+            assert!(state.preview.borrow().is_current_version(before));
+            assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+            place_caret(state, "대상가운데");
             answer_paper(state, hwnd, format, Reply::ChangeTab, before, 1);
             assert_eq!(state.active_document_tab(), source_tab);
             assert!(state.preview.borrow().is_current_version(source_version));
@@ -348,8 +354,11 @@ mod tests {
             let reopened = editor.open_file(output).unwrap();
             assert_eq!(editor.page_layout(reopened, 0..4).unwrap().total_pages, 4);
             let original_source = editor.open_file(source_path.clone()).unwrap();
+            let pristine = editor.open_file(target_path.clone()).unwrap();
             assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original_source, 0));
-            assert_eq!(editor.section_page_setup(reopened, 0), editor.section_page_setup(reopened, 2));
+            for section in [0, 2] {
+                assert_eq!(editor.section_page_setup(reopened, section), editor.section_page_setup(pristine, 0));
+            }
             assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "복사본문");
             assert_eq!(editor.paragraph(reopened, Paragraph { section: 2, index: 0 }).unwrap(), "대상끝");
             dispatch(hwnd, MenuCommand::Undo);
@@ -358,8 +367,10 @@ mod tests {
                 let version = preview.page_with_version().unwrap().0;
                 preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
             };
-            let pristine = editor.open_file(target_path.clone()).unwrap();
             assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(pristine, format).unwrap());
+            let undone = state.preview.borrow().page_with_version().unwrap().0;
+            dispatch(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(undone));
             assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
             assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
 
@@ -677,6 +688,10 @@ mod tests {
             answer(hwnd, Reply::TryTab);
             assert_eq!(state.active_document_tab(), source_tab);
             assert!(state.preview.borrow().is_current_version(before));
+            answer(hwnd, Reply::MovePage);
+            assert!(state.preview.borrow().is_current_version(before));
+            assert_eq!(state.preview.borrow().page().unwrap().index, 1);
+            place_caret(state, "뒤쪽");
             answer(hwnd, Reply::EditTarget);
             let edited = state.preview.borrow().body_insertion().unwrap().0;
             assert_eq!(edited.revision, before.revision + 1);
@@ -734,7 +749,7 @@ mod tests {
             };
             let command = MenuCommand::PasteBodyPageWeight;
             let before = reload_weight(&weight_path);
-            answer_paper(state, hwnd, format, Reply::Cancel, before, 1);
+            answer_for(hwnd, Reply::Cancel, command);
             assert!(state.preview.borrow().is_current_version(before));
             answer_for(hwnd, Reply::EditTarget, command);
             let edited = state.preview.borrow().body_insertion().unwrap().0;
@@ -964,7 +979,7 @@ mod tests {
             dispatch(hwnd, command);
             assert!(state.preview.borrow().is_current_version(before));
             state.png_tab_scope.borrow_mut().insert(target_tab, scope);
-            answer_paper(state, hwnd, format, Reply::Cancel, before, 1);
+            answer_for(hwnd, Reply::Cancel, command);
             assert!(state.preview.borrow().is_current_version(before));
             answer_for(hwnd, Reply::EditTarget, command);
             assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
@@ -1054,6 +1069,7 @@ mod tests {
                 (false, Reply::TryTab) => state.cycle_document_tab(owner, false),
                 (false, Reply::ChangeTab) => state.change_tab_during_test_prompt(owner),
                 (false, Reply::MoveCaret) => { state.preview.borrow_mut().move_horizontal(Direction::Left, false); }
+                (false, Reply::MovePage) => { assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap()); }
                 (false, Reply::Cancel | Reply::Approve) => {}
             }
             REPLY.set(None);

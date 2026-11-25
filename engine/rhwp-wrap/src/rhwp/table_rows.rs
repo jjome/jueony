@@ -99,6 +99,42 @@ impl EngineDocument {
     pub(crate) fn delete_table_strip(
         &mut self, address: TableAddress, index: u16, by_row: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
+        self.delete_table_strip_checked(address, index, by_row, None)
+    }
+
+    pub(crate) fn delete_empty_table_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if !supports_simple_table(table) {
+            return Err(UnsupportedContent);
+        }
+        if index >= table.row_count.saturating_sub(1) {
+            return Err(InvalidRange);
+        }
+        let shapes = &self.core.document().doc_info.para_shapes;
+        if table.cells.iter().filter(|cell| cell.row == index).any(|cell| {
+            cell.editable_in_form() || cell.paragraphs.iter().any(|paragraph| {
+                !paragraph.text.is_empty() || paragraph.char_count > 1
+                    || !paragraph.ctrl_data_records.is_empty() || !paragraph.tab_extended.is_empty()
+                    || paragraph.numbering_restart.is_some()
+                    || paragraph.column_type != ColumnBreakType::None
+                    || !shapes.get(usize::from(paragraph.para_shape_id))
+                        .is_some_and(|shape| shape.head_type == HeadType::None)
+            })
+        }) {
+            return Err(UnsupportedContent);
+        }
+        let page = simple_grid_page(&self.core, address, table.row_count, table.col_count)?
+            .ok_or(UnsupportedContent)?;
+        self.delete_table_strip_checked(address, index, true, Some((page, self.core.page_count())))
+    }
+
+    fn delete_table_strip_checked(
+        &mut self, address: TableAddress, index: u16, by_row: bool, expected_page: Option<(u32, u32)>,
+    ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::EditFailed;
         let table = self.deletable_table_strip(address, index, by_row)?;
         let first_repeated_heading = table.repeat_header && by_row && index == 0;
@@ -113,8 +149,9 @@ impl EngineDocument {
             } else {
                 core.delete_table_column_native(section, paragraph, address.control, index)
             }.map_err(|_| EditFailed)?;
+            let page = simple_grid_page(core, address, rows, columns)?.ok_or(EditFailed)?;
             if (first_repeated_heading && core.page_count() != 1)
-                || !complete_table_on_one_page(core, address, rows, columns)?
+                || expected_page.is_some_and(|expected| expected != (page, core.page_count()))
             {
                 return Err(EditFailed);
             }

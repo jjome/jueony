@@ -15,6 +15,86 @@ fn first_cell(editor: &Jueony, version: DocumentVersion) -> CellParagraph {
 }
 
 #[test]
+fn a037_empty_table_row_delete_is_guarded_in_both_formats() {
+    use jueony_editor_native::{TablePageBreak, TablePagination, TableSpanEdit};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: BODY, byte: 0 };
+    let seed = editor.insert_table(blank, at, 3, 2).unwrap();
+    let first = first_cell(&editor, seed);
+    let mut version = seed;
+    for (row, replacement) in [(0, "위 셀🙂"), (2, "아래 셀😀")] {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version,
+            range: CellTextRange { paragraph: CellParagraph { row, ..first }, bytes: 0..0 },
+            replacement,
+        }).unwrap().version;
+    }
+    let empty = editor.create_document().unwrap();
+    let empty = editor.insert_table(empty, at, 3, 2).unwrap();
+    let headings = editor.set_table_pagination(empty, first_cell(&editor, empty).table, TablePagination {
+        page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
+    }).unwrap();
+    let plain = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let protected = editor.open_document(&protect_first_cell(&plain)).unwrap();
+    let merged = editor.open_document(&plain).unwrap();
+    let merged = editor.edit_table_span(merged, first.table, TableSpanEdit::Merge { start: (1, 0), end: (1, 1) }).unwrap();
+    let nested = editor.open_document(include_bytes!("fixtures/g132-nested-span.hwpx")).unwrap();
+    for (format, ext, caption) in [
+        (DocumentFormat::Hwp, "hwp", include_bytes!("fixtures/object-stories.hwp").as_slice()),
+        (DocumentFormat::Hwpx, "hwpx", include_bytes!("fixtures/object-stories.hwpx").as_slice()),
+    ] {
+        let input = scratch.path().join(format!("input.{ext}"));
+        let original = editor.encode_document(version, format).unwrap();
+        std::fs::write(&input, &original).unwrap();
+        let current = editor.open_file(input.clone()).unwrap();
+        let table = first_cell(&editor, current).table;
+        let layout = editor.page_layout(current, 0..1).unwrap();
+        let bogus = jueony_editor_native::TableAddress { control: usize::MAX, ..table };
+        assert_eq!(editor.delete_empty_table_row(current, bogus, 1), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.delete_empty_table_row(current, table, 0), Err(DocumentError::Unsupported));
+        assert_eq!(editor.delete_empty_table_row(current, table, 2), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.undo(current), Err(DocumentError::HistoryUnavailable));
+        let (edited, dimensions) = editor.delete_empty_table_row(current, table, 1).unwrap();
+        assert_eq!((dimensions.rows, dimensions.columns), (2, 2));
+        assert_eq!(editor.delete_empty_table_row(current, table, 1), Err(DocumentError::StaleVersion));
+        assert_eq!(edited.revision, current.revision + 1);
+        let output = scratch.path().join(format!("copy.{ext}"));
+        editor.save_new_file(edited, output.clone()).unwrap();
+        let mut reader = open();
+        let reopened = reader.open_file(output).unwrap();
+        let pages = reader.page_layout(reopened, 0..1).unwrap();
+        assert_eq!(pages.total_pages, 1);
+        assert_eq!(pages.pages[0].table_cells.len(), 4);
+        assert!(pages.pages[0].table_cells.iter().all(|cell| cell.table == table));
+        assert_eq!(reader.cell_paragraph(reopened, first), Ok("위 셀🙂"));
+        assert_eq!(reader.cell_paragraph(reopened, CellParagraph { row: 1, ..first }), Ok("아래 셀😀"));
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.page_layout(undone, 0..1).unwrap(), layout);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(input).unwrap(), original);
+
+        let captioned = editor.open_document(caption).unwrap();
+        let table = editor.tables(captioned, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        let before = editor.encode_document(captioned, format).unwrap();
+        assert!(editor.delete_empty_table_row(captioned, table, 0).is_err());
+        assert_eq!(editor.encode_document(captioned, format).unwrap(), before);
+        assert_eq!(editor.undo(captioned), Err(DocumentError::HistoryUnavailable));
+        for (unsupported, row) in [(merged, 1), (protected, 1), (nested, 0), (headings, 1)] {
+            let bytes = editor.encode_document(unsupported, format).unwrap();
+            let input = editor.open_document(&bytes).unwrap();
+            let page = editor.page_layout(input, 0..1).unwrap();
+            let table = page.pages[0].table_cells[0].table;
+            let before = editor.encode_document(input, format).unwrap();
+            assert_eq!(editor.delete_empty_table_row(input, table, row), Err(DocumentError::Unsupported));
+            assert_eq!(editor.encode_document(input, format).unwrap(), before);
+            assert_eq!(editor.undo(input), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+}
+
+#[test]
 fn table_commands_bind_the_cell_edit_to_a_version_and_round_trip_it() {
     let mut editor = open();
     let blank = editor.create_document().unwrap();

@@ -1769,6 +1769,11 @@ impl Document {
         self.inner.delete_table_strip(table, index, by_row)
     }
 
+    /// Deletes a provably empty row before the bottom row of a flat body table.
+    pub fn delete_empty_table_row(&mut self, table: TableAddress, row: u16) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.delete_empty_table_row(table, row)
+    }
+
     pub fn can_join_table_with_next(&self, front: TableAddress, rear: TableAddress) -> bool {
         self.inner.check_table_join(front, rear).is_ok()
     }

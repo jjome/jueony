@@ -19,6 +19,7 @@ pub(crate) enum ModelOutput {
     OpenAiSplitPrimary(crate::agent_review::SplitPrimaryTarget),
     OpenAiSimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     OpenAiEmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
+    OpenAiEmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     OpenAiSimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
@@ -47,6 +48,7 @@ pub(crate) enum OpenAiEditRequest {
     SplitPrimary(crate::agent_review::SplitPrimaryTarget),
     SimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     EmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
+    EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     JoinTables(crate::agent_review::JoinTablesTarget),
@@ -70,6 +72,7 @@ impl OpenAiEditRequest {
             Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
+            Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
             Self::CellWidth(_) => OpenAiResponses::CELL_WIDTH_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
@@ -203,6 +206,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),
                 OpenAiEditRequest::EmptyRowDelete(target) => provider.generate_empty_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiEmptyRowDelete(target)),
+                OpenAiEditRequest::EmptyColumnDelete(target) => provider.generate_empty_column_delete(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiEmptyColumnDelete(target)),
                 OpenAiEditRequest::SimpleColumn(target) => provider.generate_simple_column(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleColumn(target)),
                 OpenAiEditRequest::CellWidth(target) => provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT)

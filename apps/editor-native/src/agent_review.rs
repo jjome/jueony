@@ -34,6 +34,8 @@ pub(crate) mod agent_cell_width;
 pub(crate) mod agent_simple_row;
 #[path = "agent_empty_row_delete.rs"]
 pub(crate) mod agent_empty_row_delete;
+#[path = "agent_empty_column_delete.rs"]
+pub(crate) mod agent_empty_column_delete;
 #[path = "agent_simple_column.rs"]
 pub(crate) mod agent_simple_column;
 #[path = "agent_cell_padding.rs"]

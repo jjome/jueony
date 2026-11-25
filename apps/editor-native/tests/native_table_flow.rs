@@ -37,7 +37,7 @@ fn a037_empty_table_row_delete_is_guarded_in_both_formats() {
         page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
     }).unwrap();
     let plain = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-    let protected = editor.open_document(&protect_first_cell(&plain)).unwrap();
+    let protected = editor.open_document(&row_fixture::protect_first_cell(&plain)).unwrap();
     let merged = editor.open_document(&plain).unwrap();
     let merged = editor.edit_table_span(merged, first.table, TableSpanEdit::Merge { start: (1, 0), end: (1, 1) }).unwrap();
     let nested = editor.open_document(include_bytes!("fixtures/g132-nested-span.hwpx")).unwrap();
@@ -117,7 +117,7 @@ fn a038_empty_table_column_delete_is_guarded_in_both_formats() {
         page_break: TablePageBreak::Row, header_rows: 1, repeat_header: true,
     }).unwrap();
     let plain = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-    let protected = editor.open_document(&protect_first_cell(&plain)).unwrap();
+    let protected = editor.open_document(&row_fixture::protect_first_cell(&plain)).unwrap();
     let merged = editor.open_document(&plain).unwrap();
     let merged = editor.edit_table_span(merged, first.table, TableSpanEdit::Merge { start: (0, 1), end: (0, 2) }).unwrap();
     let nested = editor.open_document(include_bytes!("fixtures/g132-nested-span.hwpx")).unwrap();
@@ -280,7 +280,7 @@ fn a035_simple_row_insertion_preserves_both_formats() {
     let merged = editor.edit_table_span(merged, old_cell.table, jueony_editor_native::TableSpanEdit::Merge {
         start: (0, 0), end: (0, 1),
     }).unwrap();
-    let protected = editor.open_document(&protect_first_cell(&plain)).unwrap();
+    let protected = editor.open_document(&row_fixture::protect_first_cell(&plain)).unwrap();
     let tall = editor.open_document(&row_fixture::fixture(24000, false)).unwrap();
     for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let input = dir.path().join(format!("source.{ext}"));
@@ -338,29 +338,6 @@ fn a035_simple_row_insertion_preserves_both_formats() {
         assert_eq!(editor.encode_document(fresh, format).unwrap(), snapshot);
         assert_eq!(editor.undo(fresh), Err(DocumentError::HistoryUnavailable));
     }
-}
-
-fn protect_first_cell(bytes: &[u8]) -> Vec<u8> {
-    use std::io::{Cursor, Read, Write};
-    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
-    let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
-    for index in 0..input.len() {
-        let mut entry = input.by_index(index).unwrap();
-        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
-        if entry.name() == "Contents/section0.xml" {
-            let mut xml = String::new();
-            entry.read_to_string(&mut xml).unwrap();
-            let tree = roxmltree::Document::parse(&xml).unwrap();
-            let cell = tree.descendants().find(|node| node.tag_name().name() == "tc").unwrap();
-            let protect = cell.attributes().find(|attribute| attribute.name() == "protect").unwrap().range_value();
-            xml.replace_range(protect, "1");
-            output.write_all(xml.as_bytes()).unwrap();
-        } else {
-            std::io::copy(&mut entry, &mut output).unwrap();
-        }
-    }
-    output.finish().unwrap().into_inner()
 }
 
 #[test]

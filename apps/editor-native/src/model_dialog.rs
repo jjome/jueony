@@ -142,6 +142,10 @@ pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &
     confirm_text_change(owner, "AI 빈 행 삭제 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
 }

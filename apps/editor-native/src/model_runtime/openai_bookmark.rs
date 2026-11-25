@@ -206,6 +206,18 @@ impl OpenAiResponses {
             "Propose deleting the locally specified empty row at slot 0.")
     }
 
+    pub const EMPTY_COLUMN_DELETE_PROMPT: &'static str = "로컬에서 지정한 빈 열 삭제를 제안하세요.";
+
+    pub fn generate_empty_column_delete(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EMPTY_COLUMN_DELETE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "delete_empty_table_column",
+            "Propose deleting the locally specified empty column at slot 0.")
+    }
+
     pub const SIMPLE_COLUMN_PROMPT: &'static str = "로컬에서 지정한 빈 열 삽입을 제안하세요.";
 
     pub fn generate_simple_column(

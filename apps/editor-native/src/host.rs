@@ -1183,6 +1183,17 @@ impl Host {
         self.editing.center_cell_paragraph(document, version, cell)
     }
 
+    pub(crate) fn cell_fill(&self, version: DocumentVersion, cell: CellParagraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.cell_fill(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_cell_fill(
+        &mut self, version: DocumentVersion, cell: CellParagraph, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_fill(document, version, cell, color)
+    }
+
     pub(crate) fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.editing.cell_vertical_alignment(self.current_document(version)?, cell)
     }

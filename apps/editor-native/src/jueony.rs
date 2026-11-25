@@ -1604,6 +1604,16 @@ impl Jueony {
         self.host.center_cell_paragraph(version, cell)
     }
 
+    pub fn cell_fill(&self, version: DocumentVersion, cell: CellParagraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.cell_fill(version, cell)
+    }
+
+    pub fn set_cell_fill(
+        &mut self, version: DocumentVersion, cell: CellParagraph, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_fill(version, cell, color)
+    }
+
     pub fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.host.cell_vertical_alignment(version, cell)
     }

@@ -235,7 +235,7 @@ mod tests {
         let bounds = PageRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 };
         DocumentPage {
             index: 0, size: bounds, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None,
-            paragraph_backgrounds: Vec::new(),
+            cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             text: runs.iter().map(|(text, baseline_y)| PageTextRun {
                 text: (*text).into(), bounds, baseline_y: *baseline_y,

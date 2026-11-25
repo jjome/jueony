@@ -369,7 +369,7 @@ impl Surface {
                     background.draw(&self.target);
                 }
                 if let Some(document) = document_page {
-                    for &(bounds, [r, g, b]) in &document.paragraph_backgrounds {
+                    for &(bounds, [r, g, b]) in document.cell_backgrounds.iter().chain(&document.paragraph_backgrounds) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
                     }

@@ -173,3 +173,6 @@ mod table_row_split_wire;
 
 #[path = "window_agent_cell_vertical_alignment_test.rs"]
 mod cell_vertical_alignment_test;
+
+#[path = "window_agent_cell_fill_test.rs"]
+mod cell_fill_test;

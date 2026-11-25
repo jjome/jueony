@@ -280,6 +280,45 @@ impl Preview {
         })
     }
 
+    pub(crate) fn prepare_agent_cell_fill(&self, color: Option<[u8; 3]>) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_fill::CellFillReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
+        use crate::agent_review::{AgentEditError, agent_cell_fill::CellFillReview, agent_cell_width::Selection};
+        let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
+        let name = target.file.as_deref().and_then(std::path::Path::file_name)
+            .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
+        let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
+        let (review, mut comparison) = CellFillReview::prepare(&self.editor, selection, color)?;
+        comparison.before = format!("{name}\r\n{}", comparison.before);
+        comparison.after = format!("{name}\r\n{}", comparison.after);
+        Ok((target, review, comparison))
+    }
+
+    pub(crate) fn verify_agent_cell_fill(
+        &self, target: &TableCellTarget, review: &crate::agent_review::agent_cell_fill::CellFillReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::{agent_cell_width::Selection, document_error};
+        self.verify_table_cell_target(target).map_err(document_error)?;
+        review.verify(&self.editor, Selection {
+            version: target.version, page: target.page, cell: target.cell, format: self.preferred_format(),
+        })
+    }
+
+    pub(crate) fn apply_agent_cell_fill(
+        &mut self, target: TableCellTarget, review: crate::agent_review::agent_cell_fill::CellFillReview,
+    ) -> Result<bool, DocumentError> {
+        use crate::agent_review::{AgentEditError, agent_cell_width::Selection};
+        let page = target.page;
+        let format = self.preferred_format();
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            review.apply_after_confirmation(true, editor, Selection { version, page, cell, format }).map_err(|error| match error {
+                AgentEditError::Engine(error) => error,
+                _ => DocumentError::StaleVersion,
+            })
+        })
+    }
+
     pub(crate) fn prepare_agent_cell_vertical_alignment(&self, alignment: jueony_editor_native::CellVerticalAlignment) -> Result<
         (TableCellTarget, crate::agent_review::agent_cell_vertical_alignment::CellVerticalAlignmentReview, crate::agent_review::AgentReviewText),
         crate::agent_review::AgentEditError,

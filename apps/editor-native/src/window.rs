@@ -1051,6 +1051,7 @@ impl WindowState {
             MenuCommand::ModelDeleteEmptyRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyRow, None),
             MenuCommand::ModelDeleteEmptyColumn => self.run_model_command(hwnd, ModelCommand::DeleteEmptyColumn, None),
             MenuCommand::ModelInsertSimpleColumn => self.run_model_command(hwnd, ModelCommand::InsertSimpleColumn, None),
+            MenuCommand::AgentCellFill => self.review_local_cell_fill(hwnd),
             MenuCommand::AgentCellVerticalAlignment => self.review_local_cell_vertical_alignment(hwnd),
             MenuCommand::ModelCellAlignment => self.run_model_command(hwnd, ModelCommand::CellAlignment, None),
             MenuCommand::ModelCellBold => self.run_model_command(hwnd, ModelCommand::CellBold, None),

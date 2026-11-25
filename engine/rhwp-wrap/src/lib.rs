@@ -614,6 +614,7 @@ pub struct CaretRect {
 pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
+    pub cell_backgrounds: Vec<(Rect, [u8; 3])>,
     pub paragraph_backgrounds: Vec<(Rect, [u8; 3])>,
     pub paragraph_borders: Vec<(Rect, [u8; 3], f64)>,
     pub gradient_background: Option<PageGradientPaint>,
@@ -2093,6 +2094,14 @@ impl Document {
         png: &[u8],
     ) -> Result<PictureAddress, PictureError> {
         self.inner.insert_inline_png(at, width, height, png)
+    }
+
+    pub fn cell_fill(&self, target: CellParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        self.inner.cell_fill(target)
+    }
+
+    pub fn set_cell_fill(&mut self, target: CellParagraph, color: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_fill(target, color)
     }
 
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {

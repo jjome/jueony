@@ -739,6 +739,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn cell_fill(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_fill(&self, _document: &mut Self::Document, _cell: CellParagraph, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn cell_vertical_alignment(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         Err(DocumentError::Unsupported)
     }

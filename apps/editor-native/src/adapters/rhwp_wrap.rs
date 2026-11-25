@@ -918,6 +918,14 @@ impl DocumentEngine for RhwpWrap {
         document.center_cell_paragraph(engine_cell(cell)).map_err(edit_error)
     }
 
+    fn cell_fill(&self, document: &Document, cell: CellParagraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        document.cell_fill(engine_cell(cell)).map_err(edit_error)
+    }
+
+    fn set_cell_fill(&self, document: &mut Document, cell: CellParagraph, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        document.set_cell_fill(engine_cell(cell), color).map_err(edit_error)
+    }
+
     fn cell_vertical_alignment(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         use rhwp_wrap::CellVerticalAlignment as Engine;
         use crate::CellVerticalAlignment as App;
@@ -2002,6 +2010,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             gradient_background: page.gradient_background,
             png_background: page.png_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
+            cell_backgrounds: page.cell_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
             paragraph_backgrounds: page.paragraph_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
             paragraph_borders: page.paragraph_borders.into_iter().map(|(bounds, color, width)| (page_rect(bounds), color, width)).collect(),
             size: page_rect(page.size),

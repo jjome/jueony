@@ -436,6 +436,7 @@ pub struct TableCellRegion {
 pub struct DocumentPage {
     pub index: u32,
     pub solid_background: Option<(PageRect, [u8; 3])>,
+    pub cell_backgrounds: Vec<(PageRect, [u8; 3])>,
     pub paragraph_backgrounds: Vec<(PageRect, [u8; 3])>,
     pub paragraph_borders: Vec<(PageRect, [u8; 3], f64)>,
     pub gradient_background: Option<crate::PageGradientPaint>,

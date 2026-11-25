@@ -42,6 +42,7 @@ mod table_nested;
 mod table_cell_size;
 mod table_cell_padding;
 mod cell_bold;
+mod cell_fill;
 mod cell_vertical_alignment;
 mod cell_alignment;
 mod table_pagination;
@@ -862,6 +863,7 @@ impl EngineDocument {
                 Some((page_rect(node.bbox), [r, g, b]))
             }),
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            cell_backgrounds: Vec::new(),
             paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             pictures: Vec::new(),
@@ -1516,6 +1518,12 @@ fn collect_table_cells(
             continue;
         }
         if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {
+            if model.zones.is_empty() {
+                let id = model.cells[model_index].border_fill_id;
+                if let Some(color) = cell_fill::visible_solid_color(core, id) {
+                    page.cell_backgrounds.push((bounds, color));
+                }
+            }
             page.table_cells.push(TableCellRegion {
                 table,
                 row: cell.row,

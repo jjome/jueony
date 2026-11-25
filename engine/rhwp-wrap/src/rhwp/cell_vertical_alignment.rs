@@ -5,7 +5,7 @@ use super::cell_bold::cell_grid_bounds;
 use crate::{CellParagraph, CellVerticalAlignment, DocumentFormat, EditDocumentError};
 
 impl EngineDocument {
-    fn vertical_alignment_index(&self, target: CellParagraph) -> Result<usize, EditDocumentError> {
+    pub(super) fn vertical_alignment_index(&self, target: CellParagraph) -> Result<usize, EditDocumentError> {
         if !matches!(self.opened_format, Some(DocumentFormat::Hwp | DocumentFormat::Hwpx)) {
             return Err(EditDocumentError::UnsupportedContent);
         }

@@ -23,14 +23,19 @@ function Check-Inputs {
     }
 }
 function Read-Load {
-    $builders = @(Get-Process cargo,rustc,lld,ld.lld -ErrorAction SilentlyContinue)
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name='rustc.exe' OR Name='cargo.exe' OR Name='lld.exe' OR Name='ld.lld.exe' OR Name='link.exe'")
+    $builders = @($processes | Where-Object {
+        $_.Name -in @('lld.exe', 'ld.lld.exe', 'link.exe') -or
+        ($_.Name -eq 'rustc.exe' -and [string]$_.CommandLine -notmatch '--emit[ =](?:dep-info,)?metadata(?:\s|$)')
+    })
     $cpu = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
     [pscustomobject]@{
         utc = [DateTime]::UtcNow.ToString('o')
         cpu = $cpu.PercentProcessorTime
         freeKiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
         builds = $builders.Count
-        pids = @($builders.Id)
+        pids = @($builders.ProcessId)
+        cargoAndMetadata = $processes.Count - $builders.Count
     }
 }
 Check-Inputs

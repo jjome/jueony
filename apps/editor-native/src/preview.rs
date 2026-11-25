@@ -3293,6 +3293,9 @@ impl Preview {
             return self.show_notice("표 행을 더 넣을 수 없습니다.");
         };
         let row = if below { next_row } else { address.row };
+        if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
+            return self.show_notice("디스크의 원본 파일이 바뀌어 행을 넣지 않았습니다.");
+        }
         let Ok(receipt) = self.editor.insert_table_row(self.version, address.table, row) else {
             return self.show_notice("현재 표에 행을 넣을 수 없습니다.");
         };

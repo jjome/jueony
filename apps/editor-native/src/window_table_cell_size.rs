@@ -861,10 +861,15 @@ mod tests {
                 assert_eq!(version(), before);
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
-            for (ext, original, inserting) in [("hwp", hwp, false), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
+            for (ext, original, inserting) in [("hwp", hwp, false), ("hwp", hwp, true), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
                 let input = scratch.path().join(format!("input-{inserting}.{ext}"));
                 std::fs::write(&input, original).unwrap();
                 state.open_document_path(hwnd, input.clone());
+                if inserting {
+                    let unselected = version();
+                    command(hwnd, insert);
+                    assert_eq!(version(), unselected);
+                }
                 click_table_cell(&window, 0, 1, false);
                 let before = version();
                 let old_page = page();
@@ -877,9 +882,22 @@ mod tests {
                 assert_eq!(page().table_cells, old_page.table_cells);
 
                 click_table_cell(&window, 1, 1, false);
-                if ext == "hwp" {
+                if inserting {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&input).unwrap();
                     command(hwnd, insert);
                     assert_eq!(version(), before);
+                    assert_eq!(page(), old_page);
+                    drop(lock);
+                    let moved = scratch.path().join(format!("insert-moved.{ext}"));
+                    std::fs::rename(&input, &moved).unwrap();
+                    std::fs::write(&input, original).unwrap();
+                    command(hwnd, insert);
+                    assert_eq!(version(), before);
+                    assert_eq!(page(), old_page);
+                    assert_eq!(state.preview.borrow().notice(), Some("디스크의 원본 파일이 바뀌어 행을 넣지 않았습니다."));
+                    std::fs::rename(&input, scratch.path().join(format!("insert-replaced.{ext}"))).unwrap();
+                    std::fs::rename(moved, &input).unwrap();
                 }
                 assert!(edit_menu_enabled(hwnd, delete));
                 command(hwnd, if inserting { insert } else { delete });
@@ -926,6 +944,7 @@ mod tests {
                 let saved_layout = reader.page_layout(saved, 0..1).unwrap();
                 assert_eq!(saved_layout.total_pages, 1);
                 let saved_page = &saved_layout.pages[0];
+                assert_eq!(saved_page.text, edited.text);
                 assert_eq!(saved_page.tables, edited.tables);
                 assert_eq!(saved_page.table_cells, edited.table_cells);
                 assert_eq!(saved_page.merged_cells, edited.merged_cells);

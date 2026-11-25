@@ -417,7 +417,8 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, table: &Table,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         use TableStructureError::{RecoveryFailed, UnsupportedContent, UpdateFailed};
-        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+        let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
+        if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
             || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
             || table.common.height > i32::MAX as u32 / 2
         {
@@ -431,6 +432,8 @@ impl EngineDocument {
         if !self.exact_vertical_delete(address, index, table).map_err(|_| UpdateFailed)? {
             return Err(UnsupportedContent);
         }
+        let original_frame = hwp.then(|| exact_vertical_frame(&self.core, address, &[upper.height, lower.height]))
+            .transpose().map_err(|_| UnsupportedContent)?;
         let mut expected = table.clone();
         expected.insert_row(1, false).map_err(|_| UnsupportedContent)?;
 
@@ -455,6 +458,13 @@ impl EngineDocument {
                 .map_err(|_| EditDocumentError::EditFailed)?;
             if !complete_grid_on_one_page(core, address, 3, 2, &[(0, 0), (0, 1), (1, 1), (2, 1)])? {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some(original_frame) = original_frame {
+                let frame = exact_vertical_frame(core, address, &[upper.height, lower.height, lower.height])?;
+                if !same_table_origin_and_width(original_frame, frame) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                verify_vertical_insert_hwp(core, address, &[upper.height, lower.height, lower.height])?;
             }
             Ok(())
         }).map_err(|error| match error {
@@ -763,6 +773,81 @@ fn verify_joined_hwp(
     Ok(())
 }
 
+fn same_table_origin_and_width(before: Rect, after: Rect) -> bool {
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    same(before.x, after.x) && same(before.y, after.y) && same(before.width, after.width)
+}
+
+fn exact_vertical_frame(core: &DocumentCore, address: TableAddress, heights: &[u32]) -> Result<Rect, EditDocumentError> {
+    use EditDocumentError::{EditFailed, UnsupportedContent};
+    if core.page_count() != 1 {
+        return Err(UnsupportedContent);
+    }
+    let rows = u16::try_from(heights.len()).map_err(|_| UnsupportedContent)?;
+    let coordinates: Vec<_> = std::iter::once((0, 0)).chain((0..rows).map(|row| (row, 1))).collect();
+    let tree = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
+    let mut found = None;
+    inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, 2, &coordinates, &mut found)
+        .map_err(|_| UnsupportedContent)?;
+    let fragment = found.ok_or(UnsupportedContent)?;
+    let frame = page_rect(fragment.bbox);
+    let dip = |units: u32| f64::from(units) * (96.0 / 7200.0);
+    let same = |actual: f64, expected: f64| (actual - expected).abs() < 0.02;
+    let total = heights.iter().sum::<u32>();
+    if !same(frame.height, dip(total)) {
+        return Err(UnsupportedContent);
+    }
+    for node in &fragment.children {
+        let RenderNodeType::TableCell(cell) = &node.node_type else { continue };
+        let rect = page_rect(node.bbox);
+        let row = usize::from(cell.row);
+        let height = if cell.col == 0 { total } else { heights[row] };
+        let span = if cell.col == 0 { rows } else { 1 };
+        if cell.row_span != span || cell.col_span != 1 || !same(rect.height, dip(height))
+            || !same(rect.y, frame.y + dip(heights[..row].iter().sum()))
+        {
+            return Err(UnsupportedContent);
+        }
+    }
+    Ok(frame)
+}
+
+fn verify_vertical_insert_hwp(core: &DocumentCore, address: TableAddress, heights: &[u32]) -> Result<(), EditDocumentError> {
+    use EditDocumentError::{EditFailed, UnsupportedContent};
+    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+    if !output.content_loss().is_empty() {
+        return Err(UnsupportedContent);
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+    let model = saved.core.document();
+    let [section] = model.sections.as_slice() else { return Err(UnsupportedContent); };
+    let mut expected = copy_section_model(&core.document().sections[address.anchor.section]);
+    let Control::Table(live) = &mut expected.paragraphs[address.anchor.paragraph].controls[address.control] else {
+        return Err(EditFailed);
+    };
+    let reopened = body_table(&saved.core, address).ok_or(EditFailed)?;
+    complete_hwp_table_header(live, reopened);
+    if section_model_digest(&expected) != section_model_digest(section)
+        || !raw_section_can_rebuild(section, &copy_section_model(section))
+        || document_resource_state(core.document()) != document_resource_state(model)
+        || exact_vertical_frame(core, address, heights)? != exact_vertical_frame(&saved.core, address, heights)?
+    {
+        return Err(UnsupportedContent);
+    }
+    verify_split_page(core, &saved)
+}
+
+fn complete_hwp_table_header(comparison: &mut Table, reopened: &Table) {
+    // The serializer can append four zero fields to the legacy short
+    // header. This only adjusts the detached comparison model.
+    if comparison.raw_ctrl_data.len() == 38 && reopened.raw_ctrl_data.len() == 42
+        && reopened.raw_ctrl_data.starts_with(&comparison.raw_ctrl_data)
+        && reopened.raw_ctrl_data[38..] == [0; 4]
+    {
+        comparison.raw_ctrl_data.resize(42, 0);
+    }
+}
+
 fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
     use ::rhwp::parser::{record::Record, tags};
 
@@ -793,12 +878,7 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
         let Control::Table(table) = &mut expected.paragraphs[address.anchor.paragraph].controls[address.control]
             else { return Err(failed) };
         let reopened = body_table(&saved.core, address).ok_or(failed)?;
-        if table.raw_ctrl_data.len() == 38 && reopened.raw_ctrl_data.len() == 42
-            && reopened.raw_ctrl_data.starts_with(&table.raw_ctrl_data)
-            && reopened.raw_ctrl_data[38..] == [0; 4]
-        {
-            table.raw_ctrl_data.resize(42, 0);
-        }
+        complete_hwp_table_header(table, reopened);
     }
     let separator = &mut expected.paragraphs[front.anchor.paragraph + 1];
     if separator.line_segs.len() != 1 || separator.raw_header_extra != [1, 0, 0, 0, 1, 0, 0, 0, 0, 0] {
@@ -1407,50 +1487,70 @@ mod tests {
     }
 
     #[test]
-    fn exact_vertical_insert_round_trips_hwpx_and_restores_one_checkpoint() {
+    fn exact_vertical_insert_round_trips_both_formats_and_restores_one_checkpoint() {
         let sample = vertical_fixture();
-        let format = DocumentFormat::Hwpx;
-        let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
-        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
-        let initial = document.encode(format).unwrap();
-        let before = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
-        let undo = document.checkpoint().unwrap();
-        for edge in [0, 2] {
-            assert_eq!(document.insert_table_row(address, edge), Err(TableStructureError::UnsupportedContent));
-        }
-        assert_eq!(document.encode(format).unwrap(), initial);
-        let applied = document.insert_table_row(address, 1).unwrap();
-        assert_eq!((applied.inserted_row, applied.rows, applied.columns), (1, 3, 2));
-        let bytes = document.encode(format).unwrap();
-        let reopened = EngineDocument::open(&bytes).unwrap();
-        let table = body_table(&reopened.core, address).unwrap();
-        assert_eq!(table.common.height, 7600);
-        assert_eq!(table.cells[0].row_span, 3);
-        assert_eq!(table.cells[0].height, 7600);
-        assert_eq!(table.get_raw_row_heights(), [2000, 2800, 2800]);
-        assert_eq!(table.cells[0].paragraphs[0].text, "병합🙂");
-        for (row, column, expected) in [(0, 1, "위🦀"), (1, 1, ""), (2, 1, "아래🗑")] {
-            assert_eq!(reopened.cell_paragraph_text(CellParagraph {
-                table: address, row, column, paragraph: 0,
-            }).unwrap(), expected);
-        }
-        let saved = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
-        assert_eq!(saved, document.layout(PageRange(0..1)).unwrap().pages.remove(0));
-        let (before, after) = (before.tables[0], saved.tables[0]);
-        assert_eq!((before.x, before.y, before.width), (after.x, after.y, after.width));
-        assert!((after.height - 7600.0 * 96.0 / 7200.0).abs() < 0.02);
-        assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
-        assert_eq!(document.encode(format).unwrap(), bytes);
-        let redo = document.checkpoint().unwrap();
-        document.restore_checkpoint(&undo).unwrap();
-        assert_eq!(document.encode(format).unwrap(), initial);
-        document.restore_checkpoint(&redo).unwrap();
-        assert_eq!(document.encode(format).unwrap(), bytes);
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let initial = document.encode(format).unwrap();
+            let before = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            let undo = document.checkpoint().unwrap();
+            for edge in [0, 2] {
+                assert_eq!(document.insert_table_row(address, edge), Err(TableStructureError::UnsupportedContent));
+            }
+            assert_eq!(document.encode(format).unwrap(), initial);
+            let applied = document.insert_table_row(address, 1).unwrap();
+            assert_eq!((applied.inserted_row, applied.rows, applied.columns), (1, 3, 2));
+            let bytes = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&bytes).unwrap();
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.common.height, 7600);
+            assert_eq!(table.cells[0].row_span, 3);
+            assert_eq!(table.cells[0].height, 7600);
+            assert_eq!(table.get_raw_row_heights(), [2000, 2800, 2800]);
+            assert_eq!(table.cells[0].paragraphs[0].text, "병합🙂");
+            for (row, column, expected) in [(0, 1, "위🦀"), (1, 1, ""), (2, 1, "아래🗑")] {
+                assert_eq!(reopened.cell_paragraph_text(CellParagraph {
+                    table: address, row, column, paragraph: 0,
+                }).unwrap(), expected);
+            }
+            let saved = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            assert_eq!(saved, document.layout(PageRange(0..1)).unwrap().pages.remove(0));
+            let (before, after) = (before.tables[0], saved.tables[0]);
+            assert_eq!((before.x, before.y, before.width), (after.x, after.y, after.width));
+            assert!((after.height - 7600.0 * 96.0 / 7200.0).abs() < 0.02);
+            assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), bytes);
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), initial);
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), bytes);
 
-        let mut hwp = EngineDocument::open(&sample.encode(DocumentFormat::Hwp).unwrap()).unwrap();
-        let hwp_bytes = hwp.encode(DocumentFormat::Hwp).unwrap();
-        assert_eq!(hwp.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
-        assert_eq!(hwp.encode(DocumentFormat::Hwp).unwrap(), hwp_bytes);
+        }
+    }
+
+    #[test]
+    fn exact_vertical_insert_hwp_rejects_protection_and_unproven_rendered_height() {
+        for protected in [false, true] {
+            let mut sample = vertical_fixture();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            if protected {
+                sample.core.set_cell_properties_native(0, 0, address.control, 2, r#"{"cellProtect":true}"#).unwrap();
+            } else {
+                sample.core.insert_text_in_cell_native(0, 0, address.control, 2, 0, 0, &"가나다라마바사 ".repeat(29)).unwrap();
+            }
+            let format = DocumentFormat::Hwp;
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            if !protected {
+                let table = body_table(&document.core, address).unwrap();
+                assert_eq!(table.get_raw_row_heights(), [2000, 2800]);
+                assert!(exact_vertical_frame(&document.core, address, &[2000, 2800]).is_err());
+            }
+            let before = document.encode(format).unwrap();
+            assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
     }
 
     #[test]

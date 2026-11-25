@@ -7,6 +7,54 @@ use serde_json::{Value, json};
 const TOOL: &str = "delete_empty_table_row";
 const PROMPT: &str = "로컬에서 지정한 빈 행 삭제를 제안하세요.";
 
+thread_local! {
+    static LATE_TAB: Cell<Option<bool>> = const { Cell::new(None) };
+    static LATE_VERSION: Cell<Option<jueony_editor_native::DocumentVersion>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn change_then_approve(owner: HWND, _: u32, timer: usize, _: u32) {
+    if owned_popup(owner).is_some() && let Some(tab) = LATE_TAB.take() {
+        let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+        if state.file_prompt.get() && tab {
+            state.change_tab_during_test_prompt(owner);
+            LATE_VERSION.set(Some(state.preview.borrow().document_version()));
+        } else if state.file_prompt.get() && state.preview.borrow_mut().committed_unit(u16::from(b'X')) {
+            LATE_VERSION.set(Some(state.preview.borrow().document_version()));
+        }
+    }
+    unsafe { drive_bookmark_dialog(owner, WM_TIMER, timer, 0); }
+}
+
+pub(super) fn approve_after_target_changes(
+    state: &WindowState, owner: HWND, worker: usize, case: &str, format: DocumentFormat,
+) {
+    let old_tab = state.active_document_tab();
+    let changed_tab = case == "late-tab";
+    let original = state.preview.borrow().serialize_for_page_approval_test(format);
+    LATE_TAB.set(Some(changed_tab));
+    LATE_VERSION.set(None);
+    REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+    assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(change_then_approve)) }, 0);
+    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+    unsafe { let _ = KillTimer(Some(owner), 127); }
+    assert!(REVIEW_ACTION.take().is_none() && LATE_TAB.take().is_none());
+    assert_eq!(LATE_VERSION.take(), Some(state.preview.borrow().document_version()));
+    assert_eq!(state.preview.borrow().notice(), Some("검토하던 셀 또는 문서가 바뀌었습니다."));
+    if changed_tab {
+        assert_ne!(state.active_document_tab(), old_tab);
+        state.cycle_document_tab(owner, true);
+        assert_eq!(state.active_document_tab(), old_tab);
+    } else {
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "X");
+        menu(owner, MenuCommand::Undo);
+    }
+    assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), original);
+    let version = state.preview.borrow().document_version();
+    menu(owner, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().document_version(), version);
+    assert!(!state.file_prompt.get());
+}
+
 #[test]
 fn native_openai_a037_empty_row_delete_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a037_empty_row_delete_menu", || {
@@ -47,12 +95,12 @@ fn native_openai_a037_empty_row_delete_menu() {
             page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            for (source, row) in [(parsed, 0), (parsed, 2), (header, 1)] {
+            for (source, row, column) in [(parsed, 0, 0), (parsed, 0, 1), (parsed, 2, 0), (header, 1, 0)] {
                 let bytes = editor.encode_document(source, format).unwrap();
-                let path = scratch.path().join(format!("rejected-{}-{row}.{ext}", source.revision));
+                let path = scratch.path().join(format!("rejected-{}-{row}-{column}.{ext}", source.revision));
                 std::fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                window_tabs_test::click_table_cell(&window, row, 0, false);
+                window_tabs_test::click_table_cell(&window, row, column, false);
                 let before = state.preview.borrow().page_with_version().unwrap().0;
                 menu(owner, MenuCommand::ModelDeleteEmptyRow);
                 assert!(!state.model_session.has_request());
@@ -67,6 +115,10 @@ fn native_openai_a037_empty_row_delete_menu() {
             ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
+            ("late-tab", DocumentFormat::Hwpx, "hwpx"), ("late-edit", DocumentFormat::Hwpx, "hwpx"),
+            ("tab", DocumentFormat::Hwp, "hwp"), ("stale", DocumentFormat::Hwp, "hwp"),
+            ("revision", DocumentFormat::Hwp, "hwp"), ("late-tab", DocumentFormat::Hwp, "hwp"),
+            ("late-edit", DocumentFormat::Hwp, "hwp"),
             ("apply", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
@@ -115,7 +167,7 @@ fn native_openai_a037_empty_row_delete_menu() {
                 window_tabs_test::click_table_cell(&window, 1, 1, false);
             }
             if case == "tab" {
-                let replacement = scratch.path().join("another-document.hwpx");
+                let replacement = scratch.path().join(format!("alternative.{ext}"));
                 std::fs::write(&replacement, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(replacement)));
             }
@@ -138,6 +190,11 @@ fn native_openai_a037_empty_row_delete_menu() {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                 assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 assert_eq!(stamp(), before);
+                continue;
+            }
+            if matches!(case, "late-tab" | "late-edit") {
+                approve_after_target_changes(state, owner, worker, case, format);
+                assert_eq!(std::fs::read(path).unwrap(), original);
                 continue;
             }
             let apply = case == "apply";
@@ -168,6 +225,16 @@ fn native_openai_a037_empty_row_delete_menu() {
                     assert_eq!(layout.total_pages, 1);
                     assert_eq!(layout.pages[0].table_cells.len(), cells);
                     assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
+                    for row in 0..(cells / 2) as u16 {
+                        for column in 0..2 {
+                            let address = CellParagraph { row, column, ..cell };
+                            let source = CellParagraph {
+                                row: row + u16::from(phase == "changed" && row >= 1), ..address
+                            };
+                            assert_eq!(editor.table_cell_size(version, address).unwrap(), editor.table_cell_size(initial, source).unwrap());
+                            assert_eq!(editor.cell_paragraph(version, address).unwrap(), editor.cell_paragraph(initial, source).unwrap());
+                        }
+                    }
                     assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
                     assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, ..cell }), Ok(if phase == "changed" { "남은 셀" } else { "" }));
                 }

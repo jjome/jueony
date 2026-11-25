@@ -135,14 +135,14 @@ fn native_openai_a038_empty_column_delete_menu() {
         ] {
             let plain = editor.encode_document(parsed, format).unwrap();
             let protected = editor.encode_document(protected, format).unwrap();
-            for (case, bytes, column) in [
-                ("nonempty", plain.as_slice(), 0), ("last", plain.as_slice(), 2),
-                ("protected", protected.as_slice(), 1), ("caption", caption, 0),
+            for (case, bytes, row, column) in [
+                ("nonempty", plain.as_slice(), 0, 0), ("nonempty-neighbor", plain.as_slice(), 1, 0),
+                ("last", plain.as_slice(), 0, 2), ("protected", protected.as_slice(), 0, 1), ("caption", caption, 0, 0),
             ] {
                 let path = scratch.path().join(format!("rejected-{case}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                window_tabs_test::click_table_cell(&window, 0, column, false);
+                window_tabs_test::click_table_cell(&window, row, column, false);
                 let before = state.preview.borrow().page_with_version().unwrap().0;
                 menu(owner, MenuCommand::ModelDeleteEmptyColumn);
                 assert!(!state.model_session.has_request());
@@ -158,6 +158,10 @@ fn native_openai_a038_empty_column_delete_menu() {
             ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
             ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
+            ("late-tab", DocumentFormat::Hwpx, "hwpx"), ("late-edit", DocumentFormat::Hwpx, "hwpx"),
+            ("tab", DocumentFormat::Hwp, "hwp"), ("stale", DocumentFormat::Hwp, "hwp"),
+            ("revision", DocumentFormat::Hwp, "hwp"), ("late-tab", DocumentFormat::Hwp, "hwp"),
+            ("late-edit", DocumentFormat::Hwp, "hwp"),
             ("apply", DocumentFormat::Hwp, "hwp"),
         ] {
             let original = editor.encode_document(parsed, format).unwrap();
@@ -225,7 +229,7 @@ fn native_openai_a038_empty_column_delete_menu() {
                 window_tabs_test::click_table_cell(&window, 1, 1, false);
             }
             if case == "tab" {
-                let replacement = scratch.path().join("another-document.hwpx");
+                let replacement = scratch.path().join(format!("alternative.{ext}"));
                 std::fs::write(&replacement, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(replacement)));
             }
@@ -248,6 +252,11 @@ fn native_openai_a038_empty_column_delete_menu() {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                 assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 assert_eq!(stamp(), before);
+                continue;
+            }
+            if matches!(case, "late-tab" | "late-edit") {
+                super::row_delete_wire::approve_after_target_changes(state, owner, worker, case, format);
+                assert_eq!(std::fs::read(path).unwrap(), original);
                 continue;
             }
             let apply = case == "apply";
@@ -280,6 +289,16 @@ fn native_openai_a038_empty_column_delete_menu() {
                     assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
                     assert!(layout.pages[0].table_cells.iter()
                         .all(|cell| (cell.bounds.width * 75.0).round() == 6000.0));
+                    for row in 0..2 {
+                        for column in 0..(cells / 2) as u16 {
+                            let address = CellParagraph { row, column, ..cell };
+                            let source = CellParagraph {
+                                column: column + u16::from(phase == "changed" && column >= 1), ..address
+                            };
+                            assert_eq!(editor.table_cell_size(version, address).unwrap(), editor.table_cell_size(initial, source).unwrap());
+                            assert_eq!(editor.cell_paragraph(version, address).unwrap(), editor.cell_paragraph(initial, source).unwrap());
+                        }
+                    }
                     assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
                     assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column: 1, ..cell }), Ok(if phase == "changed" { "남은 셀" } else { "" }));
                 }

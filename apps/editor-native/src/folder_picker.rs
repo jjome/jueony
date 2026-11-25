@@ -48,9 +48,17 @@ impl std::error::Error for FolderPickerError {}
 
 /// Chooses an existing folder on the supplied window's thread. Cancellation returns `None`.
 pub(crate) fn pick_folder(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+    pick_with_title(owner, w!("업무에 연결할 폴더 선택"))
+}
+
+pub(crate) fn pick_work_root(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+    pick_with_title(owner, w!("업무 작업 폴더 선택"))
+}
+
+fn pick_with_title(owner: HWND, title: windows::core::PCWSTR) -> Result<Option<PathBuf>, FolderPickerError> {
     validate_owner(owner)?;
     let _apartment = DialogApartment::enter()?;
-    let dialog = configured_picker()?;
+    let dialog = configured_picker(title)?;
     selected_folder(&dialog, owner)
 }
 
@@ -65,7 +73,7 @@ fn validate_owner(owner: HWND) -> Result<(), FolderPickerError> {
     }
 }
 
-fn configured_picker() -> Result<IFileOpenDialog, FolderPickerError> {
+fn configured_picker(title: windows::core::PCWSTR) -> Result<IFileOpenDialog, FolderPickerError> {
     let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
     unsafe {
         dialog.SetClientGuid(&PICKER_CLIENT)?;
@@ -73,7 +81,7 @@ fn configured_picker() -> Result<IFileOpenDialog, FolderPickerError> {
             & !(FOS_ALLOWMULTISELECT | FOS_ALLNONSTORAGEITEMS | FOS_CREATEPROMPT | FOS_NOVALIDATE);
         dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST
             | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_NODEREFERENCELINKS | FOS_DONTADDTORECENT)?;
-        dialog.SetTitle(w!("업무에 연결할 폴더 선택"))?;
+        dialog.SetTitle(title)?;
         dialog.SetOkButtonLabel(w!("폴더 선택"))?;
     }
     Ok(dialog)
@@ -94,7 +102,7 @@ fn is_drive_path(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
     use std::os::windows::ffi::OsStrExt;
@@ -178,35 +186,10 @@ mod tests {
     }
 
     fn exercise_dialogs(directory: &Path) {
-        let _apartment = DialogApartment::enter().unwrap();
         let cwd = env::current_dir().unwrap();
         let owner = Owner::new().unwrap();
-        validate_owner(owner.0).unwrap();
-        let path: Vec<_> = directory.as_os_str().encode_wide().chain([0]).collect();
-        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None) }.unwrap();
         for cancel in [true, false] {
-            let dialog = configured_picker().unwrap();
-            unsafe {
-                let options = dialog.GetOptions().unwrap();
-                assert_eq!(options & FOS_PICKFOLDERS, FOS_PICKFOLDERS);
-                assert_eq!(options & FOS_ALLOWMULTISELECT, Default::default());
-                dialog.SetClientGuid(&GUID::from_u128(0x659932a3_87a8_4037_89c9_d517d47f8822)).unwrap();
-                dialog.SetFolder(&item).unwrap();
-            }
-            let seen = Rc::new(Cell::new(false));
-            let accepted = Rc::new(Cell::new(false));
-            let driver: IFileDialogEvents = Driver {
-                owner: owner.0, cancel, seen: seen.clone(), accepted: accepted.clone(),
-            }.into();
-            let cookie = unsafe { dialog.Advise(&driver) }.unwrap();
-            let result = selected_folder(&dialog, owner.0);
-            unsafe {
-                dialog.Unadvise(cookie).unwrap();
-                let _ = dialog.ClearClientData();
-            }
-            assert!(seen.get(), "expected an actual owned Shell dialog");
-            assert_eq!(accepted.get(), !cancel);
-            let selected = result.unwrap();
+            let selected = drive_owned_picker(owner.0, directory, cancel).unwrap();
             if cancel {
                 assert_eq!(selected, None);
             } else {
@@ -216,6 +199,37 @@ mod tests {
             }
             assert_eq!(env::current_dir().unwrap(), cwd);
         }
+    }
+
+    pub(crate) fn drive_owned_picker(
+        owner: HWND, directory: &Path, cancel: bool,
+    ) -> Result<Option<PathBuf>, FolderPickerError> {
+        let _apartment = DialogApartment::enter()?;
+        validate_owner(owner)?;
+        let path: Vec<_> = directory.as_os_str().encode_wide().chain([0]).collect();
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None) }?;
+        let dialog = configured_picker(w!("업무 작업 폴더 선택"))?;
+        unsafe {
+            let options = dialog.GetOptions()?;
+            assert_eq!(options & FOS_PICKFOLDERS, FOS_PICKFOLDERS);
+            assert_eq!(options & FOS_ALLOWMULTISELECT, Default::default());
+            dialog.SetClientGuid(&GUID::from_u128(0x659932a3_87a8_4037_89c9_d517d47f8822))?;
+            dialog.SetFolder(&item)?;
+        }
+        let seen = Rc::new(Cell::new(false));
+        let accepted = Rc::new(Cell::new(false));
+        let driver: IFileDialogEvents = Driver {
+            owner, cancel, seen: seen.clone(), accepted: accepted.clone(),
+        }.into();
+        let cookie = unsafe { dialog.Advise(&driver) }?;
+        let result = selected_folder(&dialog, owner);
+        unsafe {
+            dialog.Unadvise(cookie)?;
+            let _ = dialog.ClearClientData();
+        }
+        assert!(seen.get(), "expected an actual owned Shell dialog");
+        assert_eq!(accepted.get(), !cancel);
+        result
     }
 
     struct Owner(HWND);

@@ -28,6 +28,9 @@ use crate::folder_picker::{FolderPickerError, pick_folder};
 mod folder_split;
 use folder_split::{FolderSplit, RELAYOUT};
 
+#[path = "workspace_work_root_dialog.rs"]
+mod work_root_dialog;
+
 const WORKSPACES: u16 = 300;
 const THREADS: u16 = 301;
 const WORKSPACE_NAME: u16 = 302;
@@ -46,6 +49,7 @@ const IMPORT_WORKSPACES: u16 = 314;
 const FOLDER_SPLITTER: u16 = 315;
 const INLINE_FOLDERS: u16 = 316;
 const TOGGLE_INLINE_FOLDER: u16 = 340;
+const MANAGE_WORK_ROOT: u16 = 341;
 const FOLDER_HEADING: u16 = 317;
 const WORKSPACE_NAME_LABEL: u16 = 318;
 const THREAD_NAME_LABEL: u16 = 319;
@@ -191,7 +195,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(command, ADD_WORKSPACE | RENAME_WORKSPACE | SWITCH_WORKSPACE
-            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES | TOGGLE_INLINE_FOLDER)
+            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES | TOGGLE_INLINE_FOLDER | MANAGE_WORK_ROOT)
     {
         return 0;
     }
@@ -243,6 +247,16 @@ fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::
     }
     if command == TOGGLE_INLINE_FOLDER {
         return toggle_inline_folder(window, state, &state.store.borrow());
+    }
+    if command == MANAGE_WORK_ROOT {
+        let mut store = state.store.borrow_mut();
+        let Some(workspace) = store.state().active_workspace() else {
+            return set_text(window, STATUS, "업무를 먼저 만들어 주세요.");
+        };
+        return match work_root_dialog::show(window, &mut store, workspace) {
+            Ok(()) => Ok(()),
+            Err(_) => set_text(window, STATUS, "업무 작업 폴더 창을 표시할 수 없습니다."),
+        };
     }
     if command == MANAGE_FOLDERS {
         let mut store = state.store.borrow_mut();
@@ -339,6 +353,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
     let threads: Vec<_> = active.map_or_else(Vec::new, |workspace| workspace.threads().iter().map(|thread| {
         (thread.id(), row_label(thread.title(), workspace.active_thread() == thread.id()))
     }).collect());
+    let active_is_present = active.is_some();
     let selected_workspace = selection.workspace.or(state.active_workspace());
     let selected_thread = selection.thread.or_else(|| active.map(|workspace| workspace.active_thread()));
     let heading = active.map_or_else(|| "채팅".to_owned(), |workspace| format!("{}의 채팅", workspace.name()));
@@ -355,6 +370,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
         let _ = unsafe { EnableWindow(control(window, id)?, !threads.is_empty()) };
     }
     let _ = unsafe { EnableWindow(control(window, MANAGE_FOLDERS)?, selected_workspace.is_some()) };
+    let _ = unsafe { EnableWindow(control(window, MANAGE_WORK_ROOT)?, active_is_present) };
     let mut rows = dialog.rows.borrow_mut();
     rows.workspaces = workspaces.into_iter().map(|(id, _)| id).collect();
     rows.threads = threads.into_iter().map(|(id, _)| id).collect();
@@ -769,7 +785,7 @@ const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
 type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
 
-const CONTROLS: [ControlSpec; 23] = [
+const CONTROLS: [ControlSpec; 24] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
@@ -791,8 +807,9 @@ const CONTROLS: [ControlSpec; 23] = [
     (TOGGLE_INLINE_FOLDER, BUTTON, [294, 255, 86, 16], BUTTON_STYLE, "폴더 펼치기/접기"),
     (REFRESH, BUTTON, [12, 282, 74, 16], BUTTON_STYLE, "새로 고침"),
     (MANAGE_FOLDERS, BUTTON, [92, 282, 74, 16], BUTTON_STYLE, "연결 폴더"),
-    (IMPORT_WORKSPACES, BUTTON, [172, 282, 104, 16], BUTTON_STYLE, "이전 업무 가져오기"),
-    (CLOSE, BUTTON, [306, 282, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
+    (IMPORT_WORKSPACES, BUTTON, [172, 282, 90, 16], BUTTON_STYLE, "이전 업무 가져오기"),
+    (MANAGE_WORK_ROOT, BUTTON, [267, 282, 52, 16], BUTTON_STYLE, "작업 폴더"),
+    (CLOSE, BUTTON, [324, 282, 56, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
 const FOLDER_CONTROLS: [ControlSpec; 12] = [
@@ -1360,6 +1377,79 @@ mod tests {
         }
         detach();
         (count(roots) == 0).then_some(()).ok_or_else(|| "retry did not remove the root".to_owned())
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn work_root_modal_selects_displays_and_detaches_real_folder() {
+        run_workspace_desktop_probe("work_root_modal_selects_displays_and_detaches_real_folder", verify_work_root_modal);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_work_root_modal() {
+        let scratch = tempfile::tempdir().unwrap();
+        let current = scratch.path().join("작업 원본 📝");
+        let other = scratch.path().join("이웃 원본");
+        std::fs::create_dir(&current).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(current.join("source.hwpx"), b"source").unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let neighbor = add_workspace(&mut store, "이웃");
+        store.set_work_root(neighbor, Some(&other)).unwrap();
+        let active = add_workspace(&mut store, "현재");
+        let linked = store.attach_folder(active, &other).unwrap();
+        let pick_count = Cell::new(0);
+        let pick = |window| {
+            let n = pick_count.get();
+            pick_count.set(n + 1);
+            let path = if n == 2 { &other } else { &current };
+            crate::folder_picker::tests::drive_owned_picker(window, path, n == 0)
+        };
+        let confirm_count = Cell::new(0);
+        let confirm = |_window, _path: &Path| {
+            let prior = confirm_count.get();
+            confirm_count.set(prior + 1);
+            Ok(prior > 0)
+        };
+        let driver = Driver { exercise: drive_work_root, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        work_root_dialog::show_with_prompts(owner.0, &mut store, active, &pick, &confirm).unwrap();
+        driver.result.borrow_mut().take().unwrap().unwrap();
+        assert_eq!((pick_count.get(), confirm_count.get()), (3, 2));
+
+        let reopened = WorkspaceStore::open(scratch.path()).unwrap();
+        assert!(reopened.state().workspace(active).unwrap().work_root().is_none());
+        assert!(reopened.state().linked_folder(active, linked).is_some());
+        let saved = reopened.state().workspace(neighbor).unwrap().work_root().unwrap();
+        assert_eq!(saved.directory(), std::fs::canonicalize(other).unwrap());
+        assert_eq!(std::fs::read(current.join("source.hwpx")).unwrap(), b"source");
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_work_root(dialog: HWND) -> Result<(), String> {
+        use work_root_dialog::{CLEAR_ROOT, CURRENT_ROOT, ROOT_STATUS, SELECT_ROOT};
+        let command = |id| unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(id))), None) };
+        let text = |id| {
+            let mut utf16 = [0u16; 1024];
+            let count = unsafe { GetDlgItemTextW(dialog, i32::from(id), &mut utf16) } as usize;
+            String::from_utf16_lossy(&utf16[..count])
+        };
+        if text(CURRENT_ROOT) != "연결되지 않음" { return Err("expected empty root before picking".into()); }
+        command(SELECT_ROOT);
+        if text(CURRENT_ROOT) != "연결되지 않음" { return Err("picker cancel changed the root".into()); }
+        command(SELECT_ROOT);
+        let selected = text(CURRENT_ROOT);
+        if !selected.ends_with("작업 원본 📝") { return Err(format!("unexpected selected root {selected}")); }
+        command(SELECT_ROOT);
+        if text(CURRENT_ROOT) != selected || !text(ROOT_STATUS).contains("겹칩니다") {
+            return Err("foreign root must not replace the active root".into());
+        }
+        command(CLEAR_ROOT);
+        if text(CURRENT_ROOT) != selected { return Err("cancelled removal changed the root".into()); }
+        command(CLEAR_ROOT);
+        if text(CURRENT_ROOT) != "연결되지 않음" { return Err("confirmed removal did not clear the root".into()); }
+        Ok(())
     }
 
     fn add_workspace(store: &mut WorkspaceStore, name: &str) -> WorkspaceId {

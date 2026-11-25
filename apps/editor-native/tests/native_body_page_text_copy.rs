@@ -403,6 +403,33 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
 }
 
 #[cfg(windows)]
+fn with_hwpx_first_body_line(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..source.len() {
+        let mut entry = source.by_index(i).unwrap();
+        let options = zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        output.start_file(entry.name(), options).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let start = xml.find("<hp:p id=\"1\"").unwrap();
+            let end = start + xml[start..].find("</hp:p>").unwrap();
+            xml.insert_str(end, concat!(
+                "<hp:linesegarray><hp:lineseg textpos=\"0\" vertpos=\"0\" vertsize=\"2400\" ",
+                "textheight=\"2400\" baseline=\"2040\" spacing=\"600\" horzpos=\"0\" ",
+                "horzsize=\"42520\" flags=\"393216\"/></hp:linesegarray>",
+            ));
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+#[cfg(windows)]
 #[test]
 fn two_paragraph_png_page_composition_probe() {
     use jueony_editor_native::PageLength;
@@ -433,7 +460,60 @@ fn two_paragraph_png_page_composition_probe() {
         assert_eq!(editor.encode_document(source, format).unwrap(), before);
         assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
 
-        // Disposable sequence probes composition only; the product still refuses this transfer.
+        let target_seed = fixture("대상앞대상중대상뒤", &["대상앞".len(), "대상중".len()]);
+        let mut target = open();
+        let destination = target.open_document(&target_seed.encode(wire).unwrap()).unwrap();
+        let at = pos(2, "대상뒤");
+        let before_target = target.encode_document(destination, format).unwrap();
+        let approval = target.preview_png_body_page_transfer_from(&editor, source, 1, owner, destination, at);
+        if format == DocumentFormat::Hwp {
+            assert!(matches!(approval, Err(DocumentError::Unsupported)));
+        } else {
+            let approval = approval.unwrap();
+            let old_target = target.page_layout(destination, 0..3).unwrap();
+            let changed = target.append_png_body_page_transfer_from(&editor, approval).unwrap();
+            assert_eq!(changed.version.revision, destination.revision + 1);
+            assert_eq!(changed.caret, pos(4, "둘째문단"));
+            let persisted = target.encode_document(changed.version, format).unwrap();
+            let reopened = target.open_document(&persisted).unwrap();
+            let live = target.page_layout(changed.version, 0..4).unwrap();
+            assert_eq!(target.page_layout(reopened, 0..4).unwrap(), live);
+            assert_eq!(live.pages[..3], old_target.pages);
+            let mut expected = old.pages[1].clone();
+            expected.index = 3;
+            expected.pictures[0].owner = live.pages[3].pictures[0].owner;
+            assert_eq!(live.pages[3], expected);
+            let restored = target.undo(changed.version).unwrap();
+            assert_eq!(target.encode_document(restored, format).unwrap(), before_target);
+            assert_eq!(target.undo(restored), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.encode_document(source, format).unwrap(), before);
+            let incompatible = target.open_document(&before_target).unwrap();
+            let mut paper = target.section_page_setup(incompatible, 0).unwrap();
+            paper.paper_width.0 += 100;
+            let incompatible = target.set_section_page_setup(incompatible, 0, paper).unwrap();
+            assert!(matches!(target.preview_png_body_page_transfer_from(
+                &editor, source, 1, owner, incompatible, at,
+            ), Err(DocumentError::Unsupported)));
+
+            let stale = target.preview_png_body_page_transfer_from(&editor, source, 1, owner, restored, at).unwrap();
+            let revised = target.paste_body(restored, at, at, "!").unwrap().version;
+            assert_eq!(target.append_png_body_page_transfer_from(&editor, stale), Err(DocumentError::StaleVersion));
+            let restored = target.undo(revised).unwrap();
+
+            let mut other_origin = open();
+            let original = other_origin.open_document(&before).unwrap();
+            let stale = target.preview_png_body_page_transfer_from(&other_origin, original, 1, owner, restored, at).unwrap();
+            other_origin.paste_body(original, pos(0, ""), pos(0, ""), "!").unwrap();
+            assert_eq!(target.append_png_body_page_transfer_from(&other_origin, stale), Err(DocumentError::StaleVersion));
+            assert_eq!(target.encode_document(restored, format).unwrap(), before_target);
+
+            let explicit = editor.open_document(&with_hwpx_first_body_line(&before)).unwrap();
+            assert!(matches!(target.preview_png_body_page_transfer_from(
+                &editor, explicit, 1, owner, restored, at,
+            ), Err(DocumentError::Unsupported)));
+        }
+
+        // The unguarded sequence reproduces the spacing drift without the row-state check.
         let copy = editor.open_document(&before).unwrap();
         let copy = editor.insert_page_break(copy, pos(3, "뒤쪽")).unwrap().version;
         let at = pos(4, "");

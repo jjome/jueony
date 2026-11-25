@@ -30,6 +30,12 @@ impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(
         &self, page: u32, owner: PictureAddress,
     ) -> Result<crate::SinglePngBodyPage, PictureError> {
+        self.inspect_png_body_page_shape(page, owner, false)
+    }
+
+    fn inspect_png_body_page_shape(
+        &self, page: u32, owner: PictureAddress, two: bool,
+    ) -> Result<crate::SinglePngBodyPage, PictureError> {
         use ::rhwp::model::paragraph::ColumnBreakType;
         let unsupported = PictureError::UnsupportedContent;
         let doc = self.core.document();
@@ -38,7 +44,7 @@ impl EngineDocument {
         let index = page as usize;
         if count > 32 || page == 0 || page >= count.saturating_sub(1)
             || owner.anchor != (BodyParagraph { section: 0, paragraph: index })
-            || section.paragraphs.len() != count as usize || doc.provenance.hwp3_lineage
+            || section.paragraphs.len() != count as usize + usize::from(two) || doc.provenance.hwp3_lineage
             || !doc_info_can_rebuild(doc)
         {
             return Err(unsupported);
@@ -69,7 +75,31 @@ impl EngineDocument {
         let png = self.inline_png_for_cut(owner)?;
         let layout = self.layout(crate::PageRange(0..count)).map_err(|_| unsupported)?;
         if layout.pages.len() != count as usize { return Err(unsupported); }
-        for (i, (projected, paragraph)) in layout.pages.iter().zip(&section.paragraphs).enumerate() {
+        for (i, projected) in layout.pages.iter().enumerate() {
+            let paragraph_index = i + usize::from(two && i > index);
+            let paragraph = &section.paragraphs[paragraph_index];
+            let mut expected_text = paragraph.text.clone();
+            if two && i == index {
+                let following = &section.paragraphs[paragraph_index + 1];
+                if paragraph.controls.len() != 1 || !following.controls.is_empty()
+                    || !super::supports_plain_body_edit(following)
+                    || following.column_type != ColumnBreakType::None
+                    || following.page_break_synthesized || following.text.trim().is_empty()
+                    || [paragraph, following].into_iter().any(|p| !p.serializable_line_segs().is_empty())
+                {
+                    return Err(unsupported);
+                }
+                let following_owner = BodyParagraph { section: 0, paragraph: paragraph_index + 1 };
+                for byte in [0, following.text.len()] {
+                    if !self.caret_rect(TextPosition { paragraph: following_owner, byte })
+                        .is_ok_and(|caret| caret.page_index == page)
+                    {
+                        return Err(unsupported);
+                    }
+                }
+                expected_text.push_str(&following.text);
+                if expected_text.encode_utf16().count() > 512 { return Err(unsupported); }
+            }
             if projected.index as usize != i || paragraph.text.trim().is_empty()
                 || paragraph.page_break_synthesized
                 || (i != 0 && paragraph.column_type != ColumnBreakType::Page)
@@ -82,7 +112,7 @@ impl EngineDocument {
                 || projected.solid_background.is_some_and(|(_, color)| color != [255; 3])
                 || projected.gradient_background.is_some()
                 || projected.png_background.is_some()
-                || projected.text.iter().map(|run| run.text.as_str()).collect::<String>() != paragraph.text
+                || projected.text.iter().map(|run| run.text.as_str()).collect::<String>() != expected_text
             {
                 return Err(unsupported);
             }
@@ -134,9 +164,21 @@ impl EngineDocument {
         &self, page: u32, owner: PictureAddress,
     ) -> Result<crate::PortablePngBodyPage, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(unsupported)?;
+        let (source, following_text) = match self.inspect_single_png_body_page(page, owner) {
+            Ok(source) => (source, None),
+            Err(_) if format == crate::DocumentFormat::Hwpx => {
+                let source = self.inspect_png_body_page_shape(page, owner, true).map_err(|_| unsupported)?;
+                let following = BodyParagraph { paragraph: owner.anchor.paragraph + 1, ..owner.anchor };
+                self.default_png_page_style(following)?;
+                (source, Some(body_paragraph(&self.core, following).ok_or(unsupported)?.text.clone()))
+            }
+            Err(_) => return Err(unsupported),
+        };
         Ok(crate::PortablePngBodyPage {
-            format: self.opened_format.ok_or(unsupported)?,
-            source: self.inspect_single_png_body_page(page, owner).map_err(|_| unsupported)?,
+            format,
+            source,
+            following_text,
             style: self.default_png_page_style(owner.anchor)?,
             paper: self.section_page_setup(owner.anchor.section).map_err(|_| unsupported)?,
             projection: self.layout(crate::PageRange(page..page + 1)).map_err(|_| unsupported)?.pages.remove(0),
@@ -170,7 +212,95 @@ impl EngineDocument {
         &mut self, evidence: &crate::PortablePngBodyPage, at: TextPosition,
     ) -> Result<TextPosition, EditDocumentError> {
         self.check_portable_png_body_page(evidence, at)?;
+        if let Some(following) = &evidence.following_text {
+            return self.append_rowless_png_page(evidence, following, at);
+        }
         self.append_verified_png_page(&evidence.source, evidence.projection.clone(), at)
+    }
+
+    fn append_rowless_png_page(
+        &mut self, evidence: &crate::PortablePngBodyPage, following: &str, at: TextPosition,
+    ) -> Result<TextPosition, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let format = crate::DocumentFormat::Hwpx;
+        let count = self.core.page_count();
+        let initial = self.layout(crate::PageRange(0..count)).map_err(|_| failed)?;
+        let [section] = self.core.document().sections.as_slice() else { return Err(unsupported) };
+        let last = section.paragraphs.last().ok_or(unsupported)?;
+        let first = BodyParagraph { section: 0, paragraph: count as usize };
+        if section.paragraphs.len() != count as usize || at.paragraph.section != 0
+            || at.paragraph.paragraph.checked_add(1) != Some(first.paragraph) || at.byte != last.text.len()
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let source = &evidence.source;
+        if !self.caret_rect(at).is_ok_and(|caret| caret.page_index == count - 1) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let before = self.encode(format).map_err(|_| failed)?;
+        let mut scratch = Self::open(&before).map_err(|_| failed)?;
+        if scratch.encode(format).map_err(|_| failed)? != before
+            || scratch.layout(crate::PageRange(0..count)).map_err(|_| failed)? != initial {
+            return Err(unsupported);
+        }
+        let start = TextPosition { paragraph: first, byte: 0 };
+        if scratch.insert_page_break(at)?.insertion_end != Some(start) { return Err(failed); }
+        scratch.replace_text(crate::TextRange { paragraph: first, bytes: 0..0 }, &source.text)?;
+        let split = TextPosition { paragraph: first, byte: source.text.len() };
+        let second = BodyParagraph { paragraph: first.paragraph + 1, ..first };
+        if scratch.split_paragraph(split)?.insertion_end != Some(TextPosition { paragraph: second, byte: 0 }) {
+            return Err(failed);
+        }
+        scratch.replace_text(crate::TextRange { paragraph: second, bytes: 0..0 }, following)?;
+        let anchor = TextPosition { paragraph: first, byte: source.anchor.byte };
+        let owner = scratch.insert_inline_png(anchor, source.picture.width, source.picture.height, &source.picture.png)
+            .map_err(|_| failed)?;
+        let mut model = scratch.core.document().clone();
+        let section = &mut model.sections[0];
+        let [first_row, second_row] = &mut section.paragraphs[first.paragraph..] else { return Err(failed) };
+        for paragraph in [first_row, second_row] {
+            paragraph.line_segs.clear();
+            paragraph.layout_only_fill_lines = 0;
+            paragraph.source_line_seg_vertical_pos = None;
+        }
+        section.raw_stream = None;
+        let resources = document_resource_state(scratch.core.document());
+        scratch.core.set_document(model);
+        if document_resource_state(scratch.core.document()) != resources {
+            return Err(unsupported);
+        }
+        let mut expected = evidence.projection.clone();
+        expected.index = count;
+        expected.pictures[0].address = owner;
+        let verify = |document: &Self| -> Result<(), EditDocumentError> {
+            let actual = document.layout(crate::PageRange(0..count + 1)).map_err(|_| failed)?;
+            if body_paragraph(&document.core, first).map(|p| p.text.as_str()) != Some(source.text.as_str())
+                || body_paragraph(&document.core, second).map(|p| p.text.as_str()) != Some(following)
+                || actual.total_pages != count + 1 || actual.pages.len() != count as usize + 1
+                || actual.pages[..count as usize] != initial.pages || actual.pages.last() != Some(&expected)
+                || document.body_picture_anchor(owner).ok() != Some(anchor)
+                || document.body_png_picture(owner).ok().as_ref() != Some(&source.picture)
+                || document.core.document().sections[0].paragraphs[first.paragraph..]
+                    .iter().any(|paragraph| !paragraph.serializable_line_segs().is_empty())
+            {
+                return Err(unsupported);
+            }
+            Ok(())
+        };
+        verify(&scratch)?;
+        let saved = scratch.encode(format).map_err(|_| failed)?;
+        let reopened = Self::open(&saved).map_err(|_| failed)?;
+        verify(&reopened)?;
+
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        self.core.set_document(scratch.core.document().clone());
+        let result = verify(self);
+        if result.is_err() {
+            self.restore_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        result.map(|()| TextPosition { paragraph: second, byte: following.len() })
     }
 
     fn append_verified_png_page(

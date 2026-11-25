@@ -2469,9 +2469,17 @@ pub struct SinglePngBodyPage {
 pub struct PortablePngBodyPage {
     format: DocumentFormat,
     source: SinglePngBodyPage,
+    following_text: Option<String>,
     style: [u8; 32],
     paper: SectionPageSetup,
     projection: Page,
+}
+
+impl PortablePngBodyPage {
+    /// Whether the bounded HWPX transfer has a second rowless body paragraph.
+    pub fn is_two_paragraph(&self) -> bool {
+        self.following_text.is_some()
+    }
 }
 
 /// The exact stored SUM field and calculated value reviewed before an explicit refresh.

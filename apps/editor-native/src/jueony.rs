@@ -766,6 +766,17 @@ impl Jueony {
         Ok(())
     }
 
+    /// Check whether a PNG page can be captured for a two-paragraph cross-tab transfer.
+    pub fn check_rowless_png_page_transfer_source(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
+    ) -> Result<(), DocumentError> {
+        if self.host.export_png_page_transfer(version, page, owner)?.is_two_paragraph() {
+            Ok(())
+        } else {
+            Err(DocumentError::Unsupported)
+        }
+    }
+
     pub fn preview_png_body_page_append(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress, at: TextPosition,
     ) -> Result<PngBodyPageAppendPreview, DocumentError> {

@@ -8,7 +8,7 @@ use jueony_editor_native::{
         ApprovedTemporaryReferences, ExcelCitation, ExcelReference, MixedReferenceCitation,
         TemporaryReferenceReview, TemporaryReferences, WordCitation, WordReference,
     },
-    workspaces::{FolderId, FolderRelativePath, LinkedFileIdentity, WorkspaceId, WorkspaceStore},
+    workspaces::{FolderId, FolderRelativePath, LinkedDocumentHold, LinkedFileIdentity, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
 
@@ -36,12 +36,12 @@ pub(crate) fn review_native<E: Error + 'static>(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
     confirm: impl FnOnce(ReferenceTransferReview) -> Result<Option<ApprovedReferenceTransfer>, E>,
 ) -> Result<Option<ModelReferenceData>, Box<dyn Error>> {
-    check_reference_source(store, source)?;
+    drop(check_reference_source(store, source)?);
     let review = ReferenceTransferReview::capture(
         &source.index, source.workspace, model, std::slice::from_ref(&source.citation),
     )?;
     let Some(approved) = confirm(review)? else { return Ok(None) };
-    check_reference_source(store, source)?;
+    let _verified_original = check_reference_source(store, source)?;
     let data = approved.into_data(&source.index, store.state().active_workspace(), model)?;
     Ok(Some(ModelReferenceData::from_approved(data)))
 }
@@ -67,15 +67,15 @@ pub(crate) fn review_temporary<E: Error + 'static>(
 
 fn check_reference_source(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+) -> Result<LinkedDocumentHold, Box<dyn Error>> {
     check_reference_scope(store, source)?;
-    let (bytes, identity) = store.read_linked_original_snapshot(source.workspace, source.folder, &source.relative_path)?;
+    let (bytes, identity, hold) = store.read_linked_original_held(source.workspace, source.folder, &source.relative_path)?;
     check_reference_scope(store, source)?;
     let digest: [u8; 32] = Sha256::digest(bytes).into();
     if digest != source.source_sha256 || identity != source.source_identity {
         return Err("검토하는 동안 참고 문서가 바뀌었습니다. 인용문을 다시 선택하세요.".into());
     }
-    Ok(())
+    Ok(hold)
 }
 
 fn check_reference_scope(store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation) -> Result<(), Box<dyn Error>> {
@@ -151,7 +151,14 @@ mod tests {
         }).err().expect("same-byte replacement must be rejected");
         assert!(error.to_string().contains("참고 문서"));
         std::fs::remove_file(root.join(name)).unwrap();
-        std::fs::rename(parked, root.join(name)).unwrap();
+        std::fs::rename(&parked, root.join(name)).unwrap();
+
+        let hold = check_reference_source(&mut store, &source).unwrap();
+        assert!(std::fs::rename(root.join(name), &parked).is_err());
+        drop(hold);
+        std::fs::rename(root.join(name), &parked).unwrap();
+        assert!(check_reference_source(&mut store, &source).is_err());
+        std::fs::rename(&parked, root.join(name)).unwrap();
 
         let mut another_process_state = WorkspaceStore::open(&profile).unwrap();
         let error = review_native(&mut store, &source, &model, |review| {
@@ -159,6 +166,18 @@ mod tests {
             Ok::<_, std::io::Error>(Some(review.approve()))
         }).err().expect("changed workspace must be rejected");
         assert!(error.to_string().contains("업무 상태"));
+        assert!(review_native::<std::io::Error>(&mut store, &source, &model,
+            |_| panic!("other workspace must not open approval")).is_err());
+
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let source = SelectedWorkspaceCitation { workspace_revision: store.state().revision(), ..source };
+        let mut another_process_state = WorkspaceStore::open(&profile).unwrap();
+        assert!(review_native(&mut store, &source, &model, |review| {
+            another_process_state.detach_folder(workspace, folder)?;
+            Ok::<_, jueony_editor_native::workspaces::WorkspaceStoreError>(Some(review.approve()))
+        }).is_err());
+        assert!(review_native::<std::io::Error>(&mut store, &source, &model,
+            |_| panic!("detached citation must not open approval")).is_err());
         assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
     }
 }

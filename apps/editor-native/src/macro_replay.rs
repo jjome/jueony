@@ -854,6 +854,8 @@ impl ApprovedCenterParagraph {
         if proposal.recipe.paragraph != paragraph {
             return Err(ReplayError::ChangedAlignmentTarget);
         }
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         proposal.recipe.apply(editor, version)
     }
 }
@@ -1112,6 +1114,8 @@ impl DocumentMacro {
     ) -> Result<DocumentVersion, ReplayError> {
         let proposal = approved.0;
         check_approval(&proposal.owner, proposal.version, editor, version)?;
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         self.record_replace(editor, ReplaceText { version, range: proposal.range, replacement: &proposal.after })
     }
     /// Prepares a fresh approval for a stored, single-section command.

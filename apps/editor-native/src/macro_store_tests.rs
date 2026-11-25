@@ -1346,3 +1346,66 @@ fn g088_master_position_recording_and_replay_recheck_workspace_protection() {
         assert_eq!(snapshot_bytes(&recordings).unwrap(), saved_recordings);
     }
 }
+
+#[test]
+fn n039_alignment_and_selection_replay_recheck_bound_source_and_parent_lock() {
+    use crate::{DocumentError, DocumentFormat, Paragraph, ReplaceText, TextRange};
+    use crate::macro_recipe::MacroRecipeError;
+    use crate::macro_replay::{BodySelectionProposal, ReplayError};
+    use crate::workspaces::{FolderRelativePath, WorkspaceMutations};
+
+    let profile = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(profile.path(), "합성 재생 보호");
+    let mut workspaces = WorkspaceStore::open(profile.path()).unwrap();
+    workspaces.set_work_root(workspace, Some(files.path())).unwrap();
+    let root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+    let policy = WorkspaceMutations::for_workspace(root, profile.path(), workspace).unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let range = TextRange { paragraph, bytes: 0..1 };
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let seed = editor.replace_text(ReplaceText { version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "A synthetic title" }).unwrap();
+        let center = DocumentMacro::center_paragraph(&editor, seed, paragraph).unwrap();
+        let original = editor.encode_document(seed, format).unwrap();
+        let mut selection = DocumentMacro::default();
+        let approved = BodySelectionProposal::preview(&editor, seed, range.clone(), "A", "B").unwrap().approve();
+        selection.record_approved_body(&mut editor, seed, approved).unwrap();
+        let source = files.path().join(format!("subject.{ext}"));
+
+        fs::write(&source, &original).unwrap();
+        let bound = editor.open_file(source.clone()).unwrap();
+        editor.bind_workspace_edit_policy(bound, Some(profile.path().to_owned()), source.clone());
+        let before = editor.encode_document(bound, format).unwrap();
+        for replace_source in [true, false] {
+            let align = center.preview_center_paragraph(&editor, bound, paragraph).unwrap().approve();
+            let replace = selection.preview_recorded_body(&editor, bound, range.clone()).unwrap().approve();
+            let backup = source.with_extension("backup");
+            let expected = if replace_source {
+                fs::rename(&source, &backup).unwrap();
+                fs::write(&source, &original).unwrap();
+                MacroRecipeError::ChangedSource
+            } else {
+                policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+                MacroRecipeError::Document(DocumentError::ProtectedDocument)
+            };
+            assert_eq!(align.apply(&mut editor, bound, paragraph), Err(ReplayError::Recipe(expected)));
+            let expected = if replace_source { MacroRecipeError::ChangedSource } else {
+                MacroRecipeError::Document(DocumentError::ProtectedDocument)
+            };
+            assert_eq!(DocumentMacro::default().record_approved_body(&mut editor, bound, replace), Err(ReplayError::Recipe(expected)));
+            assert!(editor.encode_document(bound, format).unwrap() == before);
+            assert_eq!(fs::read(&source).unwrap(), original);
+            if replace_source {
+                fs::remove_file(&source).unwrap();
+                fs::rename(backup, &source).unwrap();
+            } else {
+                policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+            }
+            assert_eq!(editor.undo(bound), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.redo(bound), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+}

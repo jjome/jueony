@@ -179,12 +179,17 @@ impl ApprovedMacro {
         }
         #[cfg(windows)]
         if proposal.replacements != 0 {
-            match editor.view_source(current) {
-                Ok(_) | Err(crate::FileError::NoFileBinding) => {}
-                Err(_) => return Err(MacroRecipeError::ChangedSource),
-            }
+            check_bound_source(editor, current)?;
         }
         editor.replace_all_body_text(current, &proposal.needle, &proposal.replacement).map_err(document_error)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn check_bound_source(editor: &Jueony, version: DocumentVersion) -> Result<(), MacroRecipeError> {
+    match editor.view_source(version) {
+        Ok(_) | Err(crate::FileError::NoFileBinding) => Ok(()),
+        Err(_) => Err(MacroRecipeError::ChangedSource),
     }
 }
 

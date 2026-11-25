@@ -10,4 +10,8 @@ Windows GNU 환경에서 고정 준비 엔진과 동일한 오프라인 캐시�
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib --features model-loopback-tests approved_hwpx_cell_keeps_exact_wire_coordinates_after_source_recheck -- --include-ignored --test-threads=1 --nocapture
 ```
 
-`git diff --check`는 통과했다. 확인한 루트 Windows 캐시의 엔진 라이브러리는 고정 준비본보다 앞서 있었고, 조사한 기존 빌드에서 해당 준비 ID로 컴파일된 Windows 엔진 라이브러리를 확인하지 못했다. 신규 엔진 링크, 표적 컴파일 및 루프백 실행은 보류했다. 실제 제공자, 계정, 사용자 문서는 사용하지 않았다.
+`be387a389a0dea54585309b2c4bf4a66b5b93053`에서 `git diff --check` 및 Windows localhost 테스트 한 건이 통과했다. 결과는 1건 성공, 0건 실패, 197건 필터링, 0.08초였다.
+
+릴리스 캐시 `package-27e4b1bc`의 빌드 영수증에서 준비 ID `2d33cc40da36477e`, 패치 256개, Windows GNU 대상, 잠금 파일 SHA-256 `ce688d31123ecae009961bb2eb3fe9ce3129e3f988acd091bad4992c0e4ec9ef` 일치를 확인했다. 캐시 준비 매니페스트의 SHA-256은 `f7b313c66ec97ef58b208dbf281af11678a204301c2455f8d123234d16ae3539`이고, 해당 릴리스 검증 로그에는 엔진 파일 2,118개와 패치 256개 검증이 기록되어 있다. 가용 물리 메모리 6,688,852 KiB를 확인한 뒤, Rust 1.93.1에서 캐시의 `librhwp_wrap-dc7cb070e701d9e9.rlib`와 기존 의존성을 사용해 `--test`, `feature="model-loopback-tests"`, `-Ccodegen-units=1`로 테스트 바이너리만 링크했다.
+
+실행은 `build/n034-cell-wire/cell-wire.exe approved_hwpx_cell_keeps_exact_wire_coordinates_after_source_recheck --include-ignored --test-threads=1 --nocapture`로 했고, 출력은 같은 디렉터리의 `test.log`에 저장했다. 새 엔진 빌드나 전체 앱 빌드는 실행하지 않았다. 실제 제공자, 계정, 사용자 문서는 사용하지 않았다.

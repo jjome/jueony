@@ -4,16 +4,21 @@ param(
     [Parameter(Mandatory)][string]$SourceRoot,
     [Parameter(Mandatory)][string]$Kit,
     [Parameter(Mandatory)][string]$ScratchDirectory,
+    [ValidateSet('712b82875b039322459a7eabfe493806d9dd3b45','5583959d36f2cd6f9d95b509210d962016ca5e5a')]
+    [string]$Revision = '712b82875b039322459a7eabfe493806d9dd3b45',
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedArchiveSha256,
+    [switch]$CaptureSaveNotice,
     [int[]]$Points = @(371,136,482,136)
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$revision = '712b82875b039322459a7eabfe493806d9dd3b45'
 $kitDirectory = (Resolve-Path -LiteralPath $Kit).Path
 $sourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
 $producer = Split-Path -Parent $kitDirectory
 $receipt = @(Get-Content -LiteralPath (Join-Path $producer 'source.log'))
-$archiveHash = (Get-Content -LiteralPath (Join-Path $producer 'tar-before.log') -Raw).Trim().ToLowerInvariant()
+$archiveHash = if ($ExpectedArchiveSha256) { $ExpectedArchiveSha256.ToLowerInvariant() } else {
+    (Get-Content -LiteralPath (Join-Path $producer 'tar-before.log') -Raw).Trim().ToLowerInvariant()
+}
 if ($receipt[0] -cne $revision -or $archiveHash -notmatch '^[a-f0-9]{64}$') {
     throw 'Unexpected producer source receipt.'
 }
@@ -33,7 +38,7 @@ foreach ($anchor in $rootLine,$profileLine,'26b3b61dbb26ee0fde3a89dba96e94f925d2
 $source = $source.Replace($rootLine,('$root = ''{0}''' -f $sourceRoot.Replace("'","''")))
 $source = $source.Replace('26b3b61dbb26ee0fde3a89dba96e94f925d26e06',$revision).
     Replace('27097b2015e8999a01758f0b603311bb847ae3e25109504e6eedeae1b271aa72',$archiveHash).
-    Replace('Use the exact verified 26b3b61d kit.','Use the exact verified 712b8287 kit.')
+    Replace('Use the exact verified 26b3b61d kit.',"Use the exact verified $Revision kit.")
 $source = $source.Replace('Start-TestProcess $install.EditorExecutable','Start-N016CapturedEditor $install.EditorExecutable').
     Replace('Stop-TestProcess $editor; $editor.Dispose()','Finish-N016CapturedEditor $editor').
     Replace('Stop-TestProcess $reader; $reader.Dispose()','Finish-N016CapturedEditor $reader')
@@ -64,6 +69,11 @@ function Finish-N016CapturedEditor([Diagnostics.Process]$Process) {
 }
 '@
 $source = $source.Replace($profileLine,$capture + [Environment]::NewLine + $profileLine)
+if ($CaptureSaveNotice) {
+    $anchor = '(?m)^(            Cancel-Field \$editor \$dialog)(\r?\n)(            ''0x)'
+    if ([regex]::Matches($source,$anchor).Count -ne 1) { throw 'Could not locate the writer field cancellation.' }
+    $source = [regex]::Replace($source,$anchor,'$1$2            Save-View $$window "$$extension-save-notice.png"$2$3')
+}
 $run = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 $adapted = Join-Path $run 'Test-InstalledN016CellField.ps1'
 $null = [scriptblock]::Create($source)

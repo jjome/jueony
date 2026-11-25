@@ -92,6 +92,8 @@ fn recovery_menu_discards_only_v3_target_with_unusable_companion() {
             let neighbor_path = fs::read_dir(&directory).unwrap().map(|item| item.unwrap().path())
                 .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
             let neighbor_bytes = fs::read(&neighbor_path).unwrap();
+            let neighbor_companion = neighbor_path.with_extension("selection-v4");
+            fs::write(&neighbor_companion, b"neighbor selection sentinel").unwrap();
             thread::sleep(POLL_INTERVAL);
             let target = store.publish(None, &make("폐기 대상", workspace.get())).unwrap();
             assert_eq!(store.drafts().unwrap(), [target.clone(), neighbor.clone()]);
@@ -103,7 +105,7 @@ fn recovery_menu_discards_only_v3_target_with_unusable_companion() {
             foreign.publish(None, &make("외부 선택", other.get()).with_text_box_selection(selection)).unwrap();
             let foreign_path = fs::read_dir(&foreign_dir).unwrap().map(|item| item.unwrap().path())
                 .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
-            let foreign_bytes = fs::read(foreign_path).unwrap();
+            let foreign_bytes = fs::read(&foreign_path).unwrap();
             let mut record = foreign_bytes.clone();
             let payload_len = u64::from_le_bytes(record[52..60].try_into().unwrap()) as usize;
             let offset = 92 + payload_len + 52;
@@ -121,11 +123,21 @@ fn recovery_menu_discards_only_v3_target_with_unusable_companion() {
             restore_g091_delete_fixture(&window, &location);
             assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
             assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+            // Keep a concurrent reader open without FILE_SHARE_DELETE in the failure case.
+            let held_reader = (format == DocumentFormat::Hwp)
+                .then(|| fs::OpenOptions::new().read(true).share_mode(3).open(&companion).unwrap());
             assert_eq!(run_discard_menu_with_remaining(window.hwnd, true, 1), 4);
             assert_eq!(store.drafts().unwrap(), [neighbor]);
             assert!(!target_path.exists());
-            assert_eq!(fs::read(&companion).unwrap(), record);
+            if held_reader.is_some() {
+                assert_eq!(fs::read(&companion).unwrap(), record);
+            } else {
+                assert!(!companion.exists());
+            }
+            drop(held_reader);
             assert_eq!(fs::read(&neighbor_path).unwrap(), neighbor_bytes);
+            assert_eq!(fs::read(neighbor_companion).unwrap(), b"neighbor selection sentinel");
+            assert_eq!(fs::read(foreign_path).unwrap(), foreign_bytes);
             assert_eq!(fs::read(input).unwrap(), original);
             drop(window);
             clear_g091_delete_quit();
@@ -155,7 +167,8 @@ fn companion_delete_restart_probe() {
             let [id] = store.drafts().unwrap().try_into().unwrap();
             assert_eq!(store.read(&id).unwrap().unwrap().metadata().unwrap().display_name, "다른 복구본");
             assert_eq!(fs::read_dir(&directory).unwrap().filter_map(Result::ok)
-                .filter(|item| item.path().extension().is_some_and(|ext| ext == "selection-v4")).count(), 1);
+                .filter(|item| item.path().extension().is_some_and(|ext| ext == "selection-v4")).count(),
+                if ext == "hwp" { 2 } else { 1 });
             let window = show_test_window();
             restore_g091_delete_fixture(&window, &profile);
             assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, G091_NEIGHBOR);

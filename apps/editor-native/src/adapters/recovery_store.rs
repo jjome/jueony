@@ -314,7 +314,22 @@ impl RecoveryStore {
         let _gate = self.lock_writers()?;
         let path = self.entry_path(id);
         match fs::remove_file(&path) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                let companion = path.with_extension("selection-v4");
+                if fs::symlink_metadata(&companion).is_ok_and(|metadata| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::MetadataExt;
+                        if metadata.file_attributes() & 0x400 != 0 {
+                            return false;
+                        }
+                    }
+                    metadata.is_file()
+                }) {
+                    let _ = fs::remove_file(companion);
+                }
+                Ok(true)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(file_failure(&path, error)),
         }
@@ -951,8 +966,11 @@ mod tests {
                 assert_eq!(store.read(&id).unwrap(), Some(document.clone()));
             }
             assert_eq!(fs::read(body_path).unwrap(), body);
-            fs::write(&companion, valid).unwrap();
+            fs::write(&companion, &valid).unwrap();
             assert!(store.discard(&id).unwrap());
+            assert!(!companion.exists());
+            fs::write(&companion, valid).unwrap();
+            assert!(!store.discard(&id).unwrap());
             assert!(companion.is_file());
             assert!(store.entries().unwrap().is_empty());
             assert_eq!(attach(&store), None);

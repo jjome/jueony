@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 37.8%** · 기능별 실행 작업 완료 93/246 · 부분 145
+**전체 구현 완료율 38.2%** · 기능별 실행 작업 완료 94/246 · 부분 144
 
 검증 79/246 · 부분 158 · Agent 50/121 · 부분 21
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 7/15 · 부분 8 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 3/25 · 부분 22 | 2/25 · 부분 23 | 5/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 12/43 · 부분 31 | 11/43 · 부분 32 | 14/35 · 부분 4 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 13/43 · 부분 30 | 11/43 · 부분 32 | 14/35 · 부분 4 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 3/23 · 부분 20 | 3/23 · 부분 20 | 8/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 4/9 · 부분 5 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -463,7 +463,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [A032](<features/08-tables.md#a032>) 단순 셀 원문 검사·교체 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 단순 셀 전환과 입력](evidence/native-rust/nr-04-cell-input-window.md) |
 | [A005](<features/08-tables.md#a005>) 사각형 셀 병합 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [2×2 편집 승인과 Undo](evidence/native-rust/nr-21-a005-rectangle-model-menu.md) · [정규 설치 두 형식의 동의창 취소](evidence/native-rust/nr-25-f2e8e6d9-installed-a005-cell-geometry.md) |
 | [A006](<features/08-tables.md#a006>) 연속 제목 행 지정·반복 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [양형식 제목행 반복과 Undo](evidence/native-rust/nr-21-a006-model-repeat-titles.md) · [정규 설치 동의창](evidence/native-rust/nr-23-installed-1661-1662-consent-prep.md) |
-| [A007](<features/08-tables.md#a007>) 표 쪽 나눔 none/cell/row | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [양형식 1665 쪽 나눔 사용자 승인](evidence/native-rust/a007-agent-table-page-break-menu.md) · [쪽 나눔 전용 서비스와 Agent 승인](evidence/native-rust/nr-12-a007-agent-page-break-service.md) |
+| [A007](<features/08-tables.md#a007>) 표 쪽 나눔 none/cell/row | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [양형식 1665 쪽 나눔 사용자 승인](evidence/native-rust/a007-agent-table-page-break-menu.md) · [쪽 나눔 전용 서비스와 Agent 승인](evidence/native-rust/nr-12-a007-agent-page-break-service.md) · [본문과 함께 공통 승인된 표 쪽 나눔 Windows 검증](evidence/native-rust/nr-17-nr-21-approved-structure-history.md) |
 | [A033](<features/08-tables.md#a033>) 단순 셀 서식·안 여백·열 너비·행 높이 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [정규 A033 너비와 A045 결합 검증](evidence/native-rust/a033-a045-openai-618855bc.md) |
 | [A035](<features/08-tables.md#a035>) 단순 표 행 추가 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [정규 빈 행 승인 검증](evidence/native-rust/a035-openai-simple-row.md) |
 | [A036](<features/08-tables.md#a036>) 단순 표 열 추가 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [정규 빈 열 승인과 R10 타입 확인](evidence/native-rust/a036-openai-simple-column.md) |

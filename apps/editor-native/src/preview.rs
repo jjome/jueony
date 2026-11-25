@@ -1,3 +1,6 @@
+#[derive(Clone, Copy)]
+pub(crate) enum ManualTargetKind { Body, Alignment, Table }
+
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
     ManualReplayReview, ManualTarget, PreparedManualRequest,
@@ -3717,15 +3720,19 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
-    pub(crate) fn manual_model_context(&self, workspace: jueony_editor_native::workspaces::WorkspaceId, tab: u64, alignment: bool) -> Option<ManualContext> {
-        let target = if alignment {
-            ManualTarget::Alignment(self.body_insertion().ok()?.1.paragraph)
-        } else if self.cell_focus.is_none() && !self.cell_view_active() {
-            ManualTarget::Body(self.body_recording_range().ok()?)
-        } else {
-            return None;
+    pub(crate) fn manual_model_context(&self, workspace: jueony_editor_native::workspaces::WorkspaceId, tab: u64, kind: ManualTargetKind) -> Option<ManualContext> {
+        let target = match kind {
+            ManualTargetKind::Alignment => ManualTarget::Alignment(self.body_insertion().ok()?.1.paragraph),
+            ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
+            ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
+                ManualTarget::Body(self.body_recording_range().ok()?),
+            ManualTargetKind::Body => return None,
         };
         Some(ManualContext { workspace, tab, version: self.version, format: self.preferred_format(), target })
+    }
+
+    pub(crate) fn manual_model_review_text(&self, review: &ManualReplayReview) -> Result<(String, String), ManualModelError> {
+        review.local_review(&self.editor)
     }
 
     pub(crate) fn prepare_manual_model(&self, store: &ManualMacroStore, name: &str, context: ManualContext) -> Result<PreparedManualRequest, ManualModelError> {
@@ -3749,6 +3756,10 @@ impl Preview {
                 self.apply_edit(Ok(EditReceipt { version, caret }));
             }
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
+            ManualTarget::Table(cell) => {
+                let caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
+                self.finish_table_structure(version, caret, "표에 빈 행 또는 열을 넣었습니다.");
+            }
         }
         Ok(())
     }

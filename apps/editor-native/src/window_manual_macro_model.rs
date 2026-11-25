@@ -1,4 +1,5 @@
 use super::*;
+use crate::preview::ManualTargetKind;
 use jueony_editor_native::{
     macro_replay::manual_model::{ApprovedManualTransmission},
     model_runtime::{GenerationRequest, institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request}},
@@ -10,7 +11,7 @@ pub(super) struct PendingManualModel {
     workspace_revision: u64,
     tab_epoch: u64,
     store: MacroStore,
-    alignment: bool,
+    kind: ManualTargetKind,
     request: ApprovedManualTransmission,
 }
 
@@ -27,12 +28,12 @@ impl WindowState {
             }
             let tab = self.active_document_tab().map_or(0, |tab| tab.get());
             let tab_epoch = self.manual_model_tab_epoch.get();
-            let (alignment, prepared) = {
+            let (kind, prepared) = {
                 let preview = self.preview.borrow();
-                [false, true].into_iter().find_map(|alignment| {
-                    let context = preview.manual_model_context(workspace, tab, alignment)?;
-                    preview.prepare_manual_model(&store, name, context).ok().map(|request| (alignment, request))
-                }).ok_or("현재 대상에서 실행할 수 있는 본문 또는 정렬 기록을 선택하세요.")?
+                [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table].into_iter().find_map(|kind| {
+                    let context = preview.manual_model_context(workspace, tab, kind)?;
+                    preview.prepare_manual_model(&store, name, context).ok().map(|request| (kind, request))
+                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬 또는 빈 행·열 삽입 기록을 선택하세요.")?
             };
             let fixed_prompt = prepared.request_preview().map_err(|_| CHANGED)?;
             let provider = self.last_provider.get();
@@ -51,7 +52,7 @@ impl WindowState {
             let request = prepared.approve_transmission();
             let prompt = {
                 let preview = self.preview.borrow();
-                let current = preview.manual_model_context(workspace, tab, alignment).ok_or(CHANGED)?;
+                let current = preview.manual_model_context(workspace, tab, kind).ok_or(CHANGED)?;
                 preview.manual_model_wire_plan(&request, &store, &current).map_err(|_| CHANGED)?
             };
             let policy = {
@@ -76,7 +77,7 @@ impl WindowState {
                     })
             })?;
             self.manual_model.replace(Some(PendingManualModel {
-                directory, workspace, workspace_revision: revision, tab_epoch, store, alignment, request,
+                directory, workspace, workspace_revision: revision, tab_epoch, store, kind, request,
             }));
             self.set_notice(hwnd, "AI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             Ok(())
@@ -88,19 +89,19 @@ impl WindowState {
 
     pub(super) fn finish_manual_macro_model(&self, hwnd: HWND, pending: PendingManualModel, text: &str) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let PendingManualModel { directory, workspace, workspace_revision, tab_epoch, store, alignment, request } = pending;
+            let PendingManualModel { directory, workspace, workspace_revision, tab_epoch, store, kind, request } = pending;
             let mut workspaces = WorkspaceStore::open(&directory)?;
             current_macro_workspace(&mut workspaces, workspace, workspace_revision)?;
             let current_context = || {
                 if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED); }
                 let tab = self.active_document_tab().map_or(0, |tab| tab.get());
-                self.preview.borrow().manual_model_context(workspace, tab, alignment).ok_or(CHANGED)
+                self.preview.borrow().manual_model_context(workspace, tab, kind).ok_or(CHANGED)
             };
             let current = current_context()?;
             let review = self.preview.borrow().accept_manual_model_response(request, text, &store, &current)
                 .map_err(|_| "AI 응답이 승인한 계획과 다르거나 문서 대상이 변경됐습니다.")?;
-            let (before, after) = review.local_review();
-            if !crate::model_dialog::confirm_manual_macro_model(hwnd, before, after)? {
+            let (before, after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
+            if !crate::model_dialog::confirm_manual_macro_model(hwnd, &before, &after)? {
                 return Ok(());
             }
             current_macro_workspace(&mut workspaces, workspace, workspace_revision)?;

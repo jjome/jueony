@@ -520,7 +520,7 @@ fn native_template() -> Vec<u32> {
         (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),
         (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "본문·정렬 기록 내보내기"),
         (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "본문·정렬 기록 가져오기"),
-        (REQUEST_MANUAL_MODEL, BUTTON, [12, 555, 124, 18], TAB, "본문·정렬 기록 AI 요청"),
+        (REQUEST_MANUAL_MODEL, BUTTON, [12, 555, 124, 18], TAB, "업무 기록 AI 요청"),
         (RECORD_BODY_LINE, BUTTON, [145, 555, 124, 18], TAB, "본문 한 줄 입력 기록"),
         (RECORD_SIMPLE_COLUMN, BUTTON, [12, 578, 124, 18], TAB, "표 오른쪽 빈 열 기록"),
         (RUN_SIMPLE_COLUMN, BUTTON, [145, 578, 124, 18], TAB, "빈 열 기록 실행"),

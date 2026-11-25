@@ -177,3 +177,170 @@ fn n039_manual_macro_model_uses_masked_payload_and_separate_approval() {
         set_institutional_policy_fixture(None);
     });
 }
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_table_insert_model_replays_only_the_approved_slot() {
+    use crate::window::window_form_copy_test::run_macro_steps;
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{CellParagraph, PageLength, TextPosition, macro_replay::{SimpleTableColumnRecipe, SimpleTableRowRecipe}};
+    on_test_desktop("N038TableModel", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무 이름" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&macro_path).unwrap();
+        let policy = scratch.path().join("policy.json");
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let window = Window::create().unwrap();
+        let (owner, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        unsafe { let _ = SetFocus(Some(owner)); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(provider);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let original = "표 밖 원문";
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: original,
+        }).unwrap();
+        let seed = editor.insert_table_with_width(version, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
+        for by_row in [true, false] {
+            let plan = if by_row { r#"{"steps":[{"command":"insert_empty_row","slot":1}]}"# }
+                else { r#"{"steps":[{"command":"insert_empty_column","slot":1}]}"# };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let workspace_name = format!("합성 표 {by_row}-{ext}");
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &workspace_name }).unwrap()
+                    else { panic!("workspace") };
+                let input = scratch.path().join(format!("private-source-{by_row}.{ext}"));
+                let original_bytes = editor.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &original_bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(input.clone())));
+                let original_version = editor.open_file(input.clone()).unwrap();
+                let table = editor.page_layout(original_version, 0..1).unwrap().pages[0].table_cells[0].table;
+                let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                let name = "로컬 전용 정의 이름";
+                store.save(workspace, name, "전", "후").unwrap();
+                if by_row {
+                    SimpleTableRowRecipe::capture(&editor, original_version, table, 1, format).unwrap().approve()
+                        .apply_with_publication(&mut editor, original_version, table, format, |recipe| store.insert_recording(workspace, name, recipe)).unwrap().unwrap();
+                } else {
+                    SimpleTableColumnRecipe::capture(&editor, original_version, cell, format).unwrap().approve()
+                        .apply_with_publication(&mut editor, original_version, cell, format, |recipe| store.insert_recording(workspace, name, recipe)).unwrap().unwrap();
+                }
+                crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false);
+                let initial_tab = state.active_document_tab().unwrap();
+                let revision = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = revision();
+                let launch = || run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 658)]), None, true);
+                for case in ["decline-send", "wrong-plan", "other-tab", "decline-edit", "apply"] {
+                    EDIT_ACCEPT.set(matches!(case, "apply" | "composing"));
+                    EDIT_REVIEWS.set(0);
+                    let timer = unsafe { SetTimer(Some(owner), 6093, 20, Some(answer_edit)) };
+                    assert_ne!(timer, 0);
+                    if case == "decline-send" {
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(port));
+                        decline_network_review(owner, provider, model, launch);
+                        assert_eq!(OPENAI_WIRE.take(), Some(port));
+                        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    } else {
+                        let response = if case == "wrong-plan" { plan.replace("slot\":1", "slot\":2") } else { plan.into() };
+                        let response = json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed",
+                            "content":[{"type":"output_text","text":response}]}]});
+                        let (release, gate) = mpsc::channel();
+                        let (port, observed, server) = openai_server_with_statuses(
+                            vec![("200 OK", response.to_string().into_bytes())], false, Some(gate));
+                        OPENAI_WIRE.set(Some(port));
+                        with_review_driver(owner, provider, Some(model), None, None, launch);
+                        let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                        assert_eq!(request["input"], plan);
+                        assert_eq!(request["store"], false);
+                        assert!(!request.to_string().contains(name));
+                        assert!(!request.to_string().contains(original));
+                        assert!(!request.to_string().contains("private-source"));
+                        if case == "other-tab" {
+                            assert!(state.create_document_tab(owner, None));
+                        }
+                        release.send(()).unwrap();
+                        server.join().unwrap();
+                        wait_for_worker(state);
+                        let composition = (case == "composing").then(|| {
+                            let service = std::rc::Rc::new(state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
+                            let during_approval = std::rc::Rc::clone(&service);
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || assert!(during_approval.start().unwrap()))));
+                            service
+                        });
+                        let id = state.model_session.test_worker().unwrap().id;
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                        if let Some(composition) = composition {
+                            assert!(BEFORE_EDIT_ACCEPT.take().is_none());
+                            assert!(state.tsf_is_composing());
+                            assert!(state.preview.borrow().notice().unwrap_or_default().contains("적용을 취소"));
+                            assert_eq!(revision(), before);
+                            composition.end().unwrap();
+                        }
+                        if case == "other-tab" {
+                            state.close_active_tab(owner);
+                            assert_eq!(state.active_document_tab(), Some(initial_tab));
+                        }
+                    }
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    assert!(!state.model_session.has_request(), "{ext}/{case}");
+                    assert_eq!(EDIT_REVIEWS.get(), usize::from(matches!(case, "decline-edit" | "composing" | "apply")), "{ext}/{case}");
+                    assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
+                    assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+                }
+
+                let saved = scratch.path().join(format!("approved-{by_row}.{ext}"));
+                state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                let saved_version = editor.open_file(saved).unwrap();
+                let reopened = editor.page_layout(saved_version, 0..1).unwrap();
+                let cells = &reopened.pages[0].table_cells;
+                assert_eq!(cells.len(), 6);
+                assert!(cells.iter().any(|cell| if by_row { cell.row == 2 } else { cell.column == 2 }));
+                menu(owner, MenuCommand::Undo);
+                let undone = revision();
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(revision(), undone);
+                use jueony_editor_native::macro_replay::manual_model::{ManualContext, ManualTarget, PreparedManualRequest};
+                let bound = editor.open_file(input.clone()).unwrap();
+                let context = ManualContext { workspace, tab: 1, version: bound, format, target: ManualTarget::Table(cell) };
+                let authorize = |editor: &_, destination: &str| PreparedManualRequest::prepare(&store, name, editor, context.clone()).unwrap()
+                    .with_table_recording_destination(&store, destination).unwrap()
+                    .approve_transmission().accept_response(plan, &store, editor, &context).unwrap().approve();
+                let before_publish = editor.encode_document(bound, format).unwrap();
+                assert!(authorize(&editor, name).apply_and_save_table_as(&store, &mut editor, &context, name).is_err());
+                assert_eq!(editor.encode_document(bound, format).unwrap(), before_publish);
+                assert!(editor.undo(bound).is_err());
+                let saved_name = "별도 보존 정의";
+                store.save(workspace, saved_name, "전", "후").unwrap();
+                let published = authorize(&editor, saved_name).apply_and_save_table_as(&store, &mut editor, &context, saved_name).unwrap();
+                assert_eq!(published.revision, bound.revision + 1);
+                assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                let restored = editor.undo(published).unwrap();
+                assert_eq!(editor.encode_document(restored, format).unwrap(), before_publish);
+            }
+        }
+        set_institutional_policy_fixture(None);
+    });
+}

@@ -1851,6 +1851,57 @@ impl Preview {
         self.body_insertion().map_err(crate::agent_review::document_error)
     }
 
+    pub(crate) fn capture_agent_section_break(
+        &self, tab: Option<u64>,
+    ) -> Result<crate::agent_review::SectionBreakTarget, AgentEditError> {
+        use crate::agent_review::{SectionBreakTarget, document_error};
+        let tab = tab.ok_or(AgentEditError::ChangedContext)?;
+        let (version, at) = self.agent_body_insert_position()?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        if self.editor.caret_rect(version, at).map_err(document_error)?.page_index != page {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let body = self.editor.paragraph(version, at.paragraph).map_err(document_error)?;
+        if body.encode_utf16().count() > 512 || body.contains('\0') {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        let (left, right) = body.split_at_checked(at.byte).ok_or(AgentEditError::InvalidRange)?;
+        let approval = self.editor.preview_section_break(version, at).map_err(document_error)?;
+        Ok(SectionBreakTarget {
+            owner: self.story_view_owner(), tab, version, at, page, approval,
+            text: crate::agent_review::AgentReviewText {
+                before: format!("{}쪽 · {}구역\n{body}", page + 1, at.paragraph.section + 1),
+                after: format!("{left}\n[새 구역]\n{right}"),
+                changed: 1,
+            },
+        })
+    }
+
+    pub(crate) fn check_agent_section_break(
+        &self, tab: Option<u64>, target: &crate::agent_review::SectionBreakTarget,
+    ) -> Result<(), AgentEditError> {
+        if tab != Some(target.tab) || !Arc::ptr_eq(&self.story_view_owner(), &target.owner)
+            || self.agent_body_insert_position()? != (target.version, target.at)
+            || self.page().map(|page| page.index) != Some(target.page)
+            || self.editor.caret_rect(target.version, target.at)
+                .map_err(crate::agent_review::document_error)?.page_index != target.page
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_agent_section_break(
+        &mut self, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
+    ) -> Result<bool, AgentEditError> {
+        self.check_agent_section_break(tab, &target)?;
+        let edit = self.editor.apply_section_break(target.approval, target.version, target.at)
+            .map_err(crate::agent_review::document_error)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(edit));
+        Ok(true)
+    }
+
     pub(crate) fn prepare_agent_body_insert(
         &self, captured: (DocumentVersion, TextPosition), insertion: &str,
     ) -> Result<crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview, AgentEditError> {

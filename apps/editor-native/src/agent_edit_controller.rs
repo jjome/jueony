@@ -147,6 +147,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_section_break(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_break(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::SectionBreak(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_page_hide(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::PageHideTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -450,6 +460,8 @@ impl ModelSession {
                 }
             }
             PendingDocumentEdit::SectionTabs(target) => preview.apply_agent_section_tabs(tab, target)
+                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SectionBreak(target) => preview.apply_agent_section_break(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::PageHide(target) => preview.apply_agent_page_hide(tab, target)
                 .map_err(|error| error.to_string()),

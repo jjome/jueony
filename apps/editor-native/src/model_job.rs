@@ -29,6 +29,7 @@ pub(crate) enum ModelOutput {
     OpenAiTablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
+    OpenAiSectionBreak(crate::agent_review::SectionBreakTarget),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
     OpenAiLineNumbers(crate::agent_review::LineNumberTarget),
     OpenAiSolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
@@ -74,6 +75,7 @@ pub(crate) enum OpenAiEditRequest {
     Subdivision(crate::agent_review::SubdivisionTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     PageHide(crate::agent_review::PageHideTarget),
+    SectionBreak(crate::agent_review::SectionBreakTarget),
     LineNumbers(crate::agent_review::LineNumberTarget),
     SolidBackground(Option<u64>, crate::preview::SolidBackgroundAgentReview),
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
@@ -111,6 +113,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
+            Self::SectionBreak(_) => OpenAiResponses::SECTION_BREAK_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
             Self::HeaderFooterBold(_) => OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT,
             Self::HeaderFooterText(_) => OpenAiResponses::HEADER_FOOTER_TEXT_PROMPT,
@@ -276,6 +279,8 @@ impl ModelJob {
                 }
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
+                OpenAiEditRequest::SectionBreak(target) => provider.generate_section_break(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSectionBreak(target)),
                 OpenAiEditRequest::PageHide(target) => provider.generate_page_hide(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiPageHide(target)),
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)

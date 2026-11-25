@@ -30,8 +30,8 @@ use windows::{
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
                 LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
-                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WS_BORDER,
+                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetTimer, SetWindowLongPtrW,
+                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WM_TIMER, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
@@ -62,6 +62,8 @@ const ATTACH: u16 = 113;
 const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
+const LINKED_POLL_TIMER: usize = 1;
+const LINKED_POLL_INTERVAL_MS: u32 = 5_000;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
 
 #[derive(Debug)]
@@ -172,7 +174,9 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
-    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original))? {
+    let poll = || sources.borrow_mut().poll_single(&mut store.borrow_mut(), &load_file);
+    let poll = (count == 1).then_some(&poll as &RefreshPoll<'_>);
+    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original), poll)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
@@ -211,7 +215,7 @@ fn select_temporary(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, true, false, &find, &preview, None)? {
+    match search_citation(owner, 1, true, false, &find, &preview, None, None)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -220,12 +224,12 @@ fn select_temporary(
 
 fn search_citation(
     owner: HWND, count: usize, questions: bool, refresh: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
-    original: Option<OriginalActions<'_>>,
+    original: Option<OriginalActions<'_>>, poll: Option<&RefreshPoll<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
-        insufficient: Cell::new(false), original, bound_original: RefCell::new(None),
+        insufficient: Cell::new(false), original, poll, bound_original: RefCell::new(None),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
         .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)
@@ -456,6 +460,13 @@ impl SearchCitation {
 
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool, usize), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
+type RefreshPoll<'a> = dyn Fn() -> Result<PollRefresh, String> + 'a;
+
+enum PollRefresh {
+    Unchanged,
+    Pending,
+    Ready,
+}
 
 enum OriginalBinding {
     Native(LinkedOriginal),
@@ -482,6 +493,7 @@ struct Search<'a> {
     count: usize,
     questions: bool,
     refresh: bool,
+    poll: Option<&'a RefreshPoll<'a>>,
     last_mode: Cell<Option<bool>>,
     find: &'a SearchQuery<'a>,
     preview: &'a SearchPreview<'a>,
@@ -501,7 +513,29 @@ impl Search<'_> {
         if self.refresh { set_buttons(window, [(REFRESH, false)])?; }
         self.clear_original(window)?;
         send(window, QUERY, EM_SETLIMITTEXT, Some(WPARAM(MAX_QUERY_BYTES)), None)?;
+        if self.poll.is_some() {
+            // Win32 removes this window-owned timer when the modal dialog is destroyed.
+            unsafe { SetTimer(Some(window), LINKED_POLL_TIMER, LINKED_POLL_INTERVAL_MS, None) };
+        }
         set_buttons(window, [(CHOOSE, false)])
+    }
+
+    fn poll(&self, window: HWND) -> windows::core::Result<()> {
+        let (Some(poll), Some(question)) = (self.poll, self.last_mode.get()) else { return Ok(()) };
+        match poll() {
+            Ok(PollRefresh::Unchanged) => Ok(()),
+            Ok(PollRefresh::Pending) => {
+                self.reset(window)?;
+                set_text(window, STATUS, "선택한 파일이 변경되었습니다. 변경이 끝나면 다시 검색합니다.")
+            }
+            Ok(PollRefresh::Ready) => self.find(window, question),
+            Err(error) => {
+                self.last_mode.set(None);
+                self.reset(window)?;
+                set_buttons(window, [(REFRESH, false)])?;
+                set_text(window, STATUS, &error)
+            }
+        }
     }
 
     fn clear_original(&self, window: HWND) -> windows::core::Result<()> {
@@ -787,6 +821,18 @@ unsafe extern "system" fn dialog_proc(
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == WM_TIMER && word.0 == LINKED_POLL_TIMER {
+        let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+        if let Some(state) = unsafe { pointer.as_ref() }
+            && let Stage::Search(search) = &state.stage
+            && !state.busy.replace(true)
+        {
+            let result = search.poll(window);
+            state.busy.set(false);
+            finish_command(window, state, result.map(|()| false));
+        }
+        return 1;
+    }
     if message != WM_COMMAND {
         return 0;
     }
@@ -1032,8 +1078,13 @@ mod original_preview_tests {
                 assert!(original_source_text(&token, &mut store.borrow_mut()).is_err());
             }
             let sources = RefCell::new(native::NativeSources::new(&store.borrow(), workspace, revision, folder, vec![relative]).unwrap());
-            let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath|
-                store.read_linked_original_snapshot(workspace, folder, path);
+            let reads = Cell::new(0);
+            let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath| {
+                assert_eq!(path.as_path(), Path::new(name));
+                reads.set(reads.get() + 1);
+                store.read_linked_original_snapshot(workspace, folder, path)
+            };
+            let poll = || sources.borrow_mut().poll_single(&mut store.borrow_mut(), &reader);
             let find = |query: &str, question| {
                 let hits = sources.borrow_mut().search(&mut store.borrow_mut(), &reader, query, question)?;
                 Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, sources.borrow().unavailable_count()))
@@ -1051,19 +1102,23 @@ mod original_preview_tests {
                 OriginalBinding::Native(token) => original_source_text(token, &mut store.borrow_mut()),
                 _ => panic!("native token"),
             };
-            let search = Search {
+            let state = DialogState::new(Stage::Search(Search {
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
-                last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
+                last_mode: Cell::new(None), find: &find, preview: &preview, poll: Some(&poll), results: RefCell::new(None),
                 selected: RefCell::new(None), insufficient: Cell::new(false),
-            };
+            }));
+            let Stage::Search(search) = &state.stage else { unreachable!() };
             let template = dialog_template("합성", 296, &SEARCH_CONTROLS);
             let module = unsafe { GetModuleHandleW(None) }.unwrap();
             let window = unsafe {
-                CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None, None, LPARAM(0))
+                CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                    Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
             }.unwrap();
+            let tick = || unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(LINKED_POLL_TIMER)), None) };
             let result = (|| -> windows::core::Result<()> {
-                search.initialize(window)?;
+                tick();
+                assert_eq!(reads.get(), 0);
                 assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
                 set_text(window, QUERY, "47000")?;
                 search.handle(window, SEARCH, 0)?;
@@ -1122,11 +1177,30 @@ mod original_preview_tests {
                     search.handle(window, OPEN_ORIGINAL, 0)?;
                     assert_eq!(text(EXCERPT)?, "수정한 둘째 47000");
 
+                    std::fs::write(&path, &bytes).unwrap();
+                    tick();
+                    assert!(search.results.borrow().is_none());
+                    assert!(text(EXCERPT)?.is_empty());
+                    assert!(!unsafe { IsWindowEnabled(control(window, CHOOSE)?) }.as_bool());
+                    let initial_temp = path.with_extension("debounce-old");
+                    std::fs::rename(&path, &initial_temp).unwrap();
+                    // Same bytes as the indexed copy, but a different file ID.
+                    std::fs::write(&path, &changed_bytes).unwrap();
+                    tick();
+                    assert!(search.results.borrow().is_none());
+                    assert!(sources.borrow().read(&updated).is_ok());
+                    tick();
+                    let debounced = current_hit();
+                    assert_eq!(debounced.reference(), updated.reference());
+                    assert_ne!(debounced, updated);
+                    assert!(sources.borrow().read(&updated).is_err());
+
                     let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
-                    search.handle(window, REFRESH, 0)?;
+                    tick();
+                    tick();
                     assert!(search.results.borrow().as_ref().unwrap().citations.is_empty());
                     assert!(text(STATUS)?.contains("읽기 불가"));
-                    assert!(sources.borrow().read(&updated).is_err());
+                    assert!(sources.borrow().read(&debounced).is_err());
                     drop(lock);
 
                     search.handle(window, REFRESH, 0)?;
@@ -1165,7 +1239,18 @@ mod original_preview_tests {
                 drop(locked);
 
                 select_again()?;
-                store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                std::fs::write(&path, b"pending before scope invalidation").unwrap();
+                tick();
+                assert!(search.results.borrow().is_none());
+                if table_cell {
+                    store.borrow_mut().detach_folder(workspace, folder).unwrap();
+                } else {
+                    store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                }
+                let before = reads.get();
+                tick();
+                assert_eq!(reads.get(), before);
+                assert!(search.results.borrow().is_none());
                 assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
                 assert!(text(EXCERPT)?.is_empty());
                 assert!(text(STATUS)?.contains("업무"));

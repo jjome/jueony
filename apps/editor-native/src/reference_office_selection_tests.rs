@@ -323,6 +323,7 @@ fn excel_original_button_displays_the_selected_sheet_and_cell() {
         binding.open(&mut store.borrow_mut()).map(str::to_owned)
     };
     let search = Search {
+        poll: None,
         original: Some(OriginalActions { bind: &bind, open: &open }),
         bound_original: RefCell::new(None), count: 1, questions: false, refresh: false,
         last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),

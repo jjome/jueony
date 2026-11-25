@@ -6,25 +6,39 @@ use jueony_editor_native::{CellParagraph, FileError, Paragraph, docx_copy, open}
 
 const CELL_VALUES: [&str; 4] = ["가😀", "", "third", "fourth"];
 
-fn fixture(path: &std::path::Path, merged: bool) -> Vec<u8> {
+enum Fixture {
+    Plain,
+    Merged,
+    Surrounded,
+    TextOnly,
+}
+
+fn fixture(path: &std::path::Path, kind: Fixture) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     zip.start_file("[Content_Types].xml", options).unwrap();
     zip.write_all(br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#).unwrap();
     zip.start_file("word/document.xml", options).unwrap();
-    write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>"#).unwrap();
-    for (row, cells) in CELL_VALUES.chunks_exact(2).enumerate() {
-        write!(zip, "<w:tr>").unwrap();
-        for (column, text) in cells.iter().enumerate() {
-            if merged && row == 0 && column == 0 {
-                write!(zip, r#"<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#).unwrap();
-                break;
+    write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#).unwrap();
+    let surrounding = matches!(kind, Fixture::Surrounded | Fixture::TextOnly);
+    if surrounding { write!(zip, "<w:p><w:r><w:t>앞🙂</w:t></w:r></w:p>").unwrap(); }
+    if !matches!(kind, Fixture::TextOnly) {
+        write!(zip, "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>").unwrap();
+        for (row, cells) in CELL_VALUES.chunks_exact(2).enumerate() {
+            write!(zip, "<w:tr>").unwrap();
+            for (column, text) in cells.iter().enumerate() {
+                if matches!(kind, Fixture::Merged) && row == 0 && column == 0 {
+                    write!(zip, r#"<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#).unwrap();
+                    break;
+                }
+                write!(zip, "<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>").unwrap();
             }
-            write!(zip, "<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>").unwrap();
+            write!(zip, "</w:tr>").unwrap();
         }
-        write!(zip, "</w:tr>").unwrap();
+        write!(zip, "</w:tbl>").unwrap();
     }
-    write!(zip, "</w:tbl><w:sectPr/></w:body></w:document>").unwrap();
+    if surrounding { write!(zip, "<w:p><w:r><w:t>뒤😀</w:t></w:r></w:p>").unwrap(); }
+    write!(zip, "<w:sectPr/></w:body></w:document>").unwrap();
     let bytes = zip.finish().unwrap().into_inner();
     fs::write(path, &bytes).unwrap();
     bytes
@@ -35,11 +49,11 @@ fn simple_table_copy_reopens_with_cells_and_keeps_both_files_on_rejected_saves()
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("source.docx");
     let target = scratch.path().join("copy.hwpx");
-    let original = fixture(&source, false);
+    let original = fixture(&source, Fixture::Plain);
     let reviewed = docx_copy::Reviewed::load(&source).unwrap();
     assert!(reviewed.losses().iter().any(|loss| loss.contains("keeps its rows")));
 
-    let changed = fixture(&source, true);
+    let changed = fixture(&source, Fixture::Merged);
     assert_eq!(docx_copy::save(&source, &target, reviewed.source_hash()), Err(docx_copy::DocxCopyError::SourceChanged));
     assert!(!target.exists());
     assert_eq!(fs::read(&source).unwrap(), changed);
@@ -70,7 +84,7 @@ fn merged_table_retains_flattening_notice_and_body_text() {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("merged.docx");
     let target = scratch.path().join("copy.hwpx");
-    let original = fixture(&source, true);
+    let original = fixture(&source, Fixture::Merged);
     let reviewed = docx_copy::Reviewed::load(&source).unwrap();
     assert!(reviewed.losses().iter().any(|loss| loss.contains("flattened")));
     docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
@@ -81,5 +95,51 @@ fn merged_table_retains_flattening_notice_and_body_text() {
     for (index, text) in ["가😀", "third", "fourth"].into_iter().enumerate() {
         assert_eq!(editor.paragraph(version, Paragraph { section: 0, index }).unwrap(), text);
     }
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn body_paragraphs_stay_on_either_side_of_the_reopened_table() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("surrounding.docx");
+    let target = scratch.path().join("copy.hwpx");
+    let original = fixture(&source, Fixture::Surrounded);
+    let reviewed = docx_copy::Reviewed::load(&source).unwrap();
+    assert_eq!(reviewed.paragraph_count(), 6);
+    assert!(reviewed.losses().iter().any(|loss| loss.contains("keeps its rows")));
+    docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
+
+    let mut editor = open();
+    let version = editor.open_file(target).unwrap();
+    let body = |index| Paragraph { section: 0, index };
+    assert_eq!(editor.paragraph(version, body(0)).unwrap(), "앞🙂");
+    let [table] = editor.tables(version, body(1)).unwrap()[..] else { panic!("one table at paragraph 1"); };
+    assert_eq!(editor.paragraph(version, body(2)).unwrap(), "뒤😀");
+    let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+    assert_eq!(page.tables.len(), 1);
+    assert_eq!(page.table_cells.len(), CELL_VALUES.len());
+    for (index, text) in CELL_VALUES.iter().enumerate() {
+        let cell = CellParagraph { table, row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0 };
+        assert_eq!(editor.cell_paragraph(version, cell).unwrap(), *text);
+    }
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn text_only_docx_still_reopens_as_body_paragraphs() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("text.docx");
+    let target = scratch.path().join("copy.hwpx");
+    let original = fixture(&source, Fixture::TextOnly);
+    let reviewed = docx_copy::Reviewed::load(&source).unwrap();
+    assert_eq!(reviewed.paragraph_count(), 2);
+    assert!(reviewed.losses().iter().any(|loss| loss.starts_with("Text only")));
+    docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
+
+    let mut editor = open();
+    let version = editor.open_file(target).unwrap();
+    assert!(editor.page_layout(version, 0..1).unwrap().pages[0].tables.is_empty());
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap(), "앞🙂");
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 1 }).unwrap(), "뒤😀");
     assert_eq!(fs::read(source).unwrap(), original);
 }

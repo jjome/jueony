@@ -1384,47 +1384,169 @@ mod tests {
         output.finish().unwrap().into_inner()
     }
 
-    #[test]
-    fn n012_native_body_character_style_keeps_exact_stored_shape_and_undo() {
-        use jueony_editor_native::{CharacterStyleSelection, DocumentError, DocumentVersion, Jueony};
+    fn shape_snapshot(editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, style_id: u8, name: &str)
+        -> (u16, [String; 5], Vec<Vec<(char, u16)>>)
+    {
         use std::io::{Cursor, Read};
         use zip::ZipArchive;
 
-        fn shape_snapshot(editor: &Jueony, version: DocumentVersion, style_id: u8)
-            -> (u16, [String; 5], Vec<Vec<(char, u16)>>)
-        {
-            // Read the saved file first. For an HWP input, the XML projection
-            // below is a separate readback of the binary style and range IDs.
-            let xml_bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-            let mut zip = ZipArchive::new(Cursor::new(xml_bytes)).unwrap();
-            let mut xml = |name: &str| {
-                let mut out = String::new();
-                zip.by_name(name).unwrap().read_to_string(&mut out).unwrap();
-                out
+        // Read the saved file first. For an HWP input, the XML projection
+        // below is a separate readback of the binary style and range IDs.
+        let xml_bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(xml_bytes)).unwrap();
+        let mut xml = |name: &str| {
+            let mut out = String::new();
+            zip.by_name(name).unwrap().read_to_string(&mut out).unwrap();
+            out
+        };
+        let header = xml("Contents/header.xml");
+        let parsed = roxmltree::Document::parse(&header).unwrap();
+        let id = style_id.to_string();
+        let style = parsed.descendants().find(|node| node.has_tag_name("style")
+            && node.attribute("type") == Some("CHAR") && node.attribute("id") == Some(&id)).unwrap();
+        assert_eq!(style.attribute("name"), Some(name));
+        let shape = style.attribute("charPrIDRef").unwrap().parse().unwrap();
+        let resources = ["styles", "charProperties", "paraProperties", "fontfaces", "borderFills"].map(|tag| {
+            let node = parsed.descendants().find(|node| node.has_tag_name(tag)).unwrap();
+            header[node.range()].to_owned()
+        });
+        let section = xml("Contents/section0.xml");
+        let parsed = roxmltree::Document::parse(&section).unwrap();
+        let paragraphs = parsed.root_element().children().filter(|node| node.has_tag_name("p")).map(|paragraph| {
+            paragraph.children().filter(|node| node.has_tag_name("run")).flat_map(|run| {
+                let shape = run.attribute("charPrIDRef").unwrap().parse().unwrap();
+                run.children().filter(|node| node.has_tag_name("t")).flat_map(move |text| {
+                    text.text().unwrap_or_default().chars().map(move |character| (character, shape))
+                })
+            }).collect()
+        }).collect();
+        (shape, resources, paragraphs)
+    }
+
+    #[test]
+    fn n012_imported_character_style_ordinary_save_preserves_definition_and_range() {
+        use crate::profile_directory::MACRO_TEST_PROFILE;
+        use jueony_editor_native::{CharacterFormat, CharacterStyleSelection, FontSlant, FontWeight, FormatBodyText};
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+
+        const IMPORTED: &str = "합성 본문 글자 스타일";
+        const BUILTIN: &str = "쪽 번호";
+
+        on_test_desktop("N012ImportedCharacterStyle", |desktop| {
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let body = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph: body, byte };
+            let blank = editor.create_document().unwrap();
+            let canonical = editor.encode_document(blank, DocumentFormat::Hwpx).unwrap();
+            let source = editor.open_document(&canonical).unwrap();
+            let destination = editor.open_document(&canonical).unwrap();
+            let destination = editor.paste_body(destination, at(0), at(0), "앞한🙂끝\n이웃").unwrap().version;
+            let destination = editor.set_body_underline(destination, TextRange { paragraph: body, bytes: 0..13 }, true).unwrap();
+            let range = TextRange { paragraph: body, bytes: 3..10 };
+            let reverse = CharacterStyleSelection::Body { anchor: at(10), caret: at(3) };
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let select = || {
+                for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+                assert_eq!(state.preview.borrow().capture_character_style_selection().unwrap().0, reverse);
             };
-            let header = xml("Contents/header.xml");
-            let parsed = roxmltree::Document::parse(&header).unwrap();
-            let id = style_id.to_string();
-            let style = parsed.descendants().find(|node| node.has_tag_name("style")
-                && node.attribute("type") == Some("CHAR") && node.attribute("id") == Some(&id)).unwrap();
-            assert_eq!(style.attribute("name"), Some("쪽 번호"));
-            let shape = style.attribute("charPrIDRef").unwrap().parse().unwrap();
-            let resources = ["styles", "charProperties", "paraProperties", "fontfaces", "borderFills"].map(|tag| {
-                let node = parsed.descendants().find(|node| node.has_tag_name(tag)).unwrap();
-                header[node.range()].to_owned()
-            });
-            let section = xml("Contents/section0.xml");
-            let parsed = roxmltree::Document::parse(&section).unwrap();
-            let paragraphs = parsed.root_element().children().filter(|node| node.has_tag_name("p")).map(|paragraph| {
-                paragraph.children().filter(|node| node.has_tag_name("run")).flat_map(|run| {
-                    let shape = run.attribute("charPrIDRef").unwrap().parse().unwrap();
-                    run.children().filter(|node| node.has_tag_name("t")).flat_map(move |text| {
-                        text.text().unwrap_or_default().chars().map(move |character| (character, shape))
-                    })
-                }).collect()
-            }).collect();
-            (shape, resources, paragraphs)
-        }
+
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let input = scratch.path().join(format!("portable.{ext}"));
+                let source_bytes = editor.encode_document(source, format).unwrap();
+                std::fs::write(&input, &source_bytes).unwrap();
+                let path = scratch.path().join(format!("editable.{ext}"));
+                let original = editor.encode_document(destination, format).unwrap();
+                std::fs::write(&path, &original).unwrap();
+                let disk_document = editor.open_document(&original).unwrap();
+                let default = editor.character_style_declarations(disk_document).unwrap()[0].0;
+                let paragraph_style = editor.paragraph_style(disk_document, body).unwrap();
+                let (shape, _, original_runs) = shape_snapshot(&editor, disk_document, default, BUILTIN);
+                assert_eq!(editor.set_body_character_format(FormatBodyText {
+                    version: disk_document, range: range.clone(),
+                    format: CharacterFormat { weight: Some(FontWeight::Regular), slant: Some(FontSlant::Upright) },
+                }), Ok(disk_document));
+                assert_eq!(shape_snapshot(&editor, disk_document, default, BUILTIN).2, original_runs);
+                let mut styled_runs = original_runs.clone();
+                assert!(styled_runs[0][1..3].iter().all(|(_, id)| *id != shape));
+                for (_, id) in &mut styled_runs[0][1..3] { *id = shape; }
+
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                let before = version();
+                let import = |name| drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
+                    path: Some(input.to_str().unwrap().to_owned()), name, name_title: IMPORT_NAME_TITLE, popup_key: None, step: 0,
+                }, 3);
+                import(Some(BUILTIN));
+                assert_eq!(version(), before);
+                import(Some(IMPORTED));
+                let imported = version();
+                assert_eq!(imported.revision, before.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+                select();
+                operate_popup_with(hwnd, MenuCommand::CharacterStyle, Some(b'2'), Some(move_selection));
+                assert_eq!(version(), imported);
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+                assert_eq!(state.preview.borrow().capture_character_style_selection().unwrap().0, reverse);
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'2'));
+                let applied = version();
+                assert_eq!(applied.revision, imported.revision + 1);
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'2'));
+                assert_eq!(version(), applied);
+
+                // Save through the bound document menu, then reopen independently.
+                let mut resources = None;
+                let mut undone_bytes = None;
+                for (phase, expected) in [("applied", &styled_runs), ("undone", &original_runs), ("redone", &styled_runs)] {
+                    if phase == "undone" { send_command(hwnd, MenuCommand::Undo); }
+                    if phase == "redone" { send_command(hwnd, MenuCommand::Redo); }
+                    send_command(hwnd, MenuCommand::Save);
+                    if phase == "undone" { undone_bytes = Some(std::fs::read(&path).unwrap()); }
+                    let mut readback = jueony_editor_native::open();
+                    let saved = readback.open_file(path.clone()).unwrap();
+                    let styles = readback.character_style_declarations(saved).unwrap();
+                    let id = styles.iter().find(|(_, name)| name == IMPORTED).unwrap().0;
+                    assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
+                    let (imported_shape, structure, runs) = shape_snapshot(&readback, saved, id, IMPORTED);
+                    let builtin_shape = shape_snapshot(&readback, saved, default, BUILTIN).0;
+                    assert_eq!(imported_shape, builtin_shape); // Both names resolve to the same stored format.
+                    assert_eq!(&runs, expected);
+                    if let Some(baseline) = &resources { assert_eq!(&structure, baseline); }
+                    else { resources = Some(structure); }
+                    println!("{ext} bound Save and independent reopen: {phase}");
+                }
+
+                // A separate tab keeps the deliberately replaced binding away from Save.
+                let stale_path = scratch.path().join(format!("stale.{ext}"));
+                let saved = undone_bytes.unwrap();
+                std::fs::write(&stale_path, &saved).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(stale_path.clone())));
+                select();
+                let stale = version();
+                CHARACTER_FILE_REPLACEMENT.replace(Some((stale_path.clone(), saved.clone())));
+                operate_popup_with(hwnd, MenuCommand::CharacterStyle, Some(b'1'), Some(replace_character_style_file));
+                assert_eq!(version(), stale);
+                assert!(state.preview.borrow().notice().unwrap().contains("대상이 변경"));
+                assert_eq!(std::fs::read(stale_path).unwrap(), saved);
+                assert_eq!(std::fs::read(input).unwrap(), source_bytes);
+                println!("{ext} same-bytes replacement refused");
+            }
+        });
+    }
+
+    #[test]
+    fn n012_native_body_character_style_keeps_exact_stored_shape_and_undo() {
+        use jueony_editor_native::{CharacterStyleSelection, DocumentError};
 
         on_test_desktop("N012BodyCharacterStyle", |_| {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
@@ -1453,7 +1575,7 @@ mod tests {
                 let [(style_id, name)] = declarations.as_slice() else { panic!("{format:?}: {declarations:?}") };
                 assert_eq!(name, "쪽 번호");
                 assert_eq!(probe.apply_character_style(source, reverse.clone(), 0), Err(DocumentError::InvalidRange));
-                let (style_shape, resources, original) = shape_snapshot(&probe, source, *style_id);
+                let (style_shape, resources, original) = shape_snapshot(&probe, source, *style_id, "쪽 번호");
                 let mut wanted = original.clone();
                 assert_eq!(wanted[0].iter().map(|&(character, _)| character).collect::<String>(), "앞한🙂끝");
                 assert_eq!(wanted[1].iter().map(|&(character, _)| character).collect::<String>(), "이웃");
@@ -1491,7 +1613,7 @@ mod tests {
                     let reopened = reader.open_file(path).unwrap();
                     assert_eq!(reader.paragraph_style(reopened, body), probe.paragraph_style(source, body));
                     assert_eq!(reader.character_style_declarations(reopened).unwrap(), declarations);
-                    let (read_style, read_resources, read_ranges) = shape_snapshot(&reader, reopened, *style_id);
+                    let (read_style, read_resources, read_ranges) = shape_snapshot(&reader, reopened, *style_id, "쪽 번호");
                     assert_eq!((read_style, read_resources), (style_shape, resources.clone()));
                     assert_eq!(&read_ranges, expected);
                 };
@@ -1804,6 +1926,15 @@ mod tests {
         static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
 
+    fn replace_character_style_file(_: HWND) {
+        if let Some((path, bytes)) = CHARACTER_FILE_REPLACEMENT.take() {
+            let old = path.with_extension("displaced");
+            if old.exists() { std::fs::remove_file(&old).unwrap(); }
+            std::fs::rename(&path, old).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
+
     unsafe extern "system" fn answer_style_dialog(owner: HWND, _: u32, _: usize, _: u32) {
         if RENAME_CONFIRM.get().is_some() {
             if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 이름 변경 확인")) } {
@@ -1853,12 +1984,7 @@ mod tests {
             if let Some((path, bytes)) = IMPORT_SOURCE_CHANGE.take() {
                 std::fs::write(path, bytes).expect("replace synthetic source during style name confirmation");
             }
-            if let Some((path, bytes)) = CHARACTER_FILE_REPLACEMENT.take() {
-                let old = path.with_extension("displaced");
-                if old.exists() { std::fs::remove_file(&old).unwrap(); }
-                std::fs::rename(&path, old).unwrap();
-                std::fs::write(path, bytes).unwrap();
-            }
+            replace_character_style_file(owner);
         }
         let mut initial = [0u16; 256];
         let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(window, 610, &mut initial) };

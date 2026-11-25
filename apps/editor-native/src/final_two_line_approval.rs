@@ -246,6 +246,31 @@ mod tests {
             let recipe = preparation.recording();
             store.save_final_two_line_recording(first_workspace, &format!("fixture-{extension}"), &recipe).unwrap();
             let records = scratch.path().join(format!("macro-definitions-{}.final-two-line-recordings.json", first_workspace.get()));
+            // Exercise the recorded replay path independently of recording publication.
+            let replay_name = format!("fixture-{extension}");
+            let replay_snapshot = fs::read(&records).unwrap();
+            drop(FinalTwoLineReview::prepare(&editor, target, lines).unwrap());
+            assert!(matches!(review(&editor).replay(
+                &mut editor, FinalTwoLineTarget { version: other_tab, ..target }, &store, &replay_name, &recipe,
+            ), Err(DocumentError::StaleVersion)));
+            assert_eq!(editor.encode_document(other_tab, format).unwrap(), before);
+            assert_eq!(editor.undo(other_tab), Err(DocumentError::HistoryUnavailable));
+
+            let edited_tab = editor.open_file(source.clone()).unwrap();
+            let edited_target = FinalTwoLineTarget { version: edited_tab, ..target };
+            let approval = FinalTwoLineReview::prepare(&editor, edited_target, lines).unwrap().approve();
+            let updated = editor.paste_body(edited_tab, caret, caret, "외부 편집").unwrap().version;
+            assert!(matches!(approval.replay(
+                &mut editor, FinalTwoLineTarget { version: updated, ..edited_target }, &store, &replay_name, &recipe,
+            ), Err(DocumentError::StaleVersion)));
+            assert_eq!(editor.paragraph(updated, paragraph), Ok("기존🙂외부 편집"));
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(fs::read(&records).unwrap(), replay_snapshot);
+
             let previous = fs::read(&records).unwrap();
             let blocker = OpenOptions::new().read(true).share_mode(3).open(&records).unwrap();
             assert!(matches!(preparation.approve().apply_and_record(&mut editor, target, &store, &name),

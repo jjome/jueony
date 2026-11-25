@@ -5,3 +5,9 @@
 두 바깥 부모 셀의 동일한 안쪽 행·열·문단에 같은 단어가 보이는 합성 문서를 작성한다. 회귀는 두 번째 부모에 대한 취소와 승인 후 첫째 부모로 이동한 경우의 거절, 두 번째 부모만의 정상 교체, 보호 셀 비노출과 표시 보존, HWP/HWPX의 사본 재열기와 원본 바이트 및 단일 Undo를 단언한다.
 
 공식 준비 캐시 `2d33cc40da36477e`에서 일반 Windows GNU `cargo check --release --offline --locked -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests,model-loopback-tests --tests` 통과. 로그 `build/rhwp-wrap/a042-ai/n006-distinct-parent-check.log`. 01 릴리스 suite와 다른 대형 링크를 병행하지 않는 조건으로 런타임 재검증은 대기한다. 링크 허용 후 같은 옵션에서 `cargo test --bin jueony-editor-native -- n006_equal_words_in_distinct_parents_keep_approval_bound_in_both_formats --test-threads=1 --nocapture`로 실행한다. 실계정·실자료는 사용하지 않았다.
+
+## 메뉴 적용의 사본 사전 검사
+
+기존 메뉴가 승인 객체를 소비하는 경로에서 같은 형식 격리 Jueony 사본을 생성한다. 사본에서도 원래 부모·행·열·문단과 바이트 범위가 같은 검색 결과만 사용한다. 대상이 제안 원문으로 정확히 바뀌고 다른 셀의 원문·교체 문자열 검색 위치가 유지되는지 검사한다. 사본을 저장·재열기 전후에 페이지 배치, 대상과 그 검색 위치를 대조한다. 원본 파일을 전후 검사하며, 성공 후에 실제 열린 문서를 기존 포트로 한 번 편집한다. 64자, 한 단계 중첩, 기존 업무·채팅 및 리비전 승인을 유지한다. 검색 결과가 잘린 경우는 안전하게 거절한다.
+
+같은 부모 경계 회귀에서 승인된 사본의 저장 경로를 합성 파일로 선점해 실제 TargetExists를 주입하는 분기를 추가했다. 열린 문서의 바이트·리비전·Undo와 원본 보존을 단언한다. 위의 오프라인 Windows GNU cargo check를 사본 사전 검사 추가 후 다시 실행해 종료 코드 0을 확인했다. 로그는 build/rhwp-wrap/a042-ai/n006-preflight-check.log다. 대형 링크 제한에 따라 새 런타임 검사와 Win32 메뉴 재실행은 보류했다.

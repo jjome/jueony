@@ -1,7 +1,8 @@
-use std::sync::Arc;
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use jueony_editor_native::{EditReceipt, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
+use jueony_editor_native::{EditReceipt, Jueony, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
 
+use crate::agent_review::{AgentEditError, preflight_document, verify_copy};
 use super::{DocumentError, DocumentVersion, Preview, body_style_selection};
 
 /// A local read handle. The caller must supply the current workspace and thread
@@ -84,10 +85,52 @@ impl Preview {
     pub(crate) fn apply_nested_word(
         &mut self, approved: ApprovedNestedWord, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<(), DocumentError> {
+        self.apply_nested_word_with_save(approved, workspace, thread, |copy, version, path| {
+            copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        })
+    }
+
+    fn apply_nested_word_with_save(
+        &mut self, approved: ApprovedNestedWord, workspace: WorkspaceId, thread: ThreadId,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    ) -> Result<(), DocumentError> {
         let NestedWordReview { target, found, source, replacement } = approved.0;
         if self.read_nested_table_target(&target, workspace, thread)? != source {
             return Err(DocumentError::StaleVersion);
         }
+        let address = &target.address;
+        let before = word_matches(&self.editor, target.version, &source, address).map_err(preflight_error)?;
+        let after = word_matches(&self.editor, target.version, &replacement, address).map_err(preflight_error)?;
+        preflight_document(
+            &self.editor, target.version, self.preferred_format(),
+            |copy, version| {
+                let candidate = copy.find_nested_cell_text(version, &source)
+                    .map_err(AgentEditError::Engine)?.matches.into_iter()
+                    .find(|candidate| candidate.address() == address && candidate.bytes() == found.bytes())
+                    .ok_or(AgentEditError::PreflightReadback)?;
+                let edited = copy.replace_nested_cell_match(candidate, &source, &replacement)
+                    .map_err(AgentEditError::Engine)?;
+                if edited.replaced != 1
+                    || copy.nested_cell_text(edited.version, address) != Ok(replacement.as_str())
+                    || word_matches(copy, edited.version, &source, address)? != before
+                    || word_matches(copy, edited.version, &replacement, address)? != after
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(edited.version)
+            },
+            save,
+            |copy, version, reopened, saved| {
+                verify_copy(copy, version, reopened, saved)?;
+                if reopened.nested_cell_text(saved, address) != copy.nested_cell_text(version, address)
+                    || word_matches(reopened, saved, &source, address)? != before
+                    || word_matches(reopened, saved, &replacement, address)? != after
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(())
+            },
+        ).map_err(preflight_error)?;
         let receipt = self.editor.replace_nested_cell_match(found, &source, &replacement)?;
         let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
@@ -137,6 +180,25 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         self.editor.nested_cell_text(self.version, &target.address)
+    }
+}
+
+fn word_matches(
+    editor: &Jueony, version: DocumentVersion, word: &str, target: &NestedCellAddress,
+) -> Result<Vec<(NestedCellAddress, Range<usize>)>, AgentEditError> {
+    let listed = editor.find_nested_cell_text(version, word).map_err(AgentEditError::Engine)?;
+    if listed.has_more {
+        return Err(AgentEditError::PreflightReadback);
+    }
+    Ok(listed.matches.into_iter().filter(|found| found.address() != target)
+        .map(|found| (found.address().clone(), found.bytes())).collect())
+}
+
+fn preflight_error(error: AgentEditError) -> DocumentError {
+    match error {
+        AgentEditError::SourceChanged | AgentEditError::SourceUnavailable => DocumentError::StaleVersion,
+        AgentEditError::Engine(error) => error,
+        _ => DocumentError::EngineFailure,
     }
 }
 
@@ -264,6 +326,17 @@ mod tests {
             assert_eq!(preview.version, original);
 
             point(&mut preview, second);
+            let approved = request(&preview).respond(true).unwrap();
+            assert_eq!(preview.apply_nested_word_with_save(approved, workspace, thread, |copy, version, path| {
+                assert_eq!(copy.nested_cell_text(version, &address), Ok("가쪽"));
+                std::fs::write(&path, b"occupied synthetic target").unwrap();
+                assert_eq!(copy.save_new_file(version, path), Err(jueony_editor_native::FileError::TargetExists));
+                Err(AgentEditError::PreflightSave)
+            }), Err(DocumentError::EngineFailure));
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+            preview.restore_history(false);
+            assert_eq!(preview.version, original);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
             let approved = request(&preview).respond(true).unwrap();
             preview.apply_nested_word(approved, workspace, thread).unwrap();
             assert_eq!(preview.version.revision, original.revision + 1);

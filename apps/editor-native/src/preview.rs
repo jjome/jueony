@@ -3913,6 +3913,44 @@ impl Preview {
         Ok(Ok(()))
     }
 
+    pub(crate) fn review_empty_row_delete_macro(
+        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::empty_table_row_recording::EmptyTableRowReview, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        let format = self.preferred_format();
+        match saved {
+            Some(recipe) => recipe.preview_empty_table_row_delete(&self.editor, version, cell, format),
+            None => jueony_editor_native::macro_replay::empty_table_row_recording::EmptyTableRowRecipe::capture(
+                &self.editor, version, cell, format,
+            ),
+        }
+    }
+
+    pub(crate) fn apply_empty_row_delete_macro(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        approved: jueony_editor_native::macro_replay::empty_table_row_recording::ApprovedEmptyTableRow,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        let mut caret = self.cell_focus.ok_or(ReplayError::ChangedTableTarget)?.caret;
+        caret.paragraph.row = approved.result_caret_row();
+        caret.byte = 0;
+        let format = self.preferred_format();
+        let updated = match publish {
+            Some(publish) => match approved.apply_with_publication(&mut self.editor, version, cell, format, publish)? {
+                Ok(updated) => updated,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, version, cell, format)?,
+        };
+        self.finish_table_structure(updated, caret, "표의 빈 행을 삭제했습니다.");
+        Ok(Ok(()))
+    }
+
     pub(crate) fn current_table_row_break_macro(&self) -> Result<(DocumentVersion, CellParagraph), ReplayError> {
         let cell = self.cell_focus.ok_or(ReplayError::ChangedTableRowBreak)?.caret.paragraph;
         Ok((self.version, cell))

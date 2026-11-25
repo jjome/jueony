@@ -76,6 +76,8 @@ const RECORD_SIMPLE_COLUMN: u16 = 660;
 const RUN_SIMPLE_COLUMN: u16 = 661;
 const RECORD_EMPTY_COLUMN_DELETE: u16 = 662;
 const RUN_EMPTY_COLUMN_DELETE: u16 = 663;
+const RECORD_EMPTY_ROW_DELETE: u16 = 664;
+const RUN_EMPTY_ROW_DELETE: u16 = 665;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -113,6 +115,8 @@ pub(crate) enum MacroLibraryAction {
     RunSimpleColumn(usize),
     RecordEmptyColumnDelete(usize),
     RunEmptyColumnDelete(usize),
+    RecordEmptyRowDelete(usize),
+    RunEmptyRowDelete(usize),
     RunSimpleRow(usize),
     RecordHeadingRepeat(usize),
     RunHeadingRepeat(usize),
@@ -251,7 +255,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | DELETE, 0) => choose_displayed(window, state, id),
+        (RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | RECORD_EMPTY_ROW_DELETE | RUN_EMPTY_ROW_DELETE | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -323,7 +327,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, _) => "정의 또는 기록을 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RECORD_BODY_LINE, REQUEST_MANUAL_MODEL, EXPORT_MANUAL, RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, RECORD_SIMPLE_COLUMN, RUN_SIMPLE_COLUMN, RECORD_EMPTY_COLUMN_DELETE, RUN_EMPTY_COLUMN_DELETE, DELETE] {
+    for id in [RECORD_BODY_LINE, REQUEST_MANUAL_MODEL, EXPORT_MANUAL, RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_RECTANGLE_AXIS, RUN_RECTANGLE_AXIS, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, RECORD_SIMPLE_ROW, RUN_SIMPLE_ROW, RECORD_SIMPLE_COLUMN, RUN_SIMPLE_COLUMN, RECORD_EMPTY_COLUMN_DELETE, RUN_EMPTY_COLUMN_DELETE, RECORD_EMPTY_ROW_DELETE, RUN_EMPTY_ROW_DELETE, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -396,6 +400,8 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN_SIMPLE_COLUMN => MacroLibraryAction::RunSimpleColumn(index),
         RECORD_EMPTY_COLUMN_DELETE => MacroLibraryAction::RecordEmptyColumnDelete(index),
         RUN_EMPTY_COLUMN_DELETE => MacroLibraryAction::RunEmptyColumnDelete(index),
+        RECORD_EMPTY_ROW_DELETE => MacroLibraryAction::RecordEmptyRowDelete(index),
+        RUN_EMPTY_ROW_DELETE => MacroLibraryAction::RunEmptyRowDelete(index),
         RECORD_HEADING_REPEAT => MacroLibraryAction::RecordHeadingRepeat(index),
         RUN_HEADING_REPEAT => MacroLibraryAction::RunHeadingRepeat(index),
         RECORD_SECTION => MacroLibraryAction::RecordSection(index),
@@ -520,10 +526,12 @@ fn native_template() -> Vec<u32> {
         (RUN_SIMPLE_COLUMN, BUTTON, [145, 578, 124, 18], TAB, "빈 열 기록 실행"),
         (RECORD_EMPTY_COLUMN_DELETE, BUTTON, [12, 601, 124, 18], TAB, "표 빈 열 삭제 기록"),
         (RUN_EMPTY_COLUMN_DELETE, BUTTON, [145, 601, 124, 18], TAB, "빈 열 삭제 실행"),
+        (RECORD_EMPTY_ROW_DELETE, BUTTON, [12, 624, 124, 18], TAB, "표 빈 행 삭제 기록"),
+        (RUN_EMPTY_ROW_DELETE, BUTTON, [145, 624, 124, 18], TAB, "빈 행 삭제 실행"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 630, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 653, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

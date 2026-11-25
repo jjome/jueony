@@ -293,6 +293,10 @@ pub(crate) fn confirm_paragraph_style_macro(
     confirm_text_change(owner, "문단 스타일 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_empty_row_delete_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "표 빈 행 삭제 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_simple_column_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "표 빈 열 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
 }

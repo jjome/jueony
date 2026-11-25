@@ -7,6 +7,8 @@ pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizePro
 mod simple_table_row_recording;
 #[path = "simple_table_column_recording.rs"]
 mod simple_table_column_recording;
+#[path = "empty_table_row_recording.rs"]
+pub mod empty_table_row_recording;
 pub use simple_table_column_recording::{ApprovedSimpleTableColumn, SimpleTableColumnRecipe, SimpleTableColumnReview};
 pub use simple_table_row_recording::{SimpleTableRowRecipe, SimpleTableRowReview, ApprovedSimpleTableRow};
 use rectangle_resize_recording::RectangleResize;
@@ -79,6 +81,7 @@ enum Command {
     InsertSimpleTableRow(SimpleTableRowRecipe),
     InsertSimpleTableColumn(SimpleTableColumnRecipe),
     DeleteEmptyTableColumn(SimpleTableColumnRecipe),
+    DeleteEmptyTableRow(empty_table_row_recording::EmptyTableRowRecipe),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1212,6 +1215,7 @@ impl DocumentMacro {
             Command::InsertSimpleTableRow(_) => 14,
             Command::InsertSimpleTableColumn(_) => 16,
             Command::DeleteEmptyTableColumn(_) => 17,
+            Command::DeleteEmptyTableRow(_) => 18,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::AlignParagraph { .. } => 15,
@@ -1310,7 +1314,7 @@ impl DocumentMacro {
                 Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
                 Command::ResizeRectangleAxis(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
-                Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableColumn(_) => self.commands.len() == 1 && self.variables.is_empty(),
+                Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableColumn(_) | Command::DeleteEmptyTableRow(_) => self.commands.len() == 1 && self.variables.is_empty(),
                 Command::SetParagraphStyle(change) => self.variables.is_empty() && change.valid(),
                 Command::AlignParagraph { source, target } => supported_extra_alignment(*target) && !source.before_text.is_empty() && source.before_alignment != *target,
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
@@ -1388,7 +1392,7 @@ impl DocumentMacro {
                 Command::EnableTableHeadingRepeat(change) => change.enable_heading_repeat(&mut editor, version)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
                 Command::ResizeRectangleAxis(_) => return Err(ReplayError::ChangedRectangle),
-                Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableColumn(_) => return Err(ReplayError::ChangedTableTarget),
+                Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableColumn(_) | Command::DeleteEmptyTableRow(_) => return Err(ReplayError::ChangedTableTarget),
                 Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version, crate::ParagraphAlignment::Center)?,
                 Command::AlignParagraph { source, target } if supported_extra_alignment(*target) => source.apply(&mut editor, version, *target)?,

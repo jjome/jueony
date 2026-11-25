@@ -5042,6 +5042,51 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "빈 열 편집을 업무에 기록했습니다." } else { "빈 열 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecordEmptyRowDelete(index) | MacroLibraryAction::RunEmptyRowDelete(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordEmptyRowDelete(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    match (record, saved.is_some()) {
+                        (true, true) => return Ok(Some("이 이름에 이미 업무 기록이 있습니다.")),
+                        (false, false) => return Ok(Some("저장된 빈 행 삭제 기록이 없습니다.")),
+                        _ => {}
+                    }
+                    let (version, cell) = self.preview.borrow().current_table_row_break_macro()
+                        .map_err(|_| "한 쪽의 단순 본문 표에서 셀을 선택하세요.")?;
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
+                    let review = self.preview.borrow().review_empty_row_delete_macro(version, cell, saved.as_ref())
+                        .map_err(|_| "기록과 같은 단순 표의 빈 행을 선택하세요.")?;
+                    let (source, dimensions) = review.review();
+                    let table = source.table;
+                    let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {} · {}행 {}열",
+                        active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
+                    let before = format!("{target}\n{}행 × {}열", dimensions.rows + 1, dimensions.columns);
+                    let after = format!("{target}\n{}행 위치에 빈 행 삭제 · {}행 × {}열", u32::from(source.row) + 1, dimensions.rows, dimensions.columns);
+                    if !crate::model_dialog::confirm_empty_row_delete_macro(hwnd, &before, &after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                    {
+                        return Ok(Some("문서 탭 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
+                    }
+                    if !self.tsf.try_borrow().is_ok_and(|slot| {
+                        slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
+                    }) {
+                        return Ok(Some("한글 입력이 반영된 뒤 빈 행을 다시 검토하세요."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording(workspace, definition.name(), recipe)
+                    });
+                    self.preview.borrow_mut().apply_empty_row_delete_macro(version, cell, review.approve(), publish)
+                        .map_err(|_| "선택한 표가 바뀌었거나 빈 행 편집을 완료할 수 없습니다.")??;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "빈 행 편집을 업무에 기록했습니다." } else { "빈 행 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordHeadingRepeat(index) | MacroLibraryAction::RunHeadingRepeat(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

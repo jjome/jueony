@@ -1,10 +1,11 @@
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::{Deserialize, Serialize};
 
-use super::linked_folders::{CheckedDirectory, FolderRelativePath, LinkedFileIdentity, LinkedFolderError, absolute_parts};
+use super::linked_folders::{CheckedDirectory, FolderListing, FolderRelativePath, LinkedFileIdentity, LinkedFolderError, absolute_parts};
 
 /// A user-selected working directory, separate from read-only reference links.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -49,6 +50,15 @@ impl WorkspaceRoot {
         }
         self.identity == other.identity || prefix(&self.directory, &other.directory)
             || prefix(&other.directory, &self.directory)
+    }
+
+    pub(super) fn list(&self, relative: &FolderRelativePath) -> Result<FolderListing, WorkspaceRootError> {
+        let directory = self.resolve(relative)?;
+        Ok(directory._target.list(relative, |name| {
+            name.extension().and_then(OsStr::to_str).is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("hwp") || extension.eq_ignore_ascii_case("hwpx")
+            })
+        })?)
     }
 
     pub(super) fn open_file(&self, relative: &FolderRelativePath) -> Result<OpenedWorkspaceFile, WorkspaceRootError> {

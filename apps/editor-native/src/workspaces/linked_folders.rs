@@ -78,42 +78,7 @@ impl LinkedFolder {
     pub(super) fn list(&self, relative: &FolderRelativePath) -> Result<FolderListing, LinkedFolderError> {
         let target = self.directory.join(relative.as_path());
         let directory = CheckedDirectory::open(&target)?;
-        let path_units = directory.path.as_os_str().encode_wide().count();
-        let can_descend = directory.ancestors.len() < MAX_PATH_COMPONENTS;
-        let mut entries = Vec::new();
-        let mut skipped = 0;
-        for (index, entry) in fs::read_dir(&directory.path)?.enumerate() {
-            if index >= MAX_ENTRIES {
-                return Err(LinkedFolderError::TooManyEntries);
-            }
-            let entry = entry?;
-            // DirEntry metadata on Windows describes the entry itself, including reparse attributes.
-            let metadata = entry.metadata()?;
-            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                skipped += 1;
-                continue;
-            }
-            let kind = if metadata.is_dir() {
-                FolderEntryKind::Directory
-            } else if metadata.is_file() {
-                FolderEntryKind::File
-            } else {
-                skipped += 1;
-                continue;
-            };
-            let name = entry.file_name();
-            if !can_descend || path_units + name.encode_wide().count() + 1 > MAX_PATH_UNITS {
-                skipped += 1;
-                continue;
-            }
-            let Some(path) = relative.child(&name) else {
-                skipped += 1;
-                continue;
-            };
-            entries.push(FolderEntry { kind, path });
-        }
-        entries.sort_by(|left, right| left.kind.cmp(&right.kind).then_with(|| left.path.0.cmp(&right.path.0)));
-        Ok(FolderListing { entries, skipped })
+        directory.list(relative, |_| true)
     }
 
     pub(super) fn read_document(&self, relative: &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError> {
@@ -330,6 +295,50 @@ impl CheckedDirectory {
             ancestors.push(open_directory(&path, share_mode)?);
         }
         Ok(Self { path, ancestors })
+    }
+
+    pub(super) fn list(
+        &self, relative: &FolderRelativePath, include_file: impl Fn(&Path) -> bool,
+    ) -> Result<FolderListing, LinkedFolderError> {
+        let path_units = self.path.as_os_str().encode_wide().count();
+        let can_descend = self.ancestors.len() < MAX_PATH_COMPONENTS;
+        let mut entries = Vec::new();
+        let mut skipped = 0;
+        for (index, entry) in fs::read_dir(&self.path)?.enumerate() {
+            if index >= MAX_ENTRIES {
+                return Err(LinkedFolderError::TooManyEntries);
+            }
+            let entry = entry?;
+            // DirEntry metadata on Windows describes the entry itself, including reparse attributes.
+            let metadata = entry.metadata()?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                skipped += 1;
+                continue;
+            }
+            let kind = if metadata.is_dir() {
+                FolderEntryKind::Directory
+            } else if metadata.is_file() {
+                FolderEntryKind::File
+            } else {
+                skipped += 1;
+                continue;
+            };
+            let name = entry.file_name();
+            if kind == FolderEntryKind::File && !include_file(Path::new(&name)) {
+                continue;
+            }
+            if !can_descend || path_units + name.encode_wide().count() + 1 > MAX_PATH_UNITS {
+                skipped += 1;
+                continue;
+            }
+            let Some(path) = relative.child(&name) else {
+                skipped += 1;
+                continue;
+            };
+            entries.push(FolderEntry { kind, path });
+        }
+        entries.sort_by(|left, right| left.kind.cmp(&right.kind).then_with(|| left.path.0.cmp(&right.path.0)));
+        Ok(FolderListing { entries, skipped })
     }
 
     pub(super) fn open_regular_readonly(&self, name: &OsStr) -> Result<(File, fs::Metadata), LinkedFolderError> {

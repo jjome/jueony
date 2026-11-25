@@ -474,3 +474,66 @@ fn work_root_isolated_and_reopened_in_another_process() {
     assert_eq!(fs::read(path_b.join(relative.as_path())).unwrap(), b"second");
     assert!(store.open_work_root_file(second, &relative).is_ok());
 }
+
+#[test]
+fn work_root_listing_remains_scoped_and_refuses_detached_or_replaced_paths() {
+    use crate::workspaces::FolderEntryKind::{Directory, File};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let alpha = scratch.path().join("첫 업무");
+    let beta = scratch.path().join("둘째 업무");
+    let sub = "한글 하위";
+    for directory in [&profile, &alpha, &beta] { fs::create_dir(directory).unwrap(); }
+    for directory in [&alpha, &beta] { fs::create_dir(directory.join(sub)).unwrap(); }
+    fs::write(alpha.join("가나다.HWP"), b"A").unwrap();
+    fs::write(alpha.join(sub).join("상세.hwpx"), b"child").unwrap();
+    fs::write(alpha.join("외부참고.pdf"), b"reference").unwrap();
+    fs::write(beta.join("다른.HwPx"), b"B").unwrap();
+    let junction = alpha.join("연결점");
+    let command = Command::new("cmd.exe").args(["/d", "/c", "mklink", "/j"])
+        .arg(&junction).arg(&beta).output().unwrap();
+    assert!(command.status.success(), "{}", String::from_utf8_lossy(&command.stderr));
+
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let first = create_workspace(&mut store, "A");
+    let second = create_workspace(&mut store, "B");
+    store.set_work_root(first, Some(&alpha)).unwrap();
+    store.set_work_root(second, Some(&beta)).unwrap();
+    let reference = store.attach_folder(second, &alpha).unwrap();
+    let listing = |listing: FolderListing| listing.entries.into_iter()
+        .map(|entry| (entry.kind, entry.path.as_path().file_name().unwrap().to_owned())).collect::<Vec<_>>();
+    let root = FolderRelativePath::root();
+    let mut reopened = WorkspaceStore::open(&profile).unwrap();
+    let alpha_listing = reopened.list_work_root(first, &root).unwrap();
+    assert_eq!(alpha_listing.skipped, 1);
+    assert_eq!(listing(alpha_listing), [(Directory, sub.into()), (File, "가나다.HWP".into())]);
+    assert_eq!(listing(reopened.list_work_root(second, &root).unwrap()),
+        [(Directory, sub.into()), (File, "다른.HwPx".into())]);
+    let under = FolderRelativePath::parse(Path::new(sub)).unwrap();
+    assert_eq!(listing(reopened.list_work_root(first, &under).unwrap()), [(File, "상세.hwpx".into())]);
+    assert!(reopened.list_work_root(second, &under).unwrap().entries.is_empty());
+    let trusted_reference = reopened.list_folder(second, reference, &root).unwrap();
+    assert!(trusted_reference.entries.iter().any(|entry| entry.path.as_path() == Path::new("외부참고.pdf")));
+    let linked_path = FolderRelativePath::parse(Path::new("연결점")).unwrap();
+    assert!(matches!(reopened.list_work_root(first, &linked_path),
+        Err(WorkspaceRootError::Folder(LinkedFolderError::ReparsePoint))));
+    fs::remove_dir(&junction).unwrap();
+
+    let moved = scratch.path().join("옮긴 루트");
+    fs::rename(&alpha, &moved).unwrap();
+    assert!(matches!(reopened.list_work_root(first, &root),
+        Err(WorkspaceRootError::Folder(LinkedFolderError::Io(error))) if error.kind() == io::ErrorKind::NotFound));
+    fs::create_dir(&alpha).unwrap();
+    fs::write(alpha.join("새 파일.hwp"), b"replacement").unwrap();
+    assert!(matches!(reopened.list_work_root(first, &root), Err(WorkspaceRootError::IdentityChanged)));
+    store.set_work_root(first, None).unwrap();
+    assert!(matches!(reopened.list_work_root(first, &root),
+        Err(WorkspaceRootError::Store(WorkspaceStoreError::StaleState))));
+    reopened.refresh().unwrap();
+    assert!(matches!(reopened.list_work_root(first, &root), Err(WorkspaceRootError::NotAssigned)));
+    assert_eq!(listing(reopened.list_work_root(second, &root).unwrap()),
+        [(Directory, sub.into()), (File, "다른.HwPx".into())]);
+    assert_eq!(fs::read(moved.join("가나다.HWP")).unwrap(), b"A");
+    assert_eq!(fs::read(beta.join("다른.HwPx")).unwrap(), b"B");
+}

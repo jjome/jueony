@@ -262,6 +262,13 @@ impl WorkspaceStore {
         })
     }
 
+    /// List immediate child folders and HWP/HWPX documents for the specified working root.
+    pub fn list_work_root(
+        &self, workspace: WorkspaceId, relative: &FolderRelativePath,
+    ) -> Result<FolderListing, WorkspaceRootError> {
+        self.current_work_root(workspace)?.list(relative)
+    }
+
     /// Resolve a checked relative directory under the specified workspace's bound root.
     pub fn resolve_work_root_directory(
         &self, workspace: WorkspaceId, relative: &FolderRelativePath,

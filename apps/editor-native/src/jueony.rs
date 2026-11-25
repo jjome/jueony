@@ -947,6 +947,10 @@ impl Jueony {
         self.host.replace_body_note_text(request)
     }
 
+    pub fn cell_input_field(&self, version: DocumentVersion, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'_>, DocumentError> {
+        self.host.cell_input_field(version, address)
+    }
+
     pub fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
         self.host.body_fields(version)
     }

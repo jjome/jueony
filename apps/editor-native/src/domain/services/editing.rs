@@ -895,6 +895,10 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::note_editing::BodyNoteEditReceipt { version, caret_byte, return_to })
     }
 
+    pub(crate) fn cell_input_field<'a>(&self, document: &'a EngineDocument<E>, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
+        self.engine.cell_input_field(&document.document, address)
+    }
+
     pub(crate) fn body_fields(&self, document: &EngineDocument<E>) -> Result<Vec<BodyField>, DocumentError> {
         self.engine.body_fields(&document.document)
     }

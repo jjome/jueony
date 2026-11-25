@@ -80,6 +80,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn cell_input_field<'a>(&self, _document: &'a Self::Document, _address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_fields(&self, _document: &Self::Document) -> Result<Vec<BodyField>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

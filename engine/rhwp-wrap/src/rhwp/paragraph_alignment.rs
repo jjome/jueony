@@ -808,7 +808,16 @@ impl EngineDocument {
 
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         let (para_shape_id, char_shape_id) = style_shapes(&self.core.document().doc_info, source)?;
-        self.add_paragraph_style(name, para_shape_id, char_shape_id, None)
+        if !valid_style_name(name) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let name = normalized_style_name(name)?;
+        for style in &self.core.document().doc_info.styles {
+            if normalized_style_name(&style.local_name)? == name || normalized_style_name(&style.english_name)? == name {
+                return Err(EditDocumentError::InvalidRange);
+            }
+        }
+        self.add_paragraph_style(&name, para_shape_id, char_shape_id, None)
     }
 
     pub(crate) fn import_paragraph_style(
@@ -2014,11 +2023,30 @@ mod tests {
             let definition = resources.styles[usize::from(source)].clone();
             let counts = (resources.styles.len(), resources.para_shapes.len(), resources.char_shapes.len());
             assert_ne!(document.core.document().sections[0].paragraphs[0].para_shape_id, definition.para_shape_id);
-            let id = document.create_paragraph_style(source, "저장 모양 📝").unwrap();
+            let original = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            let character = document.character_style_declarations()[0].0;
+            assert_eq!(document.create_paragraph_style(character, "글자 정의 원본"), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.create_paragraph_style(source, &definition.local_name), Err(EditDocumentError::InvalidRange));
+            if !definition.english_name.is_empty() {
+                assert_eq!(document.create_paragraph_style(source, &definition.english_name), Err(EditDocumentError::InvalidRange));
+            }
+            assert_eq!(document.encode(format).unwrap(), original);
+            let id = document.create_paragraph_style(source, "저장 모양 가📝").unwrap();
+            let created = document.encode(format).unwrap();
+            assert_eq!(document.create_paragraph_style(source, "저장 모양 가📝"), Err(EditDocumentError::InvalidRange));
+            #[cfg(windows)]
+            assert_eq!(document.create_paragraph_style(source, "저장 모양 \u{1100}\u{1161}📝"), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.encode(format).unwrap(), created);
             let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
             let resources = &reopened.core.document().doc_info;
             let added = &resources.styles[usize::from(id)];
-            assert_eq!(added.local_name, "저장 모양 📝");
+            assert_eq!(added.local_name, "저장 모양 가📝");
+            let old = &resources.styles[usize::from(source)];
+            assert_eq!((&old.local_name, &old.english_name, old.next_style_id, old.style_type,
+                old.para_shape_id, old.char_shape_id),
+                (&definition.local_name, &definition.english_name, definition.next_style_id, definition.style_type,
+                definition.para_shape_id, definition.char_shape_id));
             assert_eq!(added.next_style_id, id);
             assert_eq!(added.para_shape_id, definition.para_shape_id);
             assert_eq!(added.char_shape_id, definition.char_shape_id);
@@ -2026,6 +2054,8 @@ mod tests {
                 (counts.0 + 1, counts.1, counts.2));
             assert_eq!(reopened.body_paragraph_style(BODY), Ok(source));
             assert_eq!(reopened.body_paragraph_geometry(BODY).unwrap().indent, 1200);
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
         }
     }
 

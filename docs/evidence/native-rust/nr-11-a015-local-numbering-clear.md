@@ -11,6 +11,12 @@ AI 메뉴의 **현재 문단 번호 해제 검토…**(1675)는 현재 본문 �
 - 동일 설정에서 `--bin jueony-editor-native --test native_r10_context_boundary`를 기능 플래그 없이 검사하여 종료 0. 동일 폴더의 `regular-r10.log` SHA-256 `9795c2647a9f68c23d05d8818f393d3decdc53c4be83408e1f53fab74faa6ca9`.
 - 1673, 1674, 1675 각각 enum 내 단일 ID, AI 하위 메뉴, 숫자 매핑 시험 및 `WM_COMMAND` 분기가 있음을 정적으로 확인했다. `git diff --cached --check` 통과.
 
-## 실행 대기
+## HWP/HWPX 도메인 표적 실행
 
-Windows 전체 링크가 진행 중이어서 이 후보는 타입 검사까지 수행했다. 합성 HWP/HWPX 테스트 함수 `synthetic_a015_numbering_clear_requires_single_approval`는 취소, 다른 탭/캐럿, 오래된 리비전, 승인 1회 소비, 동형식 재열기, 공유 번호 정의·인접 문단·원본 보존 및 단일 Undo를 단언한다. 링크가 가능한 차례에 같은 도구/캐시로 `cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/n030-body-list/target --bin jueony-editor-native synthetic_a015_numbering_clear_requires_single_approval -- --nocapture`로 실행한다. 실제 Win32 확인창의 취소·승인·포커스도 실행 대기다.
+`native_r10_context_boundary.rs`가 포함하는 실제 `numbering_clear.rs`와 `model_session.rs`를 Rust 1.93.1 및 같은 256패치 Windows GNU 캐시로 직접 링크했다. Cargo 통합 대상 링크가 일반 보조 바이너리도 예약해 취소했고, 캐시에서 갱신된 라이브러리와 호스트·타깃 의존성을 명시해 R10 시험 실행 파일 하나를 생성했다. 정규 패키지는 생성하지 않았다.
+
+- 직접 링크 종료 0. `build/rhwp-wrap/a015-local-670c664d/direct-link-final.log` SHA-256 `5d1560d2273e602e83283c40925fbd89993f5884896dadd8a5b024af2b3e379f`. 같은 폴더 `direct-link-final-args.txt`에 PowerShell `Get-Content`로 읽어 `rustc.exe @argsRust`에 전달할 인수를 기록했다. 인수 파일 SHA-256 `c6c3bb794889960796d5938d3133daa70ca79850d2fd793ff66742bd33bb9369`. 실행 파일 SHA-256 `c44f8d95c6dd048248d88bbdae1cf69c4143b5d1ae8d643c1808abceb7373d35`.
+- 격리한 `LOCALAPPDATA`, `APPDATA`, `TEMP`, `TMP`로 `a015-r10.exe agent_review::numbering_clear::synthetic_a015_numbering_clear_requires_single_approval --exact --nocapture --test-threads=1` 실행. 종료 0, 1 passed, 0 failed, 61 filtered out, 시험 1.23초. 같은 폴더 `runtime.log` SHA-256 `60523e8a3b112ede0b2824431b866fe5e9f7d32d09f946925ef4f1a4502ca14f`.
+- 두 형식 각각에서 취소한 승인은 소비할 수 없었고 다른 탭·캐럿과 오래된 리비전을 거절했다. 승인한 요청은 한 번 소비됐고, 분리 사본으로 적용을 검증한 뒤 실제 문서 리비전이 한 단계 증가했다. 같은 형식의 사본을 재열어 대상의 번호 해제, 이웃의 동일 정의 참조, 번호 정의 수와 대상 정렬·텍스트를 확인했다. 한 번의 Undo로 기준 상태가 복구됐고 원본 파일 바이트는 일치했다.
+
+일반 Win32 메뉴의 실제 확인창·포커스 경로와 운영 공급자는 실행하지 않았다.

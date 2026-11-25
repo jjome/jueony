@@ -668,6 +668,9 @@ mod tests {
             }), Ok("뒤🦀"));
             shortcut(state, hwnd, VK_Z.0, true, false);
             assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
+            let undone = version();
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(version(), undone);
             assert_eq!(std::fs::read(input).unwrap(), bytes.as_slice());
 
             for (ext, source) in [

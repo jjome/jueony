@@ -27,7 +27,7 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, path: PathB
 fn impose(source: &[u8], pages: &[u32], mode: NUpMode) -> Result<Vec<u8>, String> {
     let invalid = || "모아찍기 PDF의 쪽을 배치할 수 없습니다.".to_owned();
     let per_sheet = mode.pages_per_sheet();
-    if pages.is_empty() || pages.len() > 100_000 || mode == NUpMode::One {
+    if pages.is_empty() || pages.len() > crate::print_dialog::MAX_PREVIEW_PAGES || mode == NUpMode::One {
         return Err(invalid());
     }
     let count = pages.len() as u32;
@@ -170,6 +170,50 @@ fn compact_rgb_save_rejects_invalid_input_before_writing() {
         assert!(save_copy(&source, &[0], mode, target.clone()).is_err());
         assert_eq!(fs::read(target).unwrap(), saved);
         assert_eq!(fs::read(&original).unwrap(), source);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn g127_overlapping_ranges_keep_approved_reverse_even_order_in_pdf() {
+    use crate::print_dialog::parse_page_list;
+    use crate::print_workflow::{PageOrder, PageParity, ordered_pages};
+
+    let mut source = Pdf::new();
+    let tree = Ref::new(2);
+    source.catalog(Ref::new(1)).pages(tree);
+    source.pages(tree).kids((0..5).map(|index| Ref::new(3 + 2 * index))).count(5);
+    for index in 0..5 {
+        let page = Ref::new(3 + 2 * index);
+        let stream = Ref::new(page.get() + 1);
+        source.page(page).parent(tree).media_box(Rect::new(0.0, 0.0, 100.0, 120.0)).contents(stream);
+        let rgb = match index { 1 => "1 0 0", 3 => "0 0 1", _ => "0 1 0" };
+        source.stream(stream, format!("{rgb} rg 0 0 100 120 re f").as_bytes());
+    }
+    let pages = parse_page_list("3-5, 2-4, 1, 2", 5).unwrap();
+    let order = PageOrder { parity: PageParity::Even, reverse: true };
+    let pages = ordered_pages(pages, order).unwrap();
+    assert_eq!(pages, [1, 3]);
+    let a4 = Sheet::A4;
+    let bounds = PageRect { x: 0.0, y: 0.0, width: a4.width.into(), height: a4.height.into() };
+    let source = source.finish();
+    for mode in [NUpMode::Two, NUpMode::Four] {
+        let copy = impose(&source, &pages, mode).unwrap();
+        let layout = preview_sheet_layout(bounds, mode).unwrap();
+        render_pages(&copy, 0..1, DPI, |sheet| {
+            for slot in 0..mode.pages_per_sheet() as usize {
+                let placement = layout.place_page(slot, NUpPage {
+                    page_index: 0, size: super::NUpSize { width: 100.0, height: 120.0 },
+                }).unwrap();
+                let center = |origin: f64, length: f64| ((origin + length / 2.0) * f64::from(DPI) / 96.0) as usize;
+                let x = center(placement.target.x, placement.target.width);
+                let y = center(placement.target.y, placement.target.height);
+                let start = y * sheet.stride + x * 4;
+                let expected = match slot { 0 => [0, 0, 255], 1 => [255, 0, 0], _ => [255, 255, 255] };
+                assert_eq!(sheet.bgrx[start..start + 3], expected);
+            }
+            ControlFlow::Continue(())
+        }).unwrap();
     }
 }
 

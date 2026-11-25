@@ -727,9 +727,11 @@ mod tests {
 }
 
 /// Parse one-based page numbers and inclusive ranges into zero-based source indices.
+/// Overlaps contribute each page only at its first occurrence.
 pub(crate) fn parse_page_list(input: &str, count: u32) -> Option<Vec<u32>> {
     let parse = |value: &str| value.trim().parse::<u32>().ok().filter(|page| (1..=count).contains(page));
-    let mut seen = std::collections::HashSet::new();
+    // Disjoint half-open intervals keep repeated broad ranges from being scanned page by page.
+    let mut covered = std::collections::BTreeMap::<u32, u32>::new();
     let mut pages = Vec::new();
     for part in input.split(',') {
         let (first, last) = match part.split_once('-') {
@@ -742,9 +744,39 @@ pub(crate) fn parse_page_list(input: &str, count: u32) -> Option<Vec<u32>> {
         if first > last {
             return None;
         }
-        pages.extend((first - 1..last).filter(|page| seen.insert(*page)));
+        let first = first - 1;
+        let mut cursor = first;
+        let mut start = first;
+        let mut end = last;
+        if let Some((&prior_start, &prior_end)) = covered.range(..=first).next_back() {
+            if prior_end >= first {
+                start = prior_start;
+                cursor = prior_end;
+                end = end.max(prior_end);
+                covered.remove(&prior_start);
+            }
+        }
+        while let Some((&next_start, &next_end)) = covered.range(cursor..=end).next() {
+            append_preview_pages(&mut pages, cursor..next_start)?;
+            covered.remove(&next_start);
+            cursor = next_end;
+            end = end.max(next_end);
+        }
+        append_preview_pages(&mut pages, cursor..end)?;
+        covered.insert(start, end);
     }
     Some(pages)
+}
+
+pub(crate) const MAX_PREVIEW_PAGES: usize = 100_000;
+
+fn append_preview_pages(pages: &mut Vec<u32>, range: std::ops::Range<u32>) -> Option<()> {
+    let length = (range.end - range.start) as usize;
+    if length > MAX_PREVIEW_PAGES - pages.len() {
+        return None;
+    }
+    pages.extend(range);
+    Some(())
 }
 
 #[cfg(test)]
@@ -755,4 +787,16 @@ fn preview_page_list_preserves_explicit_order_and_validates_the_entire_input() {
     for input in ["", " ", "1,", "5-1", "0", "1,6", "2--3", "2-"] {
         assert_eq!(parse_page_list(input, 5), None, "{input}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_page_list_caps_unique_pages_and_preserves_order_through_overlap() {
+    assert_eq!(parse_page_list("8-9, 2-3, 6, 1-9, 9-10", 10), Some(vec![7, 8, 1, 2, 5, 0, 3, 4, 6, 9]));
+    assert_eq!(parse_page_list("4294967295,4294967294-4294967295", u32::MAX), Some(vec![u32::MAX - 1, u32::MAX - 2]));
+    assert!(parse_page_list("1-4294967295", u32::MAX).is_none());
+    assert!(parse_page_list("1-100000,100001", 100_001).is_none());
+    let repeated = "1-100000,".repeat(350) + "1-100000";
+    let pages = parse_page_list(&repeated, 100_000).unwrap();
+    assert!(pages.into_iter().eq(0..100_000));
 }

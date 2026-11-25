@@ -324,6 +324,7 @@ enum ModelCommand {
     NextStyle,
     Subdivision { rows: u16, columns: u16 },
     ReplacePrimary,
+    ReplacePrimaryChar,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -917,6 +918,7 @@ impl WindowState {
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
             MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),
             MenuCommand::ModelSubdivideGrid => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 2 }, None),
+            MenuCommand::ModelReplacePrimaryChar => self.run_model_command(hwnd, ModelCommand::ReplacePrimaryChar, None),
             MenuCommand::ModelReplacePrimary => self.run_model_command(hwnd, ModelCommand::ReplacePrimary, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
@@ -981,15 +983,20 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn capture_replace_primary_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::agent_review::ReplacePrimaryTarget>, String> {
+    fn capture_replace_primary_request(&self, hwnd: HWND, single: bool) -> std::result::Result<Option<(crate::agent_review::ReplacePrimaryTarget, String)>, String> {
         let target = self.preview.borrow().merged_paragraph_target()
             .ok_or("문구를 바꿀 가로 병합 셀을 선택하세요.")?;
         let input = crate::story_dialog::edit_single_line(
-            hwnd, "병합 셀 교체 범위", "문단 번호와 바꿀 문구를 입력하세요 (예: 2:기존 문구). 이 입력은 전송되지 않습니다.", "",
+            hwnd, "병합 셀 교체 범위", if single {
+                "문단 번호와 바꿀 한 글자를 입력하세요 (예: 2:둘). 확인한 글자만 전송합니다."
+            } else { "문단 번호와 바꿀 문구를 입력하세요 (예: 2:기존 문구). 이 입력은 전송되지 않습니다." }, "",
         ).map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
         let (number, old) = input.split_once(':').filter(|(_, old)| !old.is_empty())
             .ok_or("문단 번호와 바꿀 문구를 콜론으로 구분하세요.")?;
+        if single && (old.chars().count() != 1 || old.chars().any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\u{fffc}')) {
+            return Err("바꿀 글자를 하나 입력하세요.".into());
+        }
         let paragraph = number.trim().parse::<usize>().ok().and_then(|number| number.checked_sub(1))
             .ok_or("문단 번호는 1부터 입력하세요.")?;
         let preview = self.preview.borrow();
@@ -997,7 +1004,7 @@ impl WindowState {
             .map_err(|_| "현재 병합 셀에서 지정한 문단을 편집할 수 없습니다.")?;
         let start = original.find(old).filter(|&start| !original[start + old.chars().next().unwrap().len_utf8()..].contains(old))
             .ok_or("지정한 문구가 문단에 정확히 한 번 있어야 합니다.")?;
-        preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(Some).map_err(|error| error.to_string())
+        preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(|target| Some((target, old.to_owned()))).map_err(|error| error.to_string())
     }
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
@@ -1009,7 +1016,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1049,9 +1056,10 @@ impl WindowState {
         let next_style = command == ModelCommand::NextStyle;
         let join_tables = command == ModelCommand::JoinTables;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
-        let replace_primary = command == ModelCommand::ReplacePrimary;
+        let replace_char = command == ModelCommand::ReplacePrimaryChar;
+        let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::NextStyle | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::InsertSimpleRow | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1071,8 +1079,10 @@ impl WindowState {
                 return self.set_notice(hwnd, notice);
             }
             let captured = if replace_primary {
-                match self.capture_replace_primary_request(hwnd) {
-                    Ok(Some(target)) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
+                match self.capture_replace_primary_request(hwnd, replace_char) {
+                    Ok(Some((target, old))) if replace_char => Ok(OpenAiEditRequest::ReplacePrimaryChar(target,
+                        format!("다음 글자를 자연스러운 다른 한 글자로 바꾸어 제안하세요.\n선택 글자: {old}"))),
+                    Ok(Some((target, _))) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1279,7 +1289,12 @@ impl WindowState {
         if (simple_row || simple_column || next_style || style_rename || header_footer_alignment || master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
-        if replace_primary && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
+        if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
+            if prompt != *expected || self.preview.borrow().check_agent_replace_primary(target).is_err() {
+                return self.set_notice(hwnd, "확인한 글자나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if replace_primary && !replace_char && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "바꿀 문구 또는 작성 조건을 입력하세요.");
         }
         if openai_edit.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {

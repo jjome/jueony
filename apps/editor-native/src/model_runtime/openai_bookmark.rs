@@ -101,25 +101,40 @@ impl OpenAiResponses {
     pub fn generate_replace_primary(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false)
+    }
+
+    pub fn generate_replace_primary_char(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, true)
+    }
+
+    fn generate_replace_primary_bounded(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration, single: bool,
+    ) -> Result<String, ModelFailure> {
+        let limit = if single { 1 } else { 4000 };
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Arguments {
             slot: usize,
             replacement: String,
         }
+        let mut value = json!({"type":"string","maxLength":limit});
+        if single { value["minLength"] = json!(1); }
         let arguments = self.send_strict_tool(
             request, key, cancellation, timeout, "replace_primary_cell_range",
             "Propose replacement text for the locally captured merged primary cell range.",
             json!({
                 "type":"object",
-                "properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string","maxLength":4000}},
+                "properties":{"slot":{"type":"integer","enum":[0]},"replacement":value},
                 "required":["slot","replacement"],"additionalProperties":false
             }),
         )?;
         let Arguments { slot: 0, replacement } = serde_json::from_str(&arguments)
             .map_err(|_| ModelFailure::InvalidResponse)?
         else { return Err(ModelFailure::InvalidResponse) };
-        if replacement.chars().count() > 4000 || replacement.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
+        if (single && replacement.chars().count() != 1) || replacement.chars().count() > limit || replacement.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
             return Err(ModelFailure::InvalidResponse);
         }
         Ok(replacement)

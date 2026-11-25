@@ -3679,6 +3679,11 @@ impl Preview {
         crate::agent_review::ReplacePrimaryTarget::capture(&self.editor, self.version, page, cell, self.preferred_format(), paragraph, range)
     }
 
+    pub(crate) fn check_agent_replace_primary(&self, target: &crate::agent_review::ReplacePrimaryTarget) -> Result<(), AgentEditError> {
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        target.verify(&self.editor, self.version, page, self.selected_merged_cell(), self.preferred_format())
+    }
+
     pub(crate) fn propose_agent_replace_primary(
         &self, target: crate::agent_review::ReplacePrimaryTarget, calls: &[crate::agent_review::ReplacePrimaryCall],
     ) -> Result<(crate::agent_review::ReplacePrimaryReview, crate::agent_review::AgentReviewText), AgentEditError> {

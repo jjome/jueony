@@ -404,6 +404,26 @@ fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
             assert!(window.state.preview.borrow().dirty_version().is_none(), "{ext}");
             let reopened = save(&window, &mut editor, &path);
             assert_eq!(editor.nested_cell_text(reopened, &nested_next), Ok("다음"), "{ext}");
+            let preserved_input = std::fs::read(&path).unwrap();
+            for shortcut in [VK_DELETE.0, VK_BACK.0] {
+                click(&window, nested_rect(&editor, reopened, leaf.paragraph as u32, "한📝".len()));
+                window_tabs_test::shortcut(&window.state, hwnd, VK_LEFT.0, false, true);
+                assert!(!window.state.preview.borrow().cell_view_overlay().1.is_empty(), "{ext}");
+                key(&window, shortcut, true);
+                let copy = scratch.path().join(format!("reverse-{shortcut}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                let edited = editor.open_document(&std::fs::read(copy).unwrap()).unwrap();
+                assert_eq!(editor.nested_cell_text(edited, &nested), Ok("한한"), "{ext}");
+                assert_eq!(editor.nested_cell_text(edited, &nested_next), Ok("다음"), "{ext}");
+                assert_eq!(editor.cell_paragraph(edited, next), Ok("다음"), "{ext}");
+                key(&window, VK_Z.0, true);
+                let undo = scratch.path().join(format!("reverse-undo-{shortcut}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+                assert_eq!(std::fs::read(undo).unwrap(), editor.encode_document(reopened, format).unwrap());
+                assert_eq!(std::fs::read(&path).unwrap(), preserved_input);
+            }
+            window.state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
             click(&window, nested_rect(&editor, reopened, leaf.paragraph as u32, "한📝".len()));
             key(&window, VK_BACK.0, true);
             let reopened = save(&window, &mut editor, &path);
@@ -422,6 +442,56 @@ fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
             assert_eq!(editor.nested_cell_text(reopened, &nested_next), Ok("다음"), "{ext}");
             assert_eq!(editor.cell_paragraph(reopened, next), Ok("다음"), "{ext}");
             println!("{ext}: Unicode runs, document/cell end no-op, direct/nested same-cell paragraph join and save/reopen Undo");
+        }
+    });
+}
+
+#[test]
+fn native_ctrl_delete_does_not_inherit_a026_table_merge() {
+    on_test_desktop("SectionTableShortcut", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = open();
+            let at = |section, index, byte| TextPosition { paragraph: Paragraph { section, index }, byte };
+            let source = editor.create_document().unwrap();
+            let source = editor.paste_body(source, at(0, 0, 0), at(0, 0, 0), "왼쪽오른쪽이웃").unwrap().version;
+            let boundary = at(0, 0, "왼쪽".len());
+            let source = editor.insert_section_break(source, boundary).unwrap().version;
+            let source = editor.insert_section_break(source, at(1, 0, "오른쪽".len())).unwrap().version;
+            let source = editor.split_paragraph(source, at(1, 0, "오른쪽".len())).unwrap().version;
+            let created = editor.insert_table_with_width(source, at(1, 1, 0), 2, 2, jueony_editor_native::PageLength(18_000)).unwrap();
+            let bytes = editor.encode_document(created.version, format).unwrap();
+            let model = editor.open_document(&bytes).unwrap();
+            let canonical = editor.encode_document(model, format).unwrap();
+            let independent = editor.open_document(&bytes).unwrap();
+            assert!(editor.merge_section_boundary(independent, 1).is_ok(), "{ext}: A026 engine path");
+            let input = scratch.path().join(format!("section-table.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            window.state.open_document_path(hwnd, input.clone());
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            window.draw_initial_frame().unwrap();
+            click(&window, editor.caret_rect(model, boundary).unwrap());
+            let snapshot = || {
+                let preview = window.state.preview.borrow();
+                let status = preview.paragraph_snapshot().unwrap();
+                (status.version, status.caret, status.anchor)
+            };
+            let before = snapshot();
+            assert_eq!(before.1, boundary.byte);
+            key(&window, VK_DELETE.0, true);
+            assert_eq!(snapshot(), before, "{ext}: shortcut must not merge");
+            key(&window, VK_Z.0, true);
+            assert_eq!(snapshot(), before, "{ext}");
+            let copy = scratch.path().join(format!("section-table-copy.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let readback = std::fs::read(copy).unwrap();
+            let reopened = editor.open_document(&readback).unwrap();
+            assert_eq!(editor.tables(reopened, created.table.anchor).unwrap(), vec![created.table]);
+            assert_eq!(readback, canonical);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
     });
 }

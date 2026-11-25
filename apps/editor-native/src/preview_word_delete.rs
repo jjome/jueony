@@ -59,6 +59,9 @@ impl Preview {
             let right = first.section + 1;
             let Ok(left_setup) = self.editor.section_page_setup(version, first.section) else { return };
             if self.editor.section_page_setup(version, right) != Ok(left_setup)
+                // A026 can merge a right-hand section with a direct table after explicit review.
+                || self.editor.tables(version, Paragraph { section: right, index: 1 })
+                    .is_ok_and(|tables| !tables.is_empty())
                 || ![first.section, right].into_iter().all(|section| {
                     self.editor.section_columns(version, section).is_ok_and(|(count, _)| count == 1)
                         && self.editor.section_master_line(version, section) == Ok(None)
@@ -90,7 +93,12 @@ impl Preview {
                     self.editor.nested_cell_text(self.version, &address)
                 };
                 let Ok(text) = text else { return };
-                let bytes = word_range(text, byte as usize, direction);
+                let bytes = if let Some(anchor) = focus.text_anchor {
+                    let Ok(Some(range)) = text_span(byte as usize, Some(anchor as usize), text) else { return };
+                    Some(range)
+                } else {
+                    word_range(text, byte as usize, direction)
+                };
                 let edit = self.editor.delete_cell_word(self.version, &address, bytes, direction == Direction::Right);
                 if let Ok(Some((version, byte))) = edit {
                     self.version = version;

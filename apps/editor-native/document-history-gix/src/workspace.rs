@@ -75,6 +75,14 @@ impl WorkspaceHistory {
         self.0.record(document, format, name, bytes)
     }
 
+    pub fn record_edit(&self, document: &str, format: Format, name: &str, before: &[u8], after: &[u8]) -> Result<(), Error> {
+        self.0.record_edit(document, format, name, before, after)
+    }
+
+    pub fn read_before_version(&self, document: &str, format: Format, id: &VersionId) -> Result<Option<Vec<u8>>, Error> {
+        self.0.read_before_version(document, format, id)
+    }
+
     /// Record a verified snapshot, then request independent best-effort maintenance.
     pub fn record_and_schedule_pack(&self, document: &str, format: Format, name: &str, bytes: &[u8]) -> Result<(), Error> {
         self.record(document, format, name, bytes)?;

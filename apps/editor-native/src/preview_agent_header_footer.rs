@@ -391,7 +391,7 @@ mod tests {
                 let version = view.borrow().version;
                 let session = ModelSession::default();
                 let stage = || session.prepare_header_footer_creation(&view.borrow(), tab, kind).unwrap().0;
-                let apply = |id, active| session.apply_document_review(id, &view, Some(active), || false, || unreachable!());
+                let apply = |id, active| session.apply_document_review(id, &view, Some(active), || false, || unreachable!(), || Ok(None));
                 let cancelled = stage();
                 assert!(matches!(apply(cancelled, 1), ReviewApplication::Ignored));
                 assert!(matches!(session.resolve_document_review(cancelled, Ok(false)), ReviewDecision::Notice(_)));

@@ -45,11 +45,17 @@ impl History {
                 Kind::Blob => {}
                 Kind::Tree => {
                     let tree = self.0.find_tree(id).map_err(git_error)?;
-                    if tree.iter().count() != 2 {
+                    let before = tree.find_entry("before");
+                    if tree.iter().count() != 2 + usize::from(before.is_some()) {
                         return Err(Error::InvalidVersion);
                     }
-                    for name in ["document", "metadata-v1"] {
-                        let id = tree.find_entry(name).ok_or(Error::InvalidVersion)?.id().detach();
+                    let document = tree.find_entry("document").ok_or(Error::InvalidVersion)?;
+                    let metadata = tree.find_entry("metadata-v1").ok_or(Error::InvalidVersion)?;
+                    for entry in [Some(document), Some(metadata), before].into_iter().flatten() {
+                        if entry.mode().kind() != gix::objs::tree::EntryKind::Blob {
+                            return Err(Error::InvalidVersion);
+                        }
+                        let id = entry.id().detach();
                         if self.0.find_header(id).map_err(git_error)?.kind() != Kind::Blob {
                             return Err(Error::InvalidVersion);
                         }

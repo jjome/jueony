@@ -4248,6 +4248,19 @@ impl Preview {
         self.apply_agent_tool_review_with(review, validate_page)
     }
 
+    pub(crate) fn capture_agent_history(&self, profile: Option<&Path>)
+        -> Result<Option<jueony_editor_native::document_history::ApprovedEditHistory>, String> {
+        let Some(profile) = profile else { return Ok(None); };
+        self.editor.capture_approved_edit_history(self.version, profile, self.preferred_format())
+            .map_err(|_| "업무 원본이 바뀌었거나 잠겨 있어 AI 제안을 적용할 수 없습니다.".into())
+    }
+
+    pub(crate) fn record_agent_history(
+        &self, history: jueony_editor_native::document_history::ApprovedEditHistory,
+    ) -> std::io::Result<()> {
+        history.record(&self.editor, self.version)
+    }
+
     fn apply_agent_tool_review_with(
         &mut self, review: WindowAgentReview,
         validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
@@ -6405,6 +6418,109 @@ mod tests {
             reopened.open_file(copy).unwrap();
             assert_eq!(reopened.page(), Some(&approved));
             assert_eq!(fs::read(source).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn approved_agent_body_review_publishes_one_workspace_event() {
+        use crate::{
+            agent_edit_controller::{ReviewApplication, ReviewDecision},
+            agent_review::{AgentToolCall, REPLACE_BODY_TOOL},
+            model_session::ModelSession,
+        };
+        use jueony_editor_native::{
+            document_history::WorkspaceHistory,
+            workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore},
+        };
+        use std::{cell::RefCell, fs};
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path().join("work");
+            fs::create_dir(&root).unwrap();
+            let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let path = root.join(format!("agent.{extension}"));
+            let preview = RefCell::new(Preview::new().unwrap());
+            {
+                let mut preview = preview.borrow_mut();
+                for unit in "목표 원문".encode_utf16() { preview.committed_unit(unit); }
+                preview.save_workspace_file(Some(path.clone()), scratch.path(), workspace).unwrap();
+                let version = preview.version;
+                preview.editor.bind_workspace_edit_policy(version, Some(scratch.path().to_owned()), path.clone());
+            }
+            let disk = fs::read(&path).unwrap();
+            let session = ModelSession::default();
+            let stage = |id: &str| {
+                let mut preview = preview.borrow_mut();
+                preview.find_body("목표", FindDirection::Forward).unwrap();
+                let review = preview.capture_agent_tool_review(None).unwrap();
+                session.prepare_document_review(&preview, review, |review| review.receive(vec![AgentToolCall {
+                    id: id.into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "승인".into(),
+                }])).unwrap().0
+            };
+            let apply = |id| session.apply_document_review(
+                id, &preview, Some(1), || false, || unreachable!(), || Ok(Some(scratch.path().to_owned())),
+            );
+            let cancelled = stage("cancelled");
+            assert!(matches!(session.resolve_document_review(cancelled, Ok(false)), ReviewDecision::Notice(_)));
+            assert!(matches!(apply(cancelled), ReviewApplication::Ignored));
+            let approved = stage("approved");
+            assert!(matches!(session.resolve_document_review(approved, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(approved), ReviewApplication::Changed));
+            assert!(matches!(apply(approved), ReviewApplication::Ignored));
+            let id = {
+                let preview = preview.borrow();
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "승인 원문");
+                assert!(preview.has_unsaved_changes());
+                assert_eq!(fs::read(&path).unwrap(), disk);
+                preview.editor.workspace_history_document_id(preview.version, &mut store, workspace).unwrap().unwrap()
+            };
+            let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
+            let versions = history.versions(&id, format).unwrap();
+            assert_eq!(versions.len(), 2);
+            let event = versions.iter().find(|item| item.name.starts_with("ai-")).unwrap();
+            assert!(history.read_before_version(&id, format, &event.id).unwrap().is_some());
+
+            preview.borrow_mut().restore_history(false);
+            let unavailable = stage("unavailable-history-profile");
+            assert!(matches!(session.resolve_document_review(unavailable, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(session.apply_document_review(
+                unavailable, &preview, Some(1), || false, || unreachable!(),
+                || Err("injected history profile failure".into()),
+            ), ReviewApplication::ChangedWithHistoryError));
+            assert_eq!(preview.borrow().paragraph_snapshot().unwrap().text, "승인 원문");
+            assert_eq!(history.versions(&id, format).unwrap().len(), 2);
+
+            preview.borrow_mut().restore_history(false);
+            let locked = stage("locked-after-approval");
+            assert!(matches!(session.resolve_document_review(locked, Ok(true)), ReviewDecision::Queue));
+            let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let policy = WorkspaceMutations::for_workspace(root, scratch.path(), workspace).unwrap();
+            let relative = FolderRelativePath::parse(Path::new(path.file_name().unwrap())).unwrap();
+            policy.protect_file(&relative, true).unwrap();
+            assert!(matches!(session.apply_document_review(
+                locked, &preview, Some(1), || false, || unreachable!(),
+                || Err("injected history profile failure".into()),
+            ), ReviewApplication::Notice(_)));
+            assert_eq!(preview.borrow().paragraph_snapshot().unwrap().text, "목표 원문");
+            assert_eq!(history.versions(&id, format).unwrap().len(), 2);
+            policy.protect_file(&relative, false).unwrap();
+
+            let backend = scratch.path().join("DocumentHistory");
+            let parked = scratch.path().join("parked-history");
+            fs::rename(&backend, &parked).unwrap();
+            fs::write(&backend, b"blocked history").unwrap();
+            let blocked = stage("blocked-git");
+            assert!(matches!(session.resolve_document_review(blocked, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(blocked), ReviewApplication::ChangedWithHistoryError));
+            assert_eq!(preview.borrow().paragraph_snapshot().unwrap().text, "승인 원문");
+            assert_eq!(fs::read(&path).unwrap(), disk);
+            assert_eq!(fs::read(&backend).unwrap(), b"blocked history");
+            fs::remove_file(&backend).unwrap();
+            fs::rename(parked, backend).unwrap();
+            assert_eq!(history.versions(&id, format).unwrap().len(), 2);
         }
     }
 

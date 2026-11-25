@@ -2038,6 +2038,23 @@ impl Jueony {
         }
     }
 
+    /// Prepares history for an approved in-memory edit without writing the source.
+    #[cfg(windows)]
+    pub fn capture_approved_edit_history(
+        &self, version: DocumentVersion, profile: &std::path::Path, format: DocumentFormat,
+    ) -> std::io::Result<Option<crate::document_history::ApprovedEditHistory>> {
+        use std::io::Error;
+        let path = match self.host.bound_save_path(version) {
+            Ok(path) => path,
+            Err(FileError::NoFileBinding) => return Ok(None),
+            Err(error) => return Err(Error::other(format!("{error:?}"))),
+        };
+        crate::automatic_history::ApprovedEditHistory::capture(self, profile, path, version, format, || {
+            self.host.bound_history_stamp(version).map_err(|error| Error::other(format!("{error:?}")))?
+                .ok_or_else(|| Error::other("missing bound file stamp"))
+        })
+    }
+
     /// Returns a verified disk receipt and the independent automatic history event.
     #[cfg(windows)]
     pub fn save_document_with_automatic_history(

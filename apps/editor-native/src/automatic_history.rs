@@ -1,8 +1,9 @@
 use std::{fs, io::{self, Error, ErrorKind, Read, Write}, os::windows::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}};
 
 use crate::{
-    document_history::authorize_save_path,
-    workspaces::{CheckedDirectory, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceStore},
+    DocumentFormat, DocumentVersion, Jueony,
+    document_history::{WorkspaceHistory, authorize_save_path},
+    workspaces::{CheckedDirectory, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceMutations, WorkspaceStore, save_owner},
 };
 
 pub(crate) fn authorize(
@@ -58,18 +59,22 @@ impl Registry {
             Some(stamp) => self.lookup(stamp)?,
             None => None,
         };
-        let document = match previous {
-            Some(document) => document,
+        self.register(after, previous)
+    }
+
+    fn register(&self, stamp: [u8; 32], previous: Option<String>) -> io::Result<String> {
+        let document = match &previous {
+            Some(document) => document.clone(),
             None => format!("doc-{}", unique_id()?),
         };
-        let target = self.binding_path(after)?;
+        let target = self.binding_path(stamp)?;
         let mut stage = tempfile::NamedTempFile::new_in(target.parent().expect("binding has a profile directory"))?;
         stage.write_all(document.as_bytes())?;
         stage.as_file().sync_all()?;
         match stage.persist_noclobber(target) {
             Ok(_) => Ok(document),
             Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
-                self.lookup(after)?.filter(|existing| existing == &document)
+                self.lookup(stamp)?.filter(|existing| previous.as_ref().is_none_or(|id| id == existing))
                     .ok_or_else(|| Error::new(ErrorKind::AlreadyExists, "history binding conflict"))
             }
             Err(error) => Err(error.error),
@@ -96,11 +101,167 @@ pub(crate) fn save_event() -> io::Result<String> {
     Ok(format!("auto-{:020}-{}", time.as_millis(), unique_id()?))
 }
 
+/// A pending history capture. It owns a read-only source handle until the
+/// approved edit either commits in memory or is dropped.
+pub struct ApprovedEditHistory {
+    store: WorkspaceStore,
+    workspace: WorkspaceId,
+    source_path: PathBuf,
+    _source: fs::File,
+    _parent: ResolvedWorkspaceDirectory,
+    stamp: [u8; 32],
+    format: DocumentFormat,
+    original: DocumentVersion,
+    editor_identity: std::sync::Arc<()>,
+    before: Result<Vec<u8>, crate::DocumentError>,
+}
+
+impl ApprovedEditHistory {
+    pub(crate) fn capture(
+        editor: &Jueony, profile: &Path, path: &Path, version: DocumentVersion, format: DocumentFormat,
+        verify: impl FnOnce() -> io::Result<[u8; 32]>,
+    ) -> io::Result<Option<Self>> {
+        let mut store = WorkspaceStore::open(profile).map_err(Error::other)?;
+        let roots = store.state().workspaces().iter().filter_map(|item| Some((item.id(), item.work_root()?)));
+        if roots.clone().next().is_none() { return Ok(None); }
+        let parent = path.parent().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "missing source directory"))?;
+        let filename = path.file_name().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "missing source filename"))?;
+        let path = parent.canonicalize()?.join(filename);
+        let Some((workspace, root, relative)) = save_owner(&path, roots)? else { return Ok(None); };
+        let policy = WorkspaceMutations::for_workspace(root, profile, workspace)?;
+        // The edit transaction rechecks this policy under its own writer guard.
+        policy.prepare_edit(relative)?;
+        let parent = authorize(&mut store, workspace, &path)?;
+        const FILE_SHARE_READ: u32 = 1;
+        let source = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path)?;
+        let stamp = verify()?;
+        let before = editor.encode_document(version, format);
+        Ok(Some(Self {
+            store, workspace, source_path: path, _source: source, _parent: parent, stamp, format, original: version,
+            editor_identity: editor.review_identity(), before,
+        }))
+    }
+
+    /// Call after the existing approved edit transaction has published its new revision.
+    pub fn record(mut self, editor: &Jueony, applied: DocumentVersion) -> io::Result<()> {
+        if !std::sync::Arc::ptr_eq(&self.editor_identity, &editor.review_identity())
+            || self.original.next() != Some(applied)
+        {
+            return Err(Error::new(ErrorKind::InvalidInput, "not an applied edit revision"));
+        }
+        let before = self.before.map_err(|error| Error::other(format!("{error:?}")))?;
+        let after = editor.encode_document(applied, self.format).map_err(|error| Error::other(format!("{error:?}")))?;
+        let _current_parent = authorize(&mut self.store, self.workspace, &self.source_path)?;
+        let registry = Registry::open(&mut self.store, self.workspace)?;
+        let document = match registry.lookup(self.stamp)? {
+            Some(document) => document,
+            None => registry.register(self.stamp, None)?,
+        };
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(Error::other)?;
+        let name = format!("ai-{:020}-{}", time.as_millis(), unique_id()?);
+        WorkspaceHistory::open(&mut self.store, self.workspace)
+            .and_then(|history| history.record_edit(&document, self.format, &name, &before, &after))
+            .map_err(Error::other)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{DocumentFormat, FileError, Paragraph, ReplaceText, TextRange, open,
         document_history::WorkspaceHistory, workspaces::{WorkspaceChange, WorkspaceCommand}};
+
+    #[test]
+    fn approved_workspace_body_edit_records_a_pair_without_saving() {
+        use crate::{DocumentError, TextPosition, workspaces::FolderRelativePath};
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path().join("work");
+            fs::create_dir(&root).unwrap();
+            let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "A" }).unwrap() else { panic!() };
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let filename = format!("source.{extension}");
+            let path = root.join(&filename);
+            let relative = FolderRelativePath::parse(Path::new(&filename)).unwrap();
+            let mut editor = open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let original = editor.create_document().unwrap();
+            let original = editor.replace_text(ReplaceText {
+                version: original, range: TextRange { paragraph, bytes: 0..0 }, replacement: "원본",
+            }).unwrap();
+            editor.save_document_with_automatic_history(original, Some(path.clone()), &mut store, workspace).unwrap().1.unwrap();
+            editor.bind_workspace_edit_policy(original, Some(scratch.path().to_owned()), path.clone());
+            let permanent = editor.workspace_history_document_id(original, &mut store, workspace).unwrap().unwrap();
+            let disk = fs::read(&path).unwrap();
+            let history = WorkspaceHistory::open(&mut store, workspace).unwrap();
+            let capture = |editor: &Jueony, version| {
+                editor.capture_approved_edit_history(version, scratch.path(), format).unwrap().unwrap()
+            };
+            let apply = |editor: &mut Jueony, version, fail| editor.replace_text_batch_for_preview(
+                version, vec![ReplaceText {
+                    version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "승인 ",
+                }], TextPosition { paragraph, byte: 0 }, 0, |layout, _| {
+                    if fail { return Err(DocumentError::EngineFailure); }
+                    layout.pages.into_iter().next().ok_or(DocumentError::InvalidPageRange)
+                },
+            );
+            // Dropping a prepared snapshot cannot publish a ref or edit the document.
+            drop(capture(&editor, original));
+            assert_eq!(history.versions(&permanent, format).unwrap().len(), 1);
+            let pending = capture(&editor, original);
+            assert!(matches!(apply(&mut editor, original, true), Err(DocumentError::EngineFailure)));
+            drop(pending);
+            assert_eq!(editor.paragraph(original, paragraph).unwrap(), "원본");
+
+            // Protect after the snapshot was captured. The edit transaction must refuse it.
+            let pending = capture(&editor, original);
+            let policy = WorkspaceMutations::for_workspace(
+                store.state().workspace(workspace).unwrap().work_root().unwrap(), scratch.path(), workspace,
+            ).unwrap();
+            policy.protect_file(&relative, true).unwrap();
+            assert!(matches!(apply(&mut editor, original, false), Err(DocumentError::ProtectedDocument)));
+            assert!(editor.capture_approved_edit_history(original, scratch.path(), format).is_err());
+            policy.protect_file(&relative, false).unwrap();
+            drop(pending);
+            assert_eq!(history.versions(&permanent, format).unwrap().len(), 1);
+
+            let before = editor.encode_document(original, format).unwrap();
+            let pending = capture(&editor, original);
+            let (applied, page) = apply(&mut editor, original, false).unwrap();
+            assert!(page.is_some());
+            let after = editor.encode_document(applied, format).unwrap();
+            pending.record(&editor, applied).unwrap();
+            let versions = history.versions(&permanent, format).unwrap();
+            assert_eq!(versions.len(), 2);
+            let event = versions.iter().find(|event| event.name.starts_with("ai-")).unwrap();
+            assert_eq!(history.read_before_version(&permanent, format, &event.id).unwrap(), Some(before));
+            assert_eq!(history.read_version(&permanent, format, &event.id).unwrap(), Some(after));
+            let save = versions.iter().find(|event| event.name.starts_with("auto-")).unwrap();
+            assert_eq!(history.read_before_version(&permanent, format, &save.id).unwrap(), None);
+            assert!(editor.capture_approved_edit_history(original, scratch.path(), format).is_err());
+            assert_eq!(fs::read(&path).unwrap(), disk);
+            let undone = editor.undo(applied).unwrap();
+            assert_eq!(editor.paragraph(undone, paragraph).unwrap(), "원본");
+
+            // An unavailable Git repository leaves the successfully edited revision intact.
+            let backend = scratch.path().join("DocumentHistory");
+            let suspended = scratch.path().join("held-history");
+            fs::rename(&backend, &suspended).unwrap();
+            fs::write(&backend, b"blocked").unwrap();
+            let pending = capture(&editor, undone);
+            let (applied, _) = apply(&mut editor, undone, false).unwrap();
+            assert!(pending.record(&editor, applied).is_err());
+            assert_eq!(editor.paragraph(applied, paragraph).unwrap(), "승인 원본");
+            assert_eq!(fs::read(&path).unwrap(), disk);
+            fs::remove_file(&backend).unwrap();
+            fs::rename(suspended, backend).unwrap();
+            assert_eq!(history.versions(&permanent, format).unwrap().len(), 2);
+            let blank = editor.create_document().unwrap();
+            assert!(editor.capture_approved_edit_history(blank, scratch.path(), format).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn native_workspace_automatic_history() {

@@ -5,6 +5,7 @@ use crate::{
 use jueony_document_history_gix::{Format, WorkspaceHistory as Repository};
 pub use jueony_document_history_gix::{Version, VersionId};
 use std::{fmt, path::Path};
+pub use crate::automatic_history::ApprovedEditHistory;
 
 #[derive(Debug)]
 pub enum HistoryError {
@@ -24,6 +25,8 @@ impl fmt::Display for HistoryError {
         })
     }
 }
+
+impl std::error::Error for HistoryError {}
 
 pub(crate) fn authorize_save_path(
     store: &mut WorkspaceStore, workspace: WorkspaceId, path: &Path,
@@ -64,6 +67,16 @@ impl WorkspaceHistory {
 
     pub fn read(&self, document: &str, format: DocumentFormat, name: &str) -> Result<Option<Vec<u8>>, HistoryError> {
         self.0.read(document, history_format(format), name).map_err(HistoryError::Backend)
+    }
+
+    pub(crate) fn record_edit(
+        &self, document: &str, format: DocumentFormat, name: &str, before: &[u8], after: &[u8],
+    ) -> Result<(), HistoryError> {
+        self.0.record_edit(document, history_format(format), name, before, after).map_err(HistoryError::Backend)
+    }
+
+    pub fn read_before_version(&self, document: &str, format: DocumentFormat, id: &VersionId) -> Result<Option<Vec<u8>>, HistoryError> {
+        self.0.read_before_version(document, history_format(format), id).map_err(HistoryError::Backend)
     }
 
     pub fn versions(&self, document: &str, format: DocumentFormat) -> Result<Vec<Version>, HistoryError> {

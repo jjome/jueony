@@ -737,16 +737,31 @@ impl WindowState {
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
         match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             self.file_prompt.get() || self.tsf_is_composing()
-        }, || self.next_style_scope()) {
+        }, || self.next_style_scope(), || {
+            use crate::profile_directory::{ProfileArea, ProfileDirectory};
+            if let Some(directory) = super::workspace_session_fixture() {
+                return Ok(Some(directory));
+            }
+            let profile = self.view_profile.borrow();
+            #[cfg(test)]
+            if profile.is_none() { return Ok(None); }
+            let directory = match profile.as_ref() {
+                Some(profile) => Ok(profile.with_area(ProfileArea::Workspaces)),
+                None => ProfileDirectory::for_current_user(ProfileArea::Workspaces),
+            };
+            directory.and_then(|directory| directory.existing()).map_err(|error| error.to_string())
+        }) {
             ReviewApplication::Ignored => {}
             ReviewApplication::Notice(message) => self.set_notice(hwnd, message),
-            ReviewApplication::Changed => {
+            changed @ (ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError) => {
                 let visible = {
                     let mut preview = self.preview.borrow_mut();
                     self.sync_active_tsf(&mut preview);
                     preview.page().is_some()
                 };
-                if visible {
+                if matches!(changed, ReviewApplication::ChangedWithHistoryError) {
+                    self.set_notice(hwnd, "AI 제안을 적용했지만 업무 문서 이력을 기록하지 못했습니다.");
+                } else if visible {
                     self.set_notice(hwnd, "AI 제안을 본문에 적용했습니다.");
                 } else {
                     invalidate(hwnd);

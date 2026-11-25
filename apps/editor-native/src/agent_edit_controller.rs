@@ -16,6 +16,7 @@ pub(crate) enum ReviewDecision {
 pub(crate) enum ReviewApplication {
     Ignored,
     Changed,
+    ChangedWithHistoryError,
     Notice(String),
 }
 
@@ -451,14 +452,36 @@ impl ModelSession {
     pub(crate) fn apply_document_review(
         &self, id: usize, preview: &RefCell<Preview>, tab: Option<u64>, blocked: impl FnOnce() -> bool,
         next_style_scope: impl FnOnce() -> Result<crate::agent_review::next_paragraph_style::NextStyleScope, String>,
+        history_profile: impl FnOnce() -> Result<Option<std::path::PathBuf>, String>,
     ) -> ReviewApplication {
         let Some(review) = self.take_review(id) else { return ReviewApplication::Ignored };
         if blocked() {
             return ReviewApplication::Notice("열린 대화상자나 한글 입력 조합 때문에 AI 제안 적용을 취소했습니다.".into());
         }
         let mut preview = preview.borrow_mut();
+        let mut history_failed = false;
         let result = match review {
-            PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review).map_err(|error| error.to_string()),
+            PendingDocumentEdit::ReplaceBody(review) => {
+                let history = match preview.file_path().map(|_| history_profile()) {
+                    None => None,
+                    Some(Ok(profile)) => match preview.capture_agent_history(profile.as_deref()) {
+                        Ok(history) => history,
+                        Err(message) => return ReviewApplication::Notice(message),
+                    },
+                    Some(Err(_)) => {
+                        // Profile discovery is for history. The existing edit transaction
+                        // still owns approval validation and the bound workspace lock.
+                        history_failed = true;
+                        None
+                    }
+                };
+                preview.apply_agent_tool_review(review).map(|changed| {
+                    if let (true, Some(history)) = (changed, history) {
+                        history_failed = preview.record_agent_history(history).is_err();
+                    }
+                    changed
+                }).map_err(|error| error.to_string())
+            }
             PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
@@ -578,6 +601,7 @@ impl ModelSession {
                 .map(|()| true).map_err(|error| error.to_string()),
         };
         match result {
+            Ok(true) if history_failed => ReviewApplication::ChangedWithHistoryError,
             Ok(true) => ReviewApplication::Changed,
             Ok(false) => ReviewApplication::Notice("변경 전과 변경 후가 같습니다.".into()),
             Err(error) => ReviewApplication::Notice(error),

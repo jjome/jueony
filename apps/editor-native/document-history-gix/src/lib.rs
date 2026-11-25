@@ -60,6 +60,14 @@ impl History {
     }
 
     pub fn record(&self, document: &str, format: Format, name: &str, bytes: &[u8]) -> Result<(), Error> {
+        self.record_snapshot(document, format, name, bytes, None)
+    }
+
+    pub fn record_edit(&self, document: &str, format: Format, name: &str, before: &[u8], after: &[u8]) -> Result<(), Error> {
+        self.record_snapshot(document, format, name, after, Some(before))
+    }
+
+    fn record_snapshot(&self, document: &str, format: Format, name: &str, bytes: &[u8], before: Option<&[u8]>) -> Result<(), Error> {
         let reference = version_ref(document, format, name)?;
         // Cooperating instances must also reject identical-blob duplicates.
         let writer = OpenOptions::new().read(true).write(true).create(true).truncate(false)
@@ -68,7 +76,7 @@ impl History {
         if self.0.try_find_reference(reference.as_str()).map_err(git_error)?.is_some() {
             return Err(Error::VersionExists);
         }
-        let id = self.write_version(name, bytes)?;
+        let id = self.write_version(name, bytes, before)?;
         self.0.reference(reference.as_str(), id, PreviousValue::MustNotExist, "")
             .map_err(git_error)?;
         Ok(())

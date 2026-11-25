@@ -19,15 +19,16 @@ fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history(
     let copy = scratch.0.join("packs-only.git");
     drop(History::create(&copy).unwrap());
     for (format, original, edited) in FORMATS {
-        history.record("doc", format, "first", original).unwrap();
-        history.record("doc", format, "second", edited).unwrap();
+        // The original exists only as the AI event's before blob.
+        history.record("doc", format, "first", edited).unwrap();
+        history.record_edit("doc", format, "second", original, edited).unwrap();
         // The ordinary writer lock must not be needed to pack immutable committed snapshots.
         let writer = fs::OpenOptions::new().read(true).write(true)
             .open(source.join("jueony-history.lock")).unwrap();
         writer.lock().unwrap();
         assert_eq!(History::open(&source).unwrap().pack_versions("doc", format, &AtomicBool::new(false)).unwrap(), 6);
         writer.unlock().unwrap();
-        assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(original));
+        assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(edited));
     }
     fn copy_files(source: &std::path::Path, target: &std::path::Path) {
         fs::create_dir_all(target).unwrap();
@@ -45,12 +46,15 @@ fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history(
     copy_files(&source.join("refs/documents"), &copy.join("refs/documents"));
     let packed = History::open(&copy).unwrap();
     for (format, original, edited) in FORMATS {
-        assert_eq!(packed.read("doc", format, "first").unwrap().as_deref(), Some(original));
+        assert_eq!(packed.read("doc", format, "first").unwrap().as_deref(), Some(edited));
         let versions = packed.versions("doc", format).unwrap();
+        let first = versions.iter().find(|version| version.name == "first").unwrap();
         let second = versions.iter().find(|version| version.name == "second").unwrap();
+        assert_eq!(packed.read_before_version("doc", format, &first.id).unwrap(), None);
+        assert_eq!(packed.read_before_version("doc", format, &second.id).unwrap().as_deref(), Some(original));
         assert_eq!(packed.read_version("doc", format, &second.id).unwrap().as_deref(), Some(edited));
     }
-    for (format, original, edited) in FORMATS {
+    for (format, _, edited) in FORMATS {
         let start = Barrier::new(2);
         std::thread::scope(|scope| {
             let packer = scope.spawn(|| {
@@ -60,7 +64,7 @@ fn background_pack_reads_both_synthetic_formats_without_replacing_loose_history(
             });
             start.wait();
             history.record("doc", format, "concurrent", edited).unwrap();
-            assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(original));
+            assert_eq!(history.read("doc", format, "first").unwrap().as_deref(), Some(edited));
             packer.join().unwrap();
         });
         let reopened = History::open(&source).unwrap();

@@ -40,29 +40,51 @@ impl History {
     }
 
     pub fn read_version(&self, document: &str, format: Format, id: &VersionId) -> Result<Option<Vec<u8>>, Error> {
-        if id.repository != self.0.git_dir() || !id.reference.starts_with(&version_prefix(document, format)?) {
-            return Ok(None);
-        }
-        let Some(reference) = self.0.try_find_reference(id.reference.as_str()).map_err(git_error)? else {
-            return Ok(None);
-        };
-        if reference.try_id().ok_or(Error::SymbolicVersion)?.detach() != id.object {
-            return Ok(None);
-        }
+        if !self.matches_version(document, format, id)? { return Ok(None); }
         self.version_bytes(id.object).map(Some)
     }
 
-    pub(super) fn write_version(&self, name: &str, bytes: &[u8]) -> Result<ObjectId, Error> {
+    pub fn read_before_version(&self, document: &str, format: Format, id: &VersionId) -> Result<Option<Vec<u8>>, Error> {
+        if !self.matches_version(document, format, id)? { return Ok(None); }
+        let object = self.0.find_object(id.object).map_err(git_error)?;
+        match object.kind {
+            Kind::Blob => Ok(None),
+            Kind::Tree => {
+                let tree = object.into_tree();
+                let Some(entry) = tree.find_entry("before") else { return Ok(None); };
+                let mut blob = self.0.find_blob(entry.id()).map_err(git_error)?;
+                Ok(Some(std::mem::take(&mut blob.data)))
+            }
+            _ => Err(Error::InvalidVersion),
+        }
+    }
+
+    fn matches_version(&self, document: &str, format: Format, id: &VersionId) -> Result<bool, Error> {
+        if id.repository != self.0.git_dir() || !id.reference.starts_with(&version_prefix(document, format)?) {
+            return Ok(false);
+        }
+        let Some(reference) = self.0.try_find_reference(id.reference.as_str()).map_err(git_error)? else {
+            return Ok(false);
+        };
+        Ok(reference.try_id().ok_or(Error::SymbolicVersion)?.detach() == id.object)
+    }
+
+    pub(super) fn write_version(&self, name: &str, bytes: &[u8], before: Option<&[u8]>) -> Result<ObjectId, Error> {
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::InvalidTimestamp)?.as_millis();
         let millis = u64::try_from(millis).map_err(|_| Error::InvalidTimestamp)?;
         let mut metadata = millis.to_le_bytes().to_vec();
         metadata.extend_from_slice(name.as_bytes());
         let document = self.0.write_blob(bytes).map_err(git_error)?.detach();
         let metadata = self.0.write_blob(metadata).map_err(git_error)?.detach();
-        let entries = vec![
+        let mut entries = Vec::with_capacity(3);
+        if let Some(bytes) = before {
+            let oid = self.0.write_blob(bytes).map_err(git_error)?.detach();
+            entries.push(Entry { mode: EntryKind::Blob.into(), filename: "before".into(), oid });
+        }
+        entries.extend([
             Entry { mode: EntryKind::Blob.into(), filename: "document".into(), oid: document },
             Entry { mode: EntryKind::Blob.into(), filename: "metadata-v1".into(), oid: metadata },
-        ];
+        ]);
         self.0.write_object(Tree { entries }).map(|id| id.detach()).map_err(git_error)
     }
 

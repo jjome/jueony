@@ -9,6 +9,7 @@ pub enum ManualTarget {
     Alignment(Paragraph),
     Table(CellParagraph),
     InlinePng(crate::BodyObjectAddress),
+    Rectangle(crate::RectangleSelection),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,6 +68,7 @@ enum Step {
     DeleteEmptyColumn { slot: u8 },
     ReplaceCell { slot: u8 },
     ResizeInlinePng { slot: u8 },
+    ResizeRectangleAxis { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -95,7 +97,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::ResizeInlinePng(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -110,6 +112,7 @@ impl PreparedManualRequest {
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
+            [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
@@ -135,7 +138,7 @@ impl PreparedManualRequest {
     }
 
     pub fn can_save_recording(&self) -> bool {
-        matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_))
+        matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_) | ManualTarget::Rectangle(_))
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {
@@ -166,6 +169,8 @@ impl PreparedManualRequest {
                 Ok(())
             }
             ManualTarget::InlinePng(owner) => self.recipe.preview_recorded_inline_png_resize(editor, current.version, *owner)
+                .map(|_| ()).map_err(ManualModelError::Replay),
+            ManualTarget::Rectangle(selection) => self.recipe.preview_recorded_rectangle_resize(editor, *selection, current.format)
                 .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => self.recipe.preview_recorded_body(editor, current.version, range.clone())
                 .map(|_| ()).map_err(ManualModelError::Replay),
@@ -228,6 +233,21 @@ impl ApprovedManualTransmission {
 
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
+        if let ManualTarget::Rectangle(selection) = self.0.context.target {
+            let (axis, before, after) = self.0.recipe.preview_recorded_rectangle_resize(
+                editor, selection, self.0.context.format,
+            ).map_err(ManualModelError::Replay)?.review();
+            let axis = match axis {
+                crate::RectangleAxis::Width => "너비",
+                crate::RectangleAxis::Height => "높이",
+            };
+            let owner = selection.owner;
+            let describe = |extent: crate::PageLength| format!(
+                "{}쪽 · 구역 {} · 문단 {} · 사각형 {}\n{axis} {} HWPUNIT",
+                selection.page + 1, owner.anchor.section + 1, owner.anchor.index + 1, owner.control + 1, extent.0,
+            );
+            return Ok((describe(before), describe(after)));
+        }
         if let ManualTarget::InlinePng(owner) = self.0.context.target {
             let [before, after] = self.0.recipe.preview_recorded_inline_png_resize(
                 editor, self.0.context.version, owner,
@@ -287,6 +307,11 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().record(editor, version, publish))
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
         }
+        if let ManualTarget::Rectangle(selection) = current.target {
+            return self.0.recipe.preview_recorded_rectangle_resize(editor, selection, current.format)
+                .and_then(|review| review.approve().record(editor, selection, publish))
+                .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
+        }
         let ManualTarget::Table(cell) = current.target else { return Err(ManualModelError::InvalidPlan) };
         let result = match self.0.plan.steps[0] {
             Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
@@ -335,6 +360,8 @@ impl ApprovedManualReplay {
             },
             ManualTarget::InlinePng(owner) => self.0.recipe.preview_recorded_inline_png_resize(editor, version, *owner)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
+            ManualTarget::Rectangle(selection) => self.0.recipe.preview_recorded_rectangle_resize(editor, *selection, current.format)
+                .and_then(|review| review.approve().apply(editor, *selection)).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => {
                 let pending = self.0.recipe.preview_recorded_body(editor, version, range.clone())
                     .map_err(ManualModelError::Replay)?.approve();

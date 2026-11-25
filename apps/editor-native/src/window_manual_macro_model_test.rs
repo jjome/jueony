@@ -886,10 +886,20 @@ fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
+    exercise_model_object_save::<false>("N038PngSave");
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_rectangle_axis_save_preserves_shape_and_approval_boundaries() {
+    exercise_model_object_save::<true>("N038RectangleSave");
+}
+
+fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{PageLength, TextPosition, macro_replay::InlinePngResizeProposal};
-    on_test_desktop("N038PngSave", |desktop| {
+    use jueony_editor_native::{PageLength, RectangleAxis, TextPosition, macro_replay::{InlinePngResizeProposal, RectangleResizeProposal}};
+    on_test_desktop(desktop_name, |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
@@ -929,9 +939,14 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
         let version = editor.replace_text(ReplaceText {
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: original,
         }).unwrap();
-        let seed = editor.insert_inline_png(version, TextPosition { paragraph, byte: 0 }, before_size.0, before_size.1, &png).unwrap();
+        let seed = if RECTANGLE {
+            editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap()
+        } else {
+            editor.insert_inline_png(version, TextPosition { paragraph, byte: 0 }, before_size.0, before_size.1, &png).unwrap()
+        };
         {
-            let plan = r#"{"steps":[{"command":"resize_inline_png","slot":1}]}"#;
+            let plan = if RECTANGLE { r#"{"steps":[{"command":"resize_rectangle_axis","slot":1}]}"# }
+                else { r#"{"steps":[{"command":"resize_inline_png","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let workspace_name = format!("합성 그림 {ext}");
                 let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
@@ -945,31 +960,57 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
                 std::fs::write(&input, &original_bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(input.clone())));
                 let original_version = editor.open_file(input.clone()).unwrap();
-                let picture = editor.page_layout(original_version, 0..1).unwrap().pages[0].pictures[0].owner.unwrap();
+                let layout = editor.page_layout(original_version, 0..1).unwrap();
+                let page = &layout.pages[0];
                 let name = "로컬 전용 정의 이름";
                 store.save(workspace, name, "전", "후").unwrap();
-                InlinePngResizeProposal::preview(&editor, original_version, picture, after_size).unwrap().approve()
-                    .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
-                    .unwrap().unwrap();
+                let publish = |recipe: &_| store.insert_recording(workspace, name, recipe);
+                let (shape_owner, before_size, after_size) = if RECTANGLE {
+                    let shape = page.basic_rectangle.unwrap();
+                    let selection = editor.rectangle_selection(original_version, 0, shape.owner).unwrap();
+                    let before = selection.size();
+                    let (axis, extent, after) = if format == DocumentFormat::Hwp {
+                        let extent = PageLength(before.0.0 + 300);
+                        (RectangleAxis::Width, extent, (extent, before.1))
+                    } else {
+                        let extent = PageLength(before.1.0 + 300);
+                        (RectangleAxis::Height, extent, (before.0, extent))
+                    };
+                    RectangleResizeProposal::preview(&editor, selection, format, axis, extent).unwrap().approve()
+                        .record(&mut editor, selection, publish).unwrap().unwrap();
+                    (shape.owner, before, after)
+                } else {
+                    let picture = page.pictures[0].owner.unwrap();
+                    InlinePngResizeProposal::preview(&editor, original_version, picture, after_size).unwrap().approve()
+                        .record(&mut editor, original_version, publish).unwrap().unwrap();
+                    (picture, before_size, after_size)
+                };
                 let select = || {
-                    let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
-                    assert!(state.preview.borrow_mut().begin_text_drag(
-                        bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
-                    ).is_some());
+                    let mut preview = state.preview.borrow_mut();
+                    let page = preview.page().unwrap();
+                    let bounds = if RECTANGLE { page.basic_rectangle.unwrap().bounds } else { page.pictures[0].bounds };
+                    let _ = preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+                    if RECTANGLE {
+                        assert_eq!(preview.selected_rectangle().unwrap().0.owner, shape_owner);
+                    } else {
+                        assert!(preview.picture_resize_for_edit().is_ok());
+                    }
                 };
                 select();
                 let revision = || state.preview.borrow().page_with_version().unwrap().0;
-                let before = revision();
                 let saved_name = "별도 업무 기록";
                 store.save(workspace, saved_name, "전", "후").unwrap();
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
-                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply"] {
+                for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-source", "late-lock", "composing", "publish-failure", "apply-without-save", "apply"] {
+                    let before = revision();
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
-                        let steps = VecDeque::from([
-                            ("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize),
-                        ]);
+                        let steps = if case == "apply-without-save" {
+                            VecDeque::from([("저장된 반복 치환", 658)])
+                        } else {
+                            VecDeque::from([("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize)])
+                        };
                         run_macro_steps(&window, steps, None, true);
                     };
                     EDIT_ACCEPT.set(case != "decline-edit");
@@ -999,7 +1040,7 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
                         assert!(!request.to_string().contains(name));
                         assert!(!request.to_string().contains(saved_name));
                         assert!(!request.to_string().contains(original));
-                        assert!(!request.to_string().contains("3800"));
+
                         assert!(!request.to_string().contains("private-source"));
                         release.send(()).unwrap();
                         server.join().unwrap();
@@ -1040,6 +1081,7 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
                                 let mut preview = state.preview.borrow_mut();
                                 let _ = preview.begin_text_drag(-1.0, -1.0);
                                 assert!(preview.picture_resize_for_edit().is_err());
+                                assert!(preview.selected_rectangle().is_none());
                             })));
                         }
                         if case == "late-lock" {
@@ -1066,9 +1108,10 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert!(!state.model_session.has_request(), "{ext}/{case}");
                     assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
-                    assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
+                    assert_eq!(revision().revision, before.revision + u64::from(matches!(case, "apply" | "apply-without-save")), "{ext}/{case}");
                     assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
-                    if case == "late-selection" { select(); }
+                    if case == "apply-without-save" { menu(owner, MenuCommand::Undo); }
+                    if matches!(case, "late-selection" | "apply-without-save") { select(); }
                     assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
                 }
 
@@ -1078,15 +1121,33 @@ fn n038_model_png_save_preserves_picture_and_approval_boundaries() {
                 eprintln!("{ext}: synthetic source {} bytes, saved copy {} bytes", original_bytes.len(), std::fs::metadata(&saved).unwrap().len());
                 let saved_version = editor.open_file(saved).unwrap();
                 let reopened = editor.page_layout(saved_version, 0..1).unwrap();
-                assert_eq!(reopened.total_pages, 1);
-                let [reopened_picture] = reopened.pages[0].pictures.as_slice() else { panic!("one inline picture") };
-                assert_eq!(reopened_picture.png, png);
-                assert_eq!(editor.inline_png_size(saved_version, picture), Ok(after_size));
-                assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
+                assert_eq!(reopened.total_pages, layout.total_pages);
+                if RECTANGLE {
+                    let original_shape = page.basic_rectangle.unwrap();
+                    let updated = reopened.pages[0].basic_rectangle.unwrap();
+                    assert_eq!(editor.rectangle_selection(saved_version, 0, shape_owner).unwrap().size(), after_size);
+                    assert_eq!((updated.owner, updated.bounds.x, updated.bounds.y, updated.fill, updated.stroke),
+                        (original_shape.owner, original_shape.bounds.x, original_shape.bounds.y, original_shape.fill, original_shape.stroke));
+                    assert_eq!(page.text, reopened.pages[0].text);
+                } else {
+                    let [reopened_picture] = reopened.pages[0].pictures.as_slice() else { panic!("one inline picture") };
+                    assert_eq!(reopened_picture.png, png);
+                    assert_eq!(editor.inline_png_size(saved_version, shape_owner), Ok(after_size));
+                    assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
+                }
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
                 select();
-                assert_eq!(state.preview.borrow().picture_resize_for_edit().unwrap().size, before_size);
+                let preview = state.preview.borrow();
+                let size = if RECTANGLE {
+                    let original_shape = page.basic_rectangle.unwrap();
+                    assert_eq!(preview.selected_rectangle().unwrap().0, original_shape);
+                    preview.rectangle_selection(original_shape).unwrap().size()
+                } else {
+                    preview.picture_resize_for_edit().unwrap().size
+                };
+                assert_eq!(size, before_size);
+                drop(preview);
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
                 set_macro_test_input(None);

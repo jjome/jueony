@@ -1,5 +1,5 @@
 #[derive(Clone, Copy)]
-pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng }
+pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle }
 
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
@@ -3736,6 +3736,7 @@ impl Preview {
         let target = match kind {
             ManualTargetKind::Alignment => ManualTarget::Alignment(self.body_insertion().ok()?.1.paragraph),
             ManualTargetKind::InlinePng => ManualTarget::InlinePng(self.picture_resize_for_edit().ok()?.owner),
+            ManualTargetKind::Rectangle => ManualTarget::Rectangle(self.rectangle_selection(self.selected_rectangle()?.0).ok()?),
             ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
             ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
                 ManualTarget::Body(self.body_recording_range().ok()?),
@@ -3773,6 +3774,10 @@ impl Preview {
             }
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
             ManualTarget::InlinePng(_) => self.refresh_picture_resize(version),
+            ManualTarget::Rectangle(_) => {
+                self.refresh_story_page(version);
+                self.clear_rectangle_focus();
+            }
             ManualTarget::Table(cell) => {
                 let caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
                 self.finish_table_structure(version, caret, "승인한 표 기록을 재생했습니다.");

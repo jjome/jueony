@@ -1579,6 +1579,8 @@ impl WindowState {
                 let preview = self.preview.borrow();
                 match command {
                     ModelCommand::SplitPrimary => preview.capture_agent_split_primary().map(OpenAiEditRequest::SplitPrimary),
+                    ModelCommand::InsertSimpleRow if !self.active_document_allows_cell_edit() =>
+                        Err(crate::agent_review::AgentEditError::ProtectedRange),
                     ModelCommand::InsertSimpleRow => preview.prepare_agent_simple_row(self.active_document_tab()).map(OpenAiEditRequest::SimpleRow),
                     ModelCommand::DeleteEmptyRow => preview.prepare_agent_empty_row_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyRowDelete),
                     ModelCommand::DeleteEmptyColumn => preview.prepare_agent_empty_column_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyColumnDelete),

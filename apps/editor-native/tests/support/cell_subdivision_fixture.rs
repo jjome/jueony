@@ -64,6 +64,10 @@ pub fn fixture(height: u32, with_zone: bool) -> Vec<u8> {
 }
 
 pub fn protect_first_cell(bytes: &[u8]) -> Vec<u8> {
+    set_first_grid_flag(bytes, "tc", "protect")
+}
+
+pub fn set_first_grid_flag(bytes: &[u8], tag: &str, flag: &str) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
     use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
     let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -75,8 +79,8 @@ pub fn protect_first_cell(bytes: &[u8]) -> Vec<u8> {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).unwrap();
             let tree = roxmltree::Document::parse(&xml).unwrap();
-            let cell = tree.descendants().find(|node| node.tag_name().name() == "tc").unwrap();
-            let protect = cell.attributes().find(|attribute| attribute.name() == "protect").unwrap().range_value();
+            let node = tree.descendants().find(|node| node.tag_name().name() == tag).unwrap();
+            let protect = node.attribute_node(flag).unwrap().range_value();
             xml.replace_range(protect, "1");
             output.write_all(xml.as_bytes()).unwrap();
         } else {

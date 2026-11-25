@@ -10,12 +10,23 @@ const PROMPT: &str = "로컬에서 지정한 빈 행 삽입을 제안하세요."
 #[test]
 fn native_openai_a035_simple_row_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a035_simple_row_menu", || {
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
         let scratch = tempfile::tempdir().unwrap();
+        let work = scratch.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let protected_profile = scratch.path().join("protected-profile");
+        std::fs::create_dir(&protected_profile).unwrap();
+        let mut store = WorkspaceStore::open(&protected_profile).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 보호" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.set_work_root(workspace, Some(&work)).unwrap();
+        let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+        let mutations = WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -47,16 +58,61 @@ fn native_openai_a035_simple_row_menu() {
             ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
             ("deny", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
             ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
+            ("readonly", DocumentFormat::Hwp, "hwp"), ("readonly-late", DocumentFormat::Hwp, "hwp"),
+            ("workspace-late", DocumentFormat::Hwp, "hwp"), ("identity", DocumentFormat::Hwp, "hwp"),
+            ("protected-cell", DocumentFormat::Hwp, "hwp"), ("locked-table", DocumentFormat::Hwp, "hwp"),
+            ("readonly", DocumentFormat::Hwpx, "hwpx"), ("readonly-late", DocumentFormat::Hwpx, "hwpx"),
+            ("workspace-late", DocumentFormat::Hwpx, "hwpx"), ("identity", DocumentFormat::Hwpx, "hwpx"),
+            ("protected-cell", DocumentFormat::Hwpx, "hwpx"), ("locked-table", DocumentFormat::Hwpx, "hwpx"),
         ] {
-            let original = editor.encode_document(parsed, format).unwrap();
-            let path = scratch.path().join(format!("{case}.{ext}"));
+            let grid_protected = matches!(case, "protected-cell" | "locked-table");
+            let original = if grid_protected {
+                let bytes = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
+                let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
+                    else { fixture::set_first_grid_flag(&bytes, "tbl", "lock") };
+                let mut probe = jueony_editor_native::open();
+                let source = probe.open_document(&fixture).unwrap();
+                let encoded = if format == DocumentFormat::Hwp { probe.encode_document(source, format).unwrap() } else { fixture };
+                let version = probe.open_document(&encoded).unwrap();
+                let table = probe.tables(version, fixture::BODY).unwrap()[0];
+                let layout = probe.page_layout(version, 0..1).unwrap();
+                assert!(probe.insert_simple_table_row(version, table, 1).is_err());
+                assert!(probe.undo(version).is_err());
+                assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
+                encoded
+            } else {
+                editor.encode_document(parsed, format).unwrap()
+            };
+            let name = format!("{case}.{ext}");
+            let path = work.join(&name);
             std::fs::write(&path, &original).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
-            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            window_tabs_test::click_table_cell(&window, 0, u16::from(grid_protected), false);
             let command = MenuCommand::ModelInsertSimpleRow;
             let invoke = || menu(owner, command);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
+            let permissions = std::fs::metadata(&path).unwrap().permissions();
+            let set_readonly = || {
+                let mut readonly = permissions.clone();
+                readonly.set_readonly(true);
+                std::fs::set_permissions(&path, readonly).unwrap();
+            };
+            if case == "readonly" || grid_protected {
+                if case == "readonly" {
+                    set_readonly();
+                    assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab()),
+                        Err(crate::agent_review::AgentEditError::ProtectedRange)));
+                }
+                invoke();
+                assert!(!state.model_session.has_request());
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                if case == "readonly" { std::fs::set_permissions(&path, permissions.clone()).unwrap(); }
+                println!("{ext}/{case}: rejected before transmission and preserved original and Undo");
+                continue;
+            }
             if case == "deny" {
                 decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
                 assert!(!state.model_session.has_request());
@@ -101,6 +157,18 @@ fn native_openai_a035_simple_row_menu() {
             if case == "revision" {
                 assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
             }
+            if case == "readonly-late" { set_readonly(); }
+            let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
+            if case == "workspace-late" {
+                mutations.protect_file(&relative, true).unwrap();
+                FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory.clone_from(&protected_profile));
+                assert!(!state.active_document_allows_cell_edit());
+            }
+            if case == "identity" {
+                let displaced = scratch.path().join(format!("displaced.{ext}"));
+                std::fs::rename(&path, &displaced).unwrap();
+                std::fs::copy(displaced, &path).unwrap();
+            }
             let active = stamp();
             release.send(()).unwrap();
             server.join().unwrap();
@@ -119,13 +187,14 @@ fn native_openai_a035_simple_row_menu() {
                 assert_eq!(stamp(), before);
                 continue;
             }
-            let apply = case == "apply";
+            let apply = matches!(case, "apply" | "readonly-late" | "identity");
+            let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late");
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             unsafe { let _ = KillTimer(Some(owner), 127); }
-            assert_eq!(REVIEW_ACTION.take().is_some(), matches!(case, "stale" | "tab" | "revision"));
-            if matches!(case, "stale" | "tab" | "revision") {
+            assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review);
+            if skipped_review {
                 assert_eq!(stamp(), active);
             } else {
                 let [title, old, proposed] = OBSERVED.take().unwrap();
@@ -133,7 +202,7 @@ fn native_openai_a035_simple_row_menu() {
                 assert!(old.contains(&format!("{case}.{ext}")));
                 assert!(proposed.contains("바로 아래에 빈 행 하나 삽입 (2행)"));
             }
-            if apply {
+            if case == "apply" {
                 assert_eq!(stamp().revision, before.revision + 1);
                 let initial = editor.open_document(&original).unwrap();
                 let table = editor.tables(initial, fixture::BODY).unwrap()[0];
@@ -174,6 +243,17 @@ fn native_openai_a035_simple_row_menu() {
                 assert_eq!(stamp(), undone);
             } else {
                 assert_eq!(stamp(), active);
+            }
+            if matches!(case, "readonly-late" | "identity" | "workspace-late") {
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                println!("{ext}/{case}: rejected stale approval with original and Undo retained");
+            }
+            if case == "readonly-late" { std::fs::set_permissions(&path, permissions).unwrap(); }
+            if case == "workspace-late" {
+                FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = scratch.path().to_owned());
+                mutations.protect_file(&relative, false).unwrap();
             }
             assert!(std::fs::read(path).unwrap() == original);
         }

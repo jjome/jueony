@@ -5,6 +5,7 @@ use ::rhwp::model::{
     raw_provenance::{record_digest, section_model_digest},
 };
 
+use super::columns::{column_owner, read_columns};
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::{supports_plain_body_edit, EngineDocument};
 use crate::{EditDocumentError, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
@@ -52,7 +53,7 @@ impl EngineDocument {
             if !valid_geometry(setup) {
                 return Err(PageSetupError::InvalidGeometry);
             }
-            if !valid_geometry(current) || !supports_page_edit(original) {
+            if !valid_geometry(current) || !supports_page_edit(original, current, setup) {
                 return Err(PageSetupError::UnsupportedContent);
             }
             let mut expected = copy_section_model(original);
@@ -123,7 +124,7 @@ pub(super) fn valid_geometry(setup: SectionPageSetup) -> bool {
         && u64::from(top) + u64::from(bottom) + u64::from(header) + u64::from(footer) < u64::from(height)
 }
 
-fn supports_page_edit(section: &Section) -> bool {
+fn supports_page_edit(section: &Section, current: SectionPageSetup, setup: SectionPageSetup) -> bool {
     let definition = &section.section_def;
     if definition.text_direction != 0 || !definition.extra_child_records.is_empty()
         || !definition.master_pages.is_empty()
@@ -138,11 +139,28 @@ fn supports_page_edit(section: &Section) -> bool {
         })
     });
     let Some((0, owner)) = owners.next() else { return false };
-    owners.next().is_none()
-        && record_digest(owner.as_ref()) == record_digest(definition)
-        && section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).all(|control| {
-            !matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
-        })
+    if owners.next().is_some() || record_digest(owner.as_ref()) != record_digest(definition) {
+        return false;
+    }
+    let has_multiple_columns = section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+        .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1));
+    if !has_multiple_columns {
+        return true;
+    }
+
+    // Keep the body width and the column definition fixed during repagination.
+    let vertical_only = SectionPageSetup {
+        margins: PageMargins {
+            top: setup.margins.top,
+            bottom: setup.margins.bottom,
+            header: setup.margins.header,
+            footer: setup.margins.footer,
+            ..current.margins
+        },
+        ..current
+    };
+    setup == vertical_only && column_owner(section).and_then(|(_, columns)| read_columns(columns))
+        .is_ok_and(|(count, _)| count == 2)
 }
 
 fn apply_expected_setup(expected: &mut Section, setup: SectionPageSetup) -> String {

@@ -74,7 +74,7 @@ impl EngineDocument {
     }
 }
 
-fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), PageSetupError> {
+pub(super) fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), PageSetupError> {
     let unsupported = PageSetupError::UnsupportedContent;
     let mut columns = section.paragraphs.iter().enumerate().flat_map(|(paragraph, owner)| {
         owner.controls.iter().enumerate().filter_map(move |(index, control)| match control {
@@ -89,7 +89,7 @@ fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), PageSetupError
     Ok((index, definition))
 }
 
-fn read_columns(definition: &ColumnDef) -> Result<(u8, PageLength), PageSetupError> {
+pub(super) fn read_columns(definition: &ColumnDef) -> Result<(u8, PageLength), PageSetupError> {
     let unsupported = PageSetupError::UnsupportedContent;
     if !definition.same_width || definition.direction != ColumnDirection::LeftToRight
         || definition.column_type != ColumnType::Normal || definition.column_count == 0

@@ -129,3 +129,64 @@ fn explicit_section_range_reopens_and_rolls_back_as_one_edit() {
         assert_eq!(editor.encode_document(complex, format).unwrap(), complex_bytes);
     }
 }
+
+#[test]
+fn vertical_margins_keep_equal_columns_and_neighbor_after_round_trip() {
+    use jueony_editor_native::{Paragraph, TextPosition};
+
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let body = "본문 조판 ".repeat(400);
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 },
+        replacement: &format!("{body}다음 구역"),
+    }).unwrap();
+    fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph, byte: body.len() }).unwrap();
+    fixture.set_section_columns(0, 2, rhwp_wrap::PageLength(1200)).unwrap();
+
+    let mut editor = open();
+    for (wire, format) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
+    ] {
+        let version = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+        let before = editor.encode_document(version, format).unwrap();
+        let original = editor.section_page_setup(version, 0).unwrap();
+        let last = editor.section_page_setup(version, 1).unwrap();
+        let page_count = editor.page_layout(version, 0..1).unwrap().total_pages;
+        let before_layout = editor.page_layout(version, 0..page_count).unwrap();
+        assert!(before_layout.pages[0].text.iter().any(|run| run.bounds.x > before_layout.pages[0].size.width / 2.0));
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
+        let caret = editor.caret_rect(version, at).unwrap();
+        let mut horizontal = original;
+        horizontal.margins.left = PageLength(original.margins.left.0 + 100);
+        assert_eq!(editor.set_section_range_page_setup(version, 0..2, horizontal), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(version, format).unwrap(), before);
+
+        let mut vertical = original;
+        vertical.margins.top = PageLength(original.margins.top.0 + 100);
+        let updated = editor.set_section_range_page_setup(version, 0..1, vertical).unwrap();
+        assert_eq!(updated.revision, version.revision + 1);
+        let saved = editor.encode_document(updated, format).unwrap();
+        let reopened = editor.open_document(&saved).unwrap();
+        for current in [updated, reopened] {
+            assert_eq!(editor.section_page_setup(current, 0), Ok(vertical));
+            assert_eq!(editor.section_page_setup(current, 1), Ok(last));
+            assert_eq!(editor.section_columns(current, 0), Ok((2, PageLength(1200))));
+            assert_eq!(editor.paragraph(current, at.paragraph), Ok(body.as_str()));
+            let layout = editor.page_layout(current, 0..page_count).unwrap();
+            assert_eq!(layout.total_pages, before_layout.total_pages);
+            assert_eq!(layout.pages.last(), before_layout.pages.last());
+            assert!(layout.pages[0].text.iter().any(|run| run.bounds.x > layout.pages[0].size.width / 2.0));
+            let current_caret = editor.caret_rect(current, at).unwrap();
+            assert_eq!(current_caret.page_index, caret.page_index);
+            assert_eq!(current_caret.x, caret.x);
+            assert!(current_caret.y > caret.y);
+        }
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
+    }
+}

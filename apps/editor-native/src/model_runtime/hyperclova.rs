@@ -207,7 +207,7 @@ fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
         return Err(ModelFailure::InvalidResponse);
     }
     let text = message["content"].as_str().ok_or(ModelFailure::InvalidResponse)?;
-    if text.trim().is_empty() {
+    if super::is_blank_model_text(text) {
         return Err(ModelFailure::EmptyResponse);
     }
     Ok(text.to_owned())
@@ -302,16 +302,19 @@ mod preflight_tests {
             },
         }).to_string();
         let safe_filters = json!([{"result":"OK","score":"2"}]);
-        let complete = response("stop", "한글 응답", safe_filters.clone());
-        assert_eq!(decode_text(complete.as_bytes()), Ok("한글 응답".to_owned()));
+        let visible = "한글 응답 👩\u{200d}💻";
+        let invisible = " \u{200b}\u{2060}\u{feff}";
+        let complete = response("stop", visible, safe_filters.clone());
+        assert_eq!(decode_text(complete.as_bytes()), Ok(visible.to_owned()));
         let unsafe_filter = json!([{"result":"OK","score":"0"}]);
         for (data, failure) in [
-            (response("length", "partial", safe_filters.clone()), ModelFailure::Incomplete),
+            (response("length", invisible, safe_filters.clone()), ModelFailure::Incomplete),
             (response("tool_calls", "tool", safe_filters.clone()), ModelFailure::InvalidResponse),
-            (response("stop", "blocked", unsafe_filter), ModelFailure::Refused),
+            (response("stop", invisible, unsafe_filter), ModelFailure::Refused),
             (response("stop", "unverified", json!([{"result":"ERROR","score":"-1"}])),
                 ModelFailure::InvalidResponse),
             (response("stop", " ", safe_filters), ModelFailure::EmptyResponse),
+            (response("stop", invisible, json!([])), ModelFailure::EmptyResponse),
         ] {
             assert_eq!(decode_text(data.as_bytes()), Err(failure));
         }

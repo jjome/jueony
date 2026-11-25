@@ -1402,6 +1402,11 @@ impl Document {
     }
 
     /// Reads the declared style resources, independently of direct formatting.
+    /// Returns the stored paragraph- and character-shape record IDs for a paragraph style.
+    pub fn paragraph_style_shape_ids(&self, id: u8) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.paragraph_style_shape_ids(id)
+    }
+
     pub fn paragraph_style_basics(&self, id: u8) -> Result<ParagraphStyleBasics, EditDocumentError> {
         self.inner.paragraph_style_basics(id)
     }

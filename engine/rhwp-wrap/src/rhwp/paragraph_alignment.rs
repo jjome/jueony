@@ -980,6 +980,10 @@ impl EngineDocument {
         Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
     }
 
+    pub(crate) fn paragraph_style_shape_ids(&self, id: u8) -> Result<(u16, u16), EditDocumentError> {
+        style_shapes(&self.core.document().doc_info, id)
+    }
+
     pub(crate) fn paragraph_style_basics(&self, id: u8) -> Result<crate::ParagraphStyleBasics, EditDocumentError> {
         let resources = &self.core.document().doc_info;
         let (para, chars) = style_shapes(resources, id)?;

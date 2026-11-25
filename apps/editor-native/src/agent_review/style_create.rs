@@ -1,0 +1,98 @@
+use super::{AgentEditError, AgentReviewText, DocumentFormat, DocumentVersion, Jueony, document_error,
+    preflight_document, verify_bound_source, verify_copy};
+use crate::document_tabs::DocumentTabId;
+use std::sync::Arc;
+
+#[derive(Debug, PartialEq, Eq)]
+struct StoredStyle {
+    id: u8,
+    name: String,
+    shapes: (u16, u16),
+    next: Option<u8>,
+}
+
+fn catalog(editor: &Jueony, version: DocumentVersion) -> Result<Vec<StoredStyle>, AgentEditError> {
+    editor.paragraph_style_declarations(version).map_err(document_error)?.into_iter()
+        .map(|(id, name)| Ok(StoredStyle {
+            id, name,
+            shapes: editor.paragraph_style_shape_ids(version, id).map_err(document_error)?,
+            next: editor.next_paragraph_style(version, id).map_err(document_error)?,
+        }))
+        .collect()
+}
+
+pub(crate) struct CreateStyleReview {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    tab: DocumentTabId,
+    source: StoredStyle,
+    name: String,
+}
+
+pub(crate) struct ApprovedCreateStyle(CreateStyleReview);
+
+impl CreateStyleReview {
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, source: u8, name: &str, format: DocumentFormat,
+    ) -> Result<(Self, AgentReviewText), AgentEditError> {
+        let original = catalog(editor, version)?;
+        let source_style = original.iter().find(|style| style.id == source).ok_or(AgentEditError::OutsideScope)?;
+        let mut checked_name = None;
+        preflight_document(editor, version, format,
+            |copy, before| {
+                let (after, id) = copy.create_paragraph_style(before, source, name).map_err(document_error)?;
+                verify_copy(editor, version, copy, after)?;
+                let edited = catalog(copy, after)?;
+                let Some((added, existing)) = edited.split_last() else { return Err(AgentEditError::PreflightReadback) };
+                if existing != original || added.id != id || added.next != Some(id) || added.shapes != source_style.shapes {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                checked_name = Some(added.name.clone());
+                Ok(after)
+            },
+            |copy, revision, path| copy.save_new_file(revision, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            |before, v, after, w| {
+                verify_copy(before, v, after, w)?;
+                if catalog(before, v)? != catalog(after, w)? {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(())
+            },
+        )?;
+        let name = checked_name.ok_or(AgentEditError::PreflightReadback)?;
+        let comparison = AgentReviewText {
+            before: format!("원본 문단 스타일 {} (#{source})", source_style.name),
+            after: format!("새 문단 스타일 {name}\n원본의 저장 문단·글자 모양을 공유합니다."),
+            changed: 1,
+        };
+        let source = original.into_iter().find(|style| style.id == source).ok_or(AgentEditError::OutsideScope)?;
+        Ok((Self { editor: editor.review_identity(), version, tab, source, name }, comparison))
+    }
+
+    pub(crate) fn approve(self) -> ApprovedCreateStyle {
+        ApprovedCreateStyle(self)
+    }
+}
+
+impl ApprovedCreateStyle {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, tab: DocumentTabId,
+    ) -> Result<(DocumentVersion, u8), AgentEditError> {
+        let review = self.0;
+        if !Arc::ptr_eq(&review.editor, &editor.review_identity()) || review.version.document != version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if review.version != version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if review.tab != tab || !catalog(editor, version)?.contains(&review.source) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        verify_bound_source(editor, version)?;
+        editor.create_paragraph_style(version, review.source.id, &review.name).map_err(document_error)
+    }
+}
+
+#[cfg(test)]
+#[path = "style_create_tests.rs"]
+mod tests;

@@ -92,6 +92,22 @@ impl ApprovedFinalTwoLinePaste {
     pub fn apply_and_record(
         self, editor: &mut Jueony, current: FinalTwoLineTarget, store: &MacroStore, name: &str,
     ) -> Result<Result<DocumentVersion, MacroStoreError>, DocumentError> {
+        let recipe = self.0.recording();
+        self.apply(editor, current, || store.save_final_two_line_recording(current.workspace, name, &recipe))
+    }
+
+    pub fn replay(
+        self, editor: &mut Jueony, current: FinalTwoLineTarget, store: &MacroStore, name: &str,
+        recorded: &FinalTwoLineRecording,
+    ) -> Result<Result<DocumentVersion, MacroStoreError>, DocumentError> {
+        self.0.verify_recording(recorded)?;
+        self.apply(editor, current, || store.require_final_two_line_recording(current.workspace, name, recorded))
+    }
+
+    fn apply(
+        self, editor: &mut Jueony, current: FinalTwoLineTarget,
+        finish: impl FnOnce() -> Result<(), MacroStoreError>,
+    ) -> Result<Result<DocumentVersion, MacroStoreError>, DocumentError> {
         let review = self.0;
         if !Arc::ptr_eq(&review.owner, &editor.host_identity()) || current != review.target
             || editor.host.bound_format(current.version)? != review.format
@@ -100,10 +116,9 @@ impl ApprovedFinalTwoLinePaste {
         {
             return Err(DocumentError::StaleVersion);
         }
-        let recipe = review.recording();
         editor.host.final_two_line_paste_with_recording(
             current.version, current.caret, review.lines.each_ref().map(String::as_str), &review.evidence,
-            || store.save_final_two_line_recording(current.workspace, name, &recipe),
+            finish,
         )
     }
 }

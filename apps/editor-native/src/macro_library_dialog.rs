@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
-use jueony_editor_native::macro_store::MacroDefinition;
+use jueony_editor_native::macro_store::{MacroDefinition, final_two_line::FinalTwoLineRecording};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
@@ -52,6 +52,7 @@ const RUN_PARAGRAPH_STYLE: u16 = 644;
 const RECORD_HEADING_REPEAT: u16 = 645;
 const RUN_HEADING_REPEAT: u16 = 646;
 const RECORD_FINAL_TWO_LINE: u16 = 647;
+const RUN_FINAL_TWO_LINE: u16 = 648;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -62,6 +63,7 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 pub(crate) enum MacroLibraryAction {
     NewDefinition,
     RecordFinalTwoLine,
+    RunFinalTwoLine(usize),
     ImportDefinition,
     Run(usize),
     RunCell(usize),
@@ -127,6 +129,7 @@ impl From<Error> for MacroLibraryDialogError {
 /// Returns an intent against exactly the caller's immutable definition list.
 pub(crate) fn show_macro_library(
     owner: HWND, workspace_name: &str, definitions: &[MacroDefinition],
+    two_line: &[(String, FinalTwoLineRecording)],
 ) -> Result<Option<MacroLibraryAction>, MacroLibraryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -140,7 +143,7 @@ pub(crate) fn show_macro_library(
         return Err(MacroLibraryDialogError::InvalidSnapshot);
     }
     let state = Catalog {
-        workspace_name, definitions, displayed: Cell::new(None),
+        workspace_name, definitions, two_line, displayed: Cell::new(None),
         action: Cell::new(None), failure: RefCell::new(None),
     };
     let instance = unsafe { GetModuleHandleW(None)? };
@@ -165,6 +168,7 @@ pub(crate) fn show_macro_library(
 struct Catalog<'a> {
     workspace_name: &'a str,
     definitions: &'a [MacroDefinition],
+    two_line: &'a [(String, FinalTwoLineRecording)],
     displayed: Cell<Option<usize>>,
     action: Cell<Option<MacroLibraryAction>>,
     failure: RefCell<Option<MacroLibraryDialogError>>,
@@ -208,7 +212,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (RECORD_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::RecordFinalTwoLine),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
+        (RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -227,6 +231,13 @@ fn initialize(window: HWND, state: &Catalog<'_>) -> Result<HWND, MacroLibraryDia
             return Err(MacroLibraryDialogError::DisplayUnavailable);
         }
     }
+    for (index, (name, _)) in state.two_line.iter().enumerate() {
+        let label = terminated(&format!("[두 줄] {name}"));
+        let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
+        if usize::try_from(row.0).ok() != Some(state.definitions.len() + index) {
+            return Err(MacroLibraryDialogError::DisplayUnavailable);
+        }
+    }
     refresh_selection(window, state)?;
     Ok(unsafe { GetDlgItem(Some(window), CANCEL.into())? })
 }
@@ -237,26 +248,39 @@ fn selected_index(window: HWND, state: &Catalog<'_>) -> Result<Option<usize>, Ma
     if row == LB_ERR as isize {
         return Ok(None);
     }
-    usize::try_from(row).ok().filter(|index| *index < state.definitions.len()).map(Some)
+    usize::try_from(row).ok().filter(|index| *index < state.definitions.len() + state.two_line.len()).map(Some)
         .ok_or(MacroLibraryDialogError::DisplayUnavailable)
 }
 
 fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibraryDialogError> {
     let index = selected_index(window, state)?;
-    let fields = index.map_or([(NAME, ""), (NEEDLE, ""), (REPLACEMENT, "")], |index| detail_fields(&state.definitions[index]));
+    let definition = index.and_then(|index| state.definitions.get(index));
+    let recording = index.and_then(|index| index.checked_sub(state.definitions.len()))
+        .and_then(|index| state.two_line.get(index));
+    let lines = recording.map(|(_, recipe)| recipe.lines.join("\r\n"));
+    let fields = match (definition, recording) {
+        (Some(definition), _) => detail_fields(definition),
+        (_, Some((name, recipe))) => [(NAME, name.as_str()), (NEEDLE, recipe.source.as_str()),
+            (REPLACEMENT, lines.as_deref().unwrap_or_default())],
+        _ => [(NAME, ""), (NEEDLE, ""), (REPLACEMENT, "")],
+    };
     for (id, value) in fields {
         set_exact_text(window, id, value)?;
     }
-    let status = match (index, state.definitions.is_empty()) {
+    let status = match (index, recording) {
+        (_, Some((_, recipe))) if recipe.resolved_format.is_none() => "두 줄 v1 기록 · 서식 증거가 없어 재기록이 필요합니다.",
+        (_, Some(_)) => "두 줄 v2 기록 · 현재 대상과 서식을 확인한 뒤 실행합니다.",
         (Some(_), _) => "",
-        (None, true) => "저장된 정의가 없습니다.",
-        (None, false) => "정의를 선택하세요.",
+        (None, _) if state.definitions.is_empty() && state.two_line.is_empty() => "저장된 정의 또는 기록이 없습니다.",
+        (None, _) => "정의 또는 기록을 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
     for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, RUN_RECORDED_CELL, RECORD_CENTER, RUN_CENTER, RECORD_MASTER_POSITION, RUN_MASTER_POSITION, RECORD_TABLE_ROW_BREAK, RUN_TABLE_ROW_BREAK, RECORD_PNG_RESIZE, RUN_PNG_RESIZE, RECORD_PARAGRAPH_STYLE, RUN_PARAGRAPH_STYLE, RECORD_HEADING_REPEAT, RUN_HEADING_REPEAT, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
-        let _ = unsafe { EnableWindow(button, index.is_some()) };
+        let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
+    let replay = unsafe { GetDlgItem(Some(window), RUN_FINAL_TWO_LINE.into())? };
+    let _ = unsafe { EnableWindow(replay, recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some())) };
     state.displayed.set(index);
     Ok(())
 }
@@ -268,6 +292,21 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         return refresh_selection(window, state);
     }
     let Some(index) = index else { return Ok(()) };
+    if index >= state.definitions.len() {
+        let row = index - state.definitions.len();
+        let (name, recipe) = &state.two_line[row];
+        if command != RUN_FINAL_TWO_LINE || recipe.resolved_format.is_none() {
+            return Ok(());
+        }
+        let lines = recipe.lines.join("\r\n");
+        for (id, value) in [(NAME, name.as_str()), (NEEDLE, recipe.source.as_str()), (REPLACEMENT, &lines)] {
+            verify_text(window, id, &terminated(value))?;
+        }
+        return close_with(window, state, MacroLibraryAction::RunFinalTwoLine(row));
+    }
+    if command == RUN_FINAL_TWO_LINE {
+        return Ok(());
+    }
     for (id, value) in detail_fields(&state.definitions[index]) {
         verify_text(window, id, &terminated(value))?;
     }
@@ -392,6 +431,7 @@ fn native_template() -> Vec<u32> {
         (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
         (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
         (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 222, 18], TAB, "마지막 본문 문단에 두 줄 삽입"),
+        (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
@@ -417,6 +457,6 @@ mod tests {
 
     #[test]
     fn missing_owner_cannot_display_the_catalog() {
-        assert!(matches!(show_macro_library(HWND::default(), "업무", &[]), Err(MacroLibraryDialogError::InvalidOwner)));
+        assert!(matches!(show_macro_library(HWND::default(), "업무", &[], &[]), Err(MacroLibraryDialogError::InvalidOwner)));
     }
 }

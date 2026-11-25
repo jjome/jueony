@@ -21,6 +21,7 @@ thread_local! {
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+    static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
@@ -47,7 +48,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -60,6 +61,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     let len = GetDlgItemTextW(popup, id, &mut text) as usize;
                     String::from_utf16_lossy(&text[..len])
                 };
+                if let Some(path) = CHANGE_TWO_LINE_RECORD.take() {
+                    std::fs::write(path, b"{broken").unwrap();
+                }
                 if let Some(path) = REPLACE_TWO_LINE_SOURCE.take() {
                     let moved = path.with_extension("original");
                     std::fs::rename(&path, &moved).unwrap();
@@ -1682,6 +1686,64 @@ fn native_final_two_line_macro_library_records_atomically() {
             assert_eq!(editor.paragraph(revision, Paragraph { index: 1, ..paragraph }), Ok("둘째"));
             window.state.preview.borrow_mut().restore_history(false);
             assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "기존🙂");
+            let recorded_bytes = fs::read(&sidecar).unwrap();
+            let replay = |approved: Option<bool>| {
+                let mut steps = VecDeque::from([("저장된 반복 치환", 648)]);
+                if let Some(approved) = approved {
+                    steps.push_back(("두 줄 삽입 및 업무 기록 승인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+                }
+                run_macro_steps(&window, steps, None, true);
+            };
+
+            open(&source);
+            let replay_before = version();
+            MACRO_INDEX.set(0);
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 648), ("저장된 반복 치환", IDCANCEL.0 as usize),
+            ]), None, true);
+            assert_eq!(version(), replay_before);
+            MACRO_INDEX.set(1);
+            replay(Some(false));
+            assert_eq!(version(), replay_before);
+            CHANGE_TWO_LINE_RECORD.set(Some(sidecar.clone()));
+            replay(Some(true));
+            assert_eq!(version(), replay_before);
+            assert_eq!(fs::read(&sidecar).unwrap(), b"{broken");
+            fs::write(&sidecar, &recorded_bytes).unwrap();
+
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            replay(Some(true));
+            assert_eq!(version(), replay_before);
+            fs::remove_file(&source).unwrap();
+            fs::rename(source.with_extension("original"), &source).unwrap();
+
+            let style_fixture = editor.open_document(&bytes).unwrap();
+            let bold = editor.set_body_character_format(jueony_editor_native::FormatBodyText {
+                version: style_fixture, range: TextRange { paragraph, bytes: 0.."기존🙂".len() },
+                format: jueony_editor_native::CharacterFormat {
+                    weight: Some(jueony_editor_native::FontWeight::Bold), slant: None,
+                },
+            }).unwrap();
+            let styled = scratch.path().join(format!("styled.{ext}"));
+            fs::write(&styled, editor.encode_document(bold, format).unwrap()).unwrap();
+            open(&styled);
+            let styled_before = version();
+            replay(None);
+            assert_eq!(version(), styled_before);
+
+            open(&source);
+            let replay_before = version();
+            replay(Some(true));
+            assert_eq!(version().revision, replay_before.revision + 1);
+            let output = scratch.path().join(format!("replayed.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("기존🙂 첫🚀"));
+            assert_eq!(editor.paragraph(reopened, Paragraph { index: 1, ..paragraph }), Ok("둘째"));
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "기존🙂");
+            assert_eq!(fs::read(&sidecar).unwrap(), recorded_bytes);
+            MACRO_INDEX.set(0);
             assert_eq!(fs::read(&source).unwrap(), bytes);
         }
     });

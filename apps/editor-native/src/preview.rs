@@ -1826,11 +1826,17 @@ impl Preview {
         &mut self, workspace: jueony_editor_native::workspaces::WorkspaceId,
         approved: jueony_editor_native::final_two_line_approval::ApprovedFinalTwoLinePaste,
         store: &jueony_editor_native::macro_store::MacroStore, name: &str, end_byte: usize,
+        recorded: Option<&jueony_editor_native::macro_store::final_two_line::FinalTwoLineRecording>,
     ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, DocumentError> {
         use jueony_editor_native::final_two_line_approval::FinalTwoLineTarget;
         let (version, caret) = self.body_insertion()?;
         let target = FinalTwoLineTarget { workspace, version, caret };
-        let updated = match approved.apply_and_record(&mut self.editor, target, store, name)? {
+        let applied = if let Some(recorded) = recorded {
+            approved.replay(&mut self.editor, target, store, name, recorded)
+        } else {
+            approved.apply_and_record(&mut self.editor, target, store, name)
+        };
+        let updated = match applied? {
             Ok(updated) => updated,
             Err(error) => return Ok(Err(error)),
         };
@@ -4788,7 +4794,7 @@ mod tests {
             view.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
             let definitions = store.list(workspace).unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 619, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunCell(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::RunCell(0)));
             let definition = &definitions[0];
             let input = modal(owner.0, "본문 반복 치환", IDOK.0 as usize, ||
                 read_template_recipe(owner.0, Some((definition.needle_template(), definition.replacement_template()))))
@@ -4861,7 +4867,7 @@ mod tests {
             after.margins.left = PageLength(before.margins.left.0 + 700);
             let definitions = store.list(workspace).unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 620, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordSection(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::RecordSection(0)));
             let proposal = author.preview_section_macro(version, section, after).unwrap();
             assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
                 confirm_section_macro_edit(owner.0, proposal.review())).unwrap());
@@ -4873,7 +4879,7 @@ mod tests {
             let mut consumer = Preview::new().unwrap();
             consumer.open_file(section_file.clone()).unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 621, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunSection(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::RunSection(0)));
             let original_version = consumer.version;
             let preview = consumer.preview_recorded_section(&recording).unwrap();
             assert!(!modal(owner.0, "구역 용지 기록 확인", IDCANCEL.0 as usize, ||
@@ -5113,7 +5119,7 @@ mod tests {
             background.open_file(section_file.clone()).unwrap();
             let (captured, before) = background.current_solid_background(None).unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 630, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordBackground(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::RecordBackground(0)));
             let color = Some([207, 229, 250]);
             let proposal = background.preview_background_recording(captured, color).unwrap();
             let stale = background.preview_background_recording(captured, color).unwrap().approve();
@@ -5137,7 +5143,7 @@ mod tests {
             assert!(store.load_recording(other_workspace, &name).unwrap().is_none());
             let record = store.load_recording(workspace, &name).unwrap().unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 631, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunBackground(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::RunBackground(0)));
             let incompatible = background.editor.encode_document(applied, format).unwrap();
             assert_eq!(record.replay(&incompatible, format, &BTreeMap::new()), Err(ReplayError::ChangedSectionBackground));
             assert!(matches!(record.preview_recorded_background(&background.editor, applied, 1),
@@ -5220,7 +5226,7 @@ mod tests {
             recipe.add_replacement("COUNT", "${count}").unwrap();
             let form = BusinessForm::open_template(source_path.clone(), recipe).unwrap();
             assert_eq!(modal(owner.0, "저장된 반복 치환", 622, ||
-                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::CopyForm(0)));
+                show_macro_library(owner.0, "합성 업무", &definitions, &[])).unwrap(), Some(MacroLibraryAction::CopyForm(0)));
             let values = |count: &str| BTreeMap::from([("count".into(), count.into())]);
             assert_eq!(form.preview(&values("2.5")).err(), Some(ReplayError::InvalidVariable("count".into())));
             assert!(!output.exists());

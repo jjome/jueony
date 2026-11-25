@@ -51,6 +51,27 @@ struct Entry {
 }
 
 impl MacroStore {
+    pub fn list_final_two_line_recordings(
+        &self, workspace: WorkspaceId,
+    ) -> Result<Vec<(String, FinalTwoLineRecording)>, MacroStoreError> {
+        let path = self.workspace_path(workspace, FILE_SUFFIX)?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        Ok(decode(snapshot_bytes(&path)?.as_deref(), workspace)?.into_iter()
+            .map(|entry| (entry.name, entry.recipe)).collect())
+    }
+
+    pub(crate) fn require_final_two_line_recording(
+        &self, workspace: WorkspaceId, name: &str, expected: &FinalTwoLineRecording,
+    ) -> Result<(), MacroStoreError> {
+        let lock = self.workspace_path(workspace, "recordings.lock")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _writer = lock_writers(&lock)?;
+        if self.load_final_two_line_recording(workspace, name)?.as_ref() != Some(expected) {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+        Ok(())
+    }
+
     pub fn load_final_two_line_recording(
         &self, workspace: WorkspaceId, name: &str,
     ) -> Result<Option<FinalTwoLineRecording>, MacroStoreError> {

@@ -361,6 +361,16 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_numbering_clear(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let target = preview.prepare_numbering_clear_review(scope).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::NumberingClear(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_basic_list_create(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         list: crate::agent_review::basic_list_create::BasicListCreation,
@@ -548,6 +558,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::Outline(target) => next_style_scope()
                 .and_then(|scope| preview.apply_outline_review(target, scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::NumberingClear(target) => next_style_scope()
+                .and_then(|scope| preview.apply_numbering_clear_review(target, scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::BasicListCreate(target) => next_style_scope()
                 .and_then(|scope| preview.apply_basic_list_create_review(target, scope).map_err(|error| error.to_string()))

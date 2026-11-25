@@ -16,6 +16,23 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
+    pub(super) fn review_local_numbering_clear(&self, hwnd: HWND) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let staged = (|| {
+            if !self.close_find_dialog() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
+                return Err("한글 입력 조합이나 열린 대화상자를 마친 뒤 검토하세요.".to_owned());
+            }
+            let scope = self.next_style_scope()?;
+            self.model_session.prepare_numbering_clear(&self.preview.borrow(), scope)
+        })();
+        self.confirm_staged_agent_review(hwnd, staged);
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
+    }
+
     pub(super) fn review_local_numbering_creation(&self, hwnd: HWND) {
         use crate::agent_review::basic_list_create::BasicListCreation;
         self.review_local_list_creation(hwnd, || {

@@ -1754,7 +1754,7 @@ impl WindowState {
             if self.active_document_tab() != Some(tab) || !self.body_candidate_target_is_current(edit) {
                 return self.set_notice(hwnd, "인용으로 바꿀 선택과 문서가 변경되었습니다.");
             }
-            let proof = crate::reference_approval::citation_edit::NativeCitationProof::after_model_confirmation(
+            let proof = crate::reference_citation_edit::NativeCitationProof::after_model_confirmation(
                 source, tab.get(), before, chat.revision(),
             );
             match proof {

@@ -1,7 +1,14 @@
-use super::*;
+use std::error::Error;
+
 use crate::agent_review::{AgentReviewText, AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview};
 use crate::document_tabs::DocumentTabId;
-use jueony_editor_native::{DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, Jueony, PageLayout, TextRange};
+use crate::reference_approval::{SelectedWorkspaceCitation, check_reference_source, review_native};
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, Jueony, PageLayout, TextRange,
+    model_runtime::{ModelReferenceData, ModelSelection},
+    reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
+    workspaces::{LinkedDocumentHold, WorkspaceStore},
+};
 
 pub(crate) struct NativeCitationProof {
     source: SelectedWorkspaceCitation,

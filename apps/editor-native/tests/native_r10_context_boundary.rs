@@ -15,6 +15,8 @@ mod model_session;
 mod profile_directory;
 #[path = "../src/reference_approval.rs"]
 mod reference_approval;
+#[path = "../src/reference_citation_edit.rs"]
+mod reference_citation_edit;
 
 // Unrelated imported app modules refer to the UI page validator. The tested
 // WindowAgentReview::apply receives an explicit failure injector instead.
@@ -609,7 +611,7 @@ fn body_rtl_shape(bytes: &[u8]) -> (String, String) {
 #[test]
 fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
     use document_tabs::DocumentTabId;
-    use reference_approval::citation_edit::CitationBodyEdit;
+    use reference_citation_edit::CitationBodyEdit;
     let tab = DocumentTabId::new(1).unwrap();
     let other_tab = DocumentTabId::new(2).unwrap();
     let model = ModelSelection::openai("synthetic-citation-edit".into()).unwrap();
@@ -650,7 +652,7 @@ fn approved_citation_body_edit_rejects_stale_source_before_mutating() {
             let range = TextRange { paragraph: PARAGRAPH, bytes: start..start + "APPROVED_SELECTION".len() };
             if matches!(case, "model-save" | "external-after-model-save") {
                 use agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
-                use reference_approval::citation_edit::NativeCitationProof;
+                use reference_citation_edit::NativeCitationProof;
                 let mut chat = chat_record::ChatModelContext::open(&profile).unwrap().unwrap();
                 review_native::<std::io::Error>(&mut store, &source, &model, |review| Ok(Some(review.approve())))
                     .unwrap().unwrap();

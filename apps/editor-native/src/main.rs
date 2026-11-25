@@ -75,6 +75,8 @@ mod recovery_prompt;
 #[cfg(windows)]
 mod reference_approval;
 #[cfg(windows)]
+mod reference_citation_edit;
+#[cfg(windows)]
 mod reference_review_dialog;
 #[cfg(windows)]
 mod reference_selection_dialog;

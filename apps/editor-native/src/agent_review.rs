@@ -555,7 +555,7 @@ impl fmt::Display for AgentToolPortError {
 }
 
 pub(crate) struct WindowAgentReview {
-    citation: Option<crate::reference_approval::citation_edit::NativeCitationProof>,
+    citation: Option<crate::reference_citation_edit::NativeCitationProof>,
     port: AgentToolPort,
     round: AgentToolRound,
     editor: Arc<()>,
@@ -595,7 +595,7 @@ impl WindowAgentReview {
         Ok(Self { citation: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
     }
 
-    pub(crate) fn bind_citation(&mut self, proof: crate::reference_approval::citation_edit::NativeCitationProof) {
+    pub(crate) fn bind_citation(&mut self, proof: crate::reference_citation_edit::NativeCitationProof) {
         self.citation = Some(proof);
     }
 
@@ -621,7 +621,7 @@ impl WindowAgentReview {
         if let Some(proof) = &self.citation {
             drop(proof.hold().map_err(|_| AgentToolPortError::StaleCitation)?);
             if !matches!(calls.as_slice(), [call] if call.slot == 0
-                && crate::reference_approval::citation_edit::valid_replacement(&call.replacement))
+                && crate::reference_citation_edit::valid_replacement(&call.replacement))
             {
                 return Err(AgentToolPortError::UnknownTool);
             }

@@ -70,7 +70,7 @@ pub(crate) fn review_temporary<E: Error + 'static>(
     Ok(Some(ModelReferenceData::from_approved(data)))
 }
 
-fn check_reference_source(
+pub(crate) fn check_reference_source(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
 ) -> Result<LinkedDocumentHold, Box<dyn Error>> {
     check_reference_scope(store, source)?;
@@ -190,6 +190,3 @@ mod tests {
         assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
     }
 }
-
-#[path = "reference_citation_edit.rs"]
-pub(crate) mod citation_edit;

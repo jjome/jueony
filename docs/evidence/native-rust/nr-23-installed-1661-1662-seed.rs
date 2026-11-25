@@ -54,6 +54,11 @@ fn main() {
         let table = editor.set_table_pagination(table, target, TablePagination {
             page_break: TablePageBreak::Row, header_rows: 1, repeat_header: false,
         }).unwrap();
+        let layout = editor.page_layout(table, 0..1).unwrap();
+        let bounds = layout.pages[0].table_cells.iter()
+            .find(|cell| cell.table == target && cell.row == 0 && cell.column == 0).unwrap().bounds;
+        fs::write(out.join(format!("1661-{extension}-point.txt")),
+            format!("{},{}", bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0)).unwrap();
         fs::write(out.join(format!("1661.{extension}")), editor.encode_document(table, format).unwrap()).unwrap();
         fs::write(out.join(format!("1662.{extension}")), editor.encode_document(numbering, format).unwrap()).unwrap();
     }

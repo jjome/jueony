@@ -3710,8 +3710,20 @@ fn exercise_root_rectangle_boundary(root: &std::path::Path, restarted: bool) {
         window.draw_initial_frame().unwrap();
         state.open_document_path(hwnd, path.clone());
         assert_eq!(state.preview.borrow().file_path(), Some(path.as_path()));
-        assert!(state.preview.borrow().selected_rectangle().is_none());
         let shape = state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+        assert_eq!(state.preview.borrow().selected_rectangle().map(|(active, _)| active.owner),
+            restarted.then_some(shape.owner));
+        if restarted {
+            let dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&dir).unwrap();
+            let first = workspaces.state().active_workspace().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무 검사" }).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert!(state.preview.borrow().selected_rectangle().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().selected_rectangle().map(|(active, _)| active.owner), Some(shape.owner));
+        }
         for control in [false, true] {
             picture_boundary_click(&window, shape.bounds, control);
             assert_eq!(state.preview.borrow().selected_rectangle().map(|(active, _)| active.owner), Some(shape.owner));
@@ -3734,7 +3746,7 @@ fn exercise_root_rectangle_boundary(root: &std::path::Path, restarted: bool) {
             state.open_document_path(hwnd, path.clone());
             assert!(state.preview.borrow().selected_rectangle().is_none());
             assert_eq!(std::fs::read(&path).unwrap(), changed);
-            eprintln!("{format:?}: fresh process started without unsupported selection; click/Ctrl+click, owner, focus and tab order verified; external replacement cleared the last owner");
+            eprintln!("{format:?}: fresh process restored exact rectangle; click/Ctrl+click, owner, focus and tab order verified; external replacement cleared the last owner");
         }
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });

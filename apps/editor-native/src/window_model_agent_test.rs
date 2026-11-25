@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "n032_model_replan_test.rs"]
+mod n032_model_replan_test;
 #[path = "window_agent_candidates_test.rs"]
 mod window_agent_candidates_test;
 #[cfg(feature = "model-loopback-tests")]
@@ -156,13 +159,19 @@ fn openai_server_with_response_gate(
 fn openai_server_with_responses(
     responses: Vec<Vec<u8>>, stalled: bool, gate: Option<Receiver<()>>,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    openai_server_with_statuses(responses.into_iter().map(|body| ("200 OK", body)).collect(), stalled, gate)
+}
+
+fn openai_server_with_statuses(
+    responses: Vec<(&'static str, Vec<u8>)>, stalled: bool, gate: Option<Receiver<()>>,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let count = responses.len();
-        for (index, response) in responses.into_iter().enumerate() {
+        for (index, (status, response)) in responses.into_iter().enumerate() {
             let stalled = stalled && index + 1 == count;
             let timeout = Duration::from_secs(5);
             let deadline = Instant::now() + timeout;
@@ -213,7 +222,7 @@ fn openai_server_with_responses(
                 Some(bytes)
             };
             let declared = if stalled { response.len() + 1 } else { response.len() };
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
             stream.write_all(&response).unwrap();
             if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
             if stalled {

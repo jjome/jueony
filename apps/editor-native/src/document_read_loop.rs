@@ -33,6 +33,7 @@ pub enum ReadLoopError {
     PlannerFailed(PlannerFailure),
     RetryLimit,
     ReplanApprovalRequired,
+    ModelPlanRequired,
     TabChanged,
     Context(ContextError),
 }
@@ -121,7 +122,7 @@ impl DocumentReadLoop {
             self.observation = None;
             return Err(ReadLoopError::InvalidSequence);
         }
-        self.step_with_planner(editor, cancelled, |observation| plan(observation).map_err(Into::into))
+        self.advance(editor, cancelled, |observation| plan(observation).map_err(Into::into))
     }
 
     pub fn step(
@@ -135,6 +136,15 @@ impl DocumentReadLoop {
     /// The observation is retained, and no tool or document budget is consumed.
     /// Every terminal error closes the execution.
     pub fn step_with_planner(
+        &mut self, editor: &Jueony, cancelled: &AtomicBool,
+        plan: impl FnOnce(&Observation) -> Result<ReadAction, PlannerFailure>,
+    ) -> Result<Progress, ReadLoopError> {
+        if self.observation.is_none() { return Err(ReadLoopError::Closed); }
+        if self.model_tab.is_some() { return Err(ReadLoopError::ModelPlanRequired); }
+        self.advance(editor, cancelled, plan)
+    }
+
+    fn advance(
         &mut self, editor: &Jueony, cancelled: &AtomicBool,
         plan: impl FnOnce(&Observation) -> Result<ReadAction, PlannerFailure>,
     ) -> Result<Progress, ReadLoopError> {

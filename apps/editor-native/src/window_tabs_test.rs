@@ -360,7 +360,7 @@ fn native_first_general_save_uses_active_workspace_root_and_cancel_preserves_tab
             let version = state.preview.borrow().document_version();
             let tab = state.active_document_tab();
             let target = root.join(format!("첫 저장.{extension}"));
-            let save = |cancel| {
+            let save = |cancel: bool| {
                 WORKSPACE_FIRST_SAVE_RESULT.set(Some((!cancel).then(|| target.clone())));
                 state.run_file_command(hwnd, FileCommand::Save);
                 assert!(WORKSPACE_FIRST_SAVE_RESULT.take().is_none());

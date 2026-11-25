@@ -588,10 +588,22 @@ if ($staged.Count -ne 1 -or (Test-Path -LiteralPath $newVersion)) {
     throw 'Interrupted update changed the published versions.'
 }
 $null = & $verify -VerifyDirectory $staged[0].FullName -ExpectedManifestSha256 $upgradeSha
+$orphan = $staged[0].FullName
+$orphanMarker = Join-Path $orphan 'unmanaged-retry-sentinel.bin'
+[IO.File]::WriteAllBytes($orphanMarker, [byte[]]@(0, 13, 10, 255))
+$orphanBefore = @(Get-ChildItem -LiteralPath $orphan -Force -File | Get-FileHash -Algorithm SHA256)
 $null = & $verify -VerifyDirectory $older.Directory -ExpectedManifestSha256 $older.ManifestSha256
 Assert-InstalledCli $older $docs $scratch
 
 $newer = & $installer -PackageDirectory $upgrade -ExpectedManifestSha256 $upgradeSha -InstallRoot $root
+$remainingStages = @(Get-ChildItem -LiteralPath $root -Directory -Force -Filter '.jueony-install-*')
+if ($remainingStages.Count -ne 1 -or $remainingStages[0].FullName -cne $orphan) {
+    throw 'Retry removed the interrupted stage or left another temporary stage.'
+}
+$orphanAfter = @(Get-ChildItem -LiteralPath $orphan -Force -File | Get-FileHash -Algorithm SHA256)
+if (Compare-Object $orphanBefore $orphanAfter -Property Path,Hash) {
+    throw 'Retry changed files in the interrupted stage.'
+}
 $null = & $verify -VerifyDirectory $newer.Directory -ExpectedManifestSha256 $upgradeSha
 $null = & $verify -VerifyDirectory $older.Directory -ExpectedManifestSha256 $older.ManifestSha256
 Assert-InstalledCli $newer $docs $scratch
@@ -644,6 +656,7 @@ $reparseOutput = Test-ReparseRejection $root $outputJunction {
     PreviousVersion = $older.Directory
     InstalledVersion = $newer.Directory
     InterruptedStage = $staged[0].FullName
+    InterruptedStagePreservation = 'PASS'
     GuiSmoke = $guiStatus
     ViewProfileSmoke = $viewStatus
     WorkspaceProfileSmoke = $workspaceStatus

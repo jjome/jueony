@@ -1595,6 +1595,17 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
+    pub fn table_outer_margin(&self, version: DocumentVersion, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        self.host.table_outer_margin(version, table)
+    }
+
+    /// Set the four default margins that inheriting cells use.
+    pub fn set_table_outer_margin(
+        &mut self, version: DocumentVersion, table: TableAddress, padding: [i16; 4],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_outer_margin(version, table, padding)
+    }
+
     pub fn table_default_padding(&self, version: DocumentVersion, table: TableAddress) -> Result<[i16; 4], DocumentError> {
         self.host.table_default_padding(version, table)
     }

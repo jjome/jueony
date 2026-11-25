@@ -3,10 +3,45 @@ use crate::page_setup_dialog::{format_mm, parse_mm};
 use jueony_editor_native::PageLength;
 
 const TITLE: &str = "셀 안 여백";
+const OUTER_TITLE: &str = "표 바깥 여백";
+const OUTER_STALE: &str = "표 바깥 여백 창을 열었을 때의 대상이 변경되었습니다.";
 const DEFAULT_TITLE: &str = "표 기본 안 여백";
 const STALE: &str = "셀 안 여백 창을 열었을 때의 대상이 변경되었습니다.";
 
 impl WindowState {
+    pub(super) fn run_table_outer_margin(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let captured = self.preview.borrow().table_outer_margin_target();
+        let Some((target, current)) = captured else {
+            return self.set_notice(hwnd, "지원되는 HWP 또는 HWPX 본문 표의 셀 하나를 선택하세요.");
+        };
+        self.file_prompt.set(true);
+        let value = crate::story_dialog::edit_single_line(hwnd, OUTER_TITLE,
+            "왼쪽, 오른쪽, 위, 아래 (mm). 0~100 mm의 네 값을 입력하세요.", &display(current));
+        self.file_prompt.set(false);
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != tab || self.tsf_is_composing() {
+            return self.set_notice(hwnd, OUTER_STALE);
+        }
+        let Some(Some(margin)) = parse_padding(&value) else {
+            return self.set_notice(hwnd, "0~100 mm의 네 값을 쉼표로 구분해 입력하세요.");
+        };
+        self.run_edit_key(hwnd, |preview| match preview.apply_table_outer_margin(target, margin) {
+            Ok(true) => preview.show_notice("표 바깥 여백을 적용했습니다."),
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => preview.show_notice(OUTER_STALE),
+            Err(_) => preview.show_notice("표 배치 또는 원본 보존을 확인할 수 없어 적용하지 않았습니다."),
+        });
+    }
+
     pub(super) fn run_table_padding(&self, hwnd: HWND, table_defaults: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -89,6 +124,86 @@ mod tests {
     use super::super::window_tabs_test::{click_table_cell, drive_single_line_dialog, edit_menu_enabled, shortcut};
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNOACTIVATE};
+
+    #[test]
+    fn native_g073_table_outer_margin_in_both_formats() {
+        on_test_desktop("G073TableOuter", |_| {
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph: anchor, byte: 0 };
+            let table = editor.insert_table_with_width(blank, at, 2, 2, PageLength(24000)).unwrap();
+            let cell = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
+            let seed = editor.replace_cell_text(ReplaceCellText {
+                version: table.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한🙂",
+            }).unwrap().version;
+            let hwpx = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+            let seed = editor.open_document(&hwpx).unwrap();
+            let seed = editor.set_cell_fill(seed, cell, Some([18, 116, 177])).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(owner).unwrap();
+            unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let page = || state.preview.borrow().page().unwrap().clone();
+            let command = |menu| unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+            let menu = MenuCommand::TableOuterMargin;
+            let input = "1, 2, 3, 4";
+            let requested = parse_padding(input).unwrap().unwrap();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let bytes = editor.encode_document(seed, format).unwrap();
+                let source = scratch.path().join(format!("source.{ext}"));
+                std::fs::write(&source, &bytes).unwrap();
+                let initial = editor.open_file(source.clone()).unwrap();
+                let before = editor.page_layout(initial, 0..1).unwrap().pages.remove(0);
+                state.open_document_path(owner, source.clone());
+                click_table_cell(&window, 0, 0, false);
+                assert!(edit_menu_enabled(owner, menu));
+                let original = stamp();
+                drive_single_line_dialog(&window, menu, OUTER_TITLE, None, None);
+                drive_single_line_dialog(&window, menu, OUTER_TITLE, Some(input), Some(|hwnd| {
+                    let state = unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState) };
+                    state.preview.borrow_mut().move_table_cell(false);
+                }));
+                assert_eq!(state.preview.borrow().notice(), Some(OUTER_STALE));
+                assert_eq!(stamp(), original);
+                click_table_cell(&window, 0, 0, false);
+                let (target, _) = state.preview.borrow().table_outer_margin_target().unwrap();
+                let moved = scratch.path().join(format!("moved.{ext}"));
+                std::fs::rename(&source, &moved).unwrap();
+                std::fs::write(&source, &bytes).unwrap();
+                assert_eq!(state.preview.borrow_mut().apply_table_outer_margin(target, requested), Err(DocumentError::StaleVersion));
+                std::fs::rename(&source, scratch.path().join(format!("replacement.{ext}"))).unwrap();
+                std::fs::rename(moved, &source).unwrap();
+                command(MenuCommand::Undo);
+                assert_eq!(stamp(), original);
+                assert_eq!(page(), before);
+                drive_single_line_dialog(&window, menu, OUTER_TITLE, Some(input), None);
+                assert_eq!(stamp().revision, original.revision + 1, "{format:?}: {:?}", state.preview.borrow().notice());
+                let applied = page();
+                command(MenuCommand::Undo);
+                assert_eq!(page(), before);
+                let undone = stamp();
+                command(MenuCommand::Undo);
+                assert_eq!(stamp(), undone);
+                command(MenuCommand::Redo);
+                assert_eq!(page(), applied);
+                let output = scratch.path().join(format!("changed.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], applied);
+                assert_eq!(editor.table_outer_margin(saved, table.table), Ok(requested));
+                assert_eq!(editor.table_default_padding(saved, table.table), editor.table_default_padding(initial, table.table));
+                assert_eq!(editor.cell_fill(saved, cell), Ok(Some([18, 116, 177])));
+                assert_eq!(editor.cell_paragraph(saved, cell), Ok("한🙂"));
+                assert_eq!(editor.table_cell_size(saved, cell), editor.table_cell_size(initial, cell));
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+            }
+        });
+    }
 
     #[test]
     fn native_table_default_padding_reflows_only_inheriting_cells() {

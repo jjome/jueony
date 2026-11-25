@@ -866,6 +866,7 @@ impl WindowState {
             MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
             MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
+            MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
@@ -3408,6 +3409,7 @@ impl WindowState {
         MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
+        MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
         MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
         true
     }

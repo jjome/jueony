@@ -1789,6 +1789,14 @@ impl Document {
         self.inner.calculate_table_cell(target, formula, format)
     }
 
+    pub fn table_outer_margin(&self, table: TableAddress) -> Result<[i16; 4], EditDocumentError> {
+        self.inner.table_outer_margin(table)
+    }
+
+    pub fn set_table_outer_margin(&mut self, table: TableAddress, padding: [i16; 4]) -> Result<(), EditDocumentError> {
+        self.inner.set_table_outer_margin(table, padding)
+    }
+
     pub fn table_default_padding(&self, table: TableAddress) -> Result<[i16; 4], EditDocumentError> {
         self.inner.table_default_padding(table)
     }

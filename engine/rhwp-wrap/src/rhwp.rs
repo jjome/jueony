@@ -40,6 +40,7 @@ mod table_formula_fill;
 mod table_integers;
 mod table_nested;
 mod table_cell_size;
+mod table_outer_margin;
 mod table_cell_padding;
 mod cell_bold;
 mod cell_fill;

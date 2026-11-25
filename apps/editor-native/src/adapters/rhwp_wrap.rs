@@ -878,6 +878,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_outer_margin(&self, document: &Document, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        document.table_outer_margin(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_outer_margin(&self, document: &mut Document, table: TableAddress, padding: [i16; 4]) -> Result<(), DocumentError> {
+        document.set_table_outer_margin(engine_table(table), padding).map_err(edit_error)
+    }
+
     fn table_default_padding(&self, document: &Document, table: TableAddress) -> Result<[i16; 4], DocumentError> {
         document.table_default_padding(engine_table(table)).map_err(edit_error)
     }

@@ -705,6 +705,24 @@ impl Preview {
         Some((target, size))
     }
 
+    pub(crate) fn table_outer_margin_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
+        let target = self.single_table_cell_target()?;
+        let margin = self.editor.table_outer_margin(self.version, target.cell.table).ok()?;
+        Some((target, margin))
+    }
+
+    pub(crate) fn apply_table_outer_margin(
+        &mut self, target: TableCellTarget, margin: [i16; 4],
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            match editor.view_source(version) {
+                Ok(_) | Err(FileError::NoFileBinding) => {}
+                Err(_) => return Err(DocumentError::StaleVersion),
+            }
+            editor.set_table_outer_margin(version, cell.table, margin)
+        })
+    }
+
     pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
         let target = self.single_table_cell_target()?;
         let padding = self.editor.table_default_padding(self.version, target.cell.table).ok()?;

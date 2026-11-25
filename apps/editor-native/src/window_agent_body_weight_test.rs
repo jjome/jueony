@@ -66,6 +66,10 @@ fn native_openai_a029_body_weight() {
         }).unwrap();
         let source = seed.set_body_underline(source, TextRange { paragraph: BODY, bytes: 0.."가".len() }, true).unwrap();
         let fonts = seed.body_font_ids_at(source, at(target.bytes.start)).unwrap();
+        let old_size = seed.body_font_size_at(source, at(target.bytes.start)).unwrap();
+        let new_points = if old_size == 1700 { 18 } else { 17 };
+        let size_input = format!("S{new_points}");
+        let new_size = new_points * 100;
         let (font_index, (font_id, font_name)) = seed.font_declarations(source, 0).unwrap().into_iter()
             .take(9).enumerate().find(|(_, (id, name))| *id != fonts[0] && !name.is_empty()).unwrap();
         FONT_KEY.set(usize::from(b'1') + font_index);
@@ -91,13 +95,24 @@ fn native_openai_a029_body_weight() {
             seed.encode_document(upright_source, DocumentFormat::Hwpx).unwrap(),
         ];
 
+        let underline_source = seed.set_body_underline(upright_source, target.clone(), true).unwrap();
+        let underline_bytes = [
+            seed.encode_document(underline_source, DocumentFormat::Hwp).unwrap(),
+            seed.encode_document(underline_source, DocumentFormat::Hwpx).unwrap(),
+        ];
+
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "mixed-shape", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "bold", "regular", "italic", "upright", "font", "stale-cell", "late-source"] {
-                let initial_bold = matches!(scenario, "regular" | "italic" | "upright" | "font");
-                let initial_italic = scenario != "italic";
+            for scenario in ["deny-send", "input-cancel", "mixed-shape", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "bold", "regular", "italic", "upright", "font", "stale-cell", "late-source", "underline-on", "underline-off", "size", "invalid-size", "locked"] {
+                let initial_bold = matches!(scenario, "regular" | "italic" | "upright" | "font" | "underline-off");
+                let initial_italic = !matches!(scenario, "italic" | "underline-off");
+                let initial_underlined = scenario == "underline-off";
+                let underline = matches!(scenario, "underline-on" | "underline-off");
+                let size = matches!(scenario, "size" | "locked");
                 let font = scenario == "font";
                 let slant = matches!(scenario, "italic" | "upright" | "stale-cell" | "late-source");
-                let bytes = if !initial_italic { &upright_bytes[index] }
+                let body_format = font || slant || underline || size;
+                let bytes = if initial_underlined { &underline_bytes[index] }
+                    else if !initial_italic { &upright_bytes[index] }
                     else if initial_bold { &bold_bytes[index] } else { &regular_bytes[index] };
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
@@ -119,12 +134,16 @@ fn native_openai_a029_body_weight() {
                         "italic" => Some("3"),
                         "upright" | "stale-cell" | "late-source" => Some("4"),
                         "font" => Some("F1"),
+                        "underline-on" => Some("5"),
+                        "underline-off" => Some("6"),
+                        "size" | "locked" => Some(size_input.as_str()),
+                        "invalid-size" => Some("S201"),
                         _ => Some("1"),
                     };
                     super::super::super::window_tabs_test::drive_single_line_dialog(
                         &window, MenuCommand::ModelBodyWeight, "선택 본문 글자 서식", input, font.then_some(arm_font_picker as fn(HWND)));
                 };
-                if matches!(scenario, "input-cancel" | "mixed-shape") {
+                if matches!(scenario, "input-cancel" | "mixed-shape" | "invalid-size") {
                     invoke();
                     assert!(state.model_session.test_worker().is_none());
                     assert_eq!(version(), before);
@@ -143,7 +162,7 @@ fn native_openai_a029_body_weight() {
                 }
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"body_weight",
-                    "name":if font || slant { "set_body_selection_format" } else { "set_body_selection_weight" },
+                    "name":if body_format { "set_body_selection_format" } else { "set_body_selection_weight" },
                     "arguments":if scenario == "forged" { "{\"slot\":0,\"weight\":true}" } else { "{\"slot\":0}" },
                 }]}).to_string();
                 let (port, wire, server) = openai_server(reply.into_bytes(), false);
@@ -151,7 +170,7 @@ fn native_openai_a029_body_weight() {
                 with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 server.join().unwrap();
-                assert_eq!(payload["input"], if font || slant { OpenAiResponses::BODY_FORMAT_PROMPT } else { OpenAiResponses::BODY_WEIGHT_PROMPT });
+                assert_eq!(payload["input"], if body_format { OpenAiResponses::BODY_FORMAT_PROMPT } else { OpenAiResponses::BODY_WEIGHT_PROMPT });
                 assert!(!payload.to_string().contains(&font_name));
                 assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
                 assert!(!payload.to_string().contains("한🙂"));
@@ -168,7 +187,7 @@ fn native_openai_a029_body_weight() {
                 }
                 if scenario == "stale-source" { std::fs::write(&path, b"external change").unwrap(); }
                 let rejected = matches!(scenario, "stale-tab" | "stale-selection" | "stale-source" | "stale-cell" | "forged");
-                let approved = matches!(scenario, "bold" | "regular" | "italic" | "upright" | "font" | "late-source");
+                let approved = matches!(scenario, "bold" | "regular" | "italic" | "upright" | "font" | "late-source" | "underline-on" | "underline-off" | "size" | "locked");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -179,6 +198,12 @@ fn native_openai_a029_body_weight() {
                     if font {
                         assert!(old.contains(&format!("ID {}", fonts[0])));
                         assert!(new.contains(&font_name));
+                    } else if underline {
+                        assert!(old.ends_with(if initial_underlined { "단일 밑줄" } else { "밑줄 없음" }));
+                        assert!(new.ends_with(if initial_underlined { "밑줄 없음" } else { "단일 밑줄" }));
+                    } else if size {
+                        assert!(old.ends_with(&format!("{}.{:02} pt", old_size / 100, old_size % 100)));
+                        assert!(new.ends_with(&format!("{new_points}.00 pt")));
                     } else if slant {
                         assert!(old.ends_with(if initial_italic { "기울임" } else { "일반 기울기" }));
                         assert!(new.ends_with(if initial_italic { "일반 기울기" } else { "기울임" }));
@@ -193,6 +218,12 @@ fn native_openai_a029_body_weight() {
                 if scenario == "late-source" {
                     std::fs::write(&path, b"external change").unwrap();
                     unsafe { DispatchMessageW(&message); }
+                    assert_eq!(version(), before);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                } else if scenario == "locked" {
+                    state.file_prompt.set(true);
+                    unsafe { DispatchMessageW(&message); }
+                    state.file_prompt.set(false);
                     assert_eq!(version(), before);
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                 } else if approved {
@@ -215,13 +246,16 @@ fn native_openai_a029_body_weight() {
                         for (byte, _) in text.char_indices() {
                             let selected = target.bytes.contains(&byte);
                             let format = opened.body_character_format_at(saved, at(byte)).unwrap();
-                            let bold = selected && (initial_bold != (changed && !slant && !font));
+                            let bold = selected && (initial_bold != (changed && !body_format));
                             let italic = selected && (initial_italic != (changed && slant));
                             assert_eq!(format.weight, if bold { FontWeight::Bold } else { FontWeight::Regular });
                             assert_eq!(format.slant, if italic { FontSlant::Italic } else { FontSlant::Upright });
                             let mut expected_fonts = fonts;
                             if selected && changed && font { expected_fonts[0] = font_id; }
                             assert_eq!(opened.body_font_ids_at(saved, at(byte)), Ok(expected_fonts));
+                            assert_eq!(opened.body_font_size_at(saved, at(byte)), Ok(if selected && changed && size { new_size } else { old_size }));
+                            let underlined = byte == 0 || (selected && (initial_underlined != (changed && underline)));
+                            assert_eq!(opened.body_underline_at(saved, at(byte)), Ok(if underlined { BodyUnderline::Single } else { BodyUnderline::Off }));
                         }
                         assert_eq!(opened.body_underline_at(saved, at(0)), Ok(BodyUnderline::Single));
                     }

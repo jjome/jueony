@@ -1824,6 +1824,18 @@ impl Jueony {
         self.host.set_body_underline(version, range, enabled)
     }
 
+    /// Reads the effective base font size in hundredths of a point.
+    pub fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
+        self.host.body_font_size_at(version, at)
+    }
+
+    /// Sets the base font size in hundredths of a point.
+    pub fn set_body_font_size(&mut self, version: DocumentVersion, range: TextRange, size: i32)
+        -> Result<DocumentVersion, DocumentError>
+    {
+        self.host.set_body_font_size(version, range, size)
+    }
+
     pub fn body_font_ids_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u16; 7], DocumentError> {
         self.host.body_font_ids_at(version, at)
     }

@@ -948,6 +948,14 @@ pub(crate) trait DocumentEngine {
         enabled: bool,
     ) -> Result<bool, DocumentError>;
 
+    fn body_font_size_at(&self, _: &Self::Document, _: TextPosition) -> Result<i32, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_font_size(&self, _: &mut Self::Document, _: TextRange, _: i32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_font_ids_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u16; 7], DocumentError> {
         Err(DocumentError::Unsupported)
     }

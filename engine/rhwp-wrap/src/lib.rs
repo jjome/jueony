@@ -2333,6 +2333,16 @@ impl Document {
         self.inner.body_underline_at(position)
     }
 
+    /// Read the effective base font size in hundredths of a point.
+    pub fn body_font_size_at(&self, at: TextPosition) -> Result<i32, CharacterFormatQueryError> {
+        self.inner.body_font_size_at(at)
+    }
+
+    /// Set a base font size from 1 through 200 points on a UTF-8 body range.
+    pub fn set_body_font_size(&mut self, range: TextRange, size: i32) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_font_size(range, size)
+    }
+
     /// Read the seven document-local font references at a UTF-8 body position.
     pub fn body_font_ids_at(&self, position: TextPosition) -> Result<[u16; 7], CharacterFormatQueryError> {
         self.inner.body_font_ids_at(position)

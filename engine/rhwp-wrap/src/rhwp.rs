@@ -266,6 +266,20 @@ impl EngineDocument {
         })
     }
 
+    pub(super) fn set_body_font_size(
+        &mut self, range: TextRange, size: i32,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if !(100..=20_000).contains(&size) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let properties = serde_json::json!({ "fontSize": size }).to_string();
+        self.apply_body_format(range, Some(&properties), |shape| Ok(shape.base_size == size))
+    }
+
+    pub(super) fn body_font_size_at(&self, at: TextPosition) -> Result<i32, CharacterFormatQueryError> {
+        Ok(self.body_character_shape_at(at)?.base_size)
+    }
+
     pub(super) fn set_body_underline(
         &mut self,
         range: TextRange,

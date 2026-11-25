@@ -1834,6 +1834,15 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_underline(range, enabled).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_font_size_at(&self, document: &Document, at: TextPosition) -> Result<i32, DocumentError> {
+        document.body_font_size_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_font_size(&self, document: &mut Document, range: TextRange, size: i32) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_font_size(range, size).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn body_font_ids_at(&self, document: &Document, at: TextPosition) -> Result<[u16; 7], DocumentError> {
         document.body_font_ids_at(engine_position(at)).map_err(character_query_error)
     }

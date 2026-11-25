@@ -23,6 +23,8 @@ impl BodyWeightContext {
 pub(crate) enum BodyFormatChoice {
     Weight(FontWeight),
     Slant(FontSlant),
+    Underline(bool),
+    Size(i32),
     Font { language: usize, id: u16 },
 }
 
@@ -31,6 +33,7 @@ struct CharacterReadback {
     format: BodyCharacterFormat,
     fonts: [u16; 7],
     underline: BodyUnderline,
+    size: i32,
 }
 
 impl CharacterReadback {
@@ -39,6 +42,7 @@ impl CharacterReadback {
             format: editor.body_character_format_at(version, at).map_err(document_error)?,
             fonts: editor.body_font_ids_at(version, at).map_err(document_error)?,
             underline: editor.body_underline_at(version, at).map_err(document_error)?,
+            size: editor.body_font_size_at(version, at).map_err(document_error)?,
         })
     }
 }
@@ -48,6 +52,8 @@ impl BodyFormatChoice {
         match self {
             Self::Weight(weight) => state.format.weight = weight,
             Self::Slant(slant) => state.format.slant = slant,
+            Self::Underline(enabled) => state.underline = if enabled { BodyUnderline::Single } else { BodyUnderline::Off },
+            Self::Size(size) => state.size = size,
             Self::Font { language, id } => state.fonts[language] = id,
         }
         state
@@ -63,6 +69,12 @@ impl BodyFormatChoice {
                 FontSlant::Italic => "기울임".into(),
                 FontSlant::Upright => "일반 기울기".into(),
             },
+            Self::Underline(_) => match state.underline {
+                BodyUnderline::Off => "밑줄 없음".into(),
+                BodyUnderline::Single => "단일 밑줄".into(),
+                BodyUnderline::Other => return Err(AgentEditError::OutsideScope),
+            },
+            Self::Size(_) => format!("{}.{:02} pt", state.size / 100, state.size % 100),
             Self::Font { language, .. } => {
                 let name = editor.font_declarations(version, language).map_err(document_error)?
                     .into_iter().find(|(id, _)| *id == state.fonts[language])
@@ -93,6 +105,9 @@ impl BodyWeightReview {
         }
         let start = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
         if matches!(choice, BodyFormatChoice::Font { language, .. } if language >= 7) {
+            return Err(AgentEditError::OutsideScope);
+        }
+        if matches!(choice, BodyFormatChoice::Size(size) if !(100..=20_000).contains(&size)) {
             return Err(AgentEditError::OutsideScope);
         }
         let before = CharacterReadback::read(editor, context.version, start)?;
@@ -162,6 +177,12 @@ impl BodyWeightReview {
             let format = match self.choice {
                 BodyFormatChoice::Weight(weight) => CharacterFormat { weight: Some(weight), slant: None },
                 BodyFormatChoice::Slant(slant) => CharacterFormat { weight: None, slant: Some(slant) },
+                BodyFormatChoice::Underline(enabled) => {
+                    return copy.set_body_underline(version, range.clone(), enabled).map_err(document_error);
+                }
+                BodyFormatChoice::Size(size) => {
+                    return copy.set_body_font_size(version, range.clone(), size).map_err(document_error);
+                }
                 BodyFormatChoice::Font { .. } => {
                     let after = self.choice.apply_to(self.before);
                     if self.choice.label(copy, version, after)? != self.after_label {

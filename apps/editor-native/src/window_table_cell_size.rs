@@ -57,7 +57,7 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
-        let target = self.preview.borrow().table_row_split_target();
+        let target = self.preview.borrow().manual_table_row_split_target();
         let Some(target) = target else {
             return self.set_notice(hwnd, "나눌 HWP 또는 HWPX 표의 둘째 행 셀을 선택하세요.");
         };
@@ -651,20 +651,31 @@ mod tests {
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
             let source = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
+            let mut merged = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
+            let table = merged.tables_in_paragraph(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+            merged.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
             let menu = MenuCommand::SplitTableAtRow;
             let version = || state.preview.borrow().page_with_version().unwrap().0;
-            for (format, suffix) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
-                let input = scratch.path().join(format!("source.{suffix}"));
+            for (source, name, format, suffix) in [
+                (&source, "plain", rhwp_wrap::DocumentFormat::Hwp, "hwp"),
+                (&source, "plain", rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
+                (&merged, "merged", rhwp_wrap::DocumentFormat::Hwp, "hwp"),
+                (&merged, "merged", rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
+            ] {
+                let input = scratch.path().join(format!("source-{name}.{suffix}"));
                 let bytes = source.encode(format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
                 state.open_document_path(hwnd, input.clone());
                 let original = version();
-                click_table_cell(&window, 0, 1, false);
-                assert!(!edit_menu_enabled(hwnd, menu));
-                command(hwnd, menu);
-                assert_eq!(version(), original);
+                if name == "plain" {
+                    click_table_cell(&window, 0, 1, false);
+                    assert!(!edit_menu_enabled(hwnd, menu));
+                    command(hwnd, menu);
+                    assert_eq!(version(), original);
+                }
                 click_table_cell(&window, 1, 1, false);
-                let moved = state.preview.borrow().table_row_split_target().unwrap();
+                assert_eq!(state.preview.borrow().table_row_split_target().is_some(), name == "plain");
+                let moved = state.preview.borrow().manual_table_row_split_target().unwrap();
                 click_table_cell(&window, 1, 0, false);
                 assert_eq!(state.preview.borrow_mut().split_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
                 assert!(edit_menu_enabled(hwnd, menu));
@@ -676,8 +687,11 @@ mod tests {
                 assert_eq!(version().revision, original.revision + 1, "{:?}", state.preview.borrow().notice());
                 assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
                 assert!(!edit_menu_enabled(hwnd, menu));
-                let output = scratch.path().join(format!("split.{suffix}"));
+                let output = scratch.path().join(format!("split-{name}.{suffix}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = rhwp_wrap::open_document(&std::fs::read(&output).unwrap()).unwrap();
+                let layout = reopened.layout(rhwp_wrap::PageRange(0..1)).unwrap();
+                assert_eq!(layout.pages[0].merged_cells.len(), usize::from(name == "merged"));
                 let mut reader = jueony_editor_native::open();
                 let saved = reader.open_file(output).unwrap();
                 let rear = reader.tables(saved, Paragraph { section: 0, index: 2 }).unwrap()[0];

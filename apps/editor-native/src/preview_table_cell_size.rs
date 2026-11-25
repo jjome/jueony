@@ -530,17 +530,33 @@ impl Preview {
     }
 
     pub(crate) fn table_row_split_target(&self) -> Option<TableCellTarget> {
+        self.row_split_target(false)
+    }
+
+    pub(crate) fn manual_table_row_split_target(&self) -> Option<TableCellTarget> {
+        self.row_split_target(true)
+    }
+
+    fn row_split_target(&self, allow_merged_first_row: bool) -> Option<TableCellTarget> {
         let target = self.single_table_cell_target()?;
         let page = self.page()?;
         if !matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) || target.cell.row != 1
-            || page.tables.len() != 1 || !page.merged_cells.is_empty() || page.table_cells.len() != 4
-            || ![(0, 0), (0, 1), (1, 0), (1, 1)].iter().all(|&(row, column)| {
-                page.table_cells.iter().any(|cell| cell.table == target.cell.table && cell.row == row && cell.column == column)
-            })
+            || page.tables.len() != 1
         {
             return None;
         }
-        Some(target)
+        let has_cells = |coordinates: &[(u16, u16)]| {
+            page.table_cells.len() == coordinates.len() && coordinates.iter().all(|&(row, column)| {
+                page.table_cells.iter().any(|cell| cell.table == target.cell.table && cell.row == row && cell.column == column)
+            })
+        };
+        match page.merged_cells.as_slice() {
+            [] if has_cells(&[(0, 0), (0, 1), (1, 0), (1, 1)]) => Some(target),
+            [merged] if allow_merged_first_row && merged.table == target.cell.table
+                && (merged.row, merged.column) == (0, 0) && has_cells(&[(1, 0), (1, 1)]) =>
+                Some(target),
+            _ => None,
+        }
     }
 
     pub(crate) fn split_selected_table_at_row(&mut self, target: TableCellTarget) -> Result<(), DocumentError> {

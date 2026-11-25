@@ -3400,7 +3400,7 @@ impl WindowState {
         MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
         MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
         MenuCommand::JoinTableWithNext.set_available(menu, preview.is_some_and(|preview| preview.next_table_join_target().is_some()));
-        MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.table_row_split_target().is_some()));
+        MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.manual_table_row_split_target().is_some()));
         MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
         MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
         MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));

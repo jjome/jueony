@@ -539,7 +539,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::AgentCreateBasicBullet, w!("새 기본 글머리표 검토…")),
         (MenuCommand::ModelCreateBasicNumbering, w!("OpenAI 새 기본 문단 번호 제안…")),
         (MenuCommand::ModelCreateBasicBullet, w!("OpenAI 새 기본 글머리표 제안…")),
-        (MenuCommand::ModelBodyWeight, w!("OpenAI 선택 본문 굵기 제안…")),
+        (MenuCommand::ModelBodyWeight, w!("OpenAI 선택 본문 글자 서식 제안…")),
         (MenuCommand::ModelChangeStoredList, w!("OpenAI 저장된 문단 목록 적용·해제 제안…")),
         (MenuCommand::ModelSubdivideGrid, w!("OpenAI 비병합 셀 2×2 분할 제안…")),
         (MenuCommand::ModelReplacePrimaryChar, w!("OpenAI 병합 셀 한 글자 교체 제안…")),

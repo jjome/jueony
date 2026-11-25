@@ -1,5 +1,5 @@
 use super::{next_paragraph_style::NextStyleScope, *};
-use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, CharacterFormat, FontWeight, FormatBodyText};
+use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, CharacterFormat, FontSlant, FontWeight, FormatBodyText};
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct BodyWeightContext {
@@ -19,15 +19,71 @@ impl BodyWeightContext {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum BodyFormatChoice {
+    Weight(FontWeight),
+    Slant(FontSlant),
+    Font { language: usize, id: u16 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CharacterReadback {
+    format: BodyCharacterFormat,
+    fonts: [u16; 7],
+    underline: BodyUnderline,
+}
+
+impl CharacterReadback {
+    fn read(editor: &Jueony, version: DocumentVersion, at: TextPosition) -> Result<Self, AgentEditError> {
+        Ok(Self {
+            format: editor.body_character_format_at(version, at).map_err(document_error)?,
+            fonts: editor.body_font_ids_at(version, at).map_err(document_error)?,
+            underline: editor.body_underline_at(version, at).map_err(document_error)?,
+        })
+    }
+}
+
+impl BodyFormatChoice {
+    fn apply_to(self, mut state: CharacterReadback) -> CharacterReadback {
+        match self {
+            Self::Weight(weight) => state.format.weight = weight,
+            Self::Slant(slant) => state.format.slant = slant,
+            Self::Font { language, id } => state.fonts[language] = id,
+        }
+        state
+    }
+
+    fn label(self, editor: &Jueony, version: DocumentVersion, state: CharacterReadback) -> Result<String, AgentEditError> {
+        Ok(match self {
+            Self::Weight(_) => match state.format.weight {
+                FontWeight::Bold => "굵게".into(),
+                FontWeight::Regular => "일반 굵기".into(),
+            },
+            Self::Slant(_) => match state.format.slant {
+                FontSlant::Italic => "기울임".into(),
+                FontSlant::Upright => "일반 기울기".into(),
+            },
+            Self::Font { language, .. } => {
+                let name = editor.font_declarations(version, language).map_err(document_error)?
+                    .into_iter().find(|(id, _)| *id == state.fonts[language])
+                    .ok_or(AgentEditError::OutsideScope)?.1;
+                format!("언어 슬롯 {} · 글꼴 {} · ID {}", language + 1, name, state.fonts[language])
+            }
+        })
+    }
+}
+
 pub(crate) struct BodyWeightReview {
     owner: Arc<()>,
     context: BodyWeightContext,
-    before: FontWeight,
-    after: FontWeight,
+    choice: BodyFormatChoice,
+    before: CharacterReadback,
+    before_label: String,
+    after_label: String,
 }
 
 impl BodyWeightReview {
-    pub(crate) fn prepare(editor: &Jueony, context: BodyWeightContext, after: FontWeight) -> Result<Self, AgentEditError> {
+    pub(crate) fn prepare(editor: &Jueony, context: BodyWeightContext, choice: BodyFormatChoice) -> Result<Self, AgentEditError> {
         if context.scope.0.is_none() || context.caret == context.anchor || context.caret.paragraph != context.anchor.paragraph {
             return Err(AgentEditError::OutsideScope);
         }
@@ -36,24 +92,30 @@ impl BodyWeightReview {
             return Err(AgentEditError::OutsideScope);
         }
         let start = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
-        let before = editor.body_character_format_at(context.version, start).map_err(document_error)?.weight;
+        if matches!(choice, BodyFormatChoice::Font { language, .. } if language >= 7) {
+            return Err(AgentEditError::OutsideScope);
+        }
+        let before = CharacterReadback::read(editor, context.version, start)?;
+        let after = choice.apply_to(before);
         if before == after {
             return Err(AgentEditError::OutsideScope);
         }
-        let review = Self { owner: editor.review_identity(), context, before, after };
+        let before_label = choice.label(editor, context.version, before)?;
+        let after_label = choice.label(editor, context.version, after)?;
+        let review = Self { owner: editor.review_identity(), context, choice, before, before_label, after_label };
         review.check(editor, &review.context)?;
         Ok(review)
     }
 
+    pub(crate) fn is_weight(&self) -> bool {
+        matches!(self.choice, BodyFormatChoice::Weight(_))
+    }
+
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let range = self.context.range();
-        let label = |weight| match weight {
-            FontWeight::Bold => "굵게",
-            FontWeight::Regular => "일반 굵기",
-        };
         let target = format!("구역 {} · 문단 {} · 선택 범위 {}–{} (UTF-8 바이트)",
             range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
-        AgentReviewText { before: format!("{target}\n{}", label(self.before)), after: format!("{target}\n{}", label(self.after)), changed: 1 }
+        AgentReviewText { before: format!("{target}\n{}", self.before_label), after: format!("{target}\n{}", self.after_label), changed: 1 }
     }
 
     pub(crate) fn check(&self, editor: &Jueony, context: &BodyWeightContext) -> Result<(), AgentEditError> {
@@ -79,30 +141,36 @@ impl BodyWeightReview {
         self.check(editor, &context)?;
         let range = context.range();
         let text = editor.paragraph(context.version, range.paragraph).map_err(document_error)?.to_owned();
-        let styles = |copy: &Jueony, version| -> Result<Vec<(BodyCharacterFormat, [u16; 7], BodyUnderline)>, AgentEditError> {
+        let styles = |copy: &Jueony, version| -> Result<Vec<CharacterReadback>, AgentEditError> {
             if copy.paragraph(version, range.paragraph).map_err(document_error)? != text {
                 return Err(AgentEditError::PreflightReadback);
             }
             text.char_indices().map(|(byte, _)| {
                 let at = TextPosition { paragraph: range.paragraph, byte };
-                Ok((copy.body_character_format_at(version, at).map_err(document_error)?,
-                    copy.body_font_ids_at(version, at).map_err(document_error)?,
-                    copy.body_underline_at(version, at).map_err(document_error)?))
+                CharacterReadback::read(copy, version, at)
             }).collect()
         };
         let before = styles(editor, context.version)?;
         let mut expected = before.clone();
-        for ((byte, _), (style, _, _)) in text.char_indices().zip(&mut expected) {
+        for ((byte, _), style) in text.char_indices().zip(&mut expected) {
             if range.bytes.contains(&byte) {
-                if style.weight != self.before { return Err(AgentEditError::ChangedContext); }
-                style.weight = self.after;
+                if *style != self.before { return Err(AgentEditError::ChangedContext); }
+                *style = self.choice.apply_to(*style);
             }
         }
         let edit = |copy: &mut Jueony, version| {
-            copy.set_body_character_format(FormatBodyText {
-                version, range: range.clone(),
-                format: CharacterFormat { weight: Some(self.after), slant: None },
-            }).map_err(document_error)
+            let format = match self.choice {
+                BodyFormatChoice::Weight(weight) => CharacterFormat { weight: Some(weight), slant: None },
+                BodyFormatChoice::Slant(slant) => CharacterFormat { weight: None, slant: Some(slant) },
+                BodyFormatChoice::Font { .. } => {
+                    let after = self.choice.apply_to(self.before);
+                    if self.choice.label(copy, version, after)? != self.after_label {
+                        return Err(AgentEditError::PreflightReadback);
+                    }
+                    return copy.set_body_font_ids(version, range.clone(), after.fonts).map_err(document_error);
+                }
+            };
+            copy.set_body_character_format(FormatBodyText { version, range: range.clone(), format }).map_err(document_error)
         };
         preflight_document(editor, context.version, context.format, |copy, version| {
             let edited = edit(copy, version)?;

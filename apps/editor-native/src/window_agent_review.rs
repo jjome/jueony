@@ -786,22 +786,41 @@ impl WindowState {
     pub(super) fn capture_agent_body_weight(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::body_weight::BodyWeightReview>, String> {
-        use jueony_editor_native::FontWeight;
+        use crate::agent_review::body_weight::BodyFormatChoice;
+        use jueony_editor_native::{FontSlant, FontWeight};
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let input = crate::story_dialog::edit_single_line(hwnd, "선택 본문 굵기", "굵게 1 / 일반 굵기 2", "")
+        let input = crate::story_dialog::edit_single_line(hwnd, "선택 본문 글자 서식",
+            "굵게 1 / 일반 굵기 2 / 기울임 3 / 기울임 해제 4 / 저장 글꼴 F1–F7 (언어 슬롯)", "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
-        let weight = match input.trim() {
-            "1" => FontWeight::Bold,
-            "2" => FontWeight::Regular,
-            _ => return Err("굵게 1 또는 일반 굵기 2를 입력하세요.".into()),
+        let choice = match input.trim() {
+            "1" => BodyFormatChoice::Weight(FontWeight::Bold),
+            "2" => BodyFormatChoice::Weight(FontWeight::Regular),
+            "3" => BodyFormatChoice::Slant(FontSlant::Italic),
+            "4" => BodyFormatChoice::Slant(FontSlant::Upright),
+            value => {
+                let language = value.strip_prefix(['F', 'f']).and_then(|slot| slot.parse::<usize>().ok())
+                    .filter(|slot| (1..=7).contains(slot)).map(|slot| slot - 1)
+                    .ok_or("1–4 또는 언어 슬롯 F1–F7을 입력하세요.")?;
+                let captured = {
+                    let preview = self.preview.borrow();
+                    if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
+                        return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
+                    }
+                    preview.capture_body_font_menu(language).map_err(|_| "선택한 본문의 저장 글꼴 목록을 읽을 수 없습니다.")?
+                };
+                let point = super::window_body_style::style_menu_position()?;
+                let Some(id) = captured.choose_stored(hwnd, point.x, point.y).map_err(|error| error.to_string())?
+                    else { return Ok(None) };
+                BodyFormatChoice::Font { language, id }
+            }
         };
         let preview = self.preview.borrow();
         if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
             return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
         }
-        preview.prepare_body_weight_review(scope, weight).map(Some).map_err(|error| error.to_string())
+        preview.prepare_body_weight_review(scope, choice).map(Some).map_err(|error| error.to_string())
     }
 
     pub(super) fn review_agent_body_weight(&self, hwnd: HWND, target: crate::agent_review::body_weight::BodyWeightReview) {

@@ -1,7 +1,6 @@
 use super::Preview;
-use crate::agent_review::{AgentEditError, body_weight::{BodyWeightContext, BodyWeightReview},
+use crate::agent_review::{AgentEditError, body_weight::{BodyFormatChoice, BodyWeightContext, BodyWeightReview},
     document_error, next_paragraph_style::NextStyleScope};
-use jueony_editor_native::FontWeight;
 
 impl Preview {
     fn agent_body_weight_context(&self, scope: NextStyleScope) -> Result<BodyWeightContext, AgentEditError> {
@@ -24,10 +23,10 @@ impl Preview {
         })
     }
 
-    pub(crate) fn prepare_body_weight_review(&self, scope: NextStyleScope, weight: FontWeight)
+    pub(crate) fn prepare_body_weight_review(&self, scope: NextStyleScope, choice: BodyFormatChoice)
         -> Result<BodyWeightReview, AgentEditError>
     {
-        BodyWeightReview::prepare(&self.editor, self.agent_body_weight_context(scope)?, weight)
+        BodyWeightReview::prepare(&self.editor, self.agent_body_weight_context(scope)?, choice)
     }
 
     pub(crate) fn check_body_weight_review(&self, scope: NextStyleScope, review: &BodyWeightReview)

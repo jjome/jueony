@@ -414,6 +414,7 @@ impl OpenAiResponses {
     }
 
     pub const NEXT_STYLE_PROMPT: &str = "로컬 슬롯의 다음 문단 스타일 변경을 제안하세요.";
+    pub const BODY_FORMAT_PROMPT: &str = "로컬에서 검토한 선택 본문 글자 서식 변경을 제안하세요.";
     pub const BODY_WEIGHT_PROMPT: &str = "로컬에서 검토한 선택 본문 굵기 변경을 제안하세요.";
     pub const APPLY_STYLE_PROMPT: &str = "로컬 슬롯의 기존 문단 스타일 적용을 제안하세요.";
     pub const STORED_LIST_PROMPT: &str = "로컬 슬롯에서 확인한 저장 문단 목록 변경을 제안하세요.";
@@ -452,13 +453,19 @@ impl OpenAiResponses {
     }
 
     pub fn generate_body_weight(
-        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration, weight: bool,
     ) -> Result<(), ModelFailure> {
-        if request.prompt != Self::BODY_WEIGHT_PROMPT {
+        let (prompt, tool, description) = if weight {
+            (Self::BODY_WEIGHT_PROMPT, "set_body_selection_weight",
+                "Propose the locally configured body selection weight at slot 0.")
+        } else {
+            (Self::BODY_FORMAT_PROMPT, "set_body_selection_format",
+                "Propose the locally configured body selection formatting at slot 0.")
+        };
+        if request.prompt != prompt {
             return Err(ModelFailure::InvalidPrompt);
         }
-        self.send_single_slot_tool(request, key, cancellation, timeout, "set_body_selection_weight",
-            "Propose the locally configured body selection weight at slot 0.")
+        self.send_single_slot_tool(request, key, cancellation, timeout, tool, description)
     }
 
     pub fn generate_apply_style(

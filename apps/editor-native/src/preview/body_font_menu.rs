@@ -139,6 +139,10 @@ fn build_popup<Id: Copy + Into<u16>>(declarations: &[(Id, String)], current: Opt
 }
 
 impl BodyFontMenu {
+    pub(crate) fn choose_stored(&self, window: HWND, x: i32, y: i32) -> WinResult<Option<u16>> {
+        choose_declaration(window, x, y, &self.declarations, self.current)
+    }
+
     pub(crate) fn displayed_declarations(&self, recent: &RecentFonts) -> Vec<(u16, String)> {
         let mut declarations = Vec::with_capacity(self.declarations.len());
         for name in recent.visible(self.language) {

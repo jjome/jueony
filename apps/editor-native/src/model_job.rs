@@ -153,7 +153,8 @@ impl OpenAiEditRequest {
             Self::BodyParagraphInsert(..) => OpenAiResponses::BODY_PARAGRAPH_INSERT_PROMPT,
             Self::StyleCreate(..) => OpenAiResponses::STYLE_CREATE_PROMPT,
             Self::NextStyle(_) => OpenAiResponses::NEXT_STYLE_PROMPT,
-            Self::BodyWeight(_) => OpenAiResponses::BODY_WEIGHT_PROMPT,
+            Self::BodyWeight(target) if target.is_weight() => OpenAiResponses::BODY_WEIGHT_PROMPT,
+            Self::BodyWeight(_) => OpenAiResponses::BODY_FORMAT_PROMPT,
             Self::ApplyStyle(_) => OpenAiResponses::APPLY_STYLE_PROMPT,
             Self::BasicListCreate(target) if target.is_stored() => OpenAiResponses::STORED_LIST_PROMPT,
             Self::BasicListCreate(_) => OpenAiResponses::BASIC_LIST_CREATE_PROMPT,
@@ -351,7 +352,7 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiStyleCreate(target, comparison)),
                 OpenAiEditRequest::NextStyle(target) => provider.generate_next_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiNextStyle(target)),
-                OpenAiEditRequest::BodyWeight(target) => provider.generate_body_weight(request, &key, cancellation, REQUEST_TIMEOUT)
+                OpenAiEditRequest::BodyWeight(target) => provider.generate_body_weight(request, &key, cancellation, REQUEST_TIMEOUT, target.is_weight())
                     .map(|()| ModelOutput::OpenAiBodyWeight(target)),
                 OpenAiEditRequest::ApplyStyle(target) => provider.generate_apply_style(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiApplyStyle(target)),

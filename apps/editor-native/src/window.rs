@@ -1319,7 +1319,7 @@ impl WindowState {
                     else if page_hide { "쪽 감추기 제안에는 OpenAI 모델을 선택하세요." }
                     else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
                     else if next_style { "다음 문단 스타일 제안에는 OpenAI 모델을 선택하세요." }
-                    else if body_weight { "본문 굵기 제안에는 OpenAI 모델을 선택하세요." }
+                    else if body_weight { "본문 글자 서식 제안에는 OpenAI 모델을 선택하세요." }
                     else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI 모델을 선택하세요." }
                     else if basic_list_create { "문단 목록 제안에는 OpenAI 모델을 선택하세요." }
                     else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI 모델을 선택하세요." }
@@ -1575,7 +1575,7 @@ impl WindowState {
             else if page_hide { "쪽 감추기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if next_style { "다음 문단 스타일 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if body_weight { "본문 굵기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if body_weight { "본문 글자 서식 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if basic_list_create { "문단 목록 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }

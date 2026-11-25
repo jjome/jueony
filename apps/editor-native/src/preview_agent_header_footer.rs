@@ -414,7 +414,22 @@ mod tests {
                 assert_eq!(edited.revision, version.revision + 1);
                 assert_eq!(view.body_insertion(), Ok((edited, at)));
                 assert_eq!(view.apply_header_footer_creation(Some(tab), stale), Err(DocumentError::StaleVersion));
-                assert!(matches!(view.prepare_header_footer_creation(tab, kind), Err(DocumentError::HeaderFooterAlreadyDeclared)));
+                let page = view.page().unwrap().index;
+                assert_eq!(page, 1);
+                let declared = view.editor.direct_page_header_footer(edited, page, kind).unwrap().unwrap();
+                assert_eq!((declared.anchor.section, declared.kind, declared.pages), (1, kind, HeaderFooterPages::All));
+                assert_eq!(view.editor.header_footers(edited, 1).unwrap(), [declared]);
+                assert_eq!(view.editor.header_footer_text(edited, declared), Ok(""));
+                // At this location an empty story can make caret geometry unsupported.
+                // The Agent must fail closed before reaching the duplicate check in that case.
+                let expected = match view.editor.caret_rect(edited, at) {
+                    Ok(rect) if rect.page_index == page => DocumentError::HeaderFooterAlreadyDeclared,
+                    Err(DocumentError::Unsupported) => DocumentError::Unsupported,
+                    other => panic!("{ext}/{kind:?}: unexpected post-creation caret geometry {other:?}"),
+                };
+                assert_eq!(view.prepare_header_footer_creation(tab, kind).err(), Some(expected));
+                assert_eq!(view.editor.create_header_footer(edited, 1, kind, HeaderFooterPages::All),
+                    Err(DocumentError::HeaderFooterAlreadyDeclared));
                 assert!(view.editor.header_footers(edited, 0).unwrap().is_empty());
                 let output = scratch.path().join(format!("copy-{kind:?}.{ext}"));
                 view.save_new_file(output.clone()).unwrap();

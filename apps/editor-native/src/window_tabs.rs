@@ -12,7 +12,7 @@ use crate::file_dialog;
 use crate::preview::Preview;
 
 use super::document_tab_session::{DocumentTabSession, TabDocument};
-use super::{WindowState, client_size, dpi, file_error_message, show_file_error};
+use super::{WindowState, dpi, file_error_message, show_file_error};
 
 pub(super) struct WindowTabs {
     strip: DocumentTabs,
@@ -27,8 +27,8 @@ impl WindowState {
     pub(super) fn enable_document_tabs(&self, hwnd: HWND) -> Result<(), DocumentTabsError> {
         let mut strip = DocumentTabs::attach(hwnd)?;
         let session = DocumentTabSession::new(&self.preview.borrow());
-        if let Some(size) = client_size(hwnd) {
-            strip.resize(size.width, dpi(hwnd))?;
+        if let Some(size) = self.document_client_size(hwnd) {
+            strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd))?;
         }
         strip.replace(session.entries(), Some(session.active()))?;
         self.tab_height.set(strip.height_px());
@@ -42,7 +42,7 @@ impl WindowState {
         let Some(size) = self.document_client_size(hwnd) else { return };
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         if let Some(tabs) = session.as_mut() {
-            if let Ok(height) = tabs.strip.resize(size.width, dpi(hwnd)) {
+            if let Ok(height) = tabs.strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd)) {
                 self.tab_height.set(height);
             }
         }

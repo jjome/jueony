@@ -700,6 +700,7 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
+        WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
@@ -920,6 +921,7 @@ impl WindowState {
             MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
+            MenuCommand::WorkspaceNavigationPane => self.toggle_workspace_pane(hwnd),
             MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
             MenuCommand::DocumentFocusView => self.toggle_document_focus(hwnd),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
@@ -1011,6 +1013,7 @@ impl WindowState {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 업무 관리를 여세요.");
         }
         self.file_prompt.set(false);
+        self.refresh_workspace_pane_label();
         self.refresh_requested_chat_pane(hwnd);
         self.tsf_update(hwnd);
     }
@@ -2396,7 +2399,7 @@ impl WindowState {
     fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, carets: Vec<DrawnCaret>) {
         if let Ok(tsf) = self.tsf.try_borrow() {
             if let Some(tsf) = tsf.as_ref() {
-                if let Some((client, viewport)) = viewport_in_screen(hwnd, size, dpi).and_then(|client| {
+                if let Some((client, viewport)) = viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd)).and_then(|client| {
                     let top = client.top.checked_add(i32::try_from(self.tab_height.get()).ok()?)?;
                     (top < client.bottom).then_some((client, RECT { top, ..client }))
                 }) {
@@ -2473,7 +2476,7 @@ impl WindowState {
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
-                match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
+                match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
@@ -2577,7 +2580,9 @@ impl WindowState {
         }
         let size = self.document_client_size(hwnd)?;
         let mut preview = self.preview.try_borrow_mut().ok()?;
-        let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
+        let mut point = ClientPoint::from_mouse_parameter(lparam.0);
+        point.x -= self.document_client_left(hwnd);
+        let (x, y) = point
             .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
         let selected = select(&mut preview, x, y)?;
         self.sync_active_tsf(&mut preview);
@@ -5737,11 +5742,12 @@ fn client_size(hwnd: HWND) -> Option<D2D_SIZE_U> {
     })
 }
 
-fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32) -> Option<RECT> {
+fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32, left: i32) -> Option<RECT> {
     let mut origin = POINT::default();
     if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
         return None;
     }
+    origin.x = origin.x.checked_add(left)?;
     let width = i32::try_from(size.width).ok()?;
     let height = i32::try_from(size.height).ok()? - (STATUS_HEIGHT * dpi as f32 / 96.0).ceil() as i32;
     (width > 0 && height > 0).then_some(RECT {

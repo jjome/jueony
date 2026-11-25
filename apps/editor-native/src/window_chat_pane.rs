@@ -11,7 +11,7 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                CheckMenuItem, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetMenu, GetParent,
+                CheckMenuItem, DestroyWindow, SetWindowTextW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetMenu, GetParent,
                 GetWindowTextLengthW, IDC_SIZEWE, LoadCursorW, MA_NOACTIVATEANDEAT,
                 MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED,
                 SB_BOTTOM, SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetCursor, WM_CANCELMODE,
@@ -25,12 +25,12 @@ use windows::{
 
 use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
-#[cfg(test)]
 use workspace_layout::scale;
 
 #[path = "workspace_layout.rs"]
 mod workspace_layout;
 
+const WORKSPACE_BUTTON_ID: usize = 1704;
 const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
 const VIEW_FILE: &str = "chat-pane-view-v1.txt";
 const DEFAULT_WIDTH: i32 = 360;
@@ -76,6 +76,7 @@ impl PaneView {
 
 pub(super) struct ChatPane {
     controls: Cell<Option<Controls>>,
+    workspace_button: Cell<Option<HWND>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
     view: Cell<PaneView>,
@@ -84,7 +85,7 @@ pub(super) struct ChatPane {
 impl Default for ChatPane {
     fn default() -> Self {
         Self {
-            controls: Cell::new(None), width: Cell::new(DEFAULT_WIDTH),
+            controls: Cell::new(None), workspace_button: Cell::new(None), width: Cell::new(DEFAULT_WIDTH),
             drag: Cell::new(None), view: Cell::default(),
         }
     }
@@ -94,12 +95,88 @@ impl WindowState {
     pub(super) fn document_client_size(&self, owner: HWND) -> Option<D2D_SIZE_U> {
         let mut size = client_size(owner)?;
         let layout = self.chat_pane.layout(size.width, dpi(owner));
-        debug_assert!(layout.left.is_empty());
         size.width = layout.document.len() as u32;
         Some(size)
     }
 
+    pub(super) fn document_client_left(&self, owner: HWND) -> i32 {
+        client_size(owner).map_or(0, |size| self.chat_pane.layout(size.width, dpi(owner)).document.start)
+    }
+
+    pub(super) fn toggle_workspace_pane(&self, owner: HWND) {
+        if !self.can_change_pane_view(owner) {
+            return;
+        }
+        if let Some(button) = self.chat_pane.workspace_button.take() {
+            if unsafe { GetFocus() } == button {
+                let _ = unsafe { SetFocus(Some(owner)) };
+            }
+            let _ = unsafe { DestroyWindow(button) };
+        } else {
+            let button = unsafe {
+                CreateWindowExW(Default::default(), w!("BUTTON"), w!("업무 관리"), WS_CHILD | WS_TABSTOP,
+                    0, 0, 0, 0, Some(owner), Some(HMENU(WORKSPACE_BUTTON_ID as *mut _)), None, None)
+            };
+            match button {
+                Ok(button) => {
+                    self.chat_pane.workspace_button.set(Some(button));
+                    self.refresh_workspace_pane_label();
+                }
+                Err(error) => self.set_notice(owner, error.to_string()),
+            }
+        }
+        self.cancel_text_drag(owner);
+        self.clear_tsf_viewport();
+        self.layout_chat_pane(owner);
+    }
+
+    pub(super) fn workspace_pane_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {
+        if word.0 != WORKSPACE_BUTTON_ID
+            || !self.chat_pane.workspace_button.get().is_some_and(|button| button.0 as isize == parameter.0)
+        {
+            return false;
+        }
+        self.open_workspaces(owner);
+        true
+    }
+
+    pub(super) fn refresh_workspace_pane_label(&self) {
+        let Some(button) = self.chat_pane.workspace_button.get() else { return };
+        let label = match WorkspaceSession::existing(workspace_session_fixture()) {
+            Ok(Some(session)) => session.active_chat().map_or_else(
+                || "업무 관리".to_owned(), |(workspace, _)| format!("업무 관리 · {}", workspace.name()),
+            ),
+            Ok(None) => "업무 관리".to_owned(),
+            Err(_) => "업무 관리 · 읽기 실패".to_owned(),
+        };
+        let text: Vec<_> = label.encode_utf16().chain([0]).collect();
+        let _ = unsafe { SetWindowTextW(button, PCWSTR(text.as_ptr())) };
+    }
+
+    fn layout_workspace_pane(&self, owner: HWND) {
+        let Some(size) = client_size(owner) else { return };
+        let dpi = dpi(owner);
+        let layout = self.chat_pane.layout(size.width, dpi);
+        if let Some(accessibility) = self.accessibility.borrow().as_ref() {
+            accessibility.set_document_left(layout.document.start);
+        }
+        let Some(button) = self.chat_pane.workspace_button.get() else { return };
+        if layout.left.is_empty() {
+            if unsafe { GetFocus() } == button {
+                let _ = unsafe { SetFocus(Some(owner)) };
+            }
+            let _ = unsafe { ShowWindow(button, SW_HIDE) };
+        } else {
+            unsafe {
+                let _ = SetWindowPos(button, None, 0, 0, layout.left.len() as i32, scale(44, dpi),
+                    SWP_NOACTIVATE | SWP_NOZORDER);
+                let _ = ShowWindow(button, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+
     pub(super) fn layout_chat_pane(&self, owner: HWND) {
+        self.layout_workspace_pane(owner);
         self.resize_document_tabs(owner);
         if let (Some(size), Some(controls)) = (client_size(owner), self.chat_pane.controls.get()) {
             if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
@@ -299,7 +376,7 @@ impl ChatPane {
 
     fn layout(&self, width: u32, dpi: u32) -> workspace_layout::WorkspaceLayout {
         let right = self.controls.get().map(|_| self.width.get());
-        workspace_layout(width as i32, dpi, false, right, self.view.get().focused)
+        workspace_layout(width as i32, dpi, self.workspace_button.get().is_some(), right, self.view.get().focused)
     }
 }
 impl Controls {
@@ -471,6 +548,57 @@ mod tests {
     use jueony_editor_native::workspaces::WorkspaceCommand;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowTextW, IsWindowVisible};
+
+    #[test]
+    fn native_workspace_pane_keeps_document_coordinates_aligned() {
+        window_tabs_test::on_worker_desktop("native_workspace_pane_keeps_document_coordinates_aligned", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            resize(owner, 1050);
+            state.enable_document_tabs(owner).unwrap();
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetFocus(Some(owner));
+                SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::WorkspaceNavigationPane as usize)), None);
+            }
+            let left = state.document_client_left(owner);
+            assert_eq!(left, scale(240, dpi(owner)));
+            let layout = state.chat_pane.layout(client_size(owner).unwrap().width, dpi(owner));
+            assert_eq!(layout.document.start, left);
+            assert!(state.update_pointer(owner, LPARAM(2 | (100 << 16)), |_, _, _| Some(())).is_none());
+            let (width, height) = state.document_viewport(owner).unwrap();
+            let page = state.view.get().page(width, height, state.preview.borrow().sheet());
+            let ratio = dpi(owner) as f32 / 96.0;
+            let x = left + (((page.left + page.right) / 2.0) * ratio) as i32;
+            let y = state.tab_height.get() as i32 + (((page.top + page.bottom) / 2.0) * ratio) as i32;
+            let position = LPARAM(((y as u16 as isize) << 16) | x as u16 as isize);
+            let hit = state.update_pointer(owner, position, |_, x, y| Some((x, y))).unwrap();
+            let sheet = state.preview.borrow().sheet();
+            assert!((hit.0 - f64::from(sheet.width) / 2.0).abs() < 5.0);
+            assert!((hit.1 - f64::from(sheet.height) / 2.0).abs() < 5.0);
+            window.draw_initial_frame().unwrap();
+            let mut origin = POINT::default();
+            assert!(unsafe { ClientToScreen(owner, &mut origin) }.as_bool());
+            let viewport = state.tsf.borrow().as_ref().unwrap().geometry_snapshot().0.unwrap();
+            assert_eq!(viewport.left, origin.x + left);
+            let proxy = state.accessibility.borrow().as_ref().unwrap().hwnd();
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(proxy, &mut rect).unwrap() };
+            assert_eq!(rect.left, origin.x + left + 1);
+            resize(owner, 450);
+            assert_eq!(state.document_client_left(owner), 0);
+            resize(owner, 1050);
+            assert_eq!(state.document_client_left(owner), left);
+            focus_menu(owner);
+            assert_eq!(state.document_client_left(owner), 0);
+            focus_menu(owner);
+            assert_eq!(state.document_client_left(owner), left);
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(None);
+        });
+    }
 
     const PROFILE: &str = "JUEONY_G013_RESTART_PROFILE";
     const CASE: &str = "native_chat_pane_width_keyboard_mouse_and_restart";

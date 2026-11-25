@@ -21,7 +21,7 @@ use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STYLE, DWRITE_FONT_WEIGH
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 use windows::core::PCWSTR;
 use windows::core::{Result, w};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
 use crate::text_store::LocatedPreedit;
@@ -120,17 +120,17 @@ impl Renderer {
 
     #[cfg(test)]
     pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
-        self.draw_in_viewport(hwnd, size, dpi, frame, 0, size.width)
+        self.draw_in_viewport(hwnd, size, dpi, frame, 0, 0, size.width)
     }
 
     pub fn draw_in_viewport(
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
-        content_width: u32,
+        content_left: i32, content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
-        match self.draw_once(hwnd, size, dpi, frame, top_pixels, content_width) {
+        match self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
                 self.surface = None;
-                self.draw_once(hwnd, size, dpi, frame, top_pixels, content_width)
+                self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width)
             }
             result => result,
         }
@@ -138,7 +138,7 @@ impl Renderer {
 
     fn draw_once(
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
-        content_width: u32,
+        content_left: i32, content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
             self.text_formats.clear_body_layouts();
@@ -151,7 +151,7 @@ impl Renderer {
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
         let carets = surface.paint(
-            &mut self.text_formats, &self.status_format, frame, top_pixels, content_width,
+            &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
         )?;
@@ -240,7 +240,7 @@ impl Surface {
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
         top_pixels: u32,
-        content_width: u32,
+        content_left: i32, content_width: u32,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
@@ -342,6 +342,7 @@ impl Surface {
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(227, 233, 240)));
+            self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
                     self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -481,6 +482,7 @@ impl Surface {
             );
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             let sampled = target_probe.map(|probe| probe.sample(&self.target));
+            self.target.SetTransform(&Matrix3x2::identity());
             self.target.EndDraw(None, None)?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             sampled.transpose()?;

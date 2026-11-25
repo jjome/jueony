@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, ES_READONLY, GetParent, GetWindowThreadProcessId, HTTRANSPARENT,
-    SW_SHOWNOACTIVATE, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ERASEBKGND,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ERASEBKGND,
     WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_PRINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SETTEXT,
     WS_CHILD, WS_DISABLED,
 };
@@ -27,7 +27,8 @@ const PAGE_NAME: PCWSTR = w!("현재 쪽 텍스트");
 pub(crate) struct PageAccessibility {
     owner: HWND,
     text: AccessibleChild,
-    _label: AccessibleChild,
+    label: AccessibleChild,
+    left: Cell<i32>,
     last: RefCell<Vec<u16>>,
 }
 
@@ -43,7 +44,17 @@ impl PageAccessibility {
             let _ = ShowWindow(label.hwnd(), SW_SHOWNOACTIVATE);
             let _ = ShowWindow(text.hwnd(), SW_SHOWNOACTIVATE);
         }
-        Ok(Self { owner, text, _label: label, last: RefCell::new(vec![0]) })
+        Ok(Self { owner, text, label, left: Cell::new(0), last: RefCell::new(vec![0]) })
+    }
+
+    pub(crate) fn set_document_left(&self, left: i32) {
+        if self.left.replace(left) == left {
+            return;
+        }
+        for (child, offset) in [(&self.label, 0), (&self.text, 1)] {
+            let _ = unsafe { SetWindowPos(child.hwnd(), None, left + offset, 0, 1, 1,
+                SWP_NOACTIVATE | SWP_NOZORDER) };
+        }
     }
 
     /// Replaces the current visible page snapshot. Use None when there is no published page.

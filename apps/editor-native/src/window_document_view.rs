@@ -210,7 +210,7 @@ impl WindowState {
     }
 
     pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
-        let size = client_size(hwnd)?;
+        let size = self.document_client_size(hwnd)?;
         let scale = 96.0 / dpi(hwnd) as f32;
         let height = size.height.checked_sub(self.tab_height.get())?;
         Some((size.width as f32 * scale, height as f32 * scale))

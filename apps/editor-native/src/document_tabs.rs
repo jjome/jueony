@@ -101,6 +101,7 @@ pub(crate) struct DocumentTabs {
     font: TabFont,
     rows: Vec<TabRow>,
     selected: Option<DocumentTabId>,
+    left: i32,
     width: u32,
     height: u32,
 }
@@ -115,7 +116,7 @@ impl DocumentTabs {
         let dpi = unsafe { GetDpiForWindow(owner) };
         let font = TabFont::create(if dpi == 0 { BASE_DPI } else { dpi })?;
         let control = NativeControl::create(owner, &font)?;
-        Ok(Self { owner, control, font, rows: Vec::new(), selected: None, width: 0, height: 0 })
+        Ok(Self { owner, control, font, rows: Vec::new(), selected: None, left: 0, width: 0, height: 0 })
     }
 
     /// Fully validates a replacement on a hidden child before publishing it as the current list.
@@ -143,7 +144,7 @@ impl DocumentTabs {
         }
         check_native_rows(hwnd, &rows)?;
         set_native_selection(hwnd, index)?;
-        let height = position_control(hwnd, self.width, !rows.is_empty())?;
+        let height = position_control(hwnd, self.left, self.width, !rows.is_empty())?;
 
         let old = std::mem::replace(&mut self.control, staged);
         self.rows = rows;
@@ -165,16 +166,16 @@ impl DocumentTabs {
     }
 
     /// Places the strip along the owner's top edge and returns the reserved height in pixels.
-    pub(crate) fn resize(&mut self, width_px: u32, dpi: u32) -> Result<u32> {
+    pub(crate) fn resize_at(&mut self, left: i32, width_px: u32, dpi: u32) -> Result<u32> {
         let hwnd = self.current_control()?;
-        if width_px == self.width && dpi == self.font.dpi {
+        if left == self.left && width_px == self.width && dpi == self.font.dpi {
             return Ok(self.height);
         }
         let font = (dpi != self.font.dpi).then(|| TabFont::create(dpi)).transpose()?;
         if let Some(font) = &font {
             font.apply(hwnd);
         }
-        let height = position_control(hwnd, width_px, !self.rows.is_empty());
+        let height = position_control(hwnd, left, width_px, !self.rows.is_empty());
         if height.is_err() && font.is_some() {
             self.font.apply(hwnd);
         }
@@ -182,6 +183,7 @@ impl DocumentTabs {
         if let Some(font) = font {
             self.font = font;
         }
+        self.left = left;
         self.width = width_px;
         self.height = height;
         update_visibility(hwnd, height);
@@ -300,7 +302,7 @@ fn set_native_selection(hwnd: HWND, index: isize) -> Result<()> {
     Ok(())
 }
 
-fn position_control(hwnd: HWND, width: u32, has_rows: bool) -> Result<u32> {
+fn position_control(hwnd: HWND, left: i32, width: u32, has_rows: bool) -> Result<u32> {
     let width = i32::try_from(width).map_err(|_| DocumentTabsError::InvalidGeometry)?;
     let height = if width == 0 || !has_rows {
         0
@@ -310,7 +312,7 @@ fn position_control(hwnd: HWND, width: u32, has_rows: bool) -> Result<u32> {
         rect.bottom.checked_sub(rect.top).filter(|&height| height > 0)
             .ok_or(DocumentTabsError::InvalidGeometry)?
     };
-    unsafe { SetWindowPos(hwnd, None, 0, 0, width, height, SWP_NOACTIVATE | SWP_NOZORDER)? };
+    unsafe { SetWindowPos(hwnd, None, left, 0, width, height, SWP_NOACTIVATE | SWP_NOZORDER)? };
     Ok(height as u32)
 }
 

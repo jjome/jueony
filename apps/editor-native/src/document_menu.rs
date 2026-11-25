@@ -234,6 +234,7 @@ pub(crate) enum MenuCommand {
     ModelNextStyle = 1648,
     ModelParagraphOutline = 1657,
     ModelBodyCandidates = 1702,
+    WorkspaceNavigationPane = 1703,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     EditMergedPrimaryParagraph = 1753,
@@ -447,6 +448,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
+        (MenuCommand::WorkspaceNavigationPane, w!("업무 패널")),
         (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
@@ -760,6 +762,7 @@ mod tests {
             (1648, MenuCommand::ModelNextStyle),
             (1657, MenuCommand::ModelParagraphOutline),
             (1702, MenuCommand::ModelBodyCandidates),
+            (1703, MenuCommand::WorkspaceNavigationPane),
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1753, MenuCommand::EditMergedPrimaryParagraph),

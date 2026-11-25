@@ -99,7 +99,8 @@ impl Reviewed {
     }
 }
 
-// Preserve a small, unmerged table either by itself or between two plain paragraphs.
+// Preserve a small, unmerged table by itself or after one plain paragraph,
+// optionally followed by a second plain paragraph.
 fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Option<PlainTable> {
     let mut blocks = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr")));
     let first = blocks.next()?;
@@ -107,10 +108,13 @@ fn plain_table(body: roxmltree::Node<'_, '_>, ns: &str, paragraphs: usize) -> Op
         (first, 0, 0)
     } else {
         let table = blocks.next()?;
-        if !is_plain_paragraph(first, ns) || !is_plain_paragraph(blocks.next()?, ns) {
-            return None;
-        }
-        (table, 1, 2)
+        if !is_plain_paragraph(first, ns) { return None; }
+        let body_paragraphs = match blocks.next() {
+            Some(after) if is_plain_paragraph(after, ns) => 2,
+            Some(_) => return None,
+            None => 1,
+        };
+        (table, 1, body_paragraphs)
     };
     if blocks.next().is_some() || !table.has_tag_name((ns, "tbl"))
         || !has_only(table, ns, &["tblPr", "tblGrid", "tr"])
@@ -250,12 +254,12 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
         let created = editor.insert_table_with_width(version, position, table.rows, table.columns, PageLength(32_000))
             .map_err(DocxCopyError::Edit)?;
         version = created.version;
-        if table.first_cell != 0 {
+        if let Some(after_text) = reviewed.paragraphs.get(end_cell) {
             // Table creation supplies the empty paragraph immediately after its host.
             let after = Paragraph { index: created.table.anchor.index + 1, ..created.table.anchor };
             version = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph: after, bytes: 0..0 },
-                replacement: &reviewed.paragraphs[end_cell],
+                replacement: after_text,
             }).map_err(DocxCopyError::Edit)?;
         }
         for (index, text) in reviewed.paragraphs[table.first_cell..end_cell].iter().enumerate().filter(|(_, text)| !text.is_empty()) {

@@ -11,6 +11,8 @@ enum Fixture {
     Merged,
     Surrounded,
     TextOnly,
+    Leading(&'static str),
+    Trailing,
 }
 
 fn fixture(path: &std::path::Path, kind: Fixture) -> Vec<u8> {
@@ -22,6 +24,9 @@ fn fixture(path: &std::path::Path, kind: Fixture) -> Vec<u8> {
     write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#).unwrap();
     let surrounding = matches!(kind, Fixture::Surrounded | Fixture::TextOnly);
     if surrounding { write!(zip, "<w:p><w:r><w:t>앞🙂</w:t></w:r></w:p>").unwrap(); }
+    if let Fixture::Leading(text) = kind {
+        write!(zip, "<w:p><w:r><w:t>{text}</w:t></w:r></w:p>").unwrap();
+    }
     if !matches!(kind, Fixture::TextOnly) {
         write!(zip, "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>").unwrap();
         for (row, cells) in CELL_VALUES.chunks_exact(2).enumerate() {
@@ -37,7 +42,9 @@ fn fixture(path: &std::path::Path, kind: Fixture) -> Vec<u8> {
         }
         write!(zip, "</w:tbl>").unwrap();
     }
-    if surrounding { write!(zip, "<w:p><w:r><w:t>뒤😀</w:t></w:r></w:p>").unwrap(); }
+    if surrounding || matches!(kind, Fixture::Trailing) {
+        write!(zip, "<w:p><w:r><w:t>뒤😀</w:t></w:r></w:p>").unwrap();
+    }
     write!(zip, "<w:sectPr/></w:body></w:document>").unwrap();
     let bytes = zip.finish().unwrap().into_inner();
     fs::write(path, &bytes).unwrap();
@@ -141,5 +148,59 @@ fn text_only_docx_still_reopens_as_body_paragraphs() {
     assert!(editor.page_layout(version, 0..1).unwrap().pages[0].tables.is_empty());
     assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap(), "앞🙂");
     assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 1 }).unwrap(), "뒤😀");
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn leading_paragraph_is_preserved_even_when_empty_and_keeps_save_protection() {
+    for leading in ["앞🙂", ""] {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("leading.docx");
+        let target = scratch.path().join("copy.hwpx");
+        let original = fixture(&source, Fixture::Leading(leading));
+        let reviewed = docx_copy::Reviewed::load(&source).unwrap();
+        assert_eq!(reviewed.paragraph_count(), 5);
+        assert!(reviewed.losses().iter().any(|loss| loss.contains("keeps its rows")));
+
+        let changed = fixture(&source, Fixture::Plain);
+        assert_eq!(docx_copy::save(&source, &target, reviewed.source_hash()), Err(docx_copy::DocxCopyError::SourceChanged));
+        assert!(!target.exists());
+        assert_eq!(fs::read(&source).unwrap(), changed);
+        fs::write(&source, &original).unwrap();
+        docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
+        let copy = fs::read(&target).unwrap();
+        assert_eq!(docx_copy::save(&source, &target, reviewed.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));
+        assert_eq!(fs::read(&target).unwrap(), copy);
+
+        let mut editor = open();
+        let version = editor.open_file(target).unwrap();
+        let body = |index| Paragraph { section: 0, index };
+        assert_eq!(editor.paragraph(version, body(0)).unwrap(), leading);
+        assert!(editor.tables(version, body(0)).unwrap().is_empty());
+        let [table] = editor.tables(version, body(1)).unwrap()[..] else { panic!("expected one table after the leading paragraph"); };
+        assert_eq!(editor.paragraph(version, body(2)).unwrap(), "");
+        for (index, text) in CELL_VALUES.iter().enumerate() {
+            let cell = CellParagraph { table, row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0 };
+            assert_eq!(editor.cell_paragraph(version, cell).unwrap(), *text);
+        }
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+}
+
+#[test]
+fn trailing_only_paragraph_still_uses_the_flattening_path() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("trailing.docx");
+    let target = scratch.path().join("copy.hwpx");
+    let original = fixture(&source, Fixture::Trailing);
+    let reviewed = docx_copy::Reviewed::load(&source).unwrap();
+    assert!(reviewed.losses().iter().any(|loss| loss.contains("flattened")));
+    docx_copy::save(&source, &target, reviewed.source_hash()).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(target).unwrap();
+    assert!(editor.page_layout(version, 0..1).unwrap().pages[0].tables.is_empty());
+    for (index, text) in CELL_VALUES.into_iter().chain(["뒤😀"]).enumerate() {
+        assert_eq!(editor.paragraph(version, Paragraph { section: 0, index }).unwrap(), text);
+    }
     assert_eq!(fs::read(source).unwrap(), original);
 }

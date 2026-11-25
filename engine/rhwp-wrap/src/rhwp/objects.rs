@@ -318,15 +318,19 @@ impl EngineDocument {
         let styles = character_shapes(source).ok_or(EditDocumentError::UnsupportedContent)?;
         let picture_caption = matches!((&host.controls[owner.control], story),
             (Control::Picture(_), ObjectStory::Caption));
-        let replaced_style = if !picture_caption || count == 0 || replacement.is_empty() {
+        let replaced_style = if !matches!(story, ObjectStory::Caption) || count == 0 || replacement.is_empty() {
             None
         } else {
             let selected_styles = &styles[start..start + count];
             let style = selected_styles[0];
             if selected_styles.iter().any(|&id| id != style) {
-                return Err(EditDocumentError::UnsupportedContent);
+                if picture_caption {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                None
+            } else {
+                Some(style)
             }
-            Some(style)
         };
         let document = self.core.document();
         let original = &document.sections[section];
@@ -354,7 +358,7 @@ impl EngineDocument {
                     .iter().any(|&id| id != style)
                 {
                     #[cfg(test)]
-                    println!("picture caption replacement inherited {:?}; restoring character shape {style}",
+                    println!("caption replacement inherited {:?}; restoring character shape {style}",
                         &updated_styles[start..new_end]);
                     core.set_char_shape_id_in_cell_native(
                         section, host_index, owner.control, cell, paragraph, start, new_end, style,
@@ -750,6 +754,63 @@ mod tests {
                 doc.restore_checkpoint(&checkpoint).unwrap();
                 assert_eq!(doc.encode(format).unwrap(), before);
             }
+        }
+    }
+
+    #[test]
+    fn table_caption_run_boundary_preserves_style_and_table_cells() {
+        use ::rhwp::model::{paragraph::CharShapeRef, style::CharShapeMods};
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let core = &mut seed.inner.core;
+        core.insert_text_native(0, 0, 0, "본문🙂").unwrap();
+        core.create_table_native(0, 0, 0, 1, 1).unwrap();
+        let (anchor, control) = core.document().sections[0].paragraphs.iter().enumerate()
+            .find_map(|(paragraph, host)| host.controls.iter().position(|control| matches!(control, Control::Table(_)))
+                .map(|control| (BodyParagraph { section: 0, paragraph }, control))).unwrap();
+        let owner = BodyObjectAddress { anchor, control };
+        let table = crate::TableAddress { anchor, control };
+        let cell = crate::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        core.set_table_properties_native(0, anchor.paragraph, control, r#"{"hasCaption":true}"#).unwrap();
+        core.insert_text_in_cell_native(0, anchor.paragraph, control, 0, 0, 0, "셀𐐷").unwrap();
+        let bold = core.document_mut().find_or_create_char_shape(0, &CharShapeMods {
+            bold: Some(true), ..Default::default()
+        });
+        let Control::Table(table) = &mut core.document_mut().sections[0].paragraphs[anchor.paragraph].controls[control]
+            else { panic!("table owner") };
+        table.caption.as_mut().unwrap().paragraphs.push(Paragraph::new_empty());
+        core.insert_text_in_cell_native(0, anchor.paragraph, control, TABLE_CAPTION_CELL, 1, 0, "앞굵🙂은뒤").unwrap();
+        let Control::Table(table) = &mut core.document_mut().sections[0].paragraphs[anchor.paragraph].controls[control]
+            else { panic!("table owner") };
+        table.caption.as_mut().unwrap().paragraphs[1].char_shapes = vec![
+            CharShapeRef { start_pos: 0, char_shape_id: 0 },
+            CharShapeRef { start_pos: 1, char_shape_id: bold },
+            CharShapeRef { start_pos: 5, char_shape_id: 0 },
+        ];
+
+        let styles = |doc: &crate::Document| {
+            let host = body_paragraph(&doc.inner.core, anchor).unwrap();
+            character_shapes(story_paragraph(host, control, ObjectStory::Caption, 1).unwrap()).unwrap()
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(styles(&doc), [0, bold, bold, bold, 0]);
+            let numbered = doc.body_caption_text(owner, 0).unwrap().to_owned();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let wrong = BodyObjectAddress { control: usize::MAX, ..owner };
+            assert_eq!(doc.replace_body_caption_text(wrong, 1, 0..0, "오류"),
+                Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.replace_body_caption_text(owner, 1, "앞".len().."앞굵🙂".len(), "한𐐷"), Ok(true));
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_caption_text(owner, 1), Ok("앞한𐐷은뒤"));
+            assert_eq!(styles(&reopened), [0, bold, bold, bold, 0], "{format:?}");
+            assert_eq!(reopened.body_caption_text(owner, 0), Ok(numbered.as_str()));
+            assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), "셀𐐷");
+            assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "본문🙂");
+            assert_eq!(reopened.body_objects(anchor), doc.body_objects(anchor));
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
         }
     }
 

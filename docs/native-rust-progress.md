@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 66.7%** · 기능별 실행 작업 완료 164/246 · 부분 74
+**전체 구현 완료율 67.1%** · 기능별 실행 작업 완료 165/246 · 부분 73
 
-검증 82/246 · 부분 155 · Agent 64/121 · 부분 20
+검증 82/246 · 부분 155 · Agent 65/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 19/26 · 부분 7 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 31/43 · 부분 12 | 11/43 · 부분 32 | 18/35 · 부분 3 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 32/43 · 부분 11 | 11/43 · 부분 32 | 19/35 · 부분 3 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -484,7 +484,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G047](<features/08-tables.md#g047>) HWPX 열 너비 같게·정수 나머지 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g047-equal-column-widths.md) |
 | [G048](<features/08-tables.md#g048>) HWPX 열 너비 mm 직접 지정 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g048-g050-hwpx-table-mm.md) |
 | [G049](<features/08-tables.md#g049>) HWPX 행 높이 같게·정수 나머지 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g049-equal-row-heights.md) |
-| [G050](<features/08-tables.md#g050>) HWPX 행 높이 mm 직접 지정 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g048-g050-hwpx-table-mm.md) |
+| [G050](<features/08-tables.md#g050>) HWPX 행 높이 mm 직접 지정 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g048-g050-hwpx-table-mm.md) · [HWPX 31.125 mm 승인에서 저장값·실측·재열기 일치](evidence/native-rust/nr-12-g050-approved-row-height.md) |
 | [G051](<features/08-tables.md#g051>) HWPX 한 쪽 평면 표 사각형 병합 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g051-g052-rectangle-ownership.md) |
 | [G052](<features/08-tables.md#g052>) 병합 중 다른 표의 같은 길이 텍스트 오염 거절 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g051-g052-rectangle-ownership.md) |
 | [G095](<features/08-tables.md#g095>) 속성창 변경값만 적용해 원본 정밀도 유지 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [양형식 표 속성 정밀도와 미변경 보존](evidence/native-rust/nr-12-g095-table-property-precision.md) |

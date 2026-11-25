@@ -6,11 +6,17 @@ param(
     [Parameter(Mandatory)][string[]]$Documents,
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [Parameter(Mandatory)][string]$SearchText,
-    [switch]$SkipSelectionRead
+    [switch]$SkipSelectionRead,
+    [string[]]$RefreshDocuments,
+    [string[]]$RefreshParagraphs
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if (($RefreshDocuments -or $RefreshParagraphs) -and
+    ($Documents.Count -ne 1 -or @($RefreshDocuments).Count -ne 2 -or @($RefreshParagraphs).Count -ne 3)) {
+    throw 'Automatic refresh requires one source, two revisions, and their three expected paragraphs.'
+}
 $ast = [scriptblock]::Create((Get-Content -LiteralPath $PortableTestHelper -Raw)).Ast
 foreach ($name in 'Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow') {
     $node = $ast.Find({
@@ -101,6 +107,31 @@ function Wait-DialogClosed([IntPtr]$Dialog) {
         Start-Sleep -Milliseconds 100
     }
 }
+function Confirm-RefreshParagraph([IntPtr]$Dialog, [string]$Expected, [switch]$Invalidate) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    if ($Invalidate) {
+        while ([InstalledLocalMenu]::ButtonEnabled($Dialog,117)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The previous original remained available after replacing the linked file.' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    while (![InstalledLocalMenu]::SelectOnlyRow($Dialog,109,$false)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw "A single citation did not publish. Status: $([JueonyPortableQa.Menu]::DialogText($Dialog,100))" }
+        Start-Sleep -Milliseconds 100
+    }
+    while (![InstalledLocalMenu]::ButtonEnabled($Dialog,117)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The refreshed original could not be bound.' }
+        Start-Sleep -Milliseconds 100
+    }
+    if (![InstalledLocalMenu]::ClickButton($Dialog,117)) { throw 'The refreshed original could not be opened.' }
+    do {
+        $paragraph = [JueonyPortableQa.Menu]::DialogText($Dialog,110).Trim()
+        $status = [JueonyPortableQa.Menu]::DialogText($Dialog,118)
+        if ($status -like '원본 읽기 전용*' -and $paragraph -ceq $Expected) { return }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Refreshed original did not match the expected paragraph: $paragraph" }
+        Start-Sleep -Milliseconds 100
+    } while ($true)
+}
 foreach ($source in Get-FileHash -LiteralPath $Documents) {
     $extension = [IO.Path]::GetExtension($source.Path)
     $copy = Join-Path $scratch ([IO.Path]::GetFileName($source.Path))
@@ -116,7 +147,7 @@ foreach ($source in Get-FileHash -LiteralPath $Documents) {
     $editor = Start-TestProcess $exe @($copy) $scratch
     try {
         $owner = Wait-EditorWindow $editor "$([IO.Path]::GetFileName($copy)) — Jueony"
-        foreach ($entry in $entries) {
+        foreach ($entry in $entries | Where-Object { !$RefreshDocuments }) {
             [JueonyPortableQa.Menu]::Invoke($owner,$entry.label)
             $dialog = Wait-EditorWindow $editor $entry.title
             if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $owner) { throw "Unexpected owner for $($entry.title)." }
@@ -177,31 +208,61 @@ foreach ($source in Get-FileHash -LiteralPath $Documents) {
             [InstalledLocalMenu]::ButtonEnabled($citation,117) -or
             ![JueonyPortableQa.Menu]::SetDialogText($citation,107,$needle)) { throw 'Linked citation dialog began in the wrong state.' }
         if (![InstalledLocalMenu]::ClickButton($citation,108)) { throw 'Linked citation search button was unavailable.' }
-        $deadline = [DateTime]::UtcNow.AddSeconds(8)
-        while (![InstalledLocalMenu]::SelectOnlyRow($citation,109,$false)) {
-            if ([DateTime]::UtcNow -ge $deadline) {
-                throw "Expected one synthetic linked citation. Status: $([JueonyPortableQa.Menu]::DialogText($citation,100))"
+        if ($RefreshDocuments) {
+            $revisions = @(Get-FileHash -LiteralPath $RefreshDocuments)
+            Confirm-RefreshParagraph $citation $RefreshParagraphs[0]
+            "Initial manual search and read-only original: $($RefreshParagraphs[0])"
+            for ($index = 0; $index -lt $revisions.Count; $index++) {
+                $change = [Diagnostics.Stopwatch]::StartNew()
+                [IO.File]::WriteAllBytes($reference,[IO.File]::ReadAllBytes($revisions[$index].Path))
+                if ((Get-FileHash -LiteralPath $reference).Hash -cne $revisions[$index].Hash) { throw 'Replacement bytes differ.' }
+                Confirm-RefreshParagraph $citation $RefreshParagraphs[$index + 1] -Invalidate
+                "Automatic refresh $($index + 1), $($change.ElapsedMilliseconds) ms, read-only original: $($RefreshParagraphs[$index + 1])"
             }
-            Start-Sleep -Milliseconds 100
+            [JueonyPortableQa.Menu]::Command($citation,2)
+            Wait-DialogClosed $citation
+            foreach ($title in 'OpenAI 요청','OpenAI 외부 전송 확인','OpenAI 응답','모델 키 저장') {
+                if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,$title) -ne [IntPtr]::Zero) {
+                    throw "Unexpected model window after citation cancellation: $title"
+                }
+            }
+            if (Test-Path -LiteralPath (Join-Path $profile 'Jueony/ModelCredentials')) { throw 'Cancellation created a credential directory.' }
+            $expectedReferenceHash = $revisions[-1].Hash
+            'PASS canceled before citation approval and observed no model request or key dialog.'
+        } else {
+            $expectedReferenceHash = $source.Hash
+            $deadline = [DateTime]::UtcNow.AddSeconds(8)
+            while (![InstalledLocalMenu]::SelectOnlyRow($citation,109,$false)) {
+                if ([DateTime]::UtcNow -ge $deadline) {
+                    throw "Expected one synthetic linked citation. Status: $([JueonyPortableQa.Menu]::DialogText($citation,100))"
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            while (![InstalledLocalMenu]::ButtonEnabled($citation,117)) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Original preview did not bind to the selected citation.' }
+                Start-Sleep -Milliseconds 100
+            }
+            if (![InstalledLocalMenu]::ClickButton($citation,117)) { throw 'Bound original preview button was unavailable.' }
+            while ([JueonyPortableQa.Menu]::DialogText($citation,118) -notlike '원본 읽기 전용*') {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Original preview did not switch to read-only paragraph text.' }
+                Start-Sleep -Milliseconds 100
+            }
+            if ([JueonyPortableQa.Menu]::DialogText($citation,110) -notlike "*$needle*") { throw 'Original preview lacks the synthetic text.' }
+            [JueonyPortableQa.Menu]::Command($citation,2)
+            Wait-DialogClosed $citation
+            "PASS $extension linked original paragraph preview opened read-only, then canceled before citation approval."
         }
-        while (![InstalledLocalMenu]::ButtonEnabled($citation,117)) {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'Original preview did not bind to the selected citation.' }
-            Start-Sleep -Milliseconds 100
-        }
-        if (![InstalledLocalMenu]::ClickButton($citation,117)) { throw 'Bound original preview button was unavailable.' }
-        while ([JueonyPortableQa.Menu]::DialogText($citation,118) -notlike '원본 읽기 전용*') {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'Original preview did not switch to read-only paragraph text.' }
-            Start-Sleep -Milliseconds 100
-        }
-        if ([JueonyPortableQa.Menu]::DialogText($citation,110) -notlike "*$needle*") { throw 'Original preview lacks the synthetic text.' }
-        [JueonyPortableQa.Menu]::Command($citation,2)
-        Wait-DialogClosed $citation
-        "PASS $extension linked original paragraph preview opened read-only, then canceled before citation approval."
         $editor.Refresh()
         if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode) { throw 'Editor did not close normally.' }
     } finally { Stop-TestProcess $editor; $editor.Dispose() }
     if ((Get-FileHash -LiteralPath $source.Path).Hash -ne $source.Hash -or
         (Get-FileHash -LiteralPath $copy).Hash -ne $source.Hash -or
-        (Get-FileHash -LiteralPath $reference).Hash -ne $source.Hash -or
+        (Get-FileHash -LiteralPath $reference).Hash -ne $expectedReferenceHash -or
         (Get-FileHash -LiteralPath $workspace).Hash -ne $workspaceHash) { throw 'A protected input or workspace changed.' }
+    if ($RefreshDocuments) {
+        foreach ($revision in $revisions) {
+            if ((Get-FileHash -LiteralPath $revision.Path).Hash -cne $revision.Hash) { throw 'A revision fixture changed.' }
+        }
+        'PASS editor exited 0 and original, editor copy, both revision fixtures, latest linked file, and profile hashes matched.'
+    }
 }

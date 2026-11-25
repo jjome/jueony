@@ -446,7 +446,7 @@ fn preflight_copy(
     }, save, verify_copy)
 }
 
-fn preflight_document(
+pub(crate) fn preflight_document(
     editor: &Jueony, current: DocumentVersion, format: DocumentFormat,
     edit: impl FnOnce(&mut Jueony, DocumentVersion) -> Result<DocumentVersion, AgentEditError>,
     save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
@@ -478,7 +478,7 @@ pub(crate) fn verify_bound_source(editor: &Jueony, version: DocumentVersion) -> 
     }
 }
 
-fn verify_copy(
+pub(crate) fn verify_copy(
     before: &Jueony, version: DocumentVersion, after: &Jueony, reopened: DocumentVersion,
 ) -> Result<(), AgentEditError> {
     let read_error = |_| AgentEditError::PreflightReadback;

@@ -1,7 +1,8 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
-use jueony_editor_native::{EditReceipt, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
+use jueony_editor_native::{EditReceipt, Jueony, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
 
+use crate::agent_review::{AgentEditError, preflight_document, verify_copy};
 use super::{DocumentError, DocumentVersion, Preview, body_style_selection};
 
 /// A local read handle. The caller must supply the current workspace and thread
@@ -84,10 +85,45 @@ impl Preview {
     pub(crate) fn apply_nested_word(
         &mut self, approved: ApprovedNestedWord, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<(), DocumentError> {
+        self.apply_nested_word_with_save(approved, workspace, thread, |copy, version, path| {
+            copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        })
+    }
+
+    fn apply_nested_word_with_save(
+        &mut self, approved: ApprovedNestedWord, workspace: WorkspaceId, thread: ThreadId,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    ) -> Result<(), DocumentError> {
         let NestedWordReview { target, found, source, replacement } = approved.0;
         if self.read_nested_table_target(&target, workspace, thread)? != source {
             return Err(DocumentError::StaleVersion);
         }
+        let address = &target.address;
+        preflight_document(
+            &self.editor, target.version, self.preferred_format(),
+            |copy, version| {
+                let candidate = copy.find_nested_cell_text(version, &source)
+                    .map_err(AgentEditError::Engine)?.matches.into_iter()
+                    .find(|candidate| candidate.address() == address && candidate.bytes() == found.bytes())
+                    .ok_or(AgentEditError::PreflightReadback)?;
+                let edited = copy.replace_nested_cell_match(candidate, &source, &replacement)
+                    .map_err(AgentEditError::Engine)?;
+                if edited.replaced != 1
+                    || copy.nested_cell_text(edited.version, address) != Ok(replacement.as_str())
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(edited.version)
+            },
+            save,
+            |copy, version, reopened, saved| {
+                verify_copy(copy, version, reopened, saved)?;
+                if reopened.nested_cell_text(saved, address) != copy.nested_cell_text(version, address) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(())
+            },
+        ).map_err(preflight_error)?;
         let receipt = self.editor.replace_nested_cell_match(found, &source, &replacement)?;
         let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
@@ -140,6 +176,14 @@ impl Preview {
     }
 }
 
+fn preflight_error(error: AgentEditError) -> DocumentError {
+    match error {
+        AgentEditError::SourceChanged | AgentEditError::SourceUnavailable => DocumentError::StaleVersion,
+        AgentEditError::Engine(error) => error,
+        _ => DocumentError::EngineFailure,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +227,115 @@ mod tests {
         point(&mut other, "왼쪽");
         assert_eq!(other.read_nested_table_target(&target, workspace, thread), Err(DocumentError::StaleVersion));
         assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice());
+    }
+
+    fn equal_words_in_distinct_parents() -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+
+        let seed = include_bytes!("../../tests/fixtures/g132-nested-span.hwpx");
+        let mut archive = zip::ZipArchive::new(Cursor::new(seed)).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+                .compression_method(entry.compression())).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let start = xml.match_indices("<hp:tbl ").nth(1).unwrap().0;
+                let end = start + xml[start..].find("</hp:tbl>").unwrap() + "</hp:tbl>".len();
+                let mut twin = xml[start..end].replacen("id=\"1\"", "id=\"3\"", 1);
+                let marker = twin.find("폭기준").unwrap();
+                let cell = twin[..marker].rfind("<hp:tc ").unwrap();
+                let protect = cell + twin[cell..marker].find("protect=\"0\"").unwrap();
+                twin.replace_range(protect..protect + "protect=\"0\"".len(), "protect=\"1\"");
+                let twin = twin.replace("폭기준", "보호기준");
+                let neighbor = "<hp:t>이웃셀</hp:t>";
+                assert_eq!(xml.matches(neighbor).count(), 1);
+                let xml = xml.replace(neighbor, &format!("{twin}{neighbor}"));
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut output).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn n006_equal_words_in_distinct_parents_keep_approval_bound_in_both_formats() {
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = open();
+        let seed = reader.open_document(&equal_words_in_distinct_parents()).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("twins.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(input.clone()).unwrap();
+            let mut marks: Vec<_> = preview.page().unwrap().text.iter()
+                .filter(|run| run.text == "왼쪽").map(|run| run.bounds).collect();
+            marks.sort_by(|left, right| left.x.total_cmp(&right.x));
+            let [first, second] = marks.as_slice() else { panic!("{format:?}: expected two identical words") };
+            let point = |preview: &mut Preview, mark: &jueony_editor_native::PageRect| {
+                assert!(preview.begin_text_drag(mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).is_some());
+            };
+            let original = preview.version;
+            let original_bytes = preview.editor.encode_document(original, format).unwrap();
+            point(&mut preview, second);
+            let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+            let address = target.address.clone();
+            let mut protected = address.clone();
+            protected.path[1].row = 1;
+            assert_eq!(preview.editor.nested_cell_text(original, &protected), Err(DocumentError::Unsupported));
+            let request = |preview: &Preview| {
+                let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+                preview.review_nested_word(target, workspace, thread, "가쪽").unwrap()
+            };
+            assert!(request(&preview).respond(false).is_none());
+            let approval = request(&preview).respond(true).unwrap();
+            point(&mut preview, first);
+            let neighbor = preview.capture_nested_table_read(workspace, thread).unwrap().address;
+            assert_eq!(address.anchor, neighbor.anchor);
+            assert_ne!(address.path[0], neighbor.path[0]);
+            assert_eq!(address.path[1], neighbor.path[1]);
+            assert_eq!(preview.apply_nested_word(approval, workspace, thread), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, original);
+            preview.restore_history(false);
+            assert_eq!(preview.version, original);
+
+            point(&mut preview, second);
+            let approved = request(&preview).respond(true).unwrap();
+            assert_eq!(preview.apply_nested_word_with_save(approved, workspace, thread, |copy, version, path| {
+                assert_eq!(copy.nested_cell_text(version, &address), Ok("가쪽"));
+                std::fs::write(&path, b"occupied synthetic target").unwrap();
+                assert_eq!(copy.save_new_file(version, path), Err(jueony_editor_native::FileError::TargetExists));
+                Err(AgentEditError::PreflightSave)
+            }), Err(DocumentError::EngineFailure));
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+            preview.restore_history(false);
+            assert_eq!(preview.version, original);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            let approved = request(&preview).respond(true).unwrap();
+            preview.apply_nested_word(approved, workspace, thread).unwrap();
+            assert_eq!(preview.version.revision, original.revision + 1);
+            let copy = folder.path().join(format!("approved.{ext}"));
+            preview.save_new_file(copy.clone()).unwrap();
+            let reopened = reader.open_file(copy).unwrap();
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("가쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &neighbor), Ok("왼쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &protected), Err(DocumentError::Unsupported));
+            assert!(reader.page_layout(reopened, 0..1).unwrap().pages[0].text.iter().any(|run| run.text == "보호기준"));
+            preview.restore_history(false);
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+            let undone = preview.version;
+            preview.restore_history(false);
+            assert_eq!(preview.version, undone);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
     }
 
     #[test]

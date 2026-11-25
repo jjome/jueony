@@ -107,6 +107,8 @@ def render():
         raise ValueError("Migration IDs do not match the feature index")
     tasks = [row for row in migration.values() if row["kind"] == "TASK"]
     task_totals = totals(tasks, "native_")
+    implementation_done = sum(row["native_implementation"] == COMPLETE["implementation"] for row in tasks)
+    implementation_rate = f"{implementation_done / len(tasks):.1%}" if tasks else "—"
     ready = []
     for phase in phases.values():
         for identifier, dependencies in phase.items():
@@ -116,7 +118,8 @@ def render():
     lines = [
         "# Jueony 네이티브 체크리스트", "",
         "[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)", "",
-        f"**기능별 실행 작업 {len(tasks)}개** · 구현 {task_totals[0]} · 검증 {task_totals[1]} · Agent {task_totals[2]}", "",
+        f"**전체 구현 완료율 {implementation_rate}** · 기능별 실행 작업 완료 {task_totals[0]}", "",
+        f"검증 {task_totals[1]} · Agent {task_totals[2]}", "",
         f"**다음 착수 가능** {work_links(ready)}", "",
         "## 단계별 요약", "",
         "| 단계 | 작업 | 구현 | 검증 | Agent |", "| --- | ---: | ---: | ---: | ---: |",

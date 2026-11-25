@@ -4,7 +4,32 @@ use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, Paragraph, Paragr
 #[derive(Clone, Copy)]
 pub(crate) enum ParagraphFormatChoice {
     Align(ParagraphAlignment),
-    SpaceAfter,
+    SpaceBefore(i32),
+    SpaceAfter(i32),
+    Indent(i32),
+}
+
+impl ParagraphFormatChoice {
+    pub(crate) fn from_input(input: &str) -> Option<Self> {
+        use ParagraphAlignment::{Center, Left, Right};
+        match input.trim() {
+            "1" => return Some(Self::Align(Left)),
+            "2" => return Some(Self::Align(Center)),
+            "3" => return Some(Self::Align(Right)),
+            "4" => return Some(Self::SpaceAfter(1200)),
+            _ => {}
+        }
+        let mut fields = input.split_whitespace();
+        let option = fields.next()?;
+        let points: i32 = fields.next()?.parse().ok()?;
+        if fields.next().is_some() { return None; }
+        match option {
+            "5" if (0..=999).contains(&points) => Some(Self::SpaceBefore(points * 200)),
+            "6" if (0..=999).contains(&points) => Some(Self::SpaceAfter(points * 200)),
+            "7" if (-999..=999).contains(&points) => Some(Self::Indent(points * 200)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -51,7 +76,9 @@ impl BodyParagraphFormatReview {
         let mut after = before;
         match choice {
             ParagraphFormatChoice::Align(alignment) => after.0 = alignment,
-            ParagraphFormatChoice::SpaceAfter => after.1.spacing_after = 1200,
+            ParagraphFormatChoice::SpaceBefore(value) => after.1.spacing_before = value,
+            ParagraphFormatChoice::SpaceAfter(value) => after.1.spacing_after = value,
+            ParagraphFormatChoice::Indent(value) => after.1.indent = value,
         }
         if before == after { return Err(AgentEditError::OutsideScope); }
         let review = Self { owner: editor.review_identity(), context, choice, before, after };
@@ -66,7 +93,9 @@ impl BodyParagraphFormatReview {
                 Justify => "양쪽", Left => "왼쪽", Right => "오른쪽", Center => "가운데",
                 Distribute => "배분", Split => "나눔",
             }.to_owned(),
-            ParagraphFormatChoice::SpaceAfter => format!("문단 뒤 간격 {}pt", f64::from(geometry.spacing_after) / 200.0),
+            ParagraphFormatChoice::SpaceBefore(_) => format!("문단 앞 간격 {}pt", f64::from(geometry.spacing_before) / 200.0),
+            ParagraphFormatChoice::SpaceAfter(_) => format!("문단 뒤 간격 {}pt", f64::from(geometry.spacing_after) / 200.0),
+            ParagraphFormatChoice::Indent(_) => format!("첫 줄 위치 {}pt", f64::from(geometry.indent) / 200.0),
         };
         let paragraph = self.context.caret.paragraph;
         let target = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
@@ -108,7 +137,8 @@ impl BodyParagraphFormatReview {
         let edit = |copy: &mut Jueony, version| {
             match self.choice {
                 ParagraphFormatChoice::Align(alignment) => copy.set_paragraph_alignment(version, paragraph, alignment),
-                ParagraphFormatChoice::SpaceAfter => copy.set_paragraph_geometry(version, paragraph, self.after.1),
+                ParagraphFormatChoice::SpaceBefore(_) | ParagraphFormatChoice::SpaceAfter(_) | ParagraphFormatChoice::Indent(_) =>
+                    copy.set_paragraph_geometry(version, paragraph, self.after.1),
             }.map_err(document_error)
         };
         preflight_document(editor, context.version, context.format, |copy, version| {

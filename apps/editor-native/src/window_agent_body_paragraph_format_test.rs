@@ -73,7 +73,7 @@ fn native_openai_a030_body_paragraph_format() {
         let neighbor_geometry = seed.paragraph_geometry(source, neighbor).unwrap();
 
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "stale-workspace", "lock"] {
+            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock"] {
                 let bytes = &regular_bytes[index];
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
@@ -88,21 +88,35 @@ fn native_openai_a030_body_paragraph_format() {
                     preview.text_snapshot().unwrap().version
                 };
                 let version = || state.preview.borrow().text_snapshot().unwrap().version;
+                let layout = || state.preview.borrow().page().unwrap().text.to_vec();
+                let original_layout = layout();
                 let invoke = || {
                     let input = match scenario {
                         "input-cancel" => None,
                         "left" => Some("1"),
                         "right" => Some("3"),
                         "spacing" => Some("4"),
+                        "space-before" => Some("5 8"),
+                        "space-after" => Some("6 9"),
+                        "indent" => Some("7 10"),
+                        "hanging" => Some("7 -3"),
+                        "invalid-negative" => Some("6 -1"),
+                        "invalid-limit" => Some("5 1000"),
+                        "invalid-indent" => Some("7 -1000"),
+                        "invalid-extra" => Some("5 8 9"),
+                        "lock" => Some("6 9"),
                         _ => Some("2"),
                     };
                     super::super::super::window_tabs_test::answer_single_line_dialog(
                         &window, MenuCommand::ModelBodyParagraphFormat, "본문 문단 서식", input);
                 };
-                if matches!(scenario, "input-cancel" | "selection") {
+                if matches!(scenario, "input-cancel" | "selection") || scenario.starts_with("invalid-") {
                     invoke();
                     assert!(state.model_session.test_worker().is_none());
                     assert_eq!(version(), before);
+                    assert_eq!(layout(), original_layout);
+                    assert_eq!(&std::fs::read(path).unwrap(), bytes);
+                    println!("{ext} {scenario}: verified");
                     continue;
                 }
                 if scenario == "deny-send" {
@@ -136,7 +150,7 @@ fn native_openai_a030_body_paragraph_format() {
                 }
                 if scenario == "stale-source" { std::fs::write(&path, b"external change").unwrap(); }
                 let rejected = matches!(scenario, "stale-selection" | "stale-source" | "forged");
-                let approved = matches!(scenario, "center" | "left" | "right" | "spacing" | "stale-tab" | "stale-workspace" | "lock");
+                let approved = matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "stale-tab" | "stale-workspace" | "lock");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -149,6 +163,10 @@ fn native_openai_a030_body_paragraph_format() {
                         "left" => "왼쪽",
                         "right" => "오른쪽",
                         "spacing" => "문단 뒤 간격 6pt",
+                        "space-before" => "문단 앞 간격 8pt",
+                        "space-after" | "lock" => "문단 뒤 간격 9pt",
+                        "indent" => "첫 줄 위치 10pt",
+                        "hanging" => "첫 줄 위치 -3pt",
                         _ => "가운데",
                     }));
                 }
@@ -173,6 +191,7 @@ fn native_openai_a030_body_paragraph_format() {
                     let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
                     service.with_write_lock(|| unsafe { DispatchMessageW(&message); });
                     assert_eq!(version(), before);
+                    assert_eq!(layout(), original_layout);
                 } else if approved {
                     unsafe { DispatchMessageW(&message); DispatchMessageW(&message); }
                     {
@@ -182,7 +201,10 @@ fn native_openai_a030_body_paragraph_format() {
                         assert_eq!(snapshot.anchor, None);
                     }
                     for (phase, changed) in [("edited", true), ("undone", false)] {
-                        if !changed { menu(owner, MenuCommand::Undo); }
+                        if !changed {
+                            menu(owner, MenuCommand::Undo);
+                            assert_eq!(layout(), original_layout);
+                        }
                         let output = scratch.path().join(format!("{scenario}-{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let mut opened = jueony_editor_native::open();
@@ -190,7 +212,15 @@ fn native_openai_a030_body_paragraph_format() {
                         assert_eq!(opened.paragraph(saved, BODY), Ok(text.as_str()));
                         assert_eq!(opened.paragraph(saved, Paragraph { index: 1, ..BODY }), Ok("이웃"));
                         let mut geometry = initial_geometry;
-                        if changed && scenario == "spacing" { geometry.spacing_after = 1200; }
+                        match (changed, scenario) {
+                            (true, "spacing") => geometry.spacing_after = 1200,
+                            (true, "space-before") => geometry.spacing_before = 1600,
+                            (true, "space-after") => geometry.spacing_after = 1800,
+                            (true, "indent") => geometry.indent = 2000,
+                            (true, "hanging") => geometry.indent = -600,
+                            _ => {}
+                        }
+                        assert_eq!(opened.page_layout(saved, 0..1).unwrap().pages[0].text, layout());
                         let alignment = match (changed, scenario) {
                             (true, "center") => ParagraphAlignment::Center,
                             (true, "left") => ParagraphAlignment::Left,

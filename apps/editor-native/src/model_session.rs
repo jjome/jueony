@@ -49,6 +49,7 @@ pub(crate) enum PendingDocumentEdit {
     HeaderFooterBold(crate::preview::HeaderFooterBoldReview),
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview),
+    BodyParagraphInsert(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview),
     StyleCreate(crate::agent_review::style_create::CreateStyleReview),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),
@@ -166,6 +167,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::RectangleMerge(..)
+            | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)
             | PendingDocumentEdit::JoinTables(_)
             | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),

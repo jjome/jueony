@@ -515,6 +515,21 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn capture_agent_body_insert(
+        &self, hwnd: HWND,
+    ) -> Result<Option<(u64, crate::agent_review::body_paragraph_insert::BodyParagraphInsertReview)>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        let captured = self.preview.borrow().agent_body_insert_position().map_err(|error| error.to_string())?;
+        let Some(insertion) = crate::story_dialog::edit_body_insert_paragraphs(hwnd).map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        if self.active_document_tab() != Some(tab) {
+            return Err("입력하는 동안 현재 문서 탭이 바뀌었습니다.".into());
+        }
+        self.preview.borrow().prepare_agent_body_insert(captured, &insertion)
+            .map(|review| Some((tab.get(), review))).map_err(|error| error.to_string())
+    }
+
     pub(super) fn capture_agent_style_create(
         &self, hwnd: HWND,
     ) -> Result<Option<(crate::agent_review::style_create::CreateStyleReview, AgentReviewText)>, String> {

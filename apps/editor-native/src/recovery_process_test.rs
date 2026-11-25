@@ -42,6 +42,154 @@ const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 const WAIT_LIMIT: Duration = Duration::from_secs(25);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+const G091_DELETE_ROOT: &str = "JUEONY_G091_DELETE_SYNTHETIC_ROOT";
+#[cfg(feature = "native-isolated-desktop-tests")]
+const G091_DELETE_PROBE: &str = "window::recovery_process_test::companion_delete_restart_probe";
+#[cfg(feature = "native-isolated-desktop-tests")]
+const G091_NEIGHBOR: &str = "보존할 다른 본문";
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn recovery_menu_discards_only_v3_target_with_unusable_companion() {
+    super::window_tabs_test::on_worker_desktop("recovery_menu_discards_only_v3_target_with_unusable_companion", || {
+        use jueony_editor_native::{BodyObjectAddress, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use sha2::{Digest, Sha256};
+        let root = tempfile::Builder::new().prefix("jueony-g091-delete-").tempdir().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let home = root.path().join(ext);
+            fs::create_dir(&home).unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(home.clone()));
+            let profile = ProfileDirectory::from_local_app_data(&home, ProfileArea::Recovery).unwrap();
+            let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "외부 합성 업무" }).unwrap();
+            let other = workspaces.state().active_workspace().unwrap();
+            let foreign_dir = profile.clone().scope_recovery().unwrap().ensure().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "복구 검수 업무" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let location = profile.scope_recovery().unwrap();
+            let directory = location.ensure().unwrap();
+            let store = DraftRecovery::open(&directory).unwrap();
+            let mut editor = open();
+            let input = home.join(format!("original.{ext}"));
+            let original = write_fixture(&input, format);
+            let version = editor.open_file(input.clone()).unwrap();
+            let make = |name: &str, workspace_id| DraftSnapshot::capture(&editor, version, format).unwrap()
+                .with_metadata(DraftRecoveryMetadata {
+                    workspace_id: Some(workspace_id), display_name: name.into(), dirty: true, captured_at_ms: 1,
+                });
+            let mut neighbor_editor = open();
+            let empty = neighbor_editor.create_document().unwrap();
+            let neighbor_version = neighbor_editor.replace_text(ReplaceText {
+                version: empty, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: G091_NEIGHBOR,
+            }).unwrap();
+            let neighbor = store.publish(None, &DraftSnapshot::capture(&neighbor_editor, neighbor_version, format).unwrap()
+                .with_metadata(DraftRecoveryMetadata {
+                    workspace_id: Some(workspace.get()), display_name: "다른 복구본".into(), dirty: true, captured_at_ms: 1,
+                })).unwrap();
+            let neighbor_path = fs::read_dir(&directory).unwrap().map(|item| item.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let neighbor_bytes = fs::read(&neighbor_path).unwrap();
+            thread::sleep(POLL_INTERVAL);
+            let target = store.publish(None, &make("폐기 대상", workspace.get())).unwrap();
+            assert_eq!(store.drafts().unwrap(), [target.clone(), neighbor.clone()]);
+            let target_path = fs::read_dir(&directory).unwrap().map(|item| item.unwrap().path())
+                .find(|path| *path != neighbor_path && path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let companion = target_path.with_extension("selection-v4");
+            let foreign = DraftRecovery::open(&foreign_dir).unwrap();
+            let selection = DraftTextBoxSelection::capture(BodyObjectAddress { anchor: BODY, control: 0 }, "합성", (0, 3));
+            foreign.publish(None, &make("외부 선택", other.get()).with_text_box_selection(selection)).unwrap();
+            let foreign_path = fs::read_dir(&foreign_dir).unwrap().map(|item| item.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let foreign_bytes = fs::read(foreign_path).unwrap();
+            let mut record = foreign_bytes.clone();
+            let payload_len = u64::from_le_bytes(record[52..60].try_into().unwrap()) as usize;
+            let offset = 92 + payload_len + 52;
+            record[8..10].copy_from_slice(&4_u16.to_le_bytes());
+            record.splice(offset..offset, 2_u32.to_le_bytes());
+            let hash = Sha256::digest([&record[..60], &record[92..]].concat());
+            record[60..92].copy_from_slice(&hash);
+            fs::write(&companion, &record).unwrap();
+            assert!(store.read(&target).unwrap().unwrap().captured_text_box_selection().is_none());
+            if format == DocumentFormat::Hwp {
+                record[60] ^= 1;
+                fs::write(&companion, &record).unwrap();
+            }
+            let window = show_test_window();
+            restore_g091_delete_fixture(&window, &location);
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
+            assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+            assert_eq!(run_discard_menu_with_remaining(window.hwnd, true, 1), 4);
+            assert_eq!(store.drafts().unwrap(), [neighbor]);
+            assert!(!target_path.exists());
+            assert_eq!(fs::read(&companion).unwrap(), record);
+            assert_eq!(fs::read(&neighbor_path).unwrap(), neighbor_bytes);
+            assert_eq!(fs::read(input).unwrap(), original);
+            drop(window);
+            clear_g091_delete_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        let result = Command::new(env::current_exe().unwrap()).args(["--exact", G091_DELETE_PROBE, "--nocapture"])
+            .env(G091_DELETE_ROOT, root.path()).output().unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn companion_delete_restart_probe() {
+    if env::var_os(G091_DELETE_ROOT).is_none() { return; }
+    super::window_tabs_test::on_worker_desktop(G091_DELETE_PROBE, || {
+        let root = PathBuf::from(env::var_os(G091_DELETE_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("jueony-g091-delete-"));
+        for ext in ["hwp", "hwpx"] {
+            let home = root.join(ext);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(home.clone()));
+            let profile = ProfileDirectory::from_local_app_data(&home, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+            let directory = profile.ensure().unwrap();
+            let store = DraftRecovery::open(&directory).unwrap();
+            let [id] = store.drafts().unwrap().try_into().unwrap();
+            assert_eq!(store.read(&id).unwrap().unwrap().metadata().unwrap().display_name, "다른 복구본");
+            assert_eq!(fs::read_dir(&directory).unwrap().filter_map(Result::ok)
+                .filter(|item| item.path().extension().is_some_and(|ext| ext == "selection-v4")).count(), 1);
+            let window = show_test_window();
+            restore_g091_delete_fixture(&window, &profile);
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, G091_NEIGHBOR);
+            assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+            drop(window);
+            clear_g091_delete_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn clear_g091_delete_quit() {
+    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+    let mut message = MSG::default();
+    unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn restore_g091_delete_fixture(window: &Window, location: &ProfileDirectory) {
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    unsafe extern "system" fn accept(owner: HWND, _: u32, timer: usize, _: u32) {
+        if let Some((dialog, button)) = find_recovery_yes(owner, std::process::id()) {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), Some(LPARAM(button.0 as isize)));
+            }
+        }
+    }
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), 0x399, 25, Some(accept)) }, 0);
+    window.state.restore_on_startup_with(window.hwnd, Ok(location.clone()));
+    let _ = unsafe { KillTimer(Some(window.hwnd), 0x399) };
+}
+
 #[test]
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
@@ -361,10 +509,16 @@ fn exercise_failed_discard(format: DocumentFormat, acl: bool) {
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn run_discard_menu(hwnd: HWND, succeeds: bool) -> u8 {
+    run_discard_menu_with_remaining(hwnd, succeeds, usize::from(!succeeds) as isize)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn run_discard_menu_with_remaining(hwnd: HWND, succeeds: bool, remaining: isize) -> u8 {
     use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
     DISCARD_DRIVER.set((0, 0));
     DISCARD_MANAGER.set(HWND::default());
     DISCARD_SUCCEEDS.set(succeeds);
+    DISCARD_REMAINING.set(remaining);
     let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
     assert_ne!(timer, 0);
     unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(super::MenuCommand::Recover as usize)), None); }
@@ -383,6 +537,7 @@ thread_local! {
     static DISCARD_DRIVER: std::cell::Cell<(u8, u16)> = const { std::cell::Cell::new((0, 0)) };
     static DISCARD_MANAGER: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
     static DISCARD_SUCCEEDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DISCARD_REMAINING: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -425,9 +580,9 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
             let mut status = [0_u16; 128];
             let count = unsafe { GetDlgItemTextW(manager, 531, &mut status) } as usize;
             let Ok(list) = (unsafe { GetDlgItem(Some(manager), 530) }) else { return };
-            let (message, remaining) = if DISCARD_SUCCEEDS.get() { ("폐기했습니다", 0) } else { ("복구 항목은 보존했습니다", 1) };
+            let message = if DISCARD_SUCCEEDS.get() { "폐기했습니다" } else { "복구 항목은 보존했습니다" };
             if String::from_utf16_lossy(&status[..count]).contains(message)
-                && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == remaining
+                && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == DISCARD_REMAINING.get()
                 && send(manager, IDCANCEL.0 as usize).is_ok()
             {
                 DISCARD_DRIVER.set((4, ticks));

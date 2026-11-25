@@ -249,7 +249,7 @@ impl DocumentFileSession<'_> {
     fn with_save_policy(
         &self, path: &Path, new_file: bool, save: impl FnOnce(&Path) -> Result<(), FileError>,
     ) -> Result<(), FileError> {
-        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+        use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let denied = |_| FileError::PermissionDenied;
         let directory = if let Some(directory) = super::workspace_session_fixture() {
             Some(directory)
@@ -267,10 +267,10 @@ impl DocumentFileSession<'_> {
         };
         let Some(directory) = directory else { return save(path) };
         let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
-        let Some(workspace) = store.state().active_workspace().and_then(|id| store.state().workspace(id)) else {
+        let workspaces = store.state().workspaces();
+        if !workspaces.iter().any(|workspace| workspace.work_root().is_some()) {
             return save(path);
-        };
-        let Some(root) = workspace.work_root() else { return save(path) };
+        }
         let canonical = if new_file {
             let parent = path.parent().ok_or(FileError::InvalidTarget)?;
             let name = path.file_name().ok_or(FileError::InvalidTarget)?;
@@ -278,9 +278,10 @@ impl DocumentFileSession<'_> {
         } else {
             self.preview.borrow().view_source()?.0
         };
-        let Ok(relative) = canonical.strip_prefix(root.directory()) else { return save(path) };
-        let relative = FolderRelativePath::parse(relative).map_err(|_| FileError::PermissionDenied)?;
-        let service = WorkspaceMutations::for_workspace(root, &directory, workspace.id())
+        let roots = workspaces.iter().filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+        let Some((owner, root, relative)) = save_owner(&canonical, roots).map_err(|_| FileError::PermissionDenied)?
+            else { return save(path) };
+        let service = WorkspaceMutations::for_workspace(root, &directory, owner)
             .map_err(|_| FileError::PermissionDenied)?;
         // Preserve the existing file adapter's error once policy has allowed it.
         if new_file {

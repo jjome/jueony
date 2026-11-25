@@ -9,6 +9,36 @@ use super::linked_folders::CheckedDirectory;
 
 type Decision = Prepared<(), Binding>;
 
+/// Find the connected owner of a canonical target independently of the active workspace.
+pub fn save_owner<'a>(
+    target: &Path, roots: impl IntoIterator<Item = (WorkspaceId, &'a WorkspaceRoot)>,
+) -> io::Result<Option<(WorkspaceId, &'a WorkspaceRoot, FolderRelativePath)>> {
+    use std::os::windows::ffi::OsStrExt;
+    windows::core::link!("kernel32.dll" "system" fn CompareStringOrdinal(
+        left: *const u16, left_len: i32, right: *const u16, right_len: i32, ignore_case: i32,
+    ) -> i32);
+    let equal = |left: &std::ffi::OsStr, right: &std::ffi::OsStr| {
+        let left: Vec<_> = left.encode_wide().collect();
+        let right: Vec<_> = right.encode_wide().collect();
+        unsafe { CompareStringOrdinal(left.as_ptr(), left.len() as i32, right.as_ptr(), right.len() as i32, 1) == 2 }
+    };
+    let mut owner = None;
+    for (id, root) in roots {
+        let mut parts = target.components();
+        if !root.directory().components().all(|part| {
+            parts.next().is_some_and(|next| equal(part.as_os_str(), next.as_os_str()))
+        }) {
+            continue;
+        }
+        if owner.is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "overlapping work roots"));
+        }
+        let relative = FolderRelativePath::parse(parts.as_path()).map_err(io::Error::other)?;
+        owner = Some((id, root, relative));
+    }
+    Ok(owner)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Binding {
     Target(PathBuf, Vec<LinkedFileIdentity>),
@@ -185,6 +215,48 @@ fn denied(error: crate::mutation_policy::Denial<Binding, io::Error>) -> io::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_owner_enforces_a_while_b_is_active_and_releases_detached_roots() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let a = scratch.path().join("A");
+        let b = scratch.path().join("B");
+        let profile = scratch.path().join("profile");
+        for path in [&a, &b, &profile] { std::fs::create_dir(path)?; }
+        let source = a.join("source.hwpx");
+        std::fs::write(&source, b"original")?;
+        let (root_a, _) = WorkspaceRoot::capture(&a).map_err(io::Error::other)?;
+        let (root_b, _) = WorkspaceRoot::capture(&b).map_err(io::Error::other)?;
+        let id_a: WorkspaceId = serde_json::from_str("1")?;
+        let id_b: WorkspaceId = serde_json::from_str("2")?;
+        let connected = [(id_b, &root_b), (id_a, &root_a)];
+        WorkspaceMutations::for_workspace(&root_a, &profile, id_a)?
+            .protect_directory(&FolderRelativePath::root(), true)?;
+        for (name, copy) in [("source.hwpx", false), ("copy.hwpx", true)] {
+            let candidate = root_a.directory().join(name);
+            let (owner, root, relative) = save_owner(&candidate, connected)?.unwrap();
+            assert_eq!(owner.get(), id_a.get());
+            let policy = WorkspaceMutations::for_workspace(root, &profile, owner)?;
+            if copy {
+                assert!(policy.prepare_copy(relative).is_err());
+            } else {
+                assert!(policy.prepare_edit(relative).is_err());
+            }
+        }
+        let allowed = root_b.directory().join("copy.hwpx");
+        let (owner, root, relative) = save_owner(&allowed, connected)?.unwrap();
+        let policy = WorkspaceMutations::for_workspace(root, &profile, owner)?;
+        policy.publish_copy(policy.prepare_copy(relative)?, b"allowed")?;
+        assert_eq!(std::fs::read(allowed)?, b"allowed");
+        assert_eq!(std::fs::read(&source)?, b"original");
+        assert!(!a.join("copy.hwpx").exists());
+        // Detaching A removes its route. The stored ID lock survives reattachment.
+        let canonical_source = source.canonicalize()?;
+        assert!(save_owner(&canonical_source, [(id_b, &root_b)])?.is_none());
+        let (owner, root, relative) = save_owner(&canonical_source, connected)?.unwrap();
+        assert!(WorkspaceMutations::for_workspace(root, &profile, owner)?.prepare_edit(relative).is_err());
+        Ok(())
+    }
 
     #[test]
     fn existing_save_replaces_file_only_when_policy_still_allows_it() -> io::Result<()> {

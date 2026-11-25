@@ -374,7 +374,7 @@ impl Locks {
     pub fn request(&mut self, access: Access, synchronous: bool, application_busy: bool) -> LockAction {
         if self.held.is_none() && !application_busy && (synchronous || self.pending.is_none()) {
             self.held = Some(access);
-            self.pending = None;
+            // Only grant_pending consumes a request already promised asynchronously.
             LockAction::Grant
         } else if synchronous {
             LockAction::DenySync
@@ -570,6 +570,19 @@ mod tests {
         assert!(store.pending_edit(committed, FIRST).unwrap().is_none());
         let restored = editor.undo(committed).unwrap();
         assert_eq!(editor.paragraph(restored, FIRST).unwrap(), "");
+    }
+
+    #[test]
+    fn synchronous_read_preserves_the_queued_composition_write() {
+        let mut locks = Locks::default();
+        assert_eq!(locks.request(Access::ReadWrite, false, true), LockAction::Queue);
+        assert_eq!(locks.request(Access::Read, true, false), LockAction::Grant);
+        assert!(locks.holds(Access::Read));
+        assert!(!locks.holds(Access::ReadWrite));
+        locks.release();
+        assert_eq!(locks.grant_pending(), Some(Access::ReadWrite));
+        locks.release();
+        assert_eq!(locks.grant_pending(), None);
     }
 
     #[test]

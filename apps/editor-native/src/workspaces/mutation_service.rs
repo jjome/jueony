@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::mutation_lock_store::{MutationLockStore, MutationLocks};
 use crate::mutation_policy::{Endpoint, Operation, Prepared};
 
-use super::{FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot};
+use super::{FolderRelativePath, LinkedFileIdentity, OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceId, WorkspaceRoot};
+use super::linked_folders::CheckedDirectory;
 
 type Decision = Prepared<(), Binding>;
 
@@ -18,6 +19,7 @@ pub struct WorkspaceMutations<'a> {
     root: &'a WorkspaceRoot,
     policy_directory: PathBuf,
     locks: MutationLockStore,
+    _profile_guard: Option<CheckedDirectory>,
 }
 
 pub struct PreparedWorkspaceEdit {
@@ -36,7 +38,22 @@ impl<'a> WorkspaceMutations<'a> {
     /// The policy directory must be the private directory of the active workspace.
     pub fn new(root: &'a WorkspaceRoot, policy_directory: PathBuf) -> io::Result<Self> {
         let locks = MutationLockStore::new(policy_directory.clone())?;
-        Ok(Self { root, policy_directory, locks })
+        Ok(Self { root, policy_directory, locks, _profile_guard: None })
+    }
+
+    pub fn for_workspace(root: &'a WorkspaceRoot, profile: &Path, workspace: WorkspaceId) -> io::Result<Self> {
+        let profile_guard = CheckedDirectory::open_for_store(profile).map_err(io::Error::other)?;
+        let directory = profile_guard.canonical_path().map_err(io::Error::other)?
+            .join(format!("mutation-locks-{}", workspace.get()));
+        match std::fs::create_dir(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let guard = CheckedDirectory::open_for_store(&directory).map_err(io::Error::other)?;
+        let mut service = Self::new(root, guard.canonical_path().map_err(io::Error::other)?)?;
+        service._profile_guard = Some(guard);
+        Ok(service)
     }
 
     pub fn protect_file(&self, relative: &FolderRelativePath, protect: bool) -> io::Result<()> {
@@ -47,6 +64,12 @@ impl<'a> WorkspaceMutations<'a> {
     pub fn protect_directory(&self, relative: &FolderRelativePath, protect: bool) -> io::Result<()> {
         let directory = self.root.resolve(relative).map_err(io::Error::other)?;
         self.locks.set_protected(directory.target_handle().map_err(io::Error::other)?, protect)
+    }
+
+    pub fn directory_is_protected(&self, relative: &FolderRelativePath) -> io::Result<bool> {
+        let directory = self.root.resolve(relative).map_err(io::Error::other)?;
+        let scopes = directory.mutation_scopes().map_err(io::Error::other)?;
+        self.locks.with_policy(|locks| Ok(locks.protecting(scopes).is_some()))
     }
 
     pub fn prepare_edit(&self, relative: FolderRelativePath) -> io::Result<PreparedWorkspaceEdit> {
@@ -140,6 +163,27 @@ fn denied(error: crate::mutation_policy::Denial<Binding, io::Error>) -> io::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_root_lock_reopens_and_is_isolated_by_workspace() -> io::Result<()> {
+        let profile = tempfile::tempdir()?;
+        let folder = tempfile::tempdir()?;
+        let (root, _) = WorkspaceRoot::capture(folder.path()).map_err(io::Error::other)?;
+        let one: WorkspaceId = serde_json::from_str("1")?;
+        let two: WorkspaceId = serde_json::from_str("2")?;
+        let root_path = FolderRelativePath::root();
+        let first = || WorkspaceMutations::for_workspace(&root, profile.path(), one);
+        first()?.protect_directory(&root_path, true)?;
+        assert!(first()?.directory_is_protected(&root_path)?);
+        assert!(!WorkspaceMutations::for_workspace(&root, profile.path(), two)?
+            .directory_is_protected(&root_path)?);
+        first()?.protect_directory(&root_path, false)?;
+        assert!(!first()?.directory_is_protected(&root_path)?);
+        let state = profile.path().join("mutation-locks-1/mutation-locks.json");
+        std::fs::write(state, b"{")?;
+        assert!(first()?.directory_is_protected(&root_path).is_err());
+        Ok(())
+    }
 
     #[test]
     fn late_ancestor_lock_blocks_edit_and_copy_after_reopen() -> io::Result<()> {

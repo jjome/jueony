@@ -14,13 +14,27 @@ pub(crate) struct PageHideTarget {
 
 impl PageHideTarget {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |flags: PageHideFlags| {
-            let value = |hidden| if hidden { "감춤" } else { "표시" };
-            format!("{}쪽 · 머리말 {}, 꼬리말 {}, 바탕쪽 {}, 테두리 {}, 채우기 {}, 쪽 번호 {}",
-                self.plan.page() + 1, value(flags.header), value(flags.footer), value(flags.master_page),
-                value(flags.border), value(flags.fill), value(flags.page_number))
-        };
-        AgentReviewText { before: describe(self.plan.flags()), after: describe(self.flags), changed: 1 }
+        let anchor = self.plan.paragraph();
+        let scope = format!("{}쪽 · {}구역 · 본문 {}문단", self.plan.page() + 1, anchor.section + 1, anchor.index + 1);
+        let mut before = scope.clone();
+        let mut after = scope;
+        let current = self.plan.flags();
+        let proposed = self.flags;
+        let value = |hidden| if hidden { "감춤" } else { "표시" };
+        for (name, old, new) in [
+            ("머리말", current.header, proposed.header),
+            ("꼬리말", current.footer, proposed.footer),
+            ("바탕쪽", current.master_page, proposed.master_page),
+            ("테두리", current.border, proposed.border),
+            ("채우기", current.fill, proposed.fill),
+            ("쪽 번호", current.page_number, proposed.page_number),
+        ] {
+            if old != new {
+                before.push_str(&format!("\n{name} {}", value(old)));
+                after.push_str(&format!("\n{name} {}", value(new)));
+            }
+        }
+        AgentReviewText { before, after, changed: 1 }
     }
 
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {

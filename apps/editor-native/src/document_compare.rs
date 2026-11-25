@@ -200,8 +200,12 @@ impl DocumentComparison {
             ComparisonSide::After => (after_editor, &self.after),
         };
         let Some(location) = self.selected_location(snapshot, side, selection) else { return Ok(None) };
-        editor.source_text(snapshot.version, location)
-            .map_err(|error| DocumentCompareError::Unreadable { side, error })?;
+        // A compared cell was validated as a logical start at these exact revisions.
+        // The generic source reader deliberately excludes merged cells.
+        if let DocumentSourceLocation::Body(_) = location {
+            editor.source_text(snapshot.version, location)
+                .map_err(|error| DocumentCompareError::Unreadable { side, error })?;
+        }
         Ok(Some(ComparisonDestination { side, version: snapshot.version, location }))
     }
 
@@ -266,12 +270,17 @@ pub fn compare_documents(
     compare(before_editor, before, after_editor, after, false)
 }
 
+/// Also compares a sole non-nested table when its logical grid and spans are identical.
 pub fn compare_documents_with_flat_table(
     before_editor: &Jueony, before: DocumentVersion,
     after_editor: &Jueony, after: DocumentVersion,
 ) -> Result<DocumentComparison, DocumentCompareError> {
     compare(before_editor, before, after_editor, after, true)
 }
+
+#[cfg(test)]
+#[path = "document_compare_merged_tests.rs"]
+mod merged_tests;
 
 fn compare(
     before_editor: &Jueony, before: DocumentVersion,
@@ -373,8 +382,6 @@ struct Snapshot {
     owner: Arc<()>,
     version: DocumentVersion,
     paragraphs: Vec<ComparedParagraph>,
-    first_table: Option<TableAddress>,
-    multiple_tables: bool,
     remaining_text_bytes: usize,
 }
 
@@ -386,18 +393,11 @@ impl Snapshot {
         let locations = editor.source_locations(version).map_err(lookup)?;
         let mut paragraphs = Vec::new();
         let mut remaining = text_budget;
-        let mut first_table = None;
-        let mut multiple_tables = false;
         for (index, location) in locations.enumerate() {
             if index == MAX_SOURCE_LOCATIONS {
                 return Err(DocumentCompareError::TooManyLocations(side));
             }
-            let DocumentSourceLocation::Body(address) = location else {
-                let DocumentSourceLocation::Cell(cell) = location else { continue };
-                let first = first_table.get_or_insert(cell.table);
-                multiple_tables |= *first != cell.table;
-                continue;
-            };
+            let DocumentSourceLocation::Body(address) = location else { continue };
             if paragraphs.len() == MAX_BODY_PARAGRAPHS {
                 return Err(DocumentCompareError::TooManyParagraphs(side));
             }
@@ -408,7 +408,7 @@ impl Snapshot {
             remaining -= text.len();
             paragraphs.push(ComparedParagraph { address, text: text.to_owned() });
         }
-        Ok(Self { owner, version, paragraphs, first_table, multiple_tables, remaining_text_bytes: remaining })
+        Ok(Self { owner, version, paragraphs, remaining_text_bytes: remaining })
     }
 
     fn validate(&self, editor: &Jueony, side: ComparisonSide) -> Result<(), DocumentCompareError> {
@@ -425,39 +425,34 @@ fn compare_flat_table(
     before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
 ) -> Result<FlatTableComparison, DocumentCompareError> {
     use FlatTableComparison::{Matched, Unavailable};
-    let Some(table) = before.first_table.filter(|table| Some(*table) == after.first_table) else {
-        return Ok(Unavailable);
-    };
-    if before.multiple_tables || after.multiple_tables {
+    let left = before_editor.comparison_source_table(before.version, MAX_BODY_PARAGRAPHS)
+        .map_err(|error| DocumentCompareError::Unreadable { side: ComparisonSide::Before, error })?;
+    let right = after_editor.comparison_source_table(after.version, MAX_BODY_PARAGRAPHS)
+        .map_err(|error| DocumentCompareError::Unreadable { side: ComparisonSide::After, error })?;
+    let (Some(left), Some(right)) = (left, right) else { return Ok(Unavailable) };
+    let shape = |cell: &rhwp_wrap::ComparisonSourceCell<'_>| (cell.start, cell.span, cell.paragraphs.len());
+    if left.address != right.address || left.dimensions != right.dimensions
+        || !left.cells.iter().map(shape).eq(right.cells.iter().map(shape))
+    {
         return Ok(Unavailable);
     }
-    let sides = [(before_editor, before, ComparisonSide::Before), (after_editor, after, ComparisonSide::After)];
-    let size = |(editor, snapshot, side): (&Jueony, &Snapshot, ComparisonSide)| {
-        editor.flat_source_table_size(snapshot.version, table, MAX_BODY_PARAGRAPHS)
-            .map_err(|error| DocumentCompareError::Unreadable { side, error })
-    };
-    let after_size = size(sides[1])?;
-    let Some((rows, columns)) = size(sides[0])?.filter(|dimensions| Some(*dimensions) == after_size) else {
-        return Ok(Unavailable);
-    };
+    let table = crate::adapters::app_table(left.address);
     let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];
     let mut changes = Vec::new();
-    for row in 0..rows {
-        for column in 0..columns {
+    for (left, right) in left.cells.into_iter().zip(right.cells) {
+        for (index, (parts, side)) in [(&left.paragraphs, ComparisonSide::Before), (&right.paragraphs, ComparisonSide::After)].into_iter().enumerate() {
+            let bytes_left = remaining[index].checked_sub(parts.len() - 1).and_then(|budget| {
+                parts.iter().try_fold(budget, |remaining, part| remaining.checked_sub(part.len()))
+            });
+            let Some(bytes_left) = bytes_left else {
+                return Ok(FlatTableComparison::TextBudgetExceeded(side));
+            };
+            remaining[index] = bytes_left;
+        }
+        if left.paragraphs != right.paragraphs {
+            let (row, column) = left.start;
             let address = CellParagraph { table, row, column, paragraph: 0 };
-            let location = DocumentSourceLocation::Cell(address);
-            let left = before_editor.source_text(before.version, location);
-            let right = after_editor.source_text(after.version, location);
-            let (Ok(left), Ok(right)) = (left, right) else { return Ok(Unavailable) };
-            for (index, (text, side)) in [(left, ComparisonSide::Before), (right, ComparisonSide::After)].into_iter().enumerate() {
-                let Some(bytes_left) = remaining[index].checked_sub(text.len()) else {
-                    return Ok(FlatTableComparison::TextBudgetExceeded(side));
-                };
-                remaining[index] = bytes_left;
-            }
-            if left != right {
-                changes.push(ComparedCell { address, before: left.to_owned(), after: right.to_owned() });
-            }
+            changes.push(ComparedCell { address, before: left.paragraphs.join("\n"), after: right.paragraphs.join("\n") });
         }
     }
     Ok(Matched { table, changes })

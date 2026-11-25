@@ -696,8 +696,8 @@ impl DocumentEngine for RhwpWrap {
         Ok(position.map(|at| CellTextPosition { paragraph: app_cell(at.paragraph), byte: at.byte }))
     }
 
-    fn flat_source_table_size(&self, document: &Document, table: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
-        document.flat_source_table_size(engine_table(table), max_cells)
+    fn comparison_source_table<'a>(&self, document: &'a Document, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'a>> {
+        document.comparison_source_table(max_cells)
     }
 
     fn source_locations<'a>(&self, document: &'a Document) -> impl Iterator<Item = DocumentSourceLocation> + 'a {

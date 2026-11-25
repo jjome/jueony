@@ -443,8 +443,8 @@ impl Jueony {
         self.host.set_paragraph_numbering(version, paragraph, numbering)
     }
 
-    pub(crate) fn flat_source_table_size(&self, version: DocumentVersion, table: TableAddress, max_cells: usize) -> Result<Option<(u16, u16)>, DocumentError> {
-        self.host.flat_source_table_size(version, table, max_cells)
+    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
+        self.host.comparison_source_table(version, max_cells)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.

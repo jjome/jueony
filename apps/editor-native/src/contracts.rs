@@ -317,7 +317,7 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn flat_source_table_size(&self, _document: &Self::Document, _table: TableAddress, _max_cells: usize) -> Option<(u16, u16)> {
+    fn comparison_source_table<'a>(&self, _document: &'a Self::Document, _max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'a>> {
         None
     }
 

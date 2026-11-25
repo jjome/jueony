@@ -2,7 +2,8 @@ use ::rhwp::model::{control::Control, paragraph::Paragraph, table::Cell};
 
 use super::{body_paragraph, body_table, has_unmapped_annotations, resolve_cell_paragraph,
     supports_plain_body_edit, unmerged_cell, EngineDocument};
-use crate::{BodyParagraph, CellParagraph, DocumentSourceLocation, EditDocumentError, SourceReadError, TableAddress};
+use crate::{BodyParagraph, CellParagraph, ComparisonSourceCell, ComparisonSourceTable,
+    DocumentSourceLocation, EditDocumentError, SourceReadError, TableAddress};
 
 impl EngineDocument {
     pub(crate) fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
@@ -19,25 +20,73 @@ impl EngineDocument {
     }
 
     pub(crate) fn flat_source_table_size(&self, address: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
+        let table = self.comparison_table_at(address, max_cells)?;
+        table.cells.iter().all(|cell| cell.span == (1, 1)).then_some(table.dimensions)
+    }
+
+    pub(crate) fn comparison_source_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
+        let mut tables = self.core.document().sections.iter().enumerate().flat_map(|(section, source)| {
+            source.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
+                host.controls.iter().enumerate().filter_map(move |(control, node)| {
+                    matches!(node, Control::Table(_)).then_some(TableAddress {
+                        anchor: BodyParagraph { section, paragraph }, control,
+                    })
+                })
+            })
+        });
+        let address = tables.next()?;
+        if tables.next().is_some() {
+            return None;
+        }
+        self.comparison_table_at(address, max_cells)
+    }
+
+    fn comparison_table_at(&self, address: TableAddress, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
         let host = body_paragraph(&self.core, address.anchor)?;
         let table = body_table(&self.core, address)?;
         let (rows, columns) = (table.row_count, table.col_count);
         let cells = usize::from(rows) * usize::from(columns);
         if !supports_table_sources(host) || table.common.locked || cells == 0 || cells > max_cells
-            || table.cells.len() != cells || host.controls.iter().filter(|control| matches!(control, Control::Table(_))).count() != 1
+            || table.cells.len() > cells || host.controls.iter().filter(|control| matches!(control, Control::Table(_))).count() != 1
         {
             return None;
         }
-        let mut seen = std::collections::HashSet::with_capacity(cells);
-        for cell in &table.cells {
-            if cell.row >= rows || cell.col >= columns || cell.row_span != 1 || cell.col_span != 1
-                || !seen.insert((cell.row, cell.col)) || !supports_cell_source(cell)
-                || !matches!(cell.paragraphs.as_slice(), [paragraph] if supports_cell_paragraph_source(paragraph))
+        let mut covered = vec![false; cells];
+        let mut logical = Vec::with_capacity(table.cells.len());
+        let mut remaining_paragraphs = max_cells;
+        for (cell_index, cell) in table.cells.iter().enumerate() {
+            let row_end = cell.row.checked_add(cell.row_span)?;
+            let column_end = cell.col.checked_add(cell.col_span)?;
+            if row_end > rows || column_end > columns || cell.row_span == 0 || cell.col_span == 0
+                || !supports_cell_source(cell) || cell.paragraphs.is_empty()
+                || (cell.row_span == 1 && cell.col_span == 1 && cell.paragraphs.len() != 1)
             {
                 return None;
             }
+            remaining_paragraphs = remaining_paragraphs.checked_sub(cell.paragraphs.len())?;
+            if !cell.paragraphs.iter().all(supports_cell_paragraph_source) {
+                return None;
+            }
+            for row in cell.row..row_end {
+                for column in cell.col..column_end {
+                    let index = usize::from(row) * usize::from(columns) + usize::from(column);
+                    if table.cell_index_at(row, column) != Some(cell_index)
+                        || std::mem::replace(&mut covered[index], true)
+                    {
+                        return None;
+                    }
+                }
+            }
+            logical.push(ComparisonSourceCell {
+                start: (cell.row, cell.col), span: (cell.row_span, cell.col_span),
+                paragraphs: cell.paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect(),
+            });
         }
-        Some((rows, columns))
+        if !covered.into_iter().all(|slot| slot) {
+            return None;
+        }
+        logical.sort_unstable_by_key(|cell| cell.start);
+        Some(ComparisonSourceTable { address, dimensions: (rows, columns), cells: logical })
     }
 
     pub(crate) fn source_text(&self, location: DocumentSourceLocation) -> Result<&str, SourceReadError> {

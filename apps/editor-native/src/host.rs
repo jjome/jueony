@@ -352,8 +352,8 @@ impl Host {
         self.editing.paragraph(doc, paragraph)
     }
 
-    pub(crate) fn flat_source_table_size(&self, version: DocumentVersion, table: TableAddress, max_cells: usize) -> Result<Option<(u16, u16)>, DocumentError> {
-        Ok(self.editing.flat_source_table_size(self.current_document(version)?, table, max_cells))
+    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
+        Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
     pub(crate) fn source_locations(

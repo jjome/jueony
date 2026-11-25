@@ -330,6 +330,18 @@ pub struct TableAddress {
     pub control: usize,
 }
 
+pub struct ComparisonSourceTable<'a> {
+    pub address: TableAddress,
+    pub dimensions: (u16, u16),
+    pub cells: Vec<ComparisonSourceCell<'a>>,
+}
+
+pub struct ComparisonSourceCell<'a> {
+    pub start: (u16, u16),
+    pub span: (u16, u16),
+    pub paragraphs: Vec<&'a str>,
+}
+
 /// One step from a table through a cell paragraph to a nested table control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NestedTableOwner {
@@ -1231,6 +1243,11 @@ impl Document {
     /// Shape of an exact plain top-level table with one canonical text paragraph per cell.
     pub fn flat_source_table_size(&self, address: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
         self.inner.flat_source_table_size(address, max_cells)
+    }
+
+    /// Read the sole body table when its logical cell rectangles tile the grid exactly.
+    pub fn comparison_source_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
+        self.inner.comparison_source_table(max_cells)
     }
 
     /// Present direct tables at their host paragraph in control order, then

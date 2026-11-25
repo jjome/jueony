@@ -106,7 +106,7 @@
 
 **PDF·미리보기·인쇄**
 
-선택 PDF·미리보기·GDI 1·2·4쪽 인쇄. Poppler에서 A4 세로·Letter 가로 PDF 6개 치수와 한영 텍스트 순서, 원본·대상 보존을 검증. 물리 프린터와 실제 한글 비교 진행 중. `81d2abc5`로 문서 쪽 기준 홀짝 필터와 역순을 순서 지정 인쇄 및 2·4쪽 모아 인쇄에 통합했다. 격리 Win32 모달의 선택·취소, 메모리 GDI의 배치·빈 슬롯이 통과했다. 물리 출력 대기.
+선택 PDF·미리보기·GDI 1·2·4쪽 인쇄. Poppler에서 A4 세로·Letter 가로 PDF 6개 치수와 한영 텍스트 순서, 원본·대상 보존을 검증. 물리 프린터와 실제 한글 비교 진행 중. `81d2abc5`로 문서 쪽 기준 홀짝 필터와 역순을 순서 지정 인쇄 및 2·4쪽 모아 인쇄에 통합했다. 격리 Win32 모달의 선택·취소, 메모리 GDI의 배치·빈 슬롯이 통과했다. 물리 출력 대기. 26b3b61d 정규 GUI에서 동일 합성 표 HWP와 HWPX를 일반 PDF로 내보냈다. A4 한 쪽, 표 네 셀과 후속 본문, 두 PDF 바이트 일치 및 원본 지문 보존을 확인했다. [정규 GUI PDF 내보내기](evidence/native-rust/nr-07-26b3b61d-installed-pdf-export.md)
 
 [Windows PDF 출력](evidence/native-rust/nr-07-wrapper-pdf-windows.md) · [HWP/HWPX PDF 치수·텍스트 독립 검수](evidence/native-rust/nr-07-cli-pdf-poppler.md) · [Windows 모아 인쇄](../apps/editor-native/.dosa/print_workflow.md)
 
@@ -114,7 +114,7 @@
 
 **새 문서 한글 2024 비교**
 
-Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기. 26b3b61d 정규 GUI의 HWP·HWPX 표 문서에서 PDF 내보내기 취소 뒤 탭·원본·작업 사본을 보존했다. 수락 경로 탐색에서 HWP PDF 미생성을 관찰했고 독립 한글 2024는 실행하지 못했다. [정규 PDF 내보내기 취소 검증](evidence/native-rust/nr-08-26b3b61d-installed-pdf-export-cancel.md)
+Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기. 26b3b61d 정규 GUI의 HWP·HWPX 표 문서에서 PDF 내보내기 취소 뒤 탭·원본·작업 사본을 보존했다. 수락 경로 탐색에서 HWP PDF 미생성을 관찰했고 독립 한글 2024는 실행하지 못했다. [정규 PDF 내보내기 취소 검증](evidence/native-rust/nr-08-26b3b61d-installed-pdf-export-cancel.md) Windows 절대 경로로 정규화해 이전 내보내기 실패 조건을 해소했다. 같은 설치판에서 두 형식 모두 PDF를 만들었다. 독립 한글 2024 검수는 후속이다. [양형식 PDF 성공](evidence/native-rust/nr-07-26b3b61d-installed-pdf-export.md)
 
 [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md)
 

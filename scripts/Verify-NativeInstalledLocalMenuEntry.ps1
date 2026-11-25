@@ -8,12 +8,17 @@ param(
     [Parameter(Mandatory)][string]$SearchText,
     [switch]$SkipSelectionRead,
     [string[]]$RefreshDocuments,
-    [string[]]$RefreshParagraphs
+    [string[]]$RefreshParagraphs,
+    [switch]$MixedAutoRefresh
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (($RefreshDocuments -or $RefreshParagraphs) -and
+if ($MixedAutoRefresh -and ($Documents.Count -ne 2 -or @($RefreshDocuments).Count -ne 1 -or
+    @($RefreshParagraphs).Count -ne 3 -or !$SkipSelectionRead)) {
+    throw 'Mixed automatic refresh requires two sources, one revision, three paragraphs, and SkipSelectionRead.'
+}
+if (!$MixedAutoRefresh -and ($RefreshDocuments -or $RefreshParagraphs) -and
     ($Documents.Count -ne 1 -or @($RefreshDocuments).Count -ne 2 -or @($RefreshParagraphs).Count -ne 3)) {
     throw 'Automatic refresh requires one source, two revisions, and their three expected paragraphs.'
 }
@@ -63,6 +68,15 @@ public static class InstalledLocalMenu {
         if (list == IntPtr.Zero || SendMessageW(list, LB_GETCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt64() != 1) return false;
         uint message = multiSelect ? LB_SETSEL : LB_SETCURSEL;
         if (SendMessageW(list, message, new IntPtr(multiSelect ? 1 : 0), IntPtr.Zero).ToInt64() < 0) return false;
+        return PostMessageW(dialog, WM_COMMAND, new IntPtr((LBN_SELCHANGE << 16) | id), list);
+    }
+    public static bool SelectPair(IntPtr dialog, int id, int row) {
+        var list = GetDlgItem(dialog, id);
+        if (list == IntPtr.Zero || SendMessageW(list, LB_GETCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt64() != 2) return false;
+        if (row < 0) {
+            if (SendMessageW(list, LB_SETSEL, new IntPtr(1), new IntPtr(-1)).ToInt64() < 0 ||
+                SendMessageW(list, 0x0190, IntPtr.Zero, IntPtr.Zero).ToInt64() != 2) return false;
+        } else if (SendMessageW(list, LB_SETCURSEL, new IntPtr(row), IntPtr.Zero).ToInt64() < 0) return false;
         return PostMessageW(dialog, WM_COMMAND, new IntPtr((LBN_SELCHANGE << 16) | id), list);
     }
     public static bool ButtonEnabled(IntPtr dialog, int id) {
@@ -116,7 +130,7 @@ function Wait-DialogClosed([IntPtr]$Dialog) {
         Start-Sleep -Milliseconds 100
     }
 }
-function Confirm-RefreshParagraph([IntPtr]$Dialog, [string]$Expected, [switch]$Invalidate) {
+function Confirm-RefreshParagraph([IntPtr]$Dialog, [string]$Expected, [switch]$Invalidate, [int]$PairRow = -1) {
     $deadline = [DateTime]::UtcNow.AddSeconds(25)
     if ($Invalidate) {
         while ([InstalledLocalMenu]::ButtonEnabled($Dialog,117)) {
@@ -124,7 +138,8 @@ function Confirm-RefreshParagraph([IntPtr]$Dialog, [string]$Expected, [switch]$I
             Start-Sleep -Milliseconds 100
         }
     }
-    while (![InstalledLocalMenu]::SelectOnlyRow($Dialog,109,$false)) {
+    while (!$(if ($PairRow -lt 0) { [InstalledLocalMenu]::SelectOnlyRow($Dialog,109,$false) }
+        else { [InstalledLocalMenu]::SelectPair($Dialog,109,$PairRow) })) {
         if ([DateTime]::UtcNow -ge $deadline) { throw "A single citation did not publish. Status: $([JueonyPortableQa.Menu]::DialogText($Dialog,100))" }
         Start-Sleep -Milliseconds 100
     }
@@ -141,13 +156,18 @@ function Confirm-RefreshParagraph([IntPtr]$Dialog, [string]$Expected, [switch]$I
         Start-Sleep -Milliseconds 100
     } while ($true)
 }
-foreach ($source in Get-FileHash -LiteralPath $Documents) {
+$inputs = @(Get-FileHash -LiteralPath $Documents)
+foreach ($source in $(if ($MixedAutoRefresh) { $inputs[0] } else { $inputs })) {
     $extension = [IO.Path]::GetExtension($source.Path)
     $copy = Join-Path $scratch ([IO.Path]::GetFileName($source.Path))
     [IO.File]::Copy($source.Path,$copy)
     $linkedDirectory = (New-Item -ItemType Directory -Path (Join-Path $scratch "linked$extension")).FullName
     $reference = Join-Path $linkedDirectory ([IO.Path]::GetFileName($source.Path))
     [IO.File]::Copy($source.Path,$reference)
+    if ($MixedAutoRefresh) {
+        $neighbor = Join-Path $linkedDirectory ([IO.Path]::GetFileName($inputs[1].Path))
+        [IO.File]::Copy($inputs[1].Path,$neighbor)
+    }
     @{ schema=1; state=@{ revision=1; next_id=4; active_workspace=1; workspaces=@(@{
         id=1; name='합성 업무'; active_thread=2; threads=@(@{id=2; title='합성 채팅'; messages=@()});
         linked_folders=@(@{id=3; directory=('\\?\' + $linkedDirectory)})
@@ -204,8 +224,10 @@ foreach ($source in Get-FileHash -LiteralPath $Documents) {
         }
         [JueonyPortableQa.Menu]::Invoke($owner,'참고 자료와 AI 요청')
         $browser = Wait-EditorWindow $editor '연결된 참고 문서 선택'
-        if ([JueonyPortableQa.Menu]::Owner($browser) -ne $owner -or ![InstalledLocalMenu]::SelectOnlyRow($browser,103,$true)) {
-            throw 'Linked source browser is missing its one synthetic file or has the wrong owner.'
+        if ([JueonyPortableQa.Menu]::Owner($browser) -ne $owner -or
+            !$(if ($MixedAutoRefresh) { [InstalledLocalMenu]::SelectPair($browser,103,-1) }
+                else { [InstalledLocalMenu]::SelectOnlyRow($browser,103,$true) })) {
+            throw 'Linked source browser has the wrong owner or could not select the expected synthetic files.'
         }
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         while (![InstalledLocalMenu]::ClickButton($browser,1)) {
@@ -219,14 +241,27 @@ foreach ($source in Get-FileHash -LiteralPath $Documents) {
         if (![InstalledLocalMenu]::ClickButton($citation,108)) { throw 'Linked citation search button was unavailable.' }
         if ($RefreshDocuments) {
             $revisions = @(Get-FileHash -LiteralPath $RefreshDocuments)
-            Confirm-RefreshParagraph $citation $RefreshParagraphs[0]
+            if ($MixedAutoRefresh) {
+                Confirm-RefreshParagraph $citation $RefreshParagraphs[1] -PairRow 1
+                Confirm-RefreshParagraph $citation $RefreshParagraphs[0] -PairRow 0
+            } else { Confirm-RefreshParagraph $citation $RefreshParagraphs[0] }
             "Initial manual search and read-only original: $($RefreshParagraphs[0])"
             for ($index = 0; $index -lt $revisions.Count; $index++) {
                 $change = [Diagnostics.Stopwatch]::StartNew()
-                [IO.File]::WriteAllBytes($reference,[IO.File]::ReadAllBytes($revisions[$index].Path))
+                if ($MixedAutoRefresh) {
+                    $staged = Join-Path $linkedDirectory 'replacement.tmp'
+                    [IO.File]::Copy($revisions[$index].Path,$staged)
+                    [IO.File]::Replace($staged,$reference,(Join-Path $linkedDirectory 'previous.tmp'))
+                } else { [IO.File]::WriteAllBytes($reference,[IO.File]::ReadAllBytes($revisions[$index].Path)) }
                 if ((Get-FileHash -LiteralPath $reference).Hash -cne $revisions[$index].Hash) { throw 'Replacement bytes differ.' }
-                Confirm-RefreshParagraph $citation $RefreshParagraphs[$index + 1] -Invalidate
-                "Automatic refresh $($index + 1), $($change.ElapsedMilliseconds) ms, read-only original: $($RefreshParagraphs[$index + 1])"
+                if ($MixedAutoRefresh) {
+                    Confirm-RefreshParagraph $citation $RefreshParagraphs[2] -Invalidate -PairRow 0
+                    Confirm-RefreshParagraph $citation $RefreshParagraphs[1] -PairRow 1
+                    "PASS same search window published exactly two read-only originals, 303 and unchanged 202, in $($change.ElapsedMilliseconds) ms."
+                } else {
+                    Confirm-RefreshParagraph $citation $RefreshParagraphs[$index + 1] -Invalidate
+                    "Automatic refresh $($index + 1), $($change.ElapsedMilliseconds) ms, read-only original: $($RefreshParagraphs[$index + 1])"
+                }
             }
             [JueonyPortableQa.Menu]::Command($citation,2)
             Wait-DialogClosed $citation
@@ -269,9 +304,15 @@ foreach ($source in Get-FileHash -LiteralPath $Documents) {
         (Get-FileHash -LiteralPath $reference).Hash -ne $expectedReferenceHash -or
         (Get-FileHash -LiteralPath $workspace).Hash -ne $workspaceHash) { throw 'A protected input or workspace changed.' }
     if ($RefreshDocuments) {
+        if ($MixedAutoRefresh -and ((Get-FileHash -LiteralPath $neighbor).Hash -ne $inputs[1].Hash -or
+            (Get-FileHash -LiteralPath $inputs[1].Path).Hash -ne $inputs[1].Hash)) { throw 'The unchanged source differs.' }
         foreach ($revision in $revisions) {
             if ((Get-FileHash -LiteralPath $revision.Path).Hash -cne $revision.Hash) { throw 'A revision fixture changed.' }
         }
-        'PASS editor exited 0 and original, editor copy, both revision fixtures, latest linked file, and profile hashes matched.'
+        if ($MixedAutoRefresh) {
+            'PASS editor exited 0 and protected input, revision, linked file, and profile hashes matched.'
+        } else {
+            'PASS editor exited 0 and original, editor copy, both revision fixtures, latest linked file, and profile hashes matched.'
+        }
     }
 }

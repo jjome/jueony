@@ -61,6 +61,15 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "나눌 HWP 또는 HWPX 표의 둘째 행 셀을 선택하세요.");
         };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "잠긴 문서는 편집할 수 없습니다.");
+        }
+        let current_source = self.preview.borrow().view_source();
+        let source = match current_source {
+            Ok(source) => Some(source),
+            Err(jueony_editor_native::FileError::NoFileBinding) => None,
+            Err(_) => return self.set_notice(hwnd, "원본 문서를 다시 여세요."),
+        };
         self.file_prompt.set(true);
         let answer = unsafe {
             MessageBoxW(Some(hwnd), w!("선택한 행 위에서 표를 두 개로 나눌까요?"),
@@ -73,10 +82,23 @@ impl WindowState {
         if tab != self.active_document_tab() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "표를 선택했을 때의 대상이 변경되었습니다.");
         }
-        self.run_edit_key(hwnd, |preview| match preview.split_selected_table_at_row(target) {
-            Ok(()) => (),
-            Err(DocumentError::StaleVersion) => preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다."),
-            Err(_) => preview.show_notice("선택한 표는 이 위치에서 나눌 수 없습니다."),
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "잠긴 문서는 편집할 수 없습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            let unchanged = match preview.view_source() {
+                Ok(current) => Some(&current) == source.as_ref(),
+                Err(jueony_editor_native::FileError::NoFileBinding) => source.is_none(),
+                Err(_) => false,
+            };
+            if !unchanged {
+                return preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다.");
+            }
+            match preview.split_manually_selected_table_at_row(target) {
+                Ok(()) => (),
+                Err(DocumentError::StaleVersion) => preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다."),
+                Err(_) => preview.show_notice("선택한 표는 이 위치에서 나눌 수 없습니다."),
+            }
         });
     }
 
@@ -629,12 +651,18 @@ mod tests {
     #[test]
     fn native_a048_menu_confirms_cancels_and_reopens() {
         use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, GW_OWNER, IDNO, IDYES, KillTimer, SetTimer};
+        thread_local! {
+            static CHANGE_SOURCE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+        }
         unsafe extern "system" fn confirmation(owner: HWND, _: u32, timer: usize, _: u32) {
             let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
             if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
                 return;
             }
             let button = if timer == 4801 { IDNO } else { IDYES };
+            if let Some(change) = CHANGE_SOURCE.with(|action| action.take()) {
+                change();
+            }
             unsafe {
                 let _ = KillTimer(Some(owner), timer);
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
@@ -642,18 +670,33 @@ mod tests {
         }
 
         super::super::window_tabs_test::on_worker_desktop("native_a048_menu_confirms_cancels_and_reopens", || {
+            use crate::profile_directory::{ProfileArea, ProfileDirectory};
+            use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: "N008 잠금 검증" }
+            ).unwrap() else { panic!("workspace"); };
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let work_root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
+            state.view_profile.replace(Some(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap()));
             state.enable_document_tabs(hwnd).unwrap();
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
             let source = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
-            let mut merged = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
-            let table = merged.tables_in_paragraph(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
-            merged.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+            let [merged, lower] = [0, 1].map(|row| {
+                let mut document = rhwp_wrap::open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
+                let table = document.tables_in_paragraph(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+                document.merge_table_cells(table, (row, 0), (row, 1)).unwrap();
+                document
+            });
             let menu = MenuCommand::SplitTableAtRow;
             let version = || state.preview.borrow().page_with_version().unwrap().0;
             for (source, name, format, suffix) in [
@@ -661,6 +704,8 @@ mod tests {
                 (&source, "plain", rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
                 (&merged, "merged", rhwp_wrap::DocumentFormat::Hwp, "hwp"),
                 (&merged, "merged", rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
+                (&lower, "lower", rhwp_wrap::DocumentFormat::Hwp, "hwp"),
+                (&lower, "lower", rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
             ] {
                 let input = scratch.path().join(format!("source-{name}.{suffix}"));
                 let bytes = source.encode(format).unwrap();
@@ -673,11 +718,13 @@ mod tests {
                     command(hwnd, menu);
                     assert_eq!(version(), original);
                 }
-                click_table_cell(&window, 1, 1, false);
+                let select = || click_table_cell(&window, 1, u16::from(name != "lower"), name == "lower");
+                select();
                 assert_eq!(state.preview.borrow().table_row_split_target().is_some(), name == "plain");
                 let moved = state.preview.borrow().manual_table_row_split_target().unwrap();
-                click_table_cell(&window, 1, 0, false);
-                assert_eq!(state.preview.borrow_mut().split_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
+                click_table_cell(&window, if name == "lower" { 0 } else { 1 }, 0, false);
+                assert_eq!(state.preview.borrow_mut().split_manually_selected_table_at_row(moved), Err(DocumentError::StaleVersion));
+                select();
                 assert!(edit_menu_enabled(hwnd, menu));
                 unsafe { assert_ne!(SetTimer(Some(hwnd), 4801, 15, Some(confirmation)), 0); }
                 command(hwnd, menu);
@@ -691,19 +738,69 @@ mod tests {
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let reopened = rhwp_wrap::open_document(&std::fs::read(&output).unwrap()).unwrap();
                 let layout = reopened.layout(rhwp_wrap::PageRange(0..1)).unwrap();
-                assert_eq!(layout.pages[0].merged_cells.len(), usize::from(name == "merged"));
+                assert_eq!(layout.pages[0].merged_cells.len(), usize::from(name != "plain"));
                 let mut reader = jueony_editor_native::open();
                 let saved = reader.open_file(output).unwrap();
                 let rear = reader.tables(saved, Paragraph { section: 0, index: 2 }).unwrap()[0];
-                assert_eq!(reader.cell_paragraph(saved, CellParagraph {
-                    table: rear, row: 0, column: 0, paragraph: 0,
-                }), Ok("뒤🦀"));
+                if name == "lower" {
+                    let page = reader.page_layout(saved, 0..1).unwrap();
+                    assert_eq!(page.pages[0].merged_cells[0].table, rear);
+                    assert_eq!(reader.merged_primary_paragraph(saved, CellParagraph {
+                        table: rear, row: 0, column: 0, paragraph: 0,
+                    }), Ok("뒤🦀"));
+                } else {
+                    assert_eq!(reader.cell_paragraph(saved, CellParagraph {
+                        table: rear, row: 0, column: 0, paragraph: 0,
+                    }), Ok("뒤🦀"));
+                }
                 shortcut(state, hwnd, VK_Z.0, true, false);
                 assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
                 let undone = version();
                 shortcut(state, hwnd, VK_Z.0, true, false);
                 assert_eq!(version(), undone);
                 assert_eq!(std::fs::read(input).unwrap(), bytes.as_slice());
+                if name == "lower" {
+                    let locked = root.join(format!("protected.{suffix}"));
+                    std::fs::write(&locked, &bytes).unwrap();
+                    state.open_document_path(hwnd, locked.clone());
+                    select();
+                    let unchanged = version();
+                    assert!(state.active_document_allows_cell_edit());
+                    let (late_root, late_profile) = (work_root.clone(), profile.clone());
+                    CHANGE_SOURCE.with(|action| action.replace(Some(Box::new(move || {
+                        WorkspaceMutations::for_workspace(&late_root, &late_profile, workspace).unwrap()
+                            .protect_directory(&FolderRelativePath::root(), true).unwrap();
+                    }))));
+                    unsafe { assert_ne!(SetTimer(Some(hwnd), 4802, 15, Some(confirmation)), 0); }
+                    command(hwnd, menu);
+                    assert!(!state.active_document_allows_cell_edit());
+                    assert_eq!(version(), unchanged);
+                    assert_eq!(std::fs::read(locked).unwrap(), bytes);
+                    WorkspaceMutations::for_workspace(&work_root, &profile, workspace).unwrap()
+                        .protect_directory(&FolderRelativePath::root(), false).unwrap();
+                    for identical in [false, true] {
+                        let input = scratch.path().join(format!("source-late-{identical}.{suffix}"));
+                        std::fs::write(&input, &bytes).unwrap();
+                        state.open_document_path(hwnd, input.clone());
+                        select();
+                        let unchanged = version();
+                        assert!(edit_menu_enabled(hwnd, menu));
+                        let replacement = bytes.clone();
+                        CHANGE_SOURCE.with(|action| action.replace(Some(Box::new(move || {
+                            if identical {
+                                let parked = input.with_extension("original");
+                                std::fs::rename(&input, parked).unwrap();
+                            }
+                            let contents = if identical { replacement.as_slice() } else { b"externally changed" };
+                            std::fs::write(input, contents).unwrap();
+                        }))));
+                        unsafe { assert_ne!(SetTimer(Some(hwnd), 4802, 15, Some(confirmation)), 0); }
+                        command(hwnd, menu);
+                        assert_eq!(version(), unchanged);
+                        assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
+                        assert!(state.preview.borrow().view_source().is_err());
+                    }
+                }
             }
 
             for (ext, source) in [

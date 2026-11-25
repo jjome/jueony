@@ -11,6 +11,16 @@ pub(crate) struct MergedParagraphTarget {
     selection: CellParagraph,
 }
 
+pub(crate) enum ManualRowSplitTarget {
+    Ordinary(TableCellTarget),
+    Merged {
+        editor: Arc<()>,
+        version: DocumentVersion,
+        page: u32,
+        region: jueony_editor_native::TableCellRegion,
+    },
+}
+
 pub(crate) type PreparedCellAlignment = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_cell_alignment::CellAlignmentReview, crate::agent_review::AgentReviewText);
 pub(crate) type PreparedCellBold = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_cell_bold::CellBoldReview, crate::agent_review::AgentReviewText);
 pub(crate) type PreparedCellPadding = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText);
@@ -533,8 +543,26 @@ impl Preview {
         self.row_split_target(false)
     }
 
-    pub(crate) fn manual_table_row_split_target(&self) -> Option<TableCellTarget> {
-        self.row_split_target(true)
+    pub(crate) fn manual_table_row_split_target(&self) -> Option<ManualRowSplitTarget> {
+        if let Some(target) = self.row_split_target(true) {
+            return Some(ManualRowSplitTarget::Ordinary(target));
+        }
+        let cell = self.selected_merged_cell()?;
+        let page = self.page()?;
+        let [region] = page.merged_cells.as_slice() else { return None; };
+        if !matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx)
+            || (cell.row, cell.column, cell.paragraph) != (1, 0, 0)
+            || (region.table, region.row, region.column) != (cell.table, cell.row, cell.column)
+            || page.tables.len() != 1 || page.table_cells.len() != 2
+            || ![0, 1].into_iter().all(|column| page.table_cells.iter().any(|other| {
+                (other.table, other.row, other.column) == (cell.table, 0, column)
+            }))
+        {
+            return None;
+        }
+        Some(ManualRowSplitTarget::Merged {
+            editor: self.editor.review_identity(), version: self.version, page: page.index, region: *region,
+        })
     }
 
     fn row_split_target(&self, allow_merged_first_row: bool) -> Option<TableCellTarget> {
@@ -565,6 +593,30 @@ impl Preview {
         let paragraph = CellParagraph { table, row: 0, ..target.cell };
         self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, "표를 두 개로 나눴습니다.");
         Ok(())
+    }
+
+    pub(crate) fn split_manually_selected_table_at_row(&mut self, target: ManualRowSplitTarget) -> Result<(), DocumentError> {
+        match target {
+            ManualRowSplitTarget::Ordinary(target) => self.split_selected_table_at_row(target),
+            ManualRowSplitTarget::Merged { editor, version, page, region } => {
+                if !matches!(self.manual_table_row_split_target(),
+                    Some(ManualRowSplitTarget::Merged { editor: current, version: shown, page: index, region: cell })
+                        if Arc::ptr_eq(&editor, &current) && version == shown && page == index && region == cell)
+                {
+                    return Err(DocumentError::StaleVersion);
+                }
+                let (version, table) = self.editor.split_table_at_row(version, region.table, region.row)?;
+                let caret = TextPosition { paragraph: table.anchor, byte: 0 };
+                self.apply_edit(Ok(EditReceipt { version, caret }));
+                if self.page().is_some_and(|page| page.merged_cells.iter().any(|cell| {
+                    (cell.table, cell.row, cell.column) == (table, 0, 0)
+                })) {
+                    self.merged_cell = Some((version, CellParagraph { table, row: 0, column: 0, paragraph: 0 }));
+                }
+                self.show_notice("표를 두 개로 나눴습니다.");
+                Ok(())
+            }
+        }
     }
 
     fn single_table_cell_target(&self) -> Option<TableCellTarget> {

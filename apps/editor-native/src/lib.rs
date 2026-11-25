@@ -37,6 +37,8 @@ pub mod pdf_reference;
 pub mod reference_transfer;
 #[cfg(windows)]
 pub mod temporary_references;
+#[cfg(windows)]
+pub mod docx_copy;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;

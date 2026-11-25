@@ -193,6 +193,15 @@ impl ExcelReference {
             return Err(TemporaryReferenceError::Index(ReferenceError::InvalidQuery));
         }
         self.verified_bytes(store)?;
+        self.find_indexed(scope, needle)
+    }
+
+    fn find_indexed(
+        &self, scope: u64, needle: &str,
+    ) -> Result<(Vec<ExcelCitation>, bool), TemporaryReferenceError> {
+        if needle.trim().is_empty() {
+            return Err(TemporaryReferenceError::Index(ReferenceError::InvalidQuery));
+        }
         let mut hits = Vec::new();
         for (sheet, cells) in &self.sheets {
             let mut matching: Vec<_> = cells.iter().filter(|(_, value)| value.contains(needle)).collect();
@@ -209,6 +218,36 @@ impl ExcelReference {
             }
         }
         Ok((hits, false))
+    }
+
+    /// File identity and fingerprint captured by the current linked index.
+    pub fn linked_fingerprint(&self) -> Option<(LinkedFileIdentity, [u8; 32])> {
+        self.linked.as_ref().map(|(_, _, identity)| (*identity, self.source.fingerprint))
+    }
+
+    /// Reuse the current workbook index unless the stable, held input differs.
+    pub fn find_linked_held(
+        &mut self, store: &mut WorkspaceStore, needle: &str,
+        expected: (LinkedFileIdentity, [u8; 32]), budget: Option<&mut u64>,
+    ) -> Result<(Vec<ExcelCitation>, bool, LinkedDocumentHold), TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        let (folder, path, _) = self.linked.as_ref().ok_or(TemporaryReferenceError::SourceChanged)?;
+        let (bytes, identity, hold) = store.read_linked_original_held_with_budget(self.scope.workspace, *folder, path, budget)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        let observed: (LinkedFileIdentity, [u8; 32]) = (identity, Sha256::digest(&bytes).into());
+        if observed != expected { return Err(TemporaryReferenceError::SourceChanged); }
+        let scope = if self.source.fingerprint != observed.1 {
+            let replacement = Self::from_source(TemporaryReferences::new(store)?, path.as_path(), &bytes,
+                Some((*folder, path.clone(), identity)))?;
+            *self = replacement;
+            self.scope.checked_index(store)?.identity()
+        } else if self.linked_fingerprint() != Some(observed) {
+            self.scope = TemporaryReferences::new(store)?;
+            self.linked = Some((*folder, path.clone(), identity));
+            self.scope.checked_index(store)?.identity()
+        } else { scope };
+        let (hits, more) = self.find_indexed(scope, needle)?;
+        Ok((hits, more, hold))
     }
 
     pub fn read_citation(

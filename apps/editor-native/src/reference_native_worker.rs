@@ -12,6 +12,10 @@ impl FileStamp {
     fn from_bytes(bytes: &[u8], identity: LinkedFileIdentity) -> Self {
         Self(identity, Sha256::digest(bytes).into())
     }
+
+    pub(in super::super) fn from_fingerprint((identity, digest): (LinkedFileIdentity, [u8; 32])) -> Self {
+        Self(identity, digest)
+    }
 }
 
 pub(in super::super) const MAX_AUTO_SOURCES: usize = 3;
@@ -29,15 +33,26 @@ pub(in super::super) struct PendingProbe {
 
 impl PendingProbe {
     pub(in super::super) fn start(sources: &NativeSources) -> Result<(Self, SelectionStamp), String> {
-        if !(1..=MAX_AUTO_SOURCES).contains(&sources.slots.len()) {
+        Self::start_with_workbook(sources, None)
+    }
+
+    pub(in super::super) fn start_with_workbook(
+        sources: &NativeSources, workbook: Option<(&FolderRelativePath, FileStamp)>,
+    ) -> Result<(Self, SelectionStamp), String> {
+        let count = sources.slots.len() + usize::from(workbook.is_some());
+        if !(1..=MAX_AUTO_SOURCES).contains(&count) {
             return Err(ReferenceError::UnknownReference.to_string());
         }
         let profile = sources.profile.clone();
         let (workspace, revision, folder) = (sources.workspace, sources.revision, sources.folder);
-        let paths: Vec<_> = sources.slots.iter().map(|source| source.path.clone()).collect();
+        let mut paths: Vec<_> = sources.slots.iter().map(|source| source.path.clone()).collect();
         let mut indexed = [None; MAX_AUTO_SOURCES];
         for (stamp, source) in indexed.iter_mut().zip(&sources.slots) {
             *stamp = source.identity.zip(source.digest).map(|(identity, digest)| FileStamp(identity, digest));
+        }
+        if let Some((path, stamp)) = workbook {
+            indexed[paths.len()] = Some(stamp);
+            paths.push(path.clone());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -125,7 +140,10 @@ impl PendingSearch {
         mixed: Option<MixedSearch>,
     ) -> Result<Self, String> {
         let count = sources.slots.len();
-        if count == 0 || (stable.is_some() && count > MAX_AUTO_SOURCES) {
+        let total = count + mixed.as_ref().map_or(0, |job| job.paths.len());
+        if count == 0 || (stable.is_some() && (total > MAX_AUTO_SOURCES
+            || mixed.as_ref().is_some_and(|job| job.paths.len() != 1 || job.cached.is_none())))
+        {
             return Err(ReferenceError::UnknownReference.to_string());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -137,7 +155,7 @@ impl PendingSearch {
                 let position = Cell::new(0);
                 let unstable = Cell::new(false);
                 let exhausted = Cell::new(false);
-                let budget = RefCell::new(stable.and_then(|_| automatic_budget(count)));
+                let budget = RefCell::new(stable.and_then(|_| automatic_budget(total)));
                 let result = sources.search(&mut store, &|store, scope, folder, path| {
                     if stop.load(Ordering::Acquire) || exhausted.get() {
                         return Err(LinkedFolderError::Io(std::io::ErrorKind::Interrupted.into()));
@@ -171,7 +189,8 @@ impl PendingSearch {
                 let check_excel = || {
                     if stop.load(Ordering::Acquire) { Err(TemporaryReferenceError::WrongChat) } else { Ok(()) }
                 };
-                let mixed = mixed.map(|job| {
+                let (manual, automatic) = if stable.is_some() { (None, mixed) } else { (mixed, None) };
+                let mut mixed = manual.map(|job| {
                     let mut office = match job.cached {
                         Some(office) => office,
                         None => office::Sources::attach_checked(&mut store, sources.folder, job.paths,
@@ -181,7 +200,7 @@ impl PendingSearch {
                         None, sources.revision, &check_excel)?;
                     Ok::<_, TemporaryReferenceError>(MixedResults { sources: office, rows, more })
                 }).transpose().map_err(|error| error.to_string())?;
-                let mut budget = stable.and_then(|_| automatic_budget(count));
+                let mut budget = stable.and_then(|_| automatic_budget(total));
                 let mut holds = Vec::with_capacity(count);
                 let mut withdrawn = false;
                 for position in 0..count {
@@ -215,6 +234,17 @@ impl PendingSearch {
                 if let Some(mixed) = &mixed {
                     mixed.sources.hold_workbooks(&mut store, &check_excel, &mut holds)
                         .map_err(|error| error.to_string())?;
+                }
+                if let Some(job) = automatic {
+                    check_excel().map_err(|error| error.to_string())?;
+                    sources.check_scope(&mut store)?;
+                    let FileStamp(identity, digest) = stable.and_then(|stamp| stamp[count])
+                        .ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+                    let mut office = job.cached.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+                    let ((rows, more, _), hold) = office.search_stable_workbook(&mut store, &query, &job.paths[0],
+                        (identity, digest), budget.as_mut()).map_err(|error| error.to_string())?;
+                    holds.push(hold);
+                    mixed = Some(MixedResults { sources: office, rows, more });
                 }
                 sources.check_scope(&mut store)?;
                 Ok(PreparedSearch { generation, sources, matches, holds, mixed })

@@ -9,6 +9,147 @@ mod corpus;
 mod date_fixture;
 
 #[test]
+fn mixed_auto_refresh_reindexes_only_changed_workbook_and_expires_old_results() {
+    use std::time::{Duration, Instant};
+    use jueony_editor_native::{Paragraph, TextPosition};
+    fn wait_for<T>(read: impl Fn() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(result) = read() { return result; }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    let profile = scratch.path().join("profile");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::create_dir(&profile).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 혼합 자동 검색" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let revision = store.state().revision();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let document = editor.paste_body(blank, at, at, "합성 48000").unwrap().version;
+    let mut native_paths = Vec::new();
+    for (name, format) in [("same.hwp", DocumentFormat::Hwp), ("same.hwpx", DocumentFormat::Hwpx)] {
+        std::fs::write(linked.join(name), editor.encode_document(document, format).unwrap()).unwrap();
+        native_paths.push(FolderRelativePath::parse(Path::new(name)).unwrap());
+    }
+    let path = FolderRelativePath::parse(Path::new("same.xlsx")).unwrap();
+    let workbook = linked.join(path.as_path());
+    let fixture = |text| date_fixture::fixture_with_text("worksheets/current.xml", "이전", "100", text);
+    let initial = fixture("이전 48000");
+    let changed = fixture("갱신 48000");
+    std::fs::write(&workbook, &initial).unwrap();
+    let native = native::NativeSources::new(&store, workspace, revision, folder, native_paths.clone()).unwrap();
+    let (entered, reading) = std::sync::mpsc::sync_channel(0);
+    let (release, stalled) = std::sync::mpsc::sync_channel(0);
+    let prior = PendingSearch::start_with_excel(
+        native::NativeSources::new(&store, workspace, revision, folder, native_paths).unwrap(),
+        0, "48000".into(), false, None, move |store, owner, folder, path| {
+            entered.send(()).unwrap();
+            stalled.recv_timeout(Duration::from_secs(15)).unwrap();
+            store.read_linked_original_snapshot(owner, folder, path)
+        }, Some(MixedSearch { paths: vec![path.clone()], cached: None }),
+    ).unwrap();
+    reading.recv_timeout(Duration::from_secs(15)).unwrap();
+    prior.cancel();
+    release.send(()).unwrap();
+    assert!(wait_for(|| prior.try_finish()).is_err());
+    let manual = PendingSearch::start_with_excel(native, 1, "48000".into(), false, None,
+        WorkspaceStore::read_linked_original_snapshot, Some(MixedSearch { paths: vec![path.clone()], cached: None })).unwrap();
+    let mut prepared = wait_for(|| manual.try_finish()).unwrap();
+    let mut mixed = prepared.mixed.take().unwrap();
+    let (native, old_native, holds) = prepared.confirm(&mut store, 1).unwrap();
+    assert_eq!(old_native.citations.len(), 2);
+    let SearchCitation::Office(old_hit) = &mixed.rows[0].1 else { panic!("Excel hit") };
+    let old_hit = old_hit.clone();
+    let OriginalBinding::Excel(old_original) = mixed.sources.bind_original(&mut store, &old_hit).unwrap()
+    else { panic!("Excel original") };
+    drop(holds);
+    std::fs::write(&workbook, &changed).unwrap();
+    assert!(old_original.open(&mut store).is_err());
+    let previous = mixed.sources.workbook_fingerprint().unwrap();
+    assert!(matches!(mixed.sources.search_stable_workbook(&mut store, "48000", &path, previous, None),
+        Err(TemporaryReferenceError::SourceChanged)));
+    let observe = |native: &native::NativeSources, source: &Sources| {
+        let stamp = FileStamp::from_fingerprint(source.workbook_fingerprint().unwrap());
+        let (probe, indexed) = PendingProbe::start_with_workbook(native, Some((&path, stamp))).unwrap();
+        (indexed, wait_for(|| probe.try_finish()).unwrap())
+    };
+    let (indexed, observed) = observe(&native, &mixed.sources);
+    assert_eq!(&indexed[..2], &observed[..2]);
+    assert_ne!(indexed[2], observed[2]);
+    assert_eq!(observe(&native, &mixed.sources).1, observed);
+    let auto = |native, cache, generation, stamp| PendingSearch::start_with_excel(
+        native, generation, "48000".into(), false, Some(stamp),
+        |_, _, _, _| panic!("automatic search must use the bounded reader"),
+        Some(MixedSearch { paths: vec![path.clone()], cached: Some(cache) }),
+    ).unwrap();
+    let pending = auto(native, mixed.sources, 2, observed);
+    let mut prepared = wait_for(|| pending.try_finish()).unwrap();
+    let mixed = prepared.mixed.take().unwrap();
+    let (native, new_native, holds) = prepared.confirm(&mut store, 2).unwrap();
+    assert!(old_native.citations == new_native.citations);
+    assert!(mixed.sources.preview(&mut store, &old_hit).is_err());
+    let SearchCitation::Office(hit) = &mixed.rows[0].1 else { panic!("Excel hit") };
+    let OriginalBinding::Excel(original) = mixed.sources.bind_original(&mut store, hit).unwrap()
+    else { panic!("Excel original") };
+    assert_eq!(original.open(&mut store).unwrap(), "갱신 48000");
+    assert!(std::fs::write(&workbook, &initial).is_err());
+    drop(holds);
+    let parked = linked.join("parked.xlsx");
+    std::fs::rename(&workbook, &parked).unwrap();
+    assert!(observe(&native, &mixed.sources).1[2].is_none());
+    std::fs::write(&workbook, &changed).unwrap();
+    let (indexed, replacement) = observe(&native, &mixed.sources);
+    assert_ne!(indexed[2], replacement[2]);
+    assert_eq!(observe(&native, &mixed.sources).1, replacement);
+    let pending = auto(native, mixed.sources, 3, replacement);
+    let mut prepared = wait_for(|| pending.try_finish()).unwrap();
+    let mixed = prepared.mixed.take().unwrap();
+    let (native, _, holds) = prepared.confirm(&mut store, 3).unwrap();
+    drop(holds);
+    assert!(original.open(&mut store).is_err());
+    let SearchCitation::Office(hit) = &mixed.rows[0].1 else { panic!("Excel hit") };
+    let OriginalBinding::Excel(original) = mixed.sources.bind_original(&mut store, hit).unwrap()
+    else { panic!("Excel original") };
+    assert_eq!(original.open(&mut store).unwrap(), "갱신 48000");
+    let bounded_paths = [linked.join("same.hwp"), linked.join("same.hwpx"), workbook.clone()];
+    let originals = bounded_paths.each_ref().map(|path| std::fs::read(path).unwrap());
+    for path in &bounded_paths {
+        std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(22 * 1024 * 1024).unwrap();
+    }
+    let stamp = FileStamp::from_fingerprint(mixed.sources.workbook_fingerprint().unwrap());
+    let (probe, _) = PendingProbe::start_with_workbook(&native, Some((&path, stamp))).unwrap();
+    assert_eq!(wait_for(|| probe.try_finish()).unwrap_err(), LinkedFolderError::AutomaticReadBudgetExceeded.to_string());
+    for (path, bytes) in bounded_paths.iter().zip(originals) {
+        std::fs::write(path, bytes).unwrap();
+    }
+    let moved = scratch.path().join("moved");
+    std::fs::create_dir(&moved).unwrap();
+    std::fs::write(moved.join(path.as_path()), &changed).unwrap();
+    let (_, latest) = observe(&native, &mixed.sources);
+    let pending = auto(native, mixed.sources, 4, latest);
+    let prepared = wait_for(|| pending.try_finish()).unwrap();
+    store.relink_folder(workspace, revision, folder, &moved).unwrap();
+    assert!(prepared.confirm(&mut store, 4).is_err());
+    assert!(original.open(&mut store).is_err());
+    assert_eq!(std::fs::read(&workbook).unwrap(), changed);
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+    assert!(original.open(&mut store).is_err());
+    let forbidden = native::NativeSources::new(&store, workspace, store.state().revision(), folder,
+        vec![FolderRelativePath::parse(Path::new("same.hwp")).unwrap()]).unwrap();
+    let (probe, _) = PendingProbe::start_with_workbook(&forbidden, Some((&path, stamp))).unwrap();
+    assert!(wait_for(|| probe.try_finish()).unwrap_err().contains("업무"));
+}
+
+#[test]
 fn mixed_excel_callback_cost_sample() {
     use std::time::{Duration, Instant};
     use jueony_editor_native::{Paragraph, TextPosition};

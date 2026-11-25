@@ -44,6 +44,28 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    pub(super) fn workbook_fingerprint(&self) -> Option<(LinkedFileIdentity, [u8; 32])> {
+        let [(_, Document::Excel(reference))] = self.documents.as_slice() else { return None };
+        reference.linked_fingerprint()
+    }
+
+    pub(super) fn search_stable_workbook(
+        &mut self, store: &mut WorkspaceStore, query: &str, selected: &FolderRelativePath,
+        expected: (LinkedFileIdentity, [u8; 32]),
+        budget: Option<&mut u64>,
+    ) -> Result<(SearchOutput, jueony_editor_native::workspaces::LinkedDocumentHold), TemporaryReferenceError> {
+        let [(path, Document::Excel(reference))] = self.documents.as_mut_slice() else { return Err(stale()) };
+        if &*path != selected { return Err(stale()); }
+        let (hits, more, hold) = reference.find_linked_held(store, query, expected, budget)?;
+        if reference.indexed_text_bytes() > MAX_OFFICE_TEXT_BYTES {
+            return Err(TemporaryReferenceError::Index(ReferenceError::LimitReached));
+        }
+        let mut rows = Vec::new();
+        let mut has_more = false;
+        append_hits(&mut rows, &mut has_more, 0, path, hits.into_iter().map(Hit::Excel).collect(), more)?;
+        Ok(((rows, has_more, 0), hold))
+    }
+
     pub(super) fn search(
         &mut self, store: &mut WorkspaceStore, query: &str, folder: FolderId,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,

@@ -19,7 +19,7 @@ mod native;
 #[path = "reference_linked_file_selection.rs"]
 mod linked_file;
 use jueony_editor_native::workspaces::LinkedFileId;
-use native::worker::{MAX_AUTO_SOURCES, MixedSearch, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
+use native::worker::{FileStamp, MAX_AUTO_SOURCES, MixedSearch, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -194,7 +194,14 @@ pub(crate) fn select_workspace_citation(
             *slot = Some(native::NativeSources::new(&store.borrow(), workspace, revision, folder, paths.clone())
                 .map_err(|error| error.to_string())?);
         }
-        PendingProbe::start(slot.as_ref().unwrap())
+        let sources = slot.as_ref().unwrap();
+        if let [path] = excel.as_slice() {
+            let stamp = office.borrow().as_ref().and_then(office::Sources::workbook_fingerprint)
+                .ok_or("참고 자료를 다시 검색하세요.")?;
+            PendingProbe::start_with_workbook(sources, Some((path, FileStamp::from_fingerprint(stamp))))
+        } else {
+            PendingProbe::start(sources)
+        }
     };
     let verify_scope = || sources.borrow().as_ref().ok_or("참고 자료를 다시 검색하세요.")?
         .check_scope(&mut store.borrow_mut());
@@ -232,7 +239,11 @@ pub(crate) fn select_workspace_citation(
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let mut background = BackgroundSearch::new(&start, &finish);
-    if !mixed && count <= MAX_AUTO_SOURCES { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
+    if excel.len() <= 1 && count <= MAX_AUTO_SOURCES {
+        let mut auto = AutoRefresh::new(&probe, &verify_scope);
+        auto.required_workbook = mixed.then_some(paths.len());
+        background.auto = Some(auto);
+    }
     let citation = match search_citation(owner, count, !mixed, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(SearchCitation::Office(hit)) => return office.into_inner().ok_or(WrongFormat)?.selected(hit)
@@ -616,13 +627,14 @@ struct AutoRefresh<'a> {
     active: Cell<bool>,
     queued: Cell<bool>,
     observed: Cell<Option<SelectionStamp>>,
+    required_workbook: Option<usize>,
     probe: RefCell<Option<(u64, PendingProbe, SelectionStamp)>>,
 }
 
 impl<'a> AutoRefresh<'a> {
     fn new(start: &'a ProbeStart<'a>, verify_scope: &'a dyn Fn() -> Result<(), String>) -> Self {
         Self { start, verify_scope, active: Cell::new(false), queued: Cell::new(false),
-            observed: Cell::new(None), probe: RefCell::new(None) }
+            observed: Cell::new(None), required_workbook: None, probe: RefCell::new(None) }
     }
 
     fn stop(&self, window: HWND) {
@@ -817,13 +829,16 @@ impl Search<'_> {
         if stamp == indexed && self.results.borrow().is_some() {
             auto.observed.set(None);
         } else if stamp.iter().any(Option::is_some)
+            && auto.required_workbook.is_none_or(|slot| stamp[slot].is_some())
             && auto.observed.replace(Some(stamp)) == Some(stamp)
             && let (Some(query), Some(question)) = (read_query(window)?, self.last_mode.get())
         {
             auto.observed.set(None);
             return self.start_search(window, background, query, question, Some(stamp));
         } else {
-            if stamp.iter().all(Option::is_none) { auto.observed.set(None); }
+            if stamp.iter().all(Option::is_none) || auto.required_workbook.is_some_and(|slot| stamp[slot].is_none()) {
+                auto.observed.set(None);
+            }
             self.reset(window)?;
             set_text(window, STATUS, "선택한 파일이 변경됐거나 읽을 수 없습니다. 원본 상태를 다시 확인합니다.")?;
         }

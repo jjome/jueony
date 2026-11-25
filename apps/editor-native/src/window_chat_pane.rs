@@ -26,6 +26,10 @@ use windows::{
 use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
 use workspace_layout::scale;
+use crate::work_document_tree::WorkDocumentTree;
+
+#[path = "window_work_tree.rs"]
+mod work_tree;
 
 #[path = "workspace_layout.rs"]
 mod workspace_layout;
@@ -77,6 +81,7 @@ impl PaneView {
 pub(super) struct ChatPane {
     controls: Cell<Option<Controls>>,
     workspace_button: Cell<Option<HWND>>,
+    work_tree: RefCell<Option<WorkDocumentTree>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
     view: Cell<PaneView>,
@@ -86,7 +91,7 @@ impl Default for ChatPane {
     fn default() -> Self {
         Self {
             controls: Cell::new(None), workspace_button: Cell::new(None), width: Cell::new(DEFAULT_WIDTH),
-            drag: Cell::new(None), view: Cell::default(),
+            work_tree: RefCell::new(None), drag: Cell::new(None), view: Cell::default(),
         }
     }
 }
@@ -108,6 +113,7 @@ impl WindowState {
             return;
         }
         if let Some(button) = self.chat_pane.workspace_button.take() {
+            self.remove_work_document_tree(owner);
             if unsafe { GetFocus() } == button {
                 let _ = unsafe { SetFocus(Some(owner)) };
             }
@@ -120,6 +126,7 @@ impl WindowState {
             match button {
                 Ok(button) => {
                     self.chat_pane.workspace_button.set(Some(button));
+                    self.create_work_document_tree(owner);
                     self.refresh_workspace_pane_label();
                 }
                 Err(error) => self.set_notice(owner, error.to_string()),
@@ -142,7 +149,9 @@ impl WindowState {
 
     pub(super) fn refresh_workspace_pane_label(&self) {
         let Some(button) = self.chat_pane.workspace_button.get() else { return };
-        let label = match WorkspaceSession::existing(workspace_session_fixture()) {
+        let session = WorkspaceSession::existing(workspace_session_fixture());
+        self.reload_work_document_tree(session.as_ref().ok().and_then(|session| session.as_ref()));
+        let label = match session {
             Ok(Some(session)) => session.active_chat().map_or_else(
                 || "업무 관리".to_owned(), |(workspace, _)| format!("업무 관리 · {}", workspace.name()),
             ),
@@ -161,6 +170,7 @@ impl WindowState {
             accessibility.set_document_left(layout.document.start);
         }
         let Some(button) = self.chat_pane.workspace_button.get() else { return };
+        self.layout_work_document_tree(owner, layout.left.len() as i32, scale(44, dpi), size.height as i32);
         if layout.left.is_empty() {
             if unsafe { GetFocus() } == button {
                 let _ = unsafe { SetFocus(Some(owner)) };

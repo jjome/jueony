@@ -133,15 +133,21 @@ impl WorkDocumentTree {
 
     /// Reload on a workspace or root change and on explicit refresh.
     pub(crate) fn reload(&self, store: &WorkspaceStore) -> Result<(), WorkTreeError> {
-        self.rows.replace(Rows::default());
+        self.clear();
         self.mutating.set(true);
         let result = self.reload_items(store);
         self.mutating.set(false);
         result
     }
 
-    fn reload_items(&self, store: &WorkspaceStore) -> Result<(), WorkTreeError> {
+    pub(crate) fn clear(&self) {
+        self.rows.replace(Rows::default());
+        self.mutating.set(true);
         self.send(TVM_DELETEITEM, WPARAM(0), LPARAM(TVI_ROOT.0));
+        self.mutating.set(false);
+    }
+
+    fn reload_items(&self, store: &WorkspaceStore) -> Result<(), WorkTreeError> {
         let Some(scope) = Scope::current(store) else { return Ok(()) };
         let root_path = FolderRelativePath::root();
         let directory = store.resolve_work_root_directory(scope.workspace, &root_path)?;
@@ -242,7 +248,7 @@ impl WorkDocumentTree {
             && item == self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0))
     }
 
-    fn activate(&self, store: &WorkspaceStore) -> Result<WorkTreeEvent, WorkTreeError> {
+    pub(crate) fn activate(&self, store: &WorkspaceStore) -> Result<WorkTreeEvent, WorkTreeError> {
         let scope = self.scope(store)?;
         let item = self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0));
         if item == 0 {

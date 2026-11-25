@@ -152,12 +152,6 @@ pub(crate) fn select_workspace_citation(
     let count = paths.len();
     let sources = RefCell::new(Some(native::NativeSources::new(store, workspace, revision, folder, paths.clone()).map_err(Reference)?));
     let store = RefCell::new(store);
-    let find = |query: &str, question| {
-        let mut slot = sources.borrow_mut();
-        let sources = slot.as_mut().ok_or("참고 자료를 다시 검색하세요.")?;
-        let matches = sources.search(&mut store.borrow_mut(), &load_file, query, question)?;
-        native_rows(sources, matches)
-    };
     let start = |generation, query, question, stable| {
         let mut slot = sources.borrow_mut();
         let sources = match slot.take() {
@@ -201,12 +195,9 @@ pub(crate) fn select_workspace_citation(
         _ => Err(WrongFormat.to_string()),
     };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
-    let background = (1..=2).contains(&count).then(|| {
-        let mut background = BackgroundSearch::new(&start, &finish);
-        if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
-        background
-    });
-    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original), background)? {
+    let mut background = BackgroundSearch::new(&start, &finish);
+    if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify_scope)); }
+    let citation = match search_citation(owner, count, true, true, None, &preview, Some(original), Some(background))? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
@@ -256,7 +247,7 @@ fn select_temporary(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, true, false, &find, &preview, None, None)? {
+    match search_citation(owner, 1, true, false, Some(&find), &preview, None, None)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -264,7 +255,7 @@ fn select_temporary(
 }
 
 fn search_citation(
-    owner: HWND, count: usize, questions: bool, refresh: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
+    owner: HWND, count: usize, questions: bool, refresh: bool, find: Option<&SearchQuery<'_>>, preview: &SearchPreview<'_>,
     original: Option<OriginalActions<'_>>, background: Option<BackgroundSearch<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
@@ -593,7 +584,7 @@ struct Search<'a> {
     questions: bool,
     refresh: bool,
     last_mode: Cell<Option<bool>>,
-    find: &'a SearchQuery<'a>,
+    find: Option<&'a SearchQuery<'a>>,
     preview: &'a SearchPreview<'a>,
     results: RefCell<Option<SearchResults>>,
     selected: RefCell<Option<SearchCitation>>,
@@ -648,7 +639,8 @@ impl Search<'_> {
             }
             return self.start_search(window, background, query, question, None);
         }
-        self.show_results(window, query.clone(), (self.find)(&query, question))
+        let find = self.find.ok_or_else(display_error)?;
+        self.show_results(window, query.clone(), find(&query, question))
     }
 
     fn start_search(&self, window: HWND, background: &BackgroundSearch<'_>, query: String, question: bool,
@@ -1248,15 +1240,20 @@ mod original_preview_tests {
 
     #[test]
     fn linked_worker_dialog_does_not_publish_after_query_change_or_destroy() {
-        exercise_worker_dialog(false);
+        exercise_worker_dialog(1);
     }
 
     #[test]
     fn linked_two_file_dialog_does_not_publish_after_query_change_or_destroy() {
-        exercise_worker_dialog(true);
+        exercise_worker_dialog(2);
     }
 
-    fn exercise_worker_dialog(two_files: bool) {
+    #[test]
+    fn linked_three_file_dialog_does_not_publish_after_query_change_or_destroy() {
+        exercise_worker_dialog(3);
+    }
+
+    fn exercise_worker_dialog(count: usize) {
         use std::{sync::mpsc, time::{Duration, Instant}};
         let scratch = tempfile::tempdir().unwrap();
         let mut store = WorkspaceStore::open(scratch.path()).unwrap();
@@ -1278,9 +1275,14 @@ mod original_preview_tests {
         std::fs::write(&file, &bytes).unwrap();
         let relative = FolderRelativePath::parse(Path::new("worker.hwpx")).unwrap();
         let mut paths = vec![relative];
-        if two_files {
+        if count >= 2 {
             let path = FolderRelativePath::parse(Path::new("other.hwp")).unwrap();
             std::fs::write(scratch.path().join(path.as_path()), editor.encode_document(changed_document, DocumentFormat::Hwp).unwrap()).unwrap();
+            paths.push(path);
+        }
+        if count == 3 {
+            let path = FolderRelativePath::parse(Path::new("alpha.hwpx")).unwrap();
+            std::fs::write(scratch.path().join(path.as_path()), &bytes).unwrap();
             paths.push(path);
         }
         let store = RefCell::new(store);
@@ -1294,7 +1296,9 @@ mod original_preview_tests {
             release.replace(Some(resume));
             let entered = entered.clone();
             let first = paths[0].clone();
+            let selected = paths.clone();
             PendingSearch::start(sources, generation, query, question, stable, move |store, workspace, folder, path| {
+                assert!(selected.contains(path));
                 let snapshot = store.read_linked_original_snapshot(workspace, folder, path);
                 if path == &first {
                     entered.send(()).unwrap();
@@ -1307,6 +1311,10 @@ mod original_preview_tests {
         let current = RefCell::new(None);
         let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
             let (sources, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
+            if count == 3 && matches.citations.len() == 3 {
+                let labels = matches.citations.iter().map(|hit| sources.read(hit).unwrap().0).collect::<Vec<_>>();
+                assert_eq!(labels, ["worker.hwpx", "other.hwp", "alpha.hwpx"]);
+            }
             publish(native_rows(&sources, matches)?).map_err(|error| error.to_string())?;
             current.replace(Some(sources));
             published.set(published.get() + 1);
@@ -1319,11 +1327,11 @@ mod original_preview_tests {
         };
         let verify = || current.borrow().as_ref().unwrap().check_scope(&mut store.borrow_mut());
         let mut background = BackgroundSearch::new(&start, &finish);
-        if !two_files { background.auto = Some(AutoRefresh::new(&probe, &verify)); }
+        if count == 1 { background.auto = Some(AutoRefresh::new(&probe, &verify)); }
         let state = DialogState::new(Stage::Search(Search {
             background: Some(background),
             original: None, bound_original: RefCell::new(None), count: paths.len(), questions: true, refresh: true,
-            last_mode: Cell::new(None), find: &|_, _| panic!("search ran on the UI thread"),
+            last_mode: Cell::new(None), find: None,
             preview: &|_| panic!("no preview"), results: RefCell::new(None),
             selected: RefCell::new(None), insufficient: Cell::new(false),
         }));
@@ -1357,12 +1365,26 @@ mod original_preview_tests {
         finish_pending();
         assert_eq!(published.get(), 1);
         assert_eq!(search.results.borrow().as_ref().unwrap().citations.len(), paths.len());
-        if two_files {
+        if count == 3 {
+            std::fs::remove_file(scratch.path().join("other.hwp")).unwrap();
+            begin();
+            finish_pending();
+            let results = search.results.borrow();
+            let sources = current.borrow();
+            let labels = results.as_ref().unwrap().citations.iter()
+                .map(|hit| match hit {
+                    SearchCitation::Native(hit) => sources.as_ref().unwrap().read(hit).unwrap().0,
+                    _ => panic!("native citation"),
+                }).collect::<Vec<_>>();
+            assert_eq!(labels, ["worker.hwpx", "alpha.hwpx"]);
+        }
+        if count > 1 {
+            let before_close = published.get();
             begin();
             unsafe { DestroyWindow(window) }.unwrap();
             drop(state);
             release.take().unwrap().send(()).unwrap();
-            assert_eq!(published.get(), 1);
+            assert_eq!(published.get(), before_close);
             return;
         }
         let wait_probes = || {
@@ -1481,7 +1503,7 @@ mod original_preview_tests {
                 background: None,
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
-                last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
+                last_mode: Cell::new(None), find: Some(&find), preview: &preview, results: RefCell::new(None),
                 selected: RefCell::new(None), insufficient: Cell::new(false),
             }));
             let Stage::Search(search) = &state.stage else { unreachable!() };

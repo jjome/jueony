@@ -326,7 +326,7 @@ fn excel_original_button_displays_the_selected_sheet_and_cell() {
         background: None,
         original: Some(OriginalActions { bind: &bind, open: &open }),
         bound_original: RefCell::new(None), count: 1, questions: false, refresh: false,
-        last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
+        last_mode: Cell::new(None), find: Some(&find), preview: &preview, results: RefCell::new(None),
         selected: RefCell::new(None), insufficient: Cell::new(false),
     };
     let template = dialog_template("합성 XLSX", 296, &SEARCH_CONTROLS);

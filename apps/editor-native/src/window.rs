@@ -6163,7 +6163,12 @@ impl WindowState {
                     };
                     let proposal = self.preview.borrow().preview_fixed_columns_macro(at, requested)
                         .map_err(|_| "현재 형식으로 재열어도 한 쪽과 이웃 구역이 유지되는 고정 단 전환을 선택하세요.")?;
-                    if !crate::model_dialog::confirm_fixed_columns_macro(hwnd, at.1.paragraph.section, proposal.review())? {
+                    let section = at.1.paragraph.section;
+                    let confirmed = match proposal.remapped_from() {
+                        Some(recorded) => crate::model_dialog::confirm_fixed_columns_remap(hwnd, recorded, section, proposal.review())?,
+                        None => crate::model_dialog::confirm_fixed_columns_macro(hwnd, section, proposal.review())?,
+                    };
+                    if !confirmed {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;

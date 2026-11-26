@@ -247,6 +247,16 @@ pub(crate) fn confirm_fixed_columns_macro(
     confirm_text_change(owner, "구역 단 전환 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_fixed_columns_remap(
+    owner: HWND, recorded: usize, selected: usize, [before, after]: [(u8, jueony_editor_native::PageLength); 2],
+) -> Result<bool, ModelDialogError> {
+    let describe = |(count, gap): (u8, jueony_editor_native::PageLength)| {
+        format!("현재 선택한 구역 {} · 동일 너비 {count}단\n간격 {} HWPUNIT", selected + 1, gap.0)
+    };
+    let before = format!("기록된 구역 {}\n{}", recorded + 1, describe(before));
+    confirm_text_change(owner, "다른 구역에 단 기록 적용 확인", &before, &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_section_tabs_macro(
     owner: HWND, section: usize, before: jueony_editor_native::PageLength, after: jueony_editor_native::PageLength,
 ) -> Result<bool, ModelDialogError> {

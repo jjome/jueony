@@ -34,6 +34,7 @@ pub struct SectionColumnsProposal {
     owner: Arc<()>,
     version: DocumentVersion,
     change: SectionColumnsChange,
+    remapped_from: Option<usize>,
 }
 
 impl SectionColumnsProposal {
@@ -72,9 +73,10 @@ impl SectionColumnsProposal {
                 start = end;
             }
         }
-        Ok(Self { owner: editor.host_identity(), version, change: SectionColumnsChange {
-            section, hwpx: format == DocumentFormat::Hwpx, to_two,
-        } })
+        Ok(Self {
+            owner: editor.host_identity(), version, remapped_from: None,
+            change: SectionColumnsChange { section, hwpx: format == DocumentFormat::Hwpx, to_two },
+        })
     }
 
     pub fn review(&self) -> [(u8, PageLength); 2] {
@@ -84,11 +86,19 @@ impl SectionColumnsProposal {
     pub fn approve(self) -> ApprovedSectionColumns {
         ApprovedSectionColumns(self)
     }
+
+    pub fn remapped_from(&self) -> Option<usize> {
+        self.remapped_from
+    }
 }
 
 pub struct ApprovedSectionColumns(SectionColumnsProposal);
 
 impl ApprovedSectionColumns {
+    pub fn is_remapped(&self) -> bool {
+        self.0.remapped_from.is_some()
+    }
+
     pub fn section(&self) -> usize {
         self.0.change.section
     }
@@ -109,6 +119,9 @@ impl ApprovedSectionColumns {
     pub fn record<P>(
         self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        if self.is_remapped() {
+            return Err(ReplayError::ChangedSectionColumns);
+        }
         self.check(editor, version)?;
         let change = self.0.change;
         let (count, gap) = fixed(change.to_two);
@@ -122,16 +135,34 @@ impl DocumentMacro {
     pub fn preview_recorded_section_columns(
         &self, editor: &Jueony, version: DocumentVersion, section: usize, format: DocumentFormat,
     ) -> Result<SectionColumnsProposal, ReplayError> {
+        self.preview_section_columns_replay(editor, version, section, format, false)
+    }
+
+    /// The caller must confirm the recorded and selected sections before applying a remapped proposal.
+    pub fn preview_section_columns_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, selected_section: usize, format: DocumentFormat,
+    ) -> Result<SectionColumnsProposal, ReplayError> {
+        self.preview_section_columns_replay(editor, version, selected_section, format, true)
+    }
+
+    fn preview_section_columns_replay(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize, format: DocumentFormat,
+        allow_remap: bool,
+    ) -> Result<SectionColumnsProposal, ReplayError> {
         let [Command::SetSectionColumns(change)] = self.commands.as_slice() else {
             return Err(ReplayError::ChangedSectionColumns);
         };
-        if !self.variables.is_empty() || change.section != section || change.hwpx != (format == DocumentFormat::Hwpx) {
+        if !self.variables.is_empty() || change.section.checked_add(1).is_none()
+            || (!allow_remap && change.section != section)
+            || change.hwpx != (format == DocumentFormat::Hwpx)
+        {
             return Err(ReplayError::ChangedSectionColumns);
         }
-        let proposal = SectionColumnsProposal::preview(editor, version, section, format)?;
-        if proposal.change != *change {
+        let mut proposal = SectionColumnsProposal::preview(editor, version, section, format)?;
+        if proposal.change.to_two != change.to_two {
             return Err(ReplayError::ChangedSectionColumns);
         }
+        proposal.remapped_from = (change.section != section).then_some(change.section);
         Ok(proposal)
     }
 }

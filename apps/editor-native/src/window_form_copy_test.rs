@@ -3533,3 +3533,154 @@ pub(super) fn inherited_even_master_fixture(bytes: &[u8], before_text: &str) -> 
     assert!(updated);
     output.finish().unwrap().into_inner()
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn fixed_columns_macro_remaps_only_after_local_approval() {
+    use jueony_editor_native::{PageLength, TextPosition, macro_replay::SectionColumnsProposal,
+        view_preferences::StoredBodySelection, workspaces::{FolderRelativePath, WorkspaceMutations}};
+
+    on_test_desktop("G088ColumnRemap", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&records).unwrap();
+        let window = Window::create().unwrap();
+        let run = |approval| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", 1514)]);
+            if let Some(accepted) = approval {
+                steps.push_back(("다른 구역에 단 기록 적용 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let current = || window.state.preview.borrow().body_insertion().unwrap();
+        let columns = || window.state.preview.borrow().section_columns_at(current()).unwrap();
+        let undo = || window.state.preview.borrow_mut().restore_history(false);
+        let [first, target, neighbor] = [0, 1, 2].map(|section| Paragraph { section, index: 0 });
+        let point = |paragraph, byte| TextPosition { paragraph, byte };
+        let text = "현재 선택한 구역의 조판 예시 ".repeat(26);
+        let mut editor = jueony_editor_native::open();
+        let empty = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: empty, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &format!("기록 구역{text}이웃 구역"),
+        }).unwrap();
+        let split = editor.insert_section_break(body, point(first, "기록 구역".len())).unwrap().version;
+        let seed = editor.insert_section_break(split, point(target, text.len())).unwrap().version;
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext }).unwrap() else { panic!("workspace") };
+            let root = scratch.path().join(ext);
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let name = "a-fixed-section";
+            store.save(workspace, name, "이전", "이후").unwrap();
+            let bytes = editor.encode_document(seed, format).unwrap();
+            let source = root.join(format!("remap-source.{ext}"));
+            std::fs::write(&source, &bytes).unwrap();
+            let mut recorder = jueony_editor_native::open();
+            let version = recorder.open_document(&bytes).unwrap();
+            SectionColumnsProposal::preview(&recorder, version, 0, format).unwrap().approve()
+                .record(&mut recorder, version, |recipe| store.insert_recording(workspace, name, recipe))
+                .unwrap().unwrap();
+            let stored = store.load_recording(workspace, name).unwrap().unwrap();
+            let record_path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let recorded = std::fs::read(&record_path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&recorded).unwrap()["schema"], 23);
+            let before = editor.open_document(&bytes).unwrap();
+            let old_layout = editor.page_layout(before, 0..3).unwrap();
+            assert_eq!(old_layout.total_pages, 3);
+            assert!(stored.preview_recorded_section_columns(&editor, before, 1, format).is_err());
+            let other_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            assert!(stored.preview_section_columns_at_selected_section(&editor, before, 1, other_format).is_err());
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            let fingerprint = window.state.preview.borrow().view_source().unwrap().1;
+            let selection = |a, b| StoredBodySelection::capture(
+                fingerprint, a, b, |paragraph| editor.paragraph(before, paragraph).ok(),
+            ).unwrap();
+            let target_position = point(target, 0);
+            let selected = selection(target_position, target_position);
+            let other = selection(point(neighbor, 0), point(neighbor, 0));
+            let select = |selection| window.state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+            select(selection(target_position, point(target, "현재".len())));
+            run(None);
+            assert!(window.state.preview.borrow().body_insertion().is_err());
+            select(selected);
+            let started = current();
+            assert_eq!(started.1, target_position);
+            run(Some(false));
+            assert_eq!(current(), started);
+            let (prior, next) = MASTER_REVIEW.take().unwrap();
+            assert!(prior.contains("기록된 구역 1") && prior.contains("현재 선택한 구역 2") && prior.contains("간격 0"));
+            assert!(next.contains("현재 선택한 구역 2") && next.contains("간격 1200"));
+
+            let owner = window.hwnd;
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                state.preview.borrow_mut().restore_view_selection(fingerprint, other);
+            })));
+            run(Some(true));
+            assert_eq!(current().1.paragraph, neighbor);
+            assert_eq!(current().0, started.0);
+            select(selected);
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(Some(true));
+            assert_eq!(current(), started);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("original"), &source).unwrap();
+
+            let profile = profiles.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            })));
+            run(Some(true));
+            assert_eq!(current(), started);
+            workspaces = WorkspaceStore::open(&profiles).unwrap();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            let dir = workspaces.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+            let (locked, profile) = (dir.clone(), profiles.clone());
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceMutations::for_workspace(&locked, &profile, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), true).unwrap();
+            })));
+            run(Some(true));
+            assert_eq!(current(), started);
+            WorkspaceMutations::for_workspace(&dir, &profiles, workspace).unwrap()
+                .protect_directory(&FolderRelativePath::root(), false).unwrap();
+
+            undo();
+            assert_eq!(current(), started);
+            run(Some(true));
+            assert_eq!(current().0.revision, started.0.revision + 1);
+            assert_eq!(columns(), (2, PageLength(1200)));
+            assert_eq!(std::fs::read(&record_path).unwrap(), recorded);
+            let applied = current();
+            run(None);
+            assert_eq!(current(), applied);
+            let saved = scratch.path().join(format!("remap-approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+            let reopened = recorder.open_file(saved).unwrap();
+            let layout = recorder.page_layout(reopened, 0..3).unwrap();
+            assert_eq!(layout.total_pages, 3);
+            assert_eq!(layout.pages[0], old_layout.pages[0]);
+            assert_eq!(layout.pages[2], old_layout.pages[2]);
+            assert_ne!(layout.pages[1].text, old_layout.pages[1].text);
+            assert_eq!(recorder.section_columns(reopened, 1), Ok((2, PageLength(1200))));
+            for paragraph in [first, target, neighbor] {
+                assert_eq!(recorder.paragraph(reopened, paragraph), editor.paragraph(before, paragraph));
+            }
+            undo();
+            assert_eq!(columns(), (1, PageLength(0)));
+            let undone = current();
+            undo();
+            assert_eq!(current(), undone);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            assert_eq!(store.load_recording(workspace, name).unwrap(), Some(stored));
+        }
+    });
+}

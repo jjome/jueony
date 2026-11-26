@@ -896,16 +896,31 @@ impl Preview {
         let section = at.1.paragraph.section;
         let format = self.preferred_format();
         match saved {
-            Some(recipe) => recipe.preview_recorded_section_columns(&self.editor, at.0, section, format),
+            Some(recipe) => {
+                let proposal = recipe.preview_section_columns_at_selected_section(&self.editor, at.0, section, format)?;
+                if proposal.remapped_from().is_some() && !self.fixed_columns_remap_target_is_current(at) {
+                    return Err(ReplayError::ChangedSectionColumns);
+                }
+                Ok(proposal)
+            }
             None => jueony_editor_native::macro_replay::SectionColumnsProposal::preview(&self.editor, at.0, section, format),
         }
+    }
+
+    fn fixed_columns_remap_target_is_current(&self, at: (DocumentVersion, TextPosition)) -> bool {
+        self.agent_body_insert_position().ok() == Some(at)
+            && self.editor.caret_rect(at.0, at.1).is_ok_and(|rect| {
+                self.page().is_some_and(|page| page.index == rect.page_index)
+            })
     }
 
     pub(crate) fn apply_fixed_columns_macro<P>(
         &mut self, at: (DocumentVersion, TextPosition), approved: jueony_editor_native::macro_replay::ApprovedSectionColumns,
         publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
     ) -> Result<Result<(), P>, ReplayError> {
-        if self.body_insertion().ok() != Some(at) || approved.section() != at.1.paragraph.section {
+        if self.body_insertion().ok() != Some(at) || approved.section() != at.1.paragraph.section
+            || (approved.is_remapped() && !self.fixed_columns_remap_target_is_current(at))
+        {
             return Err(ReplayError::ChangedSectionColumns);
         }
         let updated = match publish {

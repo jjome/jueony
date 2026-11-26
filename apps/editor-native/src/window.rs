@@ -7905,8 +7905,16 @@ impl WindowState {
         if !self.preview.borrow().has_unsaved_changes() {
             return true;
         }
-        match Self::ask_document_change(hwnd) {
-            IDYES => self.save_file(hwnd, false),
+        let choice = Self::ask_document_change(hwnd);
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        window_tabs_test::trace_r12_close(format_args!("ask_document_change returned {}", choice.0));
+        match choice {
+            IDYES => {
+                let saved = self.save_file(hwnd, false);
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                window_tabs_test::trace_r12_close(format_args!("save_file returned {saved}"));
+                saved
+            }
             IDNO => true,
             _ => false,
         }
@@ -7952,6 +7960,8 @@ impl WindowState {
 }
 
 fn show_file_error(hwnd: HWND, message: &str) {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    window_tabs_test::trace_r12_close(format_args!("opening file error: {message}"));
     let wide: Vec<_> = message.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR) };
 }

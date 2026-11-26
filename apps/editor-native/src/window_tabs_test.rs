@@ -4004,6 +4004,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             });
             r12_close_trace(format_args!("{extension}: sending WM_CLOSE"));
             unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+            R12_LOCKED_CLOSE_TRACE.set(false);
             let _ = finished.send(());
             watchdog.join().unwrap();
             r12_close_trace(format_args!("{extension}: WM_CLOSE returned"));
@@ -4036,6 +4037,13 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
 
 thread_local! {
     static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
+    static R12_LOCKED_CLOSE_TRACE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn trace_r12_close(message: std::fmt::Arguments<'_>) {
+    if R12_LOCKED_CLOSE_TRACE.get() {
+        r12_close_trace(message);
+    }
 }
 
 fn r12_close_trace(message: std::fmt::Arguments<'_>) {
@@ -4048,27 +4056,27 @@ fn r12_close_trace(message: std::fmt::Arguments<'_>) {
 }
 
 fn answer_locked_close_confirmation(owner: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES, PostMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES};
     unsafe extern "system" fn answer(owner: HWND, _: u32, id: usize, _: u32) {
         let step = R12_LOCKED_CLOSE_DIALOGS.get();
         let button = if step == 0 { IDYES } else { IDOK };
         let mut previous = None;
         while let Ok(dialog) = unsafe { FindWindowExW(None, previous, w!("#32770"), w!("Jueony")) } {
             previous = Some(dialog);
-            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
-                || unsafe { GetDlgItem(Some(dialog), button.0) }.is_err()
-            {
-                continue;
-            }
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { continue; }
+            let Ok(control) = (unsafe { GetDlgItem(Some(dialog), button.0) }) else { continue };
             r12_close_trace(format_args!("observed owned {} dialog", if step == 0 { "save confirmation" } else { "save error" }));
-            if unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0)) }.is_ok() {
-                R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
-                if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
+            R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
+            if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
+            unsafe {
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), Some(LPARAM(control.0 as isize)));
             }
+            r12_close_trace(format_args!("synchronous WM_COMMAND {} returned", button.0));
             break;
         }
     }
     R12_LOCKED_CLOSE_DIALOGS.set(0);
+    R12_LOCKED_CLOSE_TRACE.set(true);
     assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(answer)) }, 0);
 }
 

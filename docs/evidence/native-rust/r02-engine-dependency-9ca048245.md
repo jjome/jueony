@@ -13,3 +13,11 @@ Windows Cargo 1.93.1에서 정상 래퍼 전용, 고정 엔진 직접 의존, �
 ```powershell
 ./scripts/Test-NativePreparedEngine.ps1 -Cargo $cargo -PreparedEngine $prepared -ReferenceEngine $reference
 ```
+
+영구 회귀는 기존 준비본 변조 검사와 함께 실행한다. 유효한 래퍼 전용 Cargo 매니페스트를 통과시키고, 같은 매니페스트에 Windows 대상 개발 의존으로 별칭 `engine`을 추가하면 원래 패키지 `rhwp`를 식별해 거절한다. Windows Cargo 1.93.1에서 기존 8건과 새 2건이 모두 통과했다. 로그는 `build/r02-engine-dependency/permanent-regression.log`에 있다.
+
+```powershell
+./scripts/test-native-prepared-engine.ps1 -Cargo $cargo `
+    -PreparedManifest (Join-Path $prepared '.jueony-prepared.json') `
+    -OutputDirectory $newScratchDirectory
+```

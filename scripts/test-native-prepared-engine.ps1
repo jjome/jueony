@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$PreparedManifest,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$Cargo
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +31,7 @@ foreach ($root in @($reference, $prepared)) {
     New-Item -ItemType Directory -Path "$root/src" | Out-Null
     'pub struct Control;' | Set-Content -LiteralPath "$root/src/lib.rs"
 }
-$run = { & $verify -PreparedEngine $prepared -ReferenceEngine $reference }
+$run = { & $verify -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo }
 $receipt = & $run
 if ($receipt.sourceFileCount -ne 2) { throw 'Positive control failed.' }
 'PASS: matching control'
@@ -54,3 +55,54 @@ Assert-Rejected 'Prepared source is missing' $run
 Copy-Item -LiteralPath "$reference/src/lib.rs" -Destination "$prepared/src/lib.rs"
 'evidence' | Set-Content -LiteralPath "$prepared/src/unexpected.rs"
 Assert-Rejected 'Unexpected prepared source' $run
+Remove-Item -LiteralPath "$prepared/src/unexpected.rs"
+
+# Bind a small independent pin to the dependency fixture, without copying the real engine.
+$fixture = Join-Path $output 'dependency-fixture'
+foreach ($directory in @('apps/editor-native/src', 'engine/rhwp-wrap/src', 'engine/patches', 'scripts')) {
+    New-Item -ItemType Directory -Path "$fixture/$directory" -Force | Out-Null
+}
+'// synthetic Cargo target' | Set-Content -LiteralPath "$fixture/apps/editor-native/src/lib.rs"
+'// synthetic wrapper target' | Set-Content -LiteralPath "$fixture/engine/rhwp-wrap/src/lib.rs"
+"[package]`nname = 'rhwp-wrap'`nversion = '0.1.0'`n[dependencies]`nrhwp = { path = '../../../prepared' }" |
+    Set-Content -LiteralPath "$fixture/engine/rhwp-wrap/Cargo.toml"
+'synthetic patch' | Set-Content -LiteralPath "$fixture/engine/patches/fixture.patch"
+'synthetic PowerShell builder' | Set-Content -LiteralPath "$fixture/scripts/Build-DocumentEngine.ps1"
+'synthetic shell builder' | Set-Content -LiteralPath "$fixture/scripts/build-document-engine-wsl.sh"
+$pin = $manifest | ConvertFrom-Json
+$pin.patches = @([ordered]@{
+    name = 'fixture.patch'
+    sha256 = (Get-FileHash -LiteralPath "$fixture/engine/patches/fixture.patch").Hash.ToLowerInvariant()
+})
+$identity = $pin.baseCommit + ($pin.patches | ConvertTo-Json -Compress) +
+    (Get-FileHash -LiteralPath "$fixture/scripts/Build-DocumentEngine.ps1").Hash +
+    (Get-FileHash -LiteralPath "$fixture/scripts/build-document-engine-wsl.sh").Hash
+$pin.sourceId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+    [Text.Encoding]::UTF8.GetBytes($identity))).Substring(0, 16).ToLowerInvariant()
+foreach ($root in @($reference, $prepared)) {
+    $pin | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$root/.jueony-prepared.json"
+    "[package]`nname = 'rhwp'`nversion = '0.8.7'" | Set-Content -LiteralPath "$root/Cargo.toml"
+}
+
+$editorManifest = "$fixture/apps/editor-native/Cargo.toml"
+@'
+[package]
+name = "jueony-editor-native"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rhwp-wrap = { path = "../../engine/rhwp-wrap" }
+'@ | Set-Content -LiteralPath $editorManifest
+$runDependencyFixture = { & $verify -Repository $fixture -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo }
+$receipt = & $runDependencyFixture
+if ($receipt.sourceId -cne $pin.sourceId -or $receipt.sourceFileCount -ne 2) {
+    throw 'Wrapper-only dependency fixture failed.'
+}
+'PASS: wrapper-only editor dependency'
+@'
+
+[target.'cfg(windows)'.dev-dependencies]
+engine = { package = "rhwp", path = "../../../prepared" }
+'@ | Add-Content -LiteralPath $editorManifest
+Assert-Rejected 'editor-native directly depends on rhwp.' $runDependencyFixture

@@ -895,7 +895,16 @@ mod tests {
     }
 
     #[test]
-    fn g039_direct_odd_header_style_alignment_roundtrips_and_restores() {
+    fn g039_direct_odd_header_style_alignment_hwp() {
+        exercise_g039_direct_odd_header_style_alignment(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g039_direct_odd_header_style_alignment_hwpx() {
+        exercise_g039_direct_odd_header_style_alignment(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_g039_direct_odd_header_style_alignment(format: DocumentFormat) {
         use ::rhwp::model::paragraph::LineSeg;
         let mut seed = new_document(NewDocument::default()).unwrap();
         seed.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
@@ -924,39 +933,37 @@ mod tests {
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
 
-        for format in FORMATS {
-            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
-            let before = document.encode(format).unwrap();
-            let prior_story = plain_paragraph(&document.inner.core, header).unwrap().clone();
-            let requested = if document.header_footer_alignment(header).unwrap() == ParagraphAlignment::Center {
-                ParagraphAlignment::Left
-            } else {
-                ParagraphAlignment::Center
-            };
-            let stale = HeaderFooterAddress { control: header.control + 1, ..header };
-            assert_eq!(document.set_direct_odd_header_style_alignment(stale, style, shape, requested),
-                Err(EditDocumentError::UnsupportedContent));
-            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, u16::MAX, requested),
-                Err(EditDocumentError::UnsupportedContent));
-            assert_eq!(document.encode(format).unwrap(), before);
+        let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        let prior_story = plain_paragraph(&document.inner.core, header).unwrap().clone();
+        let requested = if document.header_footer_alignment(header).unwrap() == ParagraphAlignment::Center {
+            ParagraphAlignment::Left
+        } else {
+            ParagraphAlignment::Center
+        };
+        let stale = HeaderFooterAddress { control: header.control + 1, ..header };
+        assert_eq!(document.set_direct_odd_header_style_alignment(stale, style, shape, requested),
+            Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.set_direct_odd_header_style_alignment(header, style, u16::MAX, requested),
+            Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), before);
 
-            let checkpoint = document.checkpoint().unwrap();
-            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, shape, requested),
-                Ok(true), "{format:?}");
-            let saved = open_document(&document.encode(format).unwrap()).unwrap();
-            let (replacement, _) = saved.paragraph_style_shape_ids(style).unwrap();
-            assert_ne!(replacement, shape);
-            let mut expected_story = prior_story;
-            expected_story.para_shape_id = replacement;
-            let actual = plain_paragraph(&saved.inner.core, header).unwrap();
-            assert_eq!(record_digest(actual), record_digest(&expected_story));
-            assert_eq!(record_digest(&actual.char_shapes), record_digest(&runs));
-            assert_eq!(saved.header_footer_alignment(header), Ok(requested));
-            assert_eq!(saved.paragraph_text(FIRST), Ok("본문"));
-            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, replacement, requested), Ok(false));
-            document.restore_checkpoint(&checkpoint).unwrap();
-            assert_eq!(document.encode(format).unwrap(), before);
-        }
+        let checkpoint = document.checkpoint().unwrap();
+        assert_eq!(document.set_direct_odd_header_style_alignment(header, style, shape, requested),
+            Ok(true), "{format:?}");
+        let saved = open_document(&document.encode(format).unwrap()).unwrap();
+        let (replacement, _) = saved.paragraph_style_shape_ids(style).unwrap();
+        assert_ne!(replacement, shape);
+        let mut expected_story = prior_story;
+        expected_story.para_shape_id = replacement;
+        let actual = plain_paragraph(&saved.inner.core, header).unwrap();
+        assert_eq!(record_digest(actual), record_digest(&expected_story));
+        assert_eq!(record_digest(&actual.char_shapes), record_digest(&runs));
+        assert_eq!(saved.header_footer_alignment(header), Ok(requested));
+        assert_eq!(saved.paragraph_text(FIRST), Ok("본문"));
+        assert_eq!(document.set_direct_odd_header_style_alignment(header, style, replacement, requested), Ok(false));
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(document.encode(format).unwrap(), before);
     }
 
     #[test]

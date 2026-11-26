@@ -2638,6 +2638,14 @@ impl Jueony {
         self.host.save_new_file(version, path)
     }
 
+    /// Publishes a separate HWPX copy of the current bound revision without changing its binding or history.
+    #[cfg(windows)]
+    pub fn export_password_protected_hwpx_copy(
+        &self, version: DocumentVersion, path: PathBuf, password: &[u8], confirmation: &[u8],
+    ) -> Result<SaveReceipt, crate::PasswordCopyError> {
+        self.host.export_password_protected_hwpx_copy(version, path, password, confirmation)
+    }
+
     pub fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
         self.host.close_document(version)
     }

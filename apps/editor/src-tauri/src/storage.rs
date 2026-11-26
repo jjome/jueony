@@ -93,16 +93,19 @@ fn read_optional(path: &Path) -> io::Result<Option<FileContents>> {
     read_optional_with(path, |path| fs::File::open(path))
 }
 
+#[cfg(windows)]
+fn open_without_write_or_delete_sharing(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path)
+}
+
 fn read_committed(path: &Path) -> io::Result<Option<FileContents>> {
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
         // Keep the published entry stable throughout readback. The default
         // sharing flags allow a writer or rename while this handle is reading.
-        const FILE_SHARE_READ: u32 = 1;
-        read_optional_with(path, |path| {
-            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path)
-        })
+        read_optional_with(path, open_without_write_or_delete_sharing)
     }
     #[cfg(not(windows))]
     read_optional(path)
@@ -268,7 +271,23 @@ impl DocumentFile {
     /// Bind a recent-file inspection to the exact baseline already granted to
     /// this handle. This read never adopts a concurrent external writer.
     pub fn read_bound(&self) -> io::Result<Vec<u8>> {
-        let file = match read_optional(&self.path) {
+        self.check_bound_contents(read_optional(&self.path)).map(|file| file.bytes)
+    }
+
+    #[cfg(windows)]
+    pub fn hold_verified_bound_source(&self) -> io::Result<fs::File> {
+        let mut held = None;
+        let read = read_optional_with(&self.path, |path| {
+            let file = open_without_write_or_delete_sharing(path)?;
+            held = Some(file.try_clone()?);
+            Ok(file)
+        });
+        self.check_bound_contents(read)?;
+        held.ok_or_else(|| io::Error::other("verified source handle missing"))
+    }
+
+    fn check_bound_contents(&self, read: io::Result<Option<FileContents>>) -> io::Result<FileContents> {
+        let file = match read {
             Ok(Some(file)) => file,
             Ok(None) => return Err(io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -279,7 +298,7 @@ impl DocumentFile {
         if self.fingerprint != Some(file.fingerprint()) {
             return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
         }
-        Ok(file.bytes)
+        Ok(file)
     }
 
     /// Check the saved baseline on the exact handle that will be renamed.
@@ -629,6 +648,26 @@ mod tests {
             assert!(read_optional(&path).unwrap().unwrap().fingerprint() == replacement);
             assert_eq!(fs::read(&moved).unwrap(), b"original bytes");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verified_copy_source_guard_blocks_writers_and_renames_until_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.hwpx");
+        let moved = dir.path().join("moved.hwpx");
+        fs::write(&path, b"source baseline").unwrap();
+        let bound = DocumentFile::open(path.clone()).unwrap();
+
+        let held = bound.hold_verified_bound_source().unwrap();
+        assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+        assert!(fs::rename(&path, &moved).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"source baseline");
+        drop(held);
+        fs::rename(&path, &moved).unwrap();
+        fs::copy(&moved, &path).unwrap();
+        assert!(bound.hold_verified_bound_source().is_err());
+        assert_eq!(fs::read(&moved).unwrap(), b"source baseline");
     }
 
     #[test]

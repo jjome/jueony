@@ -2160,6 +2160,31 @@ impl Host {
         Ok((target.save(version, &bytes)?, id))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn export_password_protected_hwpx_copy(
+        &self, version: DocumentVersion, path: PathBuf, password: &[u8], confirmation: &[u8],
+    ) -> Result<SaveReceipt, crate::PasswordCopyError> {
+        use crate::PasswordCopyError;
+        use rhwp_wrap::EncodeDocumentError;
+
+        if password.is_empty() || password != confirmation {
+            return Err(PasswordCopyError::InvalidConfirmation);
+        }
+        let document = self.current_document(version).map_err(FileError::Document)?;
+        let source = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        if source.format() != DocumentFormat::Hwpx || crate::file_storage::path_format(&path) != Some(DocumentFormat::Hwpx) {
+            return Err(FileError::FormatMismatch.into());
+        }
+        let mut target = FileBinding::new_target(path)?;
+        let bytes = document.engine_document().encode_password_protected_hwpx(password)
+            .map_err(|error| FileError::Document(match error {
+                EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+                EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+            }))?;
+        let _source_guard = source.hold_verified_source()?;
+        Ok(target.save(version, &bytes)?)
+    }
+
     pub(crate) fn export_character_style_copy(
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {

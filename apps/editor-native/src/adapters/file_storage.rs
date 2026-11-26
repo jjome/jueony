@@ -22,6 +22,18 @@ pub enum FileError {
     OutcomeUnknown,
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasswordCopyError {
+    InvalidConfirmation,
+    File(FileError),
+}
+
+#[cfg(windows)]
+impl From<FileError> for PasswordCopyError {
+    fn from(error: FileError) -> Self { Self::File(error) }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SaveReceipt {
     pub version: DocumentVersion,
@@ -134,6 +146,11 @@ impl FileBinding {
 
     pub(crate) fn verify_source(&self) -> Result<(), FileError> {
         self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn hold_verified_source(&self) -> Result<std::fs::File, FileError> {
+        self.file.hold_verified_bound_source().map_err(|error| map_file_error(&error, FileError::ReadFailed))
     }
 
     #[cfg(windows)]

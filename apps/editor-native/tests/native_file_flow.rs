@@ -3,6 +3,52 @@ use std::fs;
 
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 
+#[cfg(windows)]
+#[test]
+fn password_copy_preserves_bound_source_and_undo() {
+    use jueony_editor_native::PasswordCopyError;
+
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source.hwpx");
+    let copy = directory.path().join("copy.hwpx");
+    let unused = directory.path().join("unused.hwpx");
+    let password = zeroize::Zeroizing::new([b'a'; 16]);
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    editor.save_new_file(blank, source.clone()).unwrap();
+    let original = fs::read(&source).unwrap();
+    let edited = editor.replace_text(ReplaceText {
+        version: blank,
+        range: TextRange { paragraph: BODY, bytes: 0..0 },
+        replacement: "암호 사본 𐐷",
+    }).unwrap();
+
+    assert_eq!(editor.export_password_protected_hwpx_copy(edited, unused.clone(), &*password, &[]),
+        Err(PasswordCopyError::InvalidConfirmation));
+    assert!(!unused.exists());
+    let receipt = editor.export_password_protected_hwpx_copy(edited, copy.clone(), &*password, &*password).unwrap();
+    assert_eq!(receipt.version, edited);
+    assert_eq!(receipt.path, copy);
+    let protected = fs::read(&copy).unwrap();
+    rhwp_wrap::verify_password_protected_hwpx(&protected, &*password).unwrap();
+    assert_eq!(editor.open_file(copy.clone()), Err(FileError::Document(DocumentError::ProtectedDocument)));
+    assert_eq!(editor.export_password_protected_hwpx_copy(edited, copy.clone(), &*password, &*password),
+        Err(PasswordCopyError::File(FileError::TargetExists)));
+    assert_eq!(fs::read(&copy).unwrap(), protected);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(editor.paragraph(edited, BODY).unwrap(), "암호 사본 𐐷");
+
+    fs::write(&source, b"external replacement").unwrap();
+    assert_eq!(editor.export_password_protected_hwpx_copy(edited, unused.clone(), &*password, &*password),
+        Err(PasswordCopyError::File(FileError::ExternalChange)));
+    assert!(!unused.exists());
+    assert_eq!(fs::read(&source).unwrap(), b"external replacement");
+    fs::write(&source, original).unwrap();
+    let undone = editor.undo(edited).unwrap();
+    assert_eq!(editor.paragraph(undone, BODY).unwrap(), "");
+    assert_eq!(editor.save_document(undone).unwrap().path, source);
+}
+
 #[test]
 fn saves_reopens_and_guards_the_current_file_in_both_formats() {
     let directory = tempfile::tempdir().unwrap();

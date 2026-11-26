@@ -232,6 +232,7 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         ("number-overflow", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="2147483647"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
         ("different-id", Some((5, 0)), "", None, &["Item Alpha", "Item Beta"][..]),
         ("mixed-depth", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("defined-nested-level", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
     ] {
         let source = scratch.path().join(format!("{name}.docx"));
         let target = scratch.path().join(format!("{name}.hwpx"));
@@ -250,12 +251,17 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         let separate_instance = if name == "different-id" {
             r#"<w:num w:numId="5"><w:abstractNumId w:val="2"/></w:num>"#
         } else { "" };
+        let (level_type, nested_level) = if name == "defined-nested-level" {
+            ("multilevel", r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1.%2."/></w:lvl>"#)
+        } else {
+            ("singleLevel", "")
+        };
         for (part, xml) in [
             ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#.to_owned()),
             ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
             ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#.to_owned()),
             ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}{third}<w:sectPr/></w:body></w:document>"#)),
-            ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num>{separate_instance}</w:numbering>"#)),
+            ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="{level_type}"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl>{nested_level}</w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num>{separate_instance}</w:numbering>"#)),
         ] {
             zip.start_file(part, options).unwrap();
             zip.write_all(xml.as_bytes()).unwrap();

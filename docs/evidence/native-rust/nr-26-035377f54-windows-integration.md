@@ -72,3 +72,8 @@ Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작
 
 HWP/HWPX 각각에서 요청·전송·편집 취소, 늦은 자료 교체·분리, 적용의 6개 시나리오를 확인했다. 취소와 거절에서는 기준 Git 버전과 원본을 보존했다. 승인 후 Git에서 적용 전 ABCD와 적용 후 REVIEWED 바이트를 따로 읽어 문서로 재열었다. 명시 저장은 별도 Git 버전을 추가했으며 저장 파일과 Git 바이트가 일치했다. Undo는 본문을 ABCD로 복원했고 합성 XLSX 원문은 유지됐다. 운영 계정·외부 네트워크·설치·추가 링크는 사용하지 않았다.
 표적 native_openai_excel_citation_rewrite_menu 종료 0. stdout SHA-256 78870461f8a56bc9bbb8b6634e6bca789eaf4223fda243f0976c6be0f913c4d5, stderr SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.
+
+## R00 보기 설정 저장·재시작
+
+기존 시험 EXE의 절대 경로는 C:/Users/jjome/.codex/worktrees/21d7/jueony/build/task17/035377f54/r10-run-fresh/isolated-app-tests.exe, 재대조한 SHA-256은 81f095f48cf2b44ee9d9888f16350b9c7e2a74008d275530b08685929b22bfe8이다. 고유 폐기 프로필과 Win32 전용 데스크톱에서 채팅 창 폭의 키보드·마우스 조절, 저장과 새 프로세스 복원을 한 번 검증했다. 새 빌드·링크와 외부 전송은 없었다.
+표적 native_chat_pane_width_keyboard_mouse_and_restart 종료 0. stdout SHA-256 29d3e7ce1d7d4d23a31130b98cc2b7bf79d901b2766d2eacc592030dbcebd96f, stderr SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.

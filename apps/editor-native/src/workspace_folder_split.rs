@@ -2,13 +2,13 @@ use std::cell::Cell;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{MapWindowPoints, ScreenToClient},
+        Graphics::Gdi::MapWindowPoints,
         UI::{
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_HOME, VK_UP},
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_UP},
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
-                DLGC_WANTARROWS, GetClientRect, GetParent, GetWindowRect, IDC_SIZENS, LB_GETTOPINDEX, LB_SETTOPINDEX, LoadCursorW, MINMAXINFO, MapDialogRect, MoveWindow, SendMessageW, SetCursor, WM_GETDLGCODE, WM_KEYDOWN, WM_SETCURSOR,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                DLGC_WANTARROWS, DLGC_WANTMESSAGE, GetClientRect, GetParent, GetWindowRect, IDC_SIZENS, LB_GETTOPINDEX, LB_SETTOPINDEX, LoadCursorW, MINMAXINFO, MapDialogRect, MoveWindow, SendMessageW, SetCursor, WM_GETDLGCODE, WM_KEYDOWN, WM_SETCURSOR,
+                WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
             },
         },
     },
@@ -19,13 +19,21 @@ use super::{CONTROLS, FOLDER_HEADING, FOLDER_SPLITTER, INLINE_FOLDERS, THREADS, 
 const DEFAULT_SHARE: i32 = 570;
 pub(super) const RELAYOUT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 77;
 
+#[derive(Clone, Copy)]
+struct Drag {
+    start_y: i32,
+    upper: i32,
+    saved_share: i32,
+}
+
 pub(super) struct FolderSplit {
+    drag: Cell<Option<Drag>>,
     share: Cell<i32>,
     dpi_scroll: Cell<Option<[isize; 2]>>,
 }
 
 impl Default for FolderSplit {
-    fn default() -> Self { Self { share: Cell::new(DEFAULT_SHARE), dpi_scroll: Cell::new(None) } }
+    fn default() -> Self { Self { share: Cell::new(DEFAULT_SHARE), dpi_scroll: Cell::new(None), drag: Cell::new(None) } }
 }
 
 fn units(window: HWND, x: i32, y: i32) -> Result<(i32, i32)> {
@@ -133,9 +141,24 @@ impl FolderSplit {
     fn adjust(&self, window: HWND, limits: &Limits, upper: i32) {
         if limits.total == 0 { return; }
         let (low, high) = limits.bounds();
-        self.share.set((upper.clamp(low, high) * 1000 + limits.total / 2) / limits.total);
+        let upper = upper.clamp(low, high);
+        if upper == limits.upper(self.share.get()) { return; }
+        self.share.set((upper * 1000 + limits.total / 2) / limits.total);
         let _ = self.layout(window);
     }
+
+    fn cancel_drag(&self, window: HWND) -> bool {
+        let Some(drag) = self.drag.take() else { return false };
+        self.share.set(drag.saved_share);
+        let _ = self.layout(window);
+        true
+    }
+}
+
+fn pointer_y(grip: HWND, window: HWND, data: LPARAM) -> i32 {
+    let mut point = POINT { x: 0, y: i32::from((data.0 >> 16) as i16) };
+    unsafe { MapWindowPoints(Some(grip), Some(window), std::slice::from_mut(&mut point)); }
+    point.y
 }
 
 fn list_top(list: HWND) -> isize {
@@ -163,7 +186,11 @@ unsafe extern "system" fn grip_proc(
         match message {
             WM_GETDLGCODE => {
                 let original = unsafe { DefSubclassProc(grip, message, word, data) };
-                return LRESULT(original.0 | DLGC_WANTARROWS as isize);
+                let mut flags = DLGC_WANTARROWS;
+                if split.drag.get().is_some() && word.0 as u16 == VK_ESCAPE.0 {
+                    flags |= DLGC_WANTMESSAGE;
+                }
+                return LRESULT(original.0 | flags as isize);
             }
             WM_SETCURSOR => {
                 if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_SIZENS) } {
@@ -172,19 +199,42 @@ unsafe extern "system" fn grip_proc(
                 }
             }
             WM_LBUTTONDOWN => {
-                unsafe { let _ = SetFocus(Some(grip)); let _ = SetCapture(grip); }
+                if let Ok(limits) = Limits::new(window) {
+                    let start_y = pointer_y(grip, window, data);
+                    unsafe { let _ = SetFocus(Some(grip)); let _ = SetCapture(grip); }
+                    if unsafe { GetCapture() } == grip {
+                        let saved_share = split.share.get();
+                        split.drag.set(Some(Drag { start_y, upper: limits.upper(saved_share), saved_share }));
+                    }
+                }
                 return LRESULT(0);
             }
-            WM_MOUSEMOVE | WM_LBUTTONUP if unsafe { GetCapture() } == grip => {
-                let mut point = POINT { x: i32::from(data.0 as i16), y: i32::from((data.0 >> 16) as i16) };
-                unsafe { MapWindowPoints(Some(grip), None, std::slice::from_mut(&mut point)); }
-                if unsafe { ScreenToClient(window, &mut point) }.as_bool() && let Ok(limits) = Limits::new(window) {
-                    split.adjust(window, &limits, point.y - limits.start);
+            WM_MOUSEMOVE | WM_LBUTTONUP if unsafe { GetCapture() } == grip && split.drag.get().is_some() => {
+                if let (Some(drag), Ok(limits)) = (split.drag.get(), Limits::new(window)) {
+                    let delta = pointer_y(grip, window, data) - drag.start_y;
+                    if delta == 0 {
+                        split.share.set(drag.saved_share);
+                        let _ = split.layout(window);
+                    } else {
+                        split.adjust(window, &limits, drag.upper + delta);
+                    }
                 }
-                if message == WM_LBUTTONUP { let _ = unsafe { ReleaseCapture() }; }
+                if message == WM_LBUTTONUP {
+                    split.drag.take();
+                    let _ = unsafe { ReleaseCapture() };
+                }
                 return LRESULT(0);
+            }
+            WM_CANCELMODE | WM_CAPTURECHANGED => {
+                if split.cancel_drag(window) && message == WM_CANCELMODE && unsafe { GetCapture() } == grip {
+                    let _ = unsafe { ReleaseCapture() };
+                }
             }
             WM_KEYDOWN => {
+                if word.0 as u16 == VK_ESCAPE.0 && split.cancel_drag(window) {
+                    if unsafe { GetCapture() } == grip { let _ = unsafe { ReleaseCapture() }; }
+                    return LRESULT(0);
+                }
                 let Ok(limits) = Limits::new(window) else {
                     return unsafe { DefSubclassProc(grip, message, word, data) };
                 };

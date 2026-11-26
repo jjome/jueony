@@ -1342,10 +1342,10 @@ mod tests {
         use windows::Win32::Foundation::RECT;
         use windows::Win32::UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_HOME},
+            Input::KeyboardAndMouse::{GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_UP},
             WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, LB_GETTOPINDEX, LB_SETTOPINDEX,
-                MoveWindow, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                DLGC_WANTMESSAGE, GetClientRect, GetWindowRect, LB_GETTOPINDEX, LB_SETTOPINDEX,
+                MoveWindow, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
             },
         };
         let child = |id| control(dialog, id).map_err(|error| error.to_string());
@@ -1385,6 +1385,21 @@ mod tests {
         let upper = height(threads)?;
         let lower = height(folders)?;
         expect(upper > lower, "default split was not restored on open")?;
+        send(grip, WM_LBUTTONDOWN, 0, 4 << 16);
+        send(grip, WM_MOUSEMOVE, 0, 4 << 16);
+        expect(height(threads)? == upper && height(folders)? == lower, "drag jumped at its grab point")?;
+        send(grip, WM_MOUSEMOVE, 0, 32000 << 16);
+        expect(height(threads)? > upper, "drag did not change the split")?;
+        expect(send(grip, WM_GETDLGCODE, usize::from(VK_ESCAPE.0), 0) & DLGC_WANTMESSAGE as isize != 0,
+            "dialog would consume Escape during the drag")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_ESCAPE.0), 0);
+        expect(height(threads)? == upper && height(folders)? == lower, "Escape did not restore the split")?;
+        expect(unsafe { GetCapture() } != grip, "Escape retained mouse capture")?;
+        send(grip, WM_LBUTTONDOWN, 0, 4 << 16);
+        send(grip, WM_MOUSEMOVE, 0, 32000 << 16);
+        unsafe { SetCapture(threads); }
+        expect(height(threads)? == upper && height(folders)? == lower, "capture loss did not restore the split")?;
+        unsafe { let _ = ReleaseCapture(); }
         send(grip, WM_LBUTTONDOWN, 0, 0);
         send(grip, WM_MOUSEMOVE, 0, 32000 << 16);
         send(grip, WM_LBUTTONUP, 0, 32000 << 16);
@@ -1403,6 +1418,16 @@ mod tests {
         unsafe { MoveWindow(dialog, frame.left, frame.top, min.ptMinTrackSize.x, min.ptMinTrackSize.y, true) }
             .map_err(|error| error.to_string())?;
         expect(height(threads)? > 0 && height(folders)? > 0, "minimum frame hid a list")?;
+        let min_upper = height(threads)?;
+        let max_lower = height(folders)?;
+        send(grip, WM_KEYDOWN, usize::from(VK_DOWN.0), 0);
+        expect(height(threads)? > min_upper, "Down did not grow the chat list")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_UP.0), 0);
+        expect(height(threads)? == min_upper, "Up did not return to the minimum")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        expect(height(folders)? == min_upper && height(threads)? == max_lower, "End did not preserve the folder minimum")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        expect(height(threads)? == min_upper && height(folders)? == max_lower, "Home did not preserve the chat minimum")?;
         check_scroll("after minimum resize")?;
         unsafe { GetWindowRect(dialog, &mut frame) }.map_err(|error| error.to_string())?;
         let dpi = unsafe { GetDpiForWindow(dialog) } as usize;

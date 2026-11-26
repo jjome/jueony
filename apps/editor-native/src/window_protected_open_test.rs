@@ -96,6 +96,7 @@ struct Driver {
 
 thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    static BEFORE_ORIGINAL_PASSWORD_RESPONSE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 
 fn control_text(hwnd: HWND) -> String {
@@ -244,6 +245,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                         && GetWindowTextLengthW(field) == 0
                         && GetDlgItem(Some(dialog), i32::from(AI_KEY_CONTROL)).is_err()
                 };
+                if matches!(step, Step::Reauthenticate(_)) {
+                    if let Some(before_response) = BEFORE_ORIGINAL_PASSWORD_RESPONSE.take() {
+                        before_response();
+                    }
+                }
                 if matches!(action, PasswordAction::Replace) {
                     if let Some((path, moved)) = driver.replacement.take() {
                         driver.valid &= fs::rename(&path, &moved).and_then(|()| fs::copy(moved, path)).is_ok();
@@ -413,8 +419,15 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
 fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, edit_copy: bool, save_original: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
-    let protected = scratch.path().join(format!("protected.{extension}"));
-    let displaced = scratch.path().join(format!("displaced.{extension}"));
+    let protected_root = if save_original {
+        let root = scratch.path().join("protected-workspace");
+        fs::create_dir(&root).unwrap();
+        root
+    } else {
+        scratch.path().to_owned()
+    };
+    let protected = protected_root.join(format!("protected.{extension}"));
+    let displaced = protected_root.join(format!("displaced.{extension}"));
     let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
     let mut editor = jueony_editor_native::open();
     let document = editor.create_document().unwrap();
@@ -479,6 +492,7 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
     let assert_preserved = || assert_state(&cipher);
 
     if save_original {
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
         use std::os::windows::fs::OpenOptionsExt;
         use super::super::window_document_view::PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE;
 
@@ -527,6 +541,29 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
             error("원본을 다시 열어 변경 내용을 확인하세요.")], None);
         assert!(!PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.replace(false));
         assert_encrypted_body("보호 편집 𐐷편집 𐐷");
+        assert_eq!(fs::read(&displaced).unwrap(), cipher);
+
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 보호 원본 업무" }).unwrap();
+        let owner = workspaces.state().active_workspace().unwrap();
+        workspaces.set_work_root(owner, Some(&protected_root)).unwrap();
+        let root = workspaces.state().workspace(owner).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(root, &directory, owner).unwrap();
+        assert!(!policy.directory_is_protected(&FolderRelativePath::root()).unwrap());
+        let before_policy_denial = fs::read(&protected).unwrap();
+        BEFORE_ORIGINAL_PASSWORD_RESPONSE.set(Some(Box::new(move || {
+            let workspaces = WorkspaceStore::open(&directory).unwrap();
+            let root = workspaces.state().workspace(owner).unwrap().work_root().unwrap();
+            WorkspaceMutations::for_workspace(root, &directory, owner).unwrap()
+                .protect_directory(&FolderRelativePath::root(), true).unwrap();
+            eprintln!("protected-open stage=synthetic-workspace-write-denied-after-approval");
+        })));
+        run(vec![selection(), replacement("보호"), approval(true), Step::Reauthenticate(PasswordAction::Correct),
+            error("파일 잠금과 쓰기 권한을 확인하세요.")], None);
+        assert!(BEFORE_ORIGINAL_PASSWORD_RESPONSE.take().is_none());
+        assert!(policy.directory_is_protected(&FolderRelativePath::root()).unwrap());
+        assert_state(&before_policy_denial);
         assert_eq!(fs::read(displaced).unwrap(), cipher);
         command(hwnd, MenuCommand::Undo);
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");

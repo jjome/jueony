@@ -11,8 +11,10 @@ fn record_fixture(
     store: &WorkspaceStore, workspace: WorkspaceId, document: &str, format: DocumentFormat,
     name: &str, before: &[u8], after: &[u8],
 ) {
-    use jueony_document_history_gix::{Format, WorkspaceHistory as Repository};
-    let history = Repository::open((store.directory(), workspace.get().try_into().unwrap())).unwrap();
+    use jueony_document_history_gix::{Format, History};
+    // Fixture writes must finish before taking the full repository snapshot.
+    let repository = store.directory().join("DocumentHistory").join(format!("workspace-{}.git", workspace.get()));
+    let history = History::open(&repository).unwrap();
     let format = match format {
         DocumentFormat::Hwp => Format::Hwp,
         DocumentFormat::Hwpx => Format::Hwpx,

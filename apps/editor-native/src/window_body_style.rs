@@ -823,6 +823,154 @@ mod tests {
     use crate::selection::Direction;
 
     #[test]
+    fn n020_style_modal_routes_keys_to_the_owned_dialog_and_rechecks_context() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use std::cell::Cell;
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus, VK_ESCAPE, VK_SPACE},
+            WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow,
+                GetWindowTextLengthW, IsChild, IsWindow, WINDOW_EX_STYLE, WM_KEYUP, WS_OVERLAPPEDWINDOW},
+        };
+
+        #[derive(Clone, Copy)]
+        enum Choice { Cancel, Confirm, StaleTab, StaleWorkspace }
+
+        struct ModalCase { peer: HWND, choice: Choice, workspace: PathBuf }
+        thread_local! {
+            static CASE: RefCell<Option<ModalCase>> = const { RefCell::new(None) };
+            static OBSERVED: Cell<Option<bool>> = const { Cell::new(None) };
+            static PHASE: Cell<&'static str> = const { Cell::new("before modal") };
+        }
+
+        unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return }
+            let Ok(edit) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+            let Some(case) = CASE.take() else { return };
+            let found = (|| {
+                PHASE.set("active modal and initial control");
+                if unsafe { GetActiveWindow() } != dialog || !unsafe { IsChild(dialog, GetFocus()) }.as_bool()
+                    || unsafe { IsWindowEnabled(owner) }.as_bool() { return None; }
+                unsafe {
+                    PHASE.set("unrelated window focus");
+                    let _ = SetActiveWindow(case.peer);
+                    let _ = SetFocus(Some(case.peer));
+                    if GetActiveWindow() != case.peer || GetFocus() != case.peer { return None; }
+                    PHASE.set("unrelated key leaves modal and edit untouched");
+                    SendMessageW(case.peer, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1)));
+                    SendMessageW(case.peer, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0.into())), Some(LPARAM(1)));
+                    if !IsWindow(Some(dialog)).as_bool() || GetWindowTextLengthW(edit) != 0 { return None; }
+                    let _ = SetActiveWindow(dialog);
+                    let _ = SetFocus(Some(edit));
+                    PHASE.set("modal edit focus and UTF-16 delivery");
+                    if GetFocus() != edit { return None; }
+                    for unit in "검증 모달 📝".encode_utf16() {
+                        SendMessageW(edit, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1)));
+                    }
+                    if GetWindowTextLengthW(edit) as usize != "검증 모달 📝".encode_utf16().count() { return None; }
+                }
+                let pointer = unsafe { GetWindowLongPtrW(owner, GWLP_USERDATA) } as *const WindowState;
+                let state = unsafe { pointer.as_ref() }?;
+                PHASE.set("context and modal decision");
+                match case.choice {
+                    Choice::StaleTab => state.change_tab_during_test_prompt(owner),
+                    Choice::StaleWorkspace => {
+                        let mut store = WorkspaceStore::open(&case.workspace).ok()?;
+                        let name = format!("새 합성 업무 {}", store.state().revision());
+                        store.apply(WorkspaceCommand::CreateWorkspace { name: &name }).ok()?;
+                    }
+                    _ => {}
+                }
+                if matches!(case.choice, Choice::Cancel) {
+                    return unsafe { PostMessageW(Some(edit), WM_KEYDOWN, WPARAM(VK_ESCAPE.0.into()), LPARAM(1)) }.ok();
+                }
+                let confirm = unsafe { GetDlgItem(Some(dialog), IDOK.0) }.ok()?;
+                unsafe {
+                    let _ = SetActiveWindow(dialog);
+                    let _ = SetFocus(Some(confirm));
+                    PostMessageW(Some(confirm), WM_KEYDOWN, WPARAM(VK_SPACE.0.into()), LPARAM(1)).ok()?;
+                    PostMessageW(Some(confirm), WM_KEYUP, WPARAM(VK_SPACE.0.into()), LPARAM(0xC0000001u32 as isize)).ok()
+                }
+            })();
+            OBSERVED.set(Some(found.is_some()));
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                if found.is_none() { SendMessageW(dialog, WM_CLOSE, None, None); }
+            }
+        }
+
+        on_test_desktop("N020StyleDialogActivation", |_| {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            WorkspaceStore::open(&directory).unwrap()
+                .apply(WorkspaceCommand::CreateWorkspace { name: "모달 합성 업무" }).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile);
+            state.enable_document_tabs(hwnd).unwrap();
+            let peer = unsafe { CreateWindowExW(
+                WINDOW_EX_STYLE::default(), w!("STATIC"), w!("합성 보조 창"), WS_OVERLAPPEDWINDOW,
+                40, 40, 200, 100, None, None, None, None,
+            ) }.unwrap();
+            unsafe {
+                let _ = ShowWindow(peer, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            let mut editor = jueony_editor_native::open();
+            for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let version = editor.create_document().unwrap();
+                let version = editor.replace_text(ReplaceText { version,
+                    range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                    replacement: "본문 📝",
+                }).unwrap();
+                let source = editor.encode_document(version, format).unwrap();
+                let path = scratch.path().join(format!("source.{extension}"));
+                std::fs::write(&path, &source).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                let tab = state.active_document_tab();
+                let version = || state.preview.borrow().document_version();
+                let original = version();
+                let run = |choice| {
+                    unsafe {
+                        let _ = SetActiveWindow(hwnd);
+                        let _ = SetFocus(Some(hwnd));
+                    }
+                    CASE.set(Some(ModalCase { peer, choice, workspace: directory.clone() }));
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x899, 30, Some(drive)) }, 0);
+                    send_command(hwnd, MenuCommand::ParagraphStyleCreate);
+                    unsafe { let _ = KillTimer(Some(hwnd), 0x899); }
+                    assert_eq!(OBSERVED.take(), Some(true), "{}", PHASE.get());
+                    assert!(unsafe { IsWindowEnabled(hwnd) }.as_bool());
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                };
+                shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                run(Choice::Cancel);
+                assert_eq!(version(), original);
+                run(Choice::StaleWorkspace);
+                assert_eq!(version(), original);
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                assert!(state.create_document_tab(hwnd, None));
+                state.cycle_document_tab(hwnd, true);
+                assert_eq!(state.active_document_tab(), tab);
+                run(Choice::StaleTab);
+                assert_ne!(state.active_document_tab(), tab);
+                send_command(hwnd, MenuCommand::CloseTab);
+                assert_eq!(state.active_document_tab(), tab);
+                assert_eq!(version(), original);
+                run(Choice::Confirm);
+                assert_eq!(version().revision, original.revision + 1);
+                assert!(state.preview.borrow().capture_body_style_selection().unwrap().declarations
+                    .iter().any(|(_, name)| name == "검증 모달 📝"));
+                assert_eq!(std::fs::read(&path).unwrap(), source);
+                println!("{extension}: owned EDIT focus, unrelated HWND key, Escape, focused confirmation button, stale workspace/tab, owner focus");
+            }
+            unsafe { DestroyWindow(peer).unwrap(); }
+        });
+    }
+
+    #[test]
     fn n013_native_gallery_preview_is_read_only() {
         on_test_desktop("N013GalleryHwpx", |_| exercise_gallery_preview(DocumentFormat::Hwpx, "document.hwpx"));
         on_test_desktop("N013GalleryHwp", |_| exercise_gallery_preview(DocumentFormat::Hwp, "document.hwp"));

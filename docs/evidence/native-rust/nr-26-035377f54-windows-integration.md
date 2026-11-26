@@ -65,3 +65,10 @@ Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작
 | --- | ---: | --- |
 | native_agent_receipt_history_and_save | 0 | 74e1dd502b7f1b7308237df98b215d5123e284e632b8cc6eb87e00db0ba62462 |
 | native_response_history_requires_separate_save_confirmation | 0 | b63e63602c02ba7471e05fce578823dd2a82138544aa8b6e1420da2d7a5bef4b |
+
+## R00 Excel 인용 승인과 로컬 Git 기록
+
+같은 격리 EXE의 정확한 표적 하나를 고유 폐기 프로필과 전용 데스크톱에서 실행했다. 소스에서 임시 업무 Git, 메모리의 synthetic-only 키 및 SyntheticPort를 확인했다. 승인된 테스트 전송은 127.0.0.1 WinHTTP override를 사용하며 프록시와 리디렉션은 비활성이다. override가 없는 이 표적은 등록된 합성 채널로 처리된다. 응답을 확인한 뒤 로컬 서버 join과 작업자 완료를 기다리고, 각 사례에서 남은 승인이나 요청이 없는지 검사한다.
+
+HWP/HWPX 각각에서 요청·전송·편집 취소, 늦은 자료 교체·분리, 적용의 6개 시나리오를 확인했다. 취소와 거절에서는 기준 Git 버전과 원본을 보존했다. 승인 후 Git에서 적용 전 ABCD와 적용 후 REVIEWED 바이트를 따로 읽어 문서로 재열었다. 명시 저장은 별도 Git 버전을 추가했으며 저장 파일과 Git 바이트가 일치했다. Undo는 본문을 ABCD로 복원했고 합성 XLSX 원문은 유지됐다. 운영 계정·외부 네트워크·설치·추가 링크는 사용하지 않았다.
+표적 native_openai_excel_citation_rewrite_menu 종료 0. stdout SHA-256 78870461f8a56bc9bbb8b6634e6bca789eaf4223fda243f0976c6be0f913c4d5, stderr SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.

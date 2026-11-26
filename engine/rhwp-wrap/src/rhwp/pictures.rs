@@ -511,7 +511,7 @@ impl EngineDocument {
                 || section_model_digest(&expected) != section_model_digest(&actual)
                 || document_resource_state(document) != resources
                 || other_section_state(document, section) != neighbors
-                || !fits_body_layout(core, address, (width, height))?
+                || !fits_body_picture(core, address, (width, height), Some(&original.png))?
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -729,18 +729,26 @@ fn reconstructed_section_matches(mut expected: Section, after: &Section, target:
 }
 
 fn fits_body_layout(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
+    fits_body_picture(core, address, size, None)
+}
+
+fn fits_body_picture(
+    core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength), png: Option<&[u8]>,
+) -> Result<bool, EditDocumentError> {
     let mut count = 0;
     for index in 0..core.page_count() {
         let tree = core.build_page_render_tree(index).map_err(|_| EditDocumentError::EditFailed)?;
-        check_picture_box(&tree.root, address, size, None, &mut count)?;
+        check_picture_box(core, &tree.root, address, size, png, None, &mut count)?;
     }
     Ok(count == 1)
 }
 
 fn check_picture_box(
+    core: &DocumentCore,
     node: &RenderNode,
     address: PictureAddress,
     size: (PageLength, PageLength),
+    png: Option<&[u8]>,
     body: Option<Rect>,
     count: &mut usize,
 ) -> Result<(), EditDocumentError> {
@@ -748,7 +756,13 @@ fn check_picture_box(
         return Ok(());
     }
     let body = match &node.node_type {
-        RenderNodeType::Body { .. } => Some(page_rect(node.bbox)),
+        RenderNodeType::Body { clip_rect } => {
+            let bounds = page_rect(node.bbox);
+            match (png, clip_rect) {
+                (Some(_), Some(clip)) => intersect_rects(bounds, page_rect(*clip)),
+                _ => Some(bounds),
+            }
+        }
         RenderNodeType::Image(image) if image.section_index == Some(address.anchor.section)
             && image.para_index == Some(address.anchor.paragraph)
             && image.control_index == Some(address.control)
@@ -766,13 +780,23 @@ fn check_picture_box(
                 {
                     return Err(EditDocumentError::EditFailed);
                 }
+                if let Some(png) = png {
+                    let mut budget = png.len();
+                    if !preview_picture(core, node, image, body, &mut budget)
+                        .is_some_and(|picture| picture.inline && picture.address == address && picture.png == png
+                            && (picture.bounds.width - bbox.width).abs() <= tolerance
+                            && (picture.bounds.height - bbox.height).abs() <= tolerance)
+                    {
+                        return Err(EditDocumentError::EditFailed);
+                    }
+                }
                 *count += 1;
                 return Ok(());
             }
         _ => body,
     };
     for child in &node.children {
-        check_picture_box(child, address, size, body, count)?;
+        check_picture_box(core, child, address, size, png, body, count)?;
     }
     Ok(())
 }
@@ -820,6 +844,55 @@ mod tests {
             let core = &reopened.inner.core;
             assert_eq!(body_paragraph(core, FIRST).unwrap().control_text_positions()[own.control], 2);
             assert!(fits_body_layout(core, own, size).unwrap());
+        }
+    }
+
+    #[test]
+    fn resize_inline_png_preserves_the_selected_preview_in_both_formats() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        seed.inner.core.split_paragraph_native(0, 0, 3, None).unwrap();
+        seed.inner.core.insert_text_native(0, 1, 0, "이웃").unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let png = encode_pixel([0, 9, 245]);
+        let color_adjusted = encode_pixel([245, 100, 34]);
+        let target = seed.insert_inline_png(at, PageLength(1_800), PageLength(1_200), &png).unwrap();
+        let unsupported = seed.insert_inline_png(
+            TextPosition { paragraph: SECOND, byte: 0 }, PageLength(750), PageLength(750), &color_adjusted,
+        ).unwrap();
+        seed.inner.core.set_picture_properties_native(0, 1, unsupported.control, r#"{"brightness":40}"#).unwrap();
+        let (width, height) = (PageLength(2_250), PageLength(1_500));
+
+        for format in FORMATS {
+            let source = seed.encode(format).unwrap();
+            let mut document = open_document(&source).unwrap();
+            let original = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            let baseline = document.layout(crate::PageRange(0..1)).unwrap();
+            assert_eq!(baseline.pages[0].pictures.iter().map(|picture| picture.address).collect::<Vec<_>>(), [target]);
+            let neighbor = document.body_png_picture(unsupported).unwrap();
+            assert_eq!(neighbor.png, color_adjusted);
+            assert_eq!(document.resize_inline_png(unsupported, width, height), Err(PictureError::UpdateFailed));
+            assert_eq!(document.resize_inline_png(target, PageLength(0), height), Err(PictureError::InvalidSize));
+            let invalid = PictureAddress { control: usize::MAX, ..target };
+            assert_eq!(document.resize_inline_png(invalid, width, height), Err(PictureError::PictureNotFound));
+            assert_eq!(document.layout(crate::PageRange(0..1)).unwrap(), baseline);
+            assert_eq!(document.encode(format).unwrap(), original);
+
+            document.resize_inline_png(target, width, height).unwrap();
+            let saved = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.body_picture_anchor(target), Ok(at));
+            assert_eq!(saved.paragraph_text(FIRST).unwrap(), "앞🙂뒤");
+            assert_eq!(saved.body_png_picture(unsupported), Ok(neighbor));
+            let picture = saved.body_png_picture(target).unwrap();
+            assert_eq!((picture.png, picture.width, picture.height), (png.clone(), width, height));
+            let layout = saved.layout(crate::PageRange(0..1)).unwrap();
+            let [visible] = layout.pages[0].pictures.as_slice() else { panic!("expected the selected PNG"); };
+            assert_eq!(visible.address, target);
+            assert_eq!((visible.bounds.width, visible.bounds.height), (30.0, 20.0));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+            assert_eq!(open_document(&source).unwrap().encode(format).unwrap(), original);
         }
     }
 

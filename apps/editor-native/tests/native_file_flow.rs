@@ -17,7 +17,7 @@ fn password_copy_preserves_bound_hwp_source_and_undo() {
 
 #[cfg(windows)]
 fn password_copy(extension: &str) {
-    use jueony_editor_native::{DocumentFormat, PasswordCopyError};
+    use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftSnapshot, PasswordCopyError};
 
     let (format, wire_format) = if extension == "hwp" {
         (DocumentFormat::Hwp, rhwp_wrap::DocumentFormat::Hwp)
@@ -54,12 +54,23 @@ fn password_copy(extension: &str) {
     assert_eq!(save(&editor, edited, wrong_path.clone(), &*password, &*password),
         Err(PasswordCopyError::File(FileError::FormatMismatch)));
     assert!(!wrong_path.exists());
+    let recovery_path = directory.path().join("recovery");
+    fs::create_dir(&recovery_path).unwrap();
+    let recovery = DraftRecovery::open(&recovery_path).unwrap();
+    let draft = DraftSnapshot::capture(&editor, edited, format).unwrap();
+    let draft_id = recovery.publish(None, &draft).unwrap();
     let receipt = save(&editor, edited, copy.clone(), &*password, &*password).unwrap();
     assert_eq!(receipt.version, edited);
     assert_eq!(receipt.path, copy);
     let protected = fs::read(&copy).unwrap();
     rhwp_wrap::verify_password_protected_copy(&protected, wire_format, &*password).unwrap();
     assert_eq!(editor.open_file(copy.clone()), Err(FileError::Document(DocumentError::ProtectedDocument)));
+    assert_eq!(editor.open_document(&protected), Err(DocumentError::ProtectedDocument));
+    assert_eq!(recovery.drafts().unwrap(), vec![draft_id.clone()]);
+    let mut restarted = open();
+    let restored = recovery.read(&draft_id).unwrap().unwrap().restore(&mut restarted).unwrap();
+    assert_eq!(restarted.paragraph(restored, BODY).unwrap(), "암호 사본 𐐷");
+    assert_eq!(fs::read(&copy).unwrap(), protected);
     assert_eq!(save(&editor, edited, copy.clone(), &*password, &*password),
         Err(PasswordCopyError::File(FileError::TargetExists)));
     assert_eq!(fs::read(&copy).unwrap(), protected);

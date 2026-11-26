@@ -202,7 +202,7 @@ impl Preview {
         }
         // A direct text cell owns this chord while its paragraph has focus.
         if let Some(cell) = self.cell_focus {
-            if self.cell_view.is_some() || self.merged_cell.is_some() {
+            if self.merged_cell.is_some() {
                 return;
             }
             let Ok(text) = self.editor.cell_paragraph(self.version, cell.caret.paragraph) else { return };

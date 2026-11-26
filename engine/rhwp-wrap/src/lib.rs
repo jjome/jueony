@@ -1376,6 +1376,20 @@ pub fn change_document_password(
     rhwp::change_document_password(bytes, format, old_password, new_password)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnprotectedCopyEncodingError {
+    AuthenticationFailed,
+    ContentLoss,
+    VerificationFailed,
+}
+
+/// Authenticates a protected document and verifies a same-format plain copy in memory.
+pub fn encode_unprotected_document_copy(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<Vec<u8>, UnprotectedCopyEncodingError> {
+    rhwp::encode_unprotected_document_copy(bytes, format, password)
+}
+
 /// Authenticated document with one body edit surface and encrypted output only.
 pub struct ProtectedBodyDocument {
     inner: rhwp::EngineDocument,

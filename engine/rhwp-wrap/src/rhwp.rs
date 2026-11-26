@@ -1160,6 +1160,32 @@ pub(super) fn change_document_password(
         Err(_) => return Err(VerificationFailed),
     }
     let after = authenticated_document(&encrypted, format, new_password).map_err(|_| VerificationFailed)?;
+    verify_protected_roundtrip(&before, &after).map_err(|error| match error {
+        EncodeDocumentError::ContentLoss => ContentLoss,
+        EncodeDocumentError::SerializationFailed => VerificationFailed,
+    })?;
+    Ok(encrypted)
+}
+
+pub(super) fn encode_unprotected_document_copy(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<Vec<u8>, crate::UnprotectedCopyEncodingError> {
+    use crate::UnprotectedCopyEncodingError::*;
+    let encode_error = |error| match error {
+        EncodeDocumentError::ContentLoss => ContentLoss,
+        EncodeDocumentError::SerializationFailed => VerificationFailed,
+    };
+    let before = authenticated_document(bytes, format, password).map_err(|_| AuthenticationFailed)?;
+    let plaintext = before.encode(format).map_err(encode_error)?;
+    let after = EngineDocument::open(&plaintext).map_err(|_| VerificationFailed)?;
+    if after.opened_format != Some(format) {
+        return Err(VerificationFailed);
+    }
+    verify_protected_roundtrip(&before, &after).map_err(encode_error)?;
+    Ok(plaintext)
+}
+
+fn verify_protected_roundtrip(before: &EngineDocument, after: &EngineDocument) -> Result<(), EncodeDocumentError> {
     let before_model = before.core.document();
     let after_model = after.core.document();
     let before_sections = &before_model.sections;
@@ -1172,16 +1198,16 @@ pub(super) fn change_document_password(
         || !before_sections.iter().zip(after_sections).all(|(a, b)| same_body_and_tables(&a.paragraphs, &b.paragraphs))
         || before.core.page_count() != after.core.page_count()
     {
-        return Err(ContentLoss);
+        return Err(EncodeDocumentError::ContentLoss);
     }
     for index in 0..before.core.page_count() {
-        if before.project_page(index, true).map_err(|_| VerificationFailed)?
-            != after.project_page(index, true).map_err(|_| VerificationFailed)?
+        if before.project_page(index, true).map_err(|_| EncodeDocumentError::SerializationFailed)?
+            != after.project_page(index, true).map_err(|_| EncodeDocumentError::SerializationFailed)?
         {
-            return Err(ContentLoss);
+            return Err(EncodeDocumentError::ContentLoss);
         }
     }
-    Ok(encrypted)
+    Ok(())
 }
 
 fn same_body_and_tables(before: &[Paragraph], after: &[Paragraph]) -> bool {

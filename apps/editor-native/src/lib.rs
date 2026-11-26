@@ -79,7 +79,7 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
 pub use file_storage::observe_next_save_readback;
 #[cfg(windows)]
-pub use file_storage::{PasswordChangeError, PasswordCopyError, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
+pub use file_storage::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]
 pub use host::{PreparedFileOpen, PreparedPlainFile};
 #[cfg(windows)]

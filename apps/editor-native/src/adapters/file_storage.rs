@@ -112,6 +112,14 @@ impl ProtectedFileOpen {
 
     pub fn original_path(&self) -> &Path { self.0.path() }
 
+    /// Pins the source and an unused same-format destination before plain-copy approval.
+    pub fn prepare_unprotected_copy(self, destination: PathBuf) -> Result<PreparedUnprotectedCopy, FileError> {
+        if path_format(&destination) != Some(self.0.format) {
+            return Err(FileError::FormatMismatch);
+        }
+        Ok(PreparedUnprotectedCopy { source: self.0, target: FileBinding::new_target(destination)? })
+    }
+
     /// Authenticates the selected file without consuming the selection or registering a document.
     pub fn verify_current_password(&self, password: &[u8]) -> Result<(), FileError> {
         let bytes = self.0.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
@@ -185,6 +193,41 @@ impl ProtectedFileOpen {
             .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
         let _verified = source.hold_verified_source()?;
         Ok(ProtectedCopyEditSession { source, document, revision: 0 })
+    }
+}
+
+/// Exactly one new plain-copy destination. Callers must approve both displayed paths before publishing.
+#[cfg(windows)]
+pub struct PreparedUnprotectedCopy {
+    source: FileBinding,
+    target: FileBinding,
+}
+
+#[cfg(windows)]
+impl PreparedUnprotectedCopy {
+    pub fn source_path(&self) -> &Path { self.source.path() }
+
+    pub fn destination_path(&self) -> &Path { self.target.path() }
+
+    /// Authenticates the bound source and publishes a new plain file without replacing any target.
+    pub fn publish_approved(mut self, password: &[u8]) -> Result<PathBuf, FileError> {
+        use rhwp_wrap::UnprotectedCopyEncodingError;
+        let encrypted = self.source.file.read_bound()
+            .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let plaintext = zeroize::Zeroizing::new(rhwp_wrap::encode_unprotected_document_copy(
+            &encrypted, protected_copy_format(self.source.format), password,
+        ).map_err(|error| FileError::Document(match error {
+            UnprotectedCopyEncodingError::AuthenticationFailed => DocumentError::ProtectedDocument,
+            UnprotectedCopyEncodingError::ContentLoss => DocumentError::ContentLoss,
+            UnprotectedCopyEncodingError::VerificationFailed => DocumentError::EngineFailure,
+        }))?);
+        let _source = self.source.hold_verified_source()?;
+        self.target.write_verified(plaintext.as_slice(), DocumentFile::write).map_err(|error| match error {
+            // A no-clobber target was absent when the approval was prepared.
+            FileError::ExternalChange => FileError::TargetExists,
+            error => error,
+        })?;
+        Ok(self.target.file.path)
     }
 }
 

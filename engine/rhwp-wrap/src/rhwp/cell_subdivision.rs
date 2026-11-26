@@ -372,15 +372,22 @@ mod tests {
 
     #[test]
     fn vertical_thirds_keep_neighbor_cells_and_round_trip_both_formats() {
-        subdivision_keeps_neighbor_cells_and_round_trips(3, 1);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            subdivision_keeps_neighbor_cells_and_round_trips(3, 1, format);
+        }
     }
 
     #[test]
-    fn rectangular_halves_keep_neighbor_cells_and_round_trip_both_formats() {
-        subdivision_keeps_neighbor_cells_and_round_trips(2, 2);
+    fn rectangular_halves_hwp_keeps_neighbor_cells_and_round_trips() {
+        subdivision_keeps_neighbor_cells_and_round_trips(2, 2, DocumentFormat::Hwp);
     }
 
-    fn subdivision_keeps_neighbor_cells_and_round_trips(rows: u16, columns: u16) {
+    #[test]
+    fn rectangular_halves_hwpx_keeps_neighbor_cells_and_round_trips() {
+        subdivision_keeps_neighbor_cells_and_round_trips(2, 2, DocumentFormat::Hwpx);
+    }
+
+    fn subdivision_keeps_neighbor_cells_and_round_trips(rows: u16, columns: u16, format: DocumentFormat) {
         let mut seed = crate::new_document(NewDocument::default()).unwrap();
         let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 };
         let width = if columns == 2 { 18000 } else { 17001 };
@@ -402,57 +409,89 @@ mod tests {
             raw.copy_from_slice(&table.common.height.to_le_bytes());
         }
 
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
-            let before = doc.encode(format).unwrap();
-            let original = doc.layout(PageRange(0..1)).unwrap();
-            let model = body_table(&doc.inner.core, address).unwrap();
-            let target_width = model.cells[0].width;
-            let mut neighbor = model.cells[1].clone();
-            neighbor.row_span = rows;
-            neighbor.col = columns;
-            let checkpoint = doc.checkpoint().unwrap();
-            if format == DocumentFormat::Hwp {
-                assert_eq!(doc.subdivide_body_cell(address, 0, 0, 2, 3), Err(EditDocumentError::UnsupportedContent));
-                assert_eq!(doc.encode(format).unwrap(), before);
-                let mut short = crate::open_document(&before).unwrap();
-                let section = &mut short.inner.core.document_mut().sections[0];
-                section.raw_stream = None;
-                let super::super::Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
-                for cell in &mut table.cells {
-                    if cell.row == 0 { cell.height = if columns == 2 { 1800 } else { 1801 }; }
-                }
-                table.common.height = table.get_raw_row_heights().iter().sum();
-                if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
-                    raw.copy_from_slice(&table.common.height.to_le_bytes());
-                }
-                let input = short.encode(format).unwrap();
-                let mut native = crate::open_document(&input).unwrap();
-                native.inner.core.split_cell_on_grid_native(0, 0, address.control, 0, 0, rows, columns, false).unwrap();
-                let mut guarded = crate::open_document(&input).unwrap();
-                let baseline = guarded.encode(format).unwrap();
-                let layout = guarded.layout(PageRange(0..1)).unwrap();
-                assert_eq!(guarded.subdivide_body_cell(address, 0, 0, rows, columns), Err(EditDocumentError::UnsupportedContent));
-                assert_eq!(guarded.encode(format).unwrap(), baseline);
-                assert_eq!(guarded.layout(PageRange(0..1)).unwrap(), layout);
-            }
-            doc.subdivide_body_cell(address, 0, 0, rows, columns).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
-            let after = doc.encode(format).unwrap();
-            let saved = crate::open_document(&after).unwrap();
-            let table = body_table(&saved.inner.core, address).unwrap();
-            assert_eq!((table.row_count, table.col_count), (rows + 1, columns + 1));
-            assert_eq!(record_digest(&table.cells[table.cell_index_at(0, columns).unwrap()]), record_digest(&neighbor));
-            for row in 0..rows {
-                for column in 0..columns {
-                    let cell = &table.cells[table.cell_index_at(row, column).unwrap()];
-                    assert_eq!((cell.width, cell.height), (target_width / u32::from(columns), height / u32::from(rows)));
-                    assert_eq!(cell.paragraphs[0].text, if (row, column) == (0, 0) { "한" } else { "" });
-                }
-            }
-            assert_eq!(saved.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
-            doc.restore_checkpoint(&checkpoint).unwrap();
+        let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = doc.encode(format).unwrap();
+        let original = doc.layout(PageRange(0..1)).unwrap();
+        let model = body_table(&doc.inner.core, address).unwrap();
+        let target_width = model.cells[0].width;
+        let mut neighbor = model.cells[1].clone();
+        neighbor.row_span = rows;
+        neighbor.col = columns;
+        let checkpoint = doc.checkpoint().unwrap();
+        if format == DocumentFormat::Hwp {
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 2, 3), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
-            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), original);
+            let mut short = crate::open_document(&before).unwrap();
+            let section = &mut short.inner.core.document_mut().sections[0];
+            section.raw_stream = None;
+            let super::super::Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+            for cell in &mut table.cells {
+                if cell.row == 0 { cell.height = if columns == 2 { 1800 } else { 1801 }; }
+            }
+            table.common.height = table.get_raw_row_heights().iter().sum();
+            if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+                raw.copy_from_slice(&table.common.height.to_le_bytes());
+            }
+            let input = short.encode(format).unwrap();
+            let mut native = crate::open_document(&input).unwrap();
+            native.inner.core.split_cell_on_grid_native(0, 0, address.control, 0, 0, rows, columns, false).unwrap();
+            let mut guarded = crate::open_document(&input).unwrap();
+            let baseline = guarded.encode(format).unwrap();
+            let layout = guarded.layout(PageRange(0..1)).unwrap();
+            assert_eq!(guarded.subdivide_body_cell(address, 0, 0, rows, columns), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(guarded.encode(format).unwrap(), baseline);
+            assert_eq!(guarded.layout(PageRange(0..1)).unwrap(), layout);
+        }
+        doc.subdivide_body_cell(address, 0, 0, rows, columns).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        let live = body_table(&doc.inner.core, address).unwrap();
+        let live_neighbor = &live.cells[live.cell_index_at(0, columns).unwrap()];
+        assert_eq!(record_digest(live_neighbor), record_digest(&neighbor), "{format:?}: live neighbor (0,{columns})");
+        let after = doc.encode(format).unwrap();
+        let saved = crate::open_document(&after).unwrap();
+        let table = body_table(&saved.inner.core, address).unwrap();
+        assert_eq!((table.row_count, table.col_count), (rows + 1, columns + 1));
+        let reopened_neighbor = &table.cells[table.cell_index_at(0, columns).unwrap()];
+        // HWPX emits new document-local XML paragraph IDs when cell order changes.
+        // Only the four-byte parsed id slot may differ after reopening.
+        if format == DocumentFormat::Hwpx && columns == 2 {
+            let [old] = neighbor.paragraphs.as_mut_slice() else { panic!("expected one neighbor paragraph"); };
+            let [new] = reopened_neighbor.paragraphs.as_slice() else { panic!("expected one reopened neighbor paragraph"); };
+            assert_eq!((old.raw_header_extra.len(), new.raw_header_extra.len()), (10, 10));
+            let id = |extra: &[u8]| u32::from_le_bytes(extra[6..10].try_into().unwrap());
+            let ids = (id(&old.raw_header_extra), id(&new.raw_header_extra));
+            assert_eq!(ids, (1, 2), "HWPX fixture's neighbor paragraph sequence");
+            println!("Hwpx, neighbor (0,1) -> (0,{columns}), paragraph XML id {} -> {}", ids.0, ids.1);
+            old.raw_header_extra[6..10].copy_from_slice(&new.raw_header_extra[6..10]);
+        }
+        let actual = serde_json::to_value(reopened_neighbor).unwrap();
+        let expected = serde_json::to_value(&neighbor).unwrap();
+        if let Some((path, before, after)) = first_difference(&expected, &actual, String::new()) {
+            panic!("{format:?}, neighbor (0,1) -> (0,{columns}), {path}: before={before}; reopened={after}");
+        }
+        for row in 0..rows {
+            for column in 0..columns {
+                let cell = &table.cells[table.cell_index_at(row, column).unwrap()];
+                assert_eq!((cell.width, cell.height), (target_width / u32::from(columns), height / u32::from(rows)));
+                assert_eq!(cell.paragraphs[0].text, if (row, column) == (0, 0) { "한" } else { "" });
+            }
+        }
+        assert_eq!(saved.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+        doc.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(doc.encode(format).unwrap(), before);
+        assert_eq!(doc.layout(PageRange(0..1)).unwrap(), original);
+    }
+
+    fn first_difference<'a>(
+        before: &'a serde_json::Value, after: &'a serde_json::Value, path: String,
+    ) -> Option<(String, &'a serde_json::Value, &'a serde_json::Value)> {
+        use serde_json::Value;
+        match (before, after) {
+            (Value::Object(before), Value::Object(after)) if before.keys().eq(after.keys()) => before.iter()
+                .find_map(|(key, value)| first_difference(value, &after[key], format!("{path}.{key}"))),
+            (Value::Array(before), Value::Array(after)) if before.len() == after.len() => before.iter().zip(after)
+                .enumerate().find_map(|(index, (a, b))| first_difference(a, b, format!("{path}[{index}]"))),
+            _ => (before != after).then_some((path, before, after)),
         }
     }
+
 }

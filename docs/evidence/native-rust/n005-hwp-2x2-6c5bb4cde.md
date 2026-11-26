@@ -20,3 +20,17 @@
 | subdivision.exe | `5efc34288f97bce355527f9d7264de6a674df0b7fbc4d1de9699b916baa0ff22` |
 | run.log | `4aa8673b496900d44307d8cf79c6d2ab2c27647de88ffba94d7d938b0bd62fdb` |
 | run.ps1 | `874ec37e34736d78cbe8df0ab74c5a24b610d65c3cfc3645ce885ca5b4b44346` |
+
+## 재열기 필드 차이와 재시험
+
+형식별로 분리하자 HWP 2×2는 원시 모델 지문 검사까지 통과했다. HWPX의 이웃 셀 (0,1) → (0,2)에서는 첫 차이가 `paragraphs[0].raw_header_extra[6]`의 1 → 2였다. 고정 엔진의 `serializer/hwpx/table.rs`는 표 셀의 문단마다 직렬화 순서에서 새 `next_para_id`를 배정한다. `parser/hwpx/section.rs`는 그 XML id를 `raw_header_extra[6..10]`에 기록한다. 새 셀이 앞에 생기면 해당 이웃 문단의 XML 순번이 1에서 2로 바뀐다.
+
+시험은 편집 직후 이웃 셀 전체 지문을 그대로 비교한다. HWP의 재열기 비교도 전체 지문을 유지한다. HWPX 2×2 재열기에서는 위 4바이트가 시료의 정확한 XML ID 1 → 2인지 확인한 뒤 그 필드만 맞춰 나머지 저장 모델을 모두 대조한다. 제품의 보호 검사는 변경하지 않았다.
+
+같은 256패치 캐시를 한 작업씩 사용한 최종 실행에서 HWP 2×2, HWPX 2×2, 기존 양형식 3×1 회귀가 모두 통과했다. 2×2는 재열기 조판·빈 조각·이웃 모델·체크포인트 원복까지 확인했다. HWP의 2×3 미지원과 짧은 입력의 거절·원복도 통과했다. GUI 링크 및 HWND는 미실행이다.
+
+| 산출물 | SHA-256 |
+| --- | --- |
+| field-diagnostic.log | `36c0bc4717aa7b8e7f3ff79bb23f0bcd1271737f246e1dd76999cabec23cb169` |
+| 최종 subdivision.exe | `5696ca673d42161d5bab9aa5a68e42fd09fd4692017c44d1335a064f3199054f` |
+| 최종 run.log | `ac81d486bd8d682efcb523e8d7a991feb1e2d3dc8f45e007a0cc98fb0f620ad7` |

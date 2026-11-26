@@ -513,15 +513,11 @@ impl ModelJob {
         Ok(job)
     }
 
-    pub(crate) fn spawn_openai_read_suggestion(
+    pub(crate) fn spawn_read_suggestion_with(
+        provider: impl ProviderPort + Send + 'static,
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         tab: Option<u64>, retry: bool,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing N032 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT);
@@ -1032,6 +1028,29 @@ mod tests {
         ).unwrap().finish().unwrap().unwrap();
         let ModelOutput::Text(result) = result else { panic!("expected text output") };
         assert_eq!(result.text, "합성 결과");
+    }
+
+    #[test]
+    fn read_suggestion_uses_the_typed_port_and_retains_the_tab_guard() {
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        for retry in [false, true] {
+            let consent = NetworkConsent::from_user_approval(&model);
+            let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+            let job = ModelJob::spawn_read_suggestion_with(
+                SyntheticProvider(thread::current().id()), model.clone(), "사용자가 입력한 문장".into(),
+                consent, key, Some(42), retry,
+            ).unwrap();
+            job.check_candidate_dispatch(false, |tab| {
+                assert_eq!(tab, Some(42));
+                Some(!retry)
+            });
+            assert_eq!(job.candidate_invalidated(), retry);
+            assert_eq!(job.cancellation().is_cancelled(), retry);
+            let ModelOutput::ReadSuggestion { retry: observed, result } = job.finish().unwrap().unwrap()
+                else { panic!("expected a read-only suggestion") };
+            assert_eq!(observed, retry);
+            assert_eq!(result.unwrap().text, "합성 결과");
+        }
     }
 
     #[test]

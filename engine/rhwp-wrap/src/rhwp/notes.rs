@@ -16,6 +16,123 @@ use super::{
 use crate::{AppliedBodyNoteEdit, BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
+    pub(crate) fn direct_footnote_style_alignment(
+        &self, address: BodyNoteAddress, marker: TextPosition, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
+        use ::rhwp::model::control::AutoNumberType;
+        self.check_style_reference_resources()?;
+        let document = self.core.document();
+        let [section] = document.sections.as_slice() else { return Err(UNSUPPORTED); };
+        let plain_section = |definition: &::rhwp::model::document::SectionDef| {
+            definition.text_direction == 0 && definition.master_pages.is_empty()
+                && definition.extra_child_records.is_empty()
+                && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
+        };
+        if self.opened_format.is_none() || address.anchor.section != 0 || address.paragraph != 0
+            || address.kind != BodyNoteKind::Footnote || id == 0
+            || document.header.encrypted || document.header.distribution || self.core.page_count() != 1
+            || !plain_section(&section.section_def)
+            || section.paragraphs.iter().enumerate().any(|(index, owner)| {
+                owner.style_id == id || usize::from(owner.style_id) >= document.doc_info.styles.len()
+                    || super::has_unmapped_paragraph_metadata(owner) || has_unmapped_annotations(owner)
+                    || owner.text.chars().any(char::is_control) || owner.ctrl_data_records.iter().any(Option::is_some)
+                    || owner.controls.iter().enumerate().any(|(control, value)| match value {
+                        Control::SectionDef(definition) => !plain_section(definition),
+                        Control::ColumnDef(columns) => columns.column_count != 1,
+                        Control::Footnote(note) => index != address.anchor.paragraph || control != address.control
+                            || note.paragraphs.len() != 1,
+                        _ => true,
+                    })
+            })
+            || self.body_note_return_position(address).map_err(|_| UNSUPPORTED)? != marker
+        {
+            return Err(UNSUPPORTED);
+        }
+        let target = note_paragraph(&self.core, address).map_err(|_| UNSUPPORTED)?;
+        let style = document.doc_info.styles.get(usize::from(id)).ok_or(UNSUPPORTED)?;
+        let shape = document.doc_info.para_shapes.get(usize::from(style.para_shape_id)).ok_or(UNSUPPORTED)?;
+        if style.style_type != 0 || target.style_id != id || target.para_shape_id != style.para_shape_id
+            || !super::paragraph_alignment::raw_shape_can_rebuild(shape)
+            || target.text.is_empty() || target.text.chars().any(char::is_control)
+            || target.line_segs.len() != 1 || target.line_segs[0].line_height <= 0
+            || target.ctrl_data_records.iter().any(Option::is_some)
+            || super::has_unmapped_paragraph_metadata(target) || has_unmapped_annotations(target)
+            || !matches!(target.controls.as_slice(), [] | [Control::AutoNumber(_)])
+            || target.controls.first().is_some_and(|control| !matches!(control,
+                Control::AutoNumber(number) if number.number_type == AutoNumberType::Footnote
+                    && note_marker_scalar(target, 0) == Some(0)))
+        {
+            return Err(UNSUPPORTED);
+        }
+        Ok((style.para_shape_id, super::paragraph_alignment::public_alignment(shape.alignment)))
+    }
+
+    pub(crate) fn set_direct_footnote_style_alignment(
+        &mut self, address: BodyNoteAddress, marker: TextPosition, id: u8, expected_shape: u16,
+        alignment: crate::ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        use ::rhwp::model::style::{Alignment, ParaShapeMods};
+        let failed = EditDocumentError::EditFailed;
+        let (shape, current) = self.direct_footnote_style_alignment(address, marker, id)?;
+        if shape != expected_shape { return Err(UNSUPPORTED); }
+        let requested = match alignment {
+            crate::ParagraphAlignment::Left => Alignment::Left,
+            crate::ParagraphAlignment::Center => Alignment::Center,
+            crate::ParagraphAlignment::Right => Alignment::Right,
+            _ => return Err(UNSUPPORTED),
+        };
+        let before = footnote_alignment_layout(self, address)?;
+        if current == alignment { return Ok(false); }
+        let format = self.opened_format.ok_or(UNSUPPORTED)?;
+        let document = self.core.document();
+        let desired = ParaShapeMods { alignment: Some(requested), ..Default::default() }
+            .apply_to(&document.doc_info.para_shapes[usize::from(shape)]);
+        let mut expected = copy_section_model(&document.sections[0]);
+        if !raw_section_can_rebuild(&document.sections[0], &expected) { return Err(UNSUPPORTED); }
+        let mut plan = document.clone();
+        let replacement = super::paragraph_alignment::stage_alignment_shape(&mut plan.doc_info, id, format, desired)?;
+        let Control::Footnote(note) = &mut expected.paragraphs[address.anchor.paragraph].controls[address.control] else {
+            return Err(UNSUPPORTED);
+        };
+        note.paragraphs[0].para_shape_id = replacement;
+        plan.sections[0].paragraphs[address.anchor.paragraph].controls[address.control] =
+            expected.paragraphs[address.anchor.paragraph].controls[address.control].clone();
+        plan.sections[0].raw_stream = None;
+        let expected_section = section_model_digest(&expected);
+        let expected_resources = document_resource_state(&plan);
+        let preserved = |core: &DocumentCore| {
+            let model = core.document();
+            document_resource_state(model) == expected_resources
+                && model.sections.first().is_some_and(|section| section_model_digest(section) == expected_section)
+        };
+        let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+        staged.inner.core.set_document(plan);
+        let copy = staged.encode(format).map_err(|_| failed)?;
+        let reopened = crate::open_document(&copy).map_err(|_| failed)?;
+        for candidate in [&staged.inner, &reopened.inner] {
+            if !preserved(&candidate.core)
+                || candidate.body_note_return_position(address).map_err(|_| failed)? != marker
+            {
+                return Err(failed);
+            }
+            let mut after = footnote_alignment_layout(candidate, address)?;
+            let delta = after.1[0].bounds.x - before.1[0].bounds.x;
+            if !delta.is_finite() || delta.abs() < 1.0 || after.1.len() != before.1.len() {
+                return Err(failed);
+            }
+            for (new, old) in after.1.iter_mut().zip(&before.1) {
+                if ((new.bounds.x - old.bounds.x) - delta).abs() > 0.05 { return Err(failed); }
+                new.bounds.x = old.bounds.x;
+            }
+            if after != before { return Err(failed); }
+        }
+        self.atomic_edit(|core| {
+            core.set_document(staged.inner.core.document().clone());
+            if !preserved(core) { return Err(failed); }
+            Ok(true)
+        })
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, from: BodyNoteAddress, forward: bool,
     ) -> Result<Option<BodyNoteAddress>, BodyNoteError> {
@@ -193,6 +310,47 @@ impl EngineDocument {
     }
 }
 
+const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
+
+fn footnote_alignment_layout(
+    document: &EngineDocument, address: BodyNoteAddress,
+) -> Result<(crate::Page, Vec<crate::PageTextRun>), EditDocumentError> {
+    use ::rhwp::renderer::render_tree::RenderNodeType;
+    let core = &document.core;
+    if core.page_count() != 1 || core.get_page_footnote_info_native(0, 1).is_ok() { return Err(UNSUPPORTED); }
+    let raw = core.get_page_footnote_info_native(0, 0).map_err(|_| UNSUPPORTED)?;
+    let owner: serde_json::Value = serde_json::from_str(&raw).map_err(|_| UNSUPPORTED)?;
+    if owner["sourceType"].as_str() != Some("body")
+        || owner["sectionIdx"].as_u64() != Some(address.anchor.section as u64)
+        || owner["paraIdx"].as_u64() != Some(address.anchor.paragraph as u64)
+        || owner["controlIdx"].as_u64() != Some(address.control as u64)
+    {
+        return Err(UNSUPPORTED);
+    }
+    let tree = core.build_page_render_tree(0).map_err(|_| UNSUPPORTED)?;
+    let mut areas = tree.root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::FootnoteArea));
+    let area = areas.next().ok_or(UNSUPPORTED)?;
+    if areas.next().is_some() { return Err(UNSUPPORTED); }
+    let mut lines = area.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::TextLine(_)));
+    let line = lines.next().ok_or(UNSUPPORTED)?;
+    if lines.next().is_some() { return Err(UNSUPPORTED); }
+    let [mut page]: [crate::Page; 1] = document.layout(crate::PageRange(0..1))
+        .map_err(|_| UNSUPPORTED)?.pages.try_into().map_err(|_| UNSUPPORTED)?;
+    let mut runs = Vec::new();
+    page.text.retain(|run| {
+        let in_note = run.bounds.y >= line.bbox.y - 0.05
+            && run.bounds.y < line.bbox.y + line.bbox.height;
+        if in_note { runs.push(run.clone()); }
+        !in_note
+    });
+    if runs.is_empty() || runs.len() != line.children.iter()
+        .filter(|node| matches!(node.node_type, RenderNodeType::TextRun(_))).count()
+    {
+        return Err(UNSUPPORTED);
+    }
+    Ok((page, runs))
+}
+
 fn body(core: &DocumentCore, anchor: BodyParagraph) -> Result<&Paragraph, BodyNoteError> {
     core.document().sections.get(anchor.section)
         .and_then(|section| section.paragraphs.get(anchor.paragraph))
@@ -244,6 +402,71 @@ fn take_note_paragraph(section: &mut Section, address: BodyNoteAddress) -> Optio
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn g039_direct_footnote_style_alignment_hwp() {
+        exercise_direct_footnote_style_alignment(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g039_direct_footnote_style_alignment_hwpx() {
+        exercise_direct_footnote_style_alignment(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_direct_footnote_style_alignment(format: DocumentFormat) {
+        use ::rhwp::model::{paragraph::{CharShapeRef, LineSeg}, raw_provenance::record_digest};
+        use crate::ParagraphAlignment::{Center, Left};
+
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        seed.inner.core.insert_text_native(0, 0, 0, "앞😀본문").unwrap();
+        let marker = TextPosition { paragraph: anchor, byte: "앞😀".len() };
+        let note = seed.add_body_note(marker, BodyNoteKind::Footnote).unwrap();
+        seed.inner.core.insert_text_in_footnote_native(0, 0, note.control, 0, 2, "합성 각주").unwrap();
+        let original_style = note_paragraph(&seed.inner.core, note).unwrap().style_id;
+        let style = seed.create_paragraph_style(original_style, "G039 직속 각주").unwrap();
+        let other = seed.create_paragraph_style(style, "G039 인접 스타일").unwrap();
+        let (shape, inherited_char) = seed.paragraph_style_shape_ids(style).unwrap();
+        let model = seed.inner.core.document_mut();
+        let direct = model.doc_info.char_shapes.iter().enumerate()
+            .find(|(index, _)| *index != usize::from(inherited_char)).unwrap().0 as u32;
+        let section = &mut model.sections[0];
+        let mut target = take_note_paragraph(section, note).unwrap();
+        target.style_id = style;
+        target.para_shape_id = shape;
+        target.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: direct }];
+        target.line_segs = vec![LineSeg {
+            line_height: 1000, text_height: 1000, baseline_distance: 850,
+            line_spacing: 600, segment_width: 42520, tag: 393216, ..LineSeg::default()
+        }];
+        let Control::Footnote(owner) = &mut section.paragraphs[0].controls[note.control] else { unreachable!() };
+        owner.paragraphs[0] = target;
+        section.raw_stream = None;
+        let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        let mut expected_note = note_paragraph(&document.inner.core, note).unwrap().clone();
+        let (expected_shape, initial) = document.direct_footnote_style_alignment(note, marker, style).unwrap();
+        let requested = if initial == Center { Left } else { Center };
+        assert_eq!(document.set_direct_footnote_style_alignment(note, TextPosition { byte: 0, ..marker },
+            style, expected_shape, requested), Err(UNSUPPORTED));
+        assert_eq!(document.set_direct_footnote_style_alignment(note, marker, other, expected_shape, requested),
+            Err(UNSUPPORTED));
+        assert_eq!(document.encode(format).unwrap(), before);
+        let checkpoint = document.checkpoint().unwrap();
+        assert_eq!(document.set_direct_footnote_style_alignment(note, marker, style, expected_shape, requested),
+            Ok(true), "{format:?}");
+        let saved = open_document(&document.encode(format).unwrap()).unwrap();
+        let (shape_after, _) = saved.paragraph_style_shape_ids(style).unwrap();
+        expected_note.para_shape_id = shape_after;
+        assert_eq!(record_digest(note_paragraph(&saved.inner.core, note).unwrap()), record_digest(&expected_note));
+        assert_eq!(saved.direct_footnote_style_alignment(note, marker, style), Ok((shape_after, requested)));
+        assert_eq!(saved.body_note_return_position(note), Ok(marker));
+        assert_eq!(saved.paragraph_text(anchor), Ok("앞😀본문"));
+        assert_eq!(saved.paragraph_style_shape_ids(other).unwrap(), (shape, inherited_char));
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
 
     #[test]
     fn g039_changes_the_live_footnote_style_without_touching_other_owners() {

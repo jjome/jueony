@@ -1627,6 +1627,41 @@ pub(super) fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool
     record_digest(&without_raw) == record_digest(desired)
 }
 
+pub(super) fn stage_alignment_shape(
+    resources: &mut DocInfo, id: u8, format: crate::DocumentFormat, desired: ParaShape,
+) -> Result<u16, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let failed = EditDocumentError::EditFailed;
+    let shape = resources.para_shapes.iter().position(|entry| entry == &desired)
+        .unwrap_or(resources.para_shapes.len());
+    let replacement = u16::try_from(shape).map_err(|_| unsupported)?;
+    if shape == resources.para_shapes.len() {
+        let mut desired = desired;
+        if format == crate::DocumentFormat::Hwp {
+            use ::rhwp::serializer::doc_info::serialize_para_shape;
+            // HWP reloads the canonical alignment bits and retains the
+            // exact serialized bytes of this newly created record.
+            let raw = serialize_para_shape(&desired);
+            let attr = u32::from_le_bytes(raw[..4].try_into().map_err(|_| failed)?);
+            if (attr ^ desired.attr1) & !(0x07 << 2) != 0 {
+                return Err(unsupported);
+            }
+            desired.attr1 = attr;
+            desired.raw_data = Some(raw);
+        }
+        resources.para_shapes.push(desired);
+    }
+    let target_style = &mut resources.styles[usize::from(id)];
+    target_style.para_shape_id = replacement;
+    target_style.raw_data = if format == crate::DocumentFormat::Hwp {
+        Some(::rhwp::serializer::doc_info::serialize_style(target_style))
+    } else {
+        None
+    };
+    resources.raw_stream_dirty = true;
+    Ok(replacement)
+}
+
 pub(super) fn public_alignment(alignment: Alignment) -> ParagraphAlignment {
     match alignment {
         Alignment::Justify => ParagraphAlignment::Justify,

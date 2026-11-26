@@ -1452,6 +1452,21 @@ impl Document {
         self.inner.adjacent_body_note(from, forward)
     }
 
+    /// Reads the inherited shape and alignment of one reviewed direct body footnote.
+    pub fn direct_footnote_style_alignment(
+        &self, address: BodyNoteAddress, marker: TextPosition, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
+        self.inner.direct_footnote_style_alignment(address, marker, id)
+    }
+
+    /// Changes only the scoped footnote style after same-format preservation checks.
+    pub fn set_direct_footnote_style_alignment(
+        &mut self, address: BodyNoteAddress, marker: TextPosition, id: u8, shape: u16,
+        alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_direct_footnote_style_alignment(address, marker, id, shape, alignment)
+    }
+
     pub fn body_note_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
         self.inner.body_note_text(address)
     }

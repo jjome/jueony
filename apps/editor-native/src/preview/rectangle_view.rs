@@ -1,6 +1,6 @@
 use super::{Preview, document_page};
 use jueony_editor_native::view_preferences::{
-    CellDocumentFingerprint, rectangle_view::StoredRectangleSelection,
+    CellDocumentFingerprint, rectangle_view::{StoredRectangleSelection, StoredRectangleTriple},
 };
 use jueony_editor_native::TextPosition;
 
@@ -51,6 +51,27 @@ impl Preview {
         self.rectangle_triple_focus.as_ref().is_some_and(|(version, index, _)| {
             self.version == *version && self.page().is_some_and(|page| page.index == *index)
         })
+    }
+
+    pub(crate) fn capture_rectangle_triple_view(
+        &self, fingerprint: CellDocumentFingerprint,
+    ) -> Option<StoredRectangleTriple> {
+        let [Some(first), Some(second), Some(active)] = self.rectangle_triple_highlights() else { return None };
+        StoredRectangleTriple::capture(fingerprint, self.page()?.index, [first, second, active])
+    }
+
+    pub(crate) fn restore_rectangle_triple_view(
+        &mut self, fingerprint: CellDocumentFingerprint, saved: StoredRectangleTriple,
+    ) {
+        let Ok(page) = document_page(&self.editor, self.version, saved.page()) else { return };
+        let Some(rectangles) = page.basic_rectangle_triple else { return };
+        let Some(order) = saved.restore(fingerprint, page.index, rectangles.map(|rectangle| rectangle.owner))
+            else { return };
+        let caret = TextPosition { paragraph: rectangles[order[2]].owner.anchor, byte: 0 };
+        if self.set_pointer_selection(caret, caret).is_some() {
+            self.rectangle_triple_focus = Some((self.version, page.index, order.to_vec()));
+            self.page = Some(page);
+        }
     }
 
     pub(crate) fn capture_rectangle_view(

@@ -4706,6 +4706,46 @@ fn n015_rectangle_triple_ctrl_click_tracks_order_without_edit_focus() {
 }
 
 #[test]
+fn n015_rectangle_triple_reopens_exact_order_in_both_formats() {
+    on_worker_desktop("n015_rectangle_triple_reopens_exact_order_in_both_formats", || {
+        use jueony_editor_native::{DocumentFormat, open};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "사각형 세 개" }).unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/direct-body-rectangle-triple.hwpx")).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, name) in [(DocumentFormat::Hwp, "triple.hwp"), (DocumentFormat::Hwpx, "triple.hwpx")] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let [first, second, third] = state.preview.borrow().page().unwrap().basic_rectangle_triple.unwrap();
+            picture_boundary_click(&window, third.bounds, false);
+            picture_boundary_click(&window, first.bounds, true);
+            picture_boundary_click(&window, second.bounds, true);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [
+                Some(third.owner), Some(first.owner), Some(second.owner),
+            ]);
+            assert!(state.visible_selected_rectangle(hwnd, &state.preview.borrow()).is_none());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus() {
     on_worker_desktop("n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus", || {
         use jueony_editor_native::{DocumentFormat, open};

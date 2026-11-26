@@ -474,6 +474,10 @@ impl DocumentFileSession<'_> {
                 (snapshot.rectangle_pair(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_rectangle_pair_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.rectangle_triple(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_rectangle_triple_view(fingerprint, selection);
             }
             if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
@@ -523,8 +527,10 @@ impl DocumentFileSession<'_> {
             .and_then(|fingerprint| preview.capture_rectangle_view(fingerprint));
         let pair = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_pair_view(fingerprint));
-        if rectangle.is_some() || pair.is_some() || binding.snapshot.rectangle_selection().is_some()
-            || binding.snapshot.rectangle_pair().is_some()
+        let triple = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_rectangle_triple_view(fingerprint));
+        if rectangle.is_some() || pair.is_some() || triple.is_some() || binding.snapshot.rectangle_selection().is_some()
+            || binding.snapshot.rectangle_pair().is_some() || binding.snapshot.rectangle_triple().is_some()
         {
             let active = self.profile.borrow().as_ref()
                 .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
@@ -533,6 +539,15 @@ impl DocumentFileSession<'_> {
             if active != Some(binding.workspace) {
                 return;
             }
+        }
+        if let Some(triple) = triple {
+            match binding.store.save_document_rectangle_triple(
+                &binding.snapshot, view.preference(), view.saved_scroll(), triple,
+            ) {
+                Ok(committed) => binding.snapshot = committed,
+                Err(error) => report_view_preferences_error("N015 rectangle triple view", "save", &error),
+            }
+            return;
         }
         if let Some(pair) = pair {
             match binding.store.save_document_rectangle_pair(

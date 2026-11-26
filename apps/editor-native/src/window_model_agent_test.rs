@@ -1148,8 +1148,11 @@ pub(super) fn budget_cell_agent_review(
     let (port, wire, server) = openai_server(reply.into_bytes(), false);
     OPENAI_WIRE.set(Some(port));
     with_review_driver(owner, ProviderId::OpenAiResponses, Some(OPENAI_BOOKMARK_MODEL), None, None,
-        || menu(owner, MenuCommand::ModelSimpleCellText));
-    assert!(state.model_session.has_request(), "{:?}", state.preview.borrow().notice());
+        || {
+            menu(owner, MenuCommand::ModelSimpleCellText);
+            assert!(state.model_session.has_request(), "셀 교체 요청이 시작되지 않았습니다. {:?}",
+                state.preview.borrow().notice());
+        });
     let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
     let input = payload["input"].as_str().unwrap();
     assert!(input.ends_with(&serde_json::to_string(old).unwrap()));

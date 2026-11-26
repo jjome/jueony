@@ -86,7 +86,15 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
         let hwnd = window.hwnd;
         let state = &window.state;
         state.load_view_profile(profile);
-        if agent { budget_cell_agent_fixture(state, &workspace_dir, &scratch.path().join("policy.json")); }
+        if agent {
+            use jueony_editor_native::model_runtime::{ModelSelection, OPENAI_BOOKMARK_MODEL};
+
+            // An active workspace chat supplies the preferred model independently of the session key.
+            let thread = store.state().workspace(workspace).unwrap().active_thread();
+            let selection = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
+            store.set_chat_model(workspace, thread, store.state().revision(), Some(selection)).unwrap();
+            budget_cell_agent_fixture(state, &workspace_dir, &scratch.path().join("policy.json"));
+        }
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();

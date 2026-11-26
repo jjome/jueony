@@ -11,3 +11,14 @@ Windows GNU의 공식 257패치 `ccf528d99a449241` 29차 캐시에 있는 제품
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --test native_workspace_snapshot_r06 -- --exact native_r06_stale_and_refreshed_writes_preserve_workspace_slices
 ```
+
+## 별도 프로세스 저장 잠금과 업무 루트
+
+통합 `4340420e31cd3538cf7c70ad040ea0cd371aed9d`의 업무 저장 소스 전체와 Cargo.lock은 [26차 최종 빌드 기준](nr-26-batch26-windows-plan.md) `237156d3a95980e3424a969215eeb4ef3e74b214`과 일치했다. 공식 257패치 `ccf528d99a449241`의 보관 라이브러리 시험 `batch26-final/optional-lib.exe` SHA-256 `a47fce416c3bce545fc7d7cd8da1aa520388ba54b0cc33e19a569dbe4783f468`을 실행 영수증과 대조했다. 전용 TEMP를 사용해 아래 두 표적을 각각 `--exact --nocapture --test-threads=1`로 실행했다.
+
+- `workspaces::store::tests::lock_prevents_a_concurrent_process_from_publishing_and_releases_after_exit` 통과(0.09초).
+- `workspaces::store::tests::work_root_isolated_and_reopened_in_another_process` 통과(0.19초).
+
+재현 스크립트와 로그는 `build/rhwp-wrap/r06-port-cross-process-4340420e/run.ps1` 및 `run.log`다. 로그 SHA-256은 `39dea6cf399f83daa9218be801140e8feaa75bd7b18e5f22ac85ba32ed3491d4`다. 새 전체 앱 빌드는 하지 않았다.
+
+[이전 G063 정규 설치 검수](nr-26-06b76286-installed-g063-workspace.md)의 업무 전환 저장 실패는 별도 미해결 상태다. 그 실행에서는 활성 업무와 기존 JSON 바이트가 유지됐고 업무 전환 뒤 붙여넣기까지 도달하지 못했다. 최신 고정 키트와 폐기 업무 입력·프로필이 갖춰지면 설치된 앱에서 따로 다시 검수한다.

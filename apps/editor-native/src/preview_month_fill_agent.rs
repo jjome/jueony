@@ -66,9 +66,6 @@ impl Preview {
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
         let seed = checked_cell(&self.editor, version, first)?.to_owned();
-        if step == TableDateStep::Months(1) && seed.as_bytes().get(4) != Some(&b'-') {
-            return Err(AgentEditError::InvalidRange);
-        }
         let proposal = self.preview_table_fill(kind).map_err(document_error)?;
         let targets = (1..=steps).map(|index| {
             let cell = CellParagraph {

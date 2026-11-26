@@ -68,3 +68,35 @@ git diff --check와 실행기 구문 검사는 통과했다. #16 빌드·링크 
 | type-isolated.log | 00b1da7a6ea46c46c50a83710b09cb64c2882a9743620090a57e3a7845fe8d52 |
 | preserved-before.json | 54633854261a73acc6b269bdf874531a69b5ca5d761647e2640e7bda30575c45 |
 | preserved-after.json | 40e67d0f4707239ac1dbdf0c0c39ee08d4c7b058599ca66a8cbe7119e296e6ba |
+
+## 최종 고정 소스 실행
+
+후속 `cf400506ae13a693a1302a8c1849322b26201e32`, 트리 `0247dedef9a2d266fb8650d2093548e0432d32ae`. 진단 후보에 대한 소스 차이는 R12 원문을 `text.to_owned()`로 복사하는 테스트 한 줄이다. 공식 257패치 엔진 `ccf528d99a449241`과 Windows GNU 오프라인 잠금 캐시를 사용했다. `build/nr26/batch32-r12-owned/run-core.ps1 -IsolatedSlotConfirmed`는 앱 일반 및 `--tests --features native-isolated-desktop-tests,model-loopback-tests` 타입 검사 각각 종료 0, 격리 앱 단일 링크 종료 0, HWND 드라이버 종료 1을 기록했다. Cargo는 `--release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu`로 실행했다. 앱 표적은 `--list`에서 이름을 확정하고 각각 별도 폐기 프로필에서 `--exact --include-ignored --test-threads=1 --nocapture`로 한 건씩 실행했다. `--list --ignored`에서 아래 A032만 기본 제외로 확인했다.
+
+| 실제 Win32 표적 | 결과 |
+| --- | --- |
+| N010 수식 채우기 메뉴와 양형식 저장 | 통과 |
+| R12 종료 취소 후 채팅 포커스 복원 | 실패 101 |
+| R12 종료 중 저장 실패 후 채팅 포커스 복원 | 실패 101 |
+| N013 스타일 갤러리 읽기 전용 미리보기 | 통과 |
+| N011 HWP 다음 스타일 가져오기·거절 | 통과 |
+| 합성 AI 승인 이력·예산 셀 이동 양형식 | 통과 |
+| 수동 결재 제출본 이력·예산 셀 이동 양형식 | 통과 |
+| A032 합성 OpenAI 단순 셀 대조군 | 통과 |
+| G105 캡션 겹침 Shell 저장·Undo·Redo 재저장 | 통과 |
+
+R12 두 프로세스의 첫 실패는 `window_tabs_test.rs:3956`에서 HWP `WM_CHAR` 입력 직후 문서가 미저장 상태인지를 검사하는 단언이다. 두 표적 모두 탭 보관과 종료 대화상자 이전에 멈췄다. HWPX 및 실제 종료 취소·저장 실패 뒤의 포커스 복원은 미검증이다. 제품 종료 회귀 여부는 이 결과만으로 확정할 수 없다.
+
+AI 표적은 각 형식에서 로컬 적용 거절, 승인 후 업무 전환, 원래 업무에서 승인·적용, 변경 셀 저장, 명명된 제출본 비교·셀 이동, 업무 변경 후 오래된 이동 거절, Undo/Redo와 저장 이력을 순서대로 통과했다. `run-style-file.ps1`의 별도 `--test n011_style_copy_next_link`는 빌드 종료 0, 등록된 `n011_hwpx_style_copy_reimports_only_with_matching_next_definition` 정확 1건 통과였다. 원래 1173개 경로와 SHA-256은 앱 및 파일 시험 뒤 각각 차이 0, 합성 시료 6개도 차이 0이다. 실제 계정·외부 모델·한글 2024·물리 장치·운영 설치는 미실행이다.
+
+| build/nr26/batch32-r12-owned 산출물 | SHA-256 |
+| --- | --- |
+| product.tar | 573d3bb925587085bd14f12bbcc5cf03fafb0529696b63074a6dc709bed59b1a |
+| isolated-app-tests.exe | 23d998531a71e7370914f26c782e9462ac9f00c4cd43bc07201605fd9d0b495c |
+| optional-file.exe | e3866940ba2362b754cb14e33c695465278df8d9d01a9fefa93742df69a83de5 |
+| type-regular.log | a8194f7c1dc9f718dd07dfef0c697fd642c7fa5065a652ac79ded41dae43508a |
+| type-isolated.log | fa0490fcd532b001afdaebae914e3f066d3704255604b7f781552d13af0cc07 |
+| approved-hwnd/agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats.stderr.log | c93dd385f4cd334aacafffa3167a4540dea92ef64909d97ba1a4ab8bedd0619 |
+| approved-hwnd/r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab.stderr.log | 92ddfc2e531b62889ce0a7cd7565c914a2aa2b5806c5419810cb97c387aca6cb |
+| approved-hwnd/r12_failed_save_on_window_close_restores_chat_focus_with_parked_dirty_tab.stderr.log | 81114bbc849707b74e19c069abf525b53735fa6d393bdebdd355745373e17180 |
+| n011_hwpx_style_copy_reimports_only_with_matching_next_definition.log | 19fd6dfd5195e69fb18a68c91a1a0edb6759b6f8e07dc49c3031474feac9306f |

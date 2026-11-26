@@ -54,18 +54,18 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.read_nested_table_caption(&doc.document, page, address)
     }
 
-    pub(crate) fn read_nested_vertical_caption<'a>(
-        &self, doc: &'a EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption,
+    pub(crate) fn read_positioned_nested_caption<'a>(
+        &self, doc: &'a EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {
-        self.engine.read_nested_vertical_caption(&doc.document, page, address, direction)
+        self.engine.read_positioned_nested_caption(&doc.document, page, address, direction)
     }
 
-    pub(crate) fn replace_nested_vertical_caption(
+    pub(crate) fn replace_positioned_nested_caption(
         &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress,
-        source: &str, replacement: &str, direction: crate::NestedVerticalCaption,
+        source: &str, replacement: &str, direction: crate::NestedCaptionDirection,
     ) -> Result<DocumentVersion, DocumentError> {
         let (version, ()) = self.record_optional_change(doc, |engine, doc| {
-            let changed = engine.replace_nested_vertical_caption(doc, page, address, source, replacement, direction)?;
+            let changed = engine.replace_positioned_nested_caption(doc, page, address, source, replacement, direction)?;
             Ok(((), changed))
         })?;
         Ok(version)

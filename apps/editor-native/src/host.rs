@@ -1480,19 +1480,19 @@ impl Host {
         self.editing.read_nested_table_caption(self.current_document(version)?, page, address)
     }
 
-    pub(crate) fn read_nested_vertical_caption(
-        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    pub(crate) fn read_positioned_nested_caption(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&str, DocumentError> {
-        self.editing.read_nested_vertical_caption(self.current_document(version)?, page, address, direction)
+        self.editing.read_positioned_nested_caption(self.current_document(version)?, page, address, direction)
     }
 
-    pub(crate) fn replace_nested_vertical_caption(
+    pub(crate) fn replace_positioned_nested_caption(
         &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
-        source: &str, replacement: &str, direction: crate::NestedVerticalCaption,
+        source: &str, replacement: &str, direction: crate::NestedCaptionDirection,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version { return Err(DocumentError::StaleVersion); }
-        self.editing.replace_nested_vertical_caption(doc, page, address, source, replacement, direction)
+        self.editing.replace_positioned_nested_caption(doc, page, address, source, replacement, direction)
     }
 
     pub(crate) fn find_nested_cell_text(

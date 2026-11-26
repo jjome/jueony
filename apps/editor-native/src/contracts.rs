@@ -419,15 +419,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn read_nested_vertical_caption<'a>(
-        &self, _document: &'a Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
+    fn read_positioned_nested_caption<'a>(
+        &self, _document: &'a Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn replace_nested_vertical_caption(
+    fn replace_positioned_nested_caption(
         &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
-        _source: &str, _replacement: &str, _direction: crate::NestedVerticalCaption,
+        _source: &str, _replacement: &str, _direction: crate::NestedCaptionDirection,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

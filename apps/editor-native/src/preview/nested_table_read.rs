@@ -313,25 +313,25 @@ impl Preview {
         })
     }
 
-    pub(crate) fn apply_nested_vertical_caption(
+    pub(crate) fn apply_positioned_nested_caption(
         &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
-        source: &str, replacement: &str, direction: jueony_editor_native::NestedVerticalCaption,
+        source: &str, replacement: &str, direction: jueony_editor_native::NestedCaptionDirection,
     ) -> Result<(), DocumentError> {
-        if self.read_nested_vertical_caption_target(&target, workspace, thread, direction)? != source {
+        if self.read_positioned_nested_caption_target(&target, workspace, thread, direction)? != source {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.replace_nested_vertical_caption(target.version, target.page, &target.address, source, replacement, direction)?;
+        let version = self.editor.replace_positioned_nested_caption(target.version, target.page, &target.address, source, replacement, direction)?;
         let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())
     }
 
-    pub(crate) fn read_nested_vertical_caption_target(
+    pub(crate) fn read_positioned_nested_caption_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
-        direction: jueony_editor_native::NestedVerticalCaption,
+        direction: jueony_editor_native::NestedCaptionDirection,
     ) -> Result<&str, DocumentError> {
         self.read_nested_table_target(target, workspace, thread)?;
-        self.editor.read_nested_vertical_caption(target.version, target.page, &target.address, direction)
+        self.editor.read_positioned_nested_caption(target.version, target.page, &target.address, direction)
     }
 
     pub(crate) fn read_nested_caption_target(

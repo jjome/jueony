@@ -67,9 +67,9 @@ pub struct TableCellPage {
 }
 
 impl EngineDocument {
-    pub(crate) fn replace_nested_vertical_caption(
+    pub(crate) fn replace_positioned_nested_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
-        direction: crate::NestedVerticalCaption,
+        direction: crate::NestedCaptionDirection,
     ) -> Result<bool, crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         use super::preservation::{character_shapes, copy_section_model, document_resource_state,
@@ -107,8 +107,8 @@ impl EngineDocument {
         if caption.direction != caption_direction(direction) || paragraph.line_segs.len() != 1
             || super::has_unmapped_annotations(paragraph)
             || shapes.first().is_none_or(|first| shapes.iter().any(|shape| shape != first))
-            || document.doc_info.para_shapes.get(paragraph.para_shape_id as usize)
-                .is_none_or(|shape| shape.alignment != Alignment::Center)
+            || document.doc_info.para_shapes.get(paragraph.para_shape_id as usize).is_none_or(|shape|
+                matches!(direction, crate::NestedCaptionDirection::Vertical(_)) && shape.alignment != Alignment::Center)
         {
             return Err(UnsupportedContent);
         }
@@ -173,8 +173,8 @@ impl EngineDocument {
         self.nested_table_caption(page, address).map(|(_, text)| text)
     }
 
-    pub(crate) fn read_nested_vertical_caption(
-        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    pub(crate) fn read_positioned_nested_caption(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&str, crate::EditDocumentError> {
         let (actual, text) = self.nested_table_caption(page, address)?;
         if actual != caption_direction(direction) {
@@ -362,11 +362,14 @@ impl EngineDocument {
     }
 }
 
-fn caption_direction(direction: crate::NestedVerticalCaption) -> ::rhwp::model::shape::CaptionDirection {
+fn caption_direction(direction: crate::NestedCaptionDirection) -> ::rhwp::model::shape::CaptionDirection {
+    use crate::{NestedCaptionDirection, NestedVerticalCaption};
     use ::rhwp::model::shape::CaptionDirection;
     match direction {
-        crate::NestedVerticalCaption::Top => CaptionDirection::Top,
-        crate::NestedVerticalCaption::Bottom => CaptionDirection::Bottom,
+        NestedCaptionDirection::Vertical(NestedVerticalCaption::Top) => CaptionDirection::Top,
+        NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom) => CaptionDirection::Bottom,
+        NestedCaptionDirection::Left => CaptionDirection::Left,
+        NestedCaptionDirection::Right => CaptionDirection::Right,
     }
 }
 
@@ -896,18 +899,26 @@ mod paper_boundary_tests {
         for (format, direction) in [
             (DocumentFormat::Hwp, CaptionDirection::Top), (DocumentFormat::Hwpx, CaptionDirection::Top),
             (DocumentFormat::Hwp, CaptionDirection::Bottom), (DocumentFormat::Hwpx, CaptionDirection::Bottom),
+            (DocumentFormat::Hwp, CaptionDirection::Left), (DocumentFormat::Hwpx, CaptionDirection::Left),
+            (DocumentFormat::Hwp, CaptionDirection::Right), (DocumentFormat::Hwpx, CaptionDirection::Right),
         ] {
             let section = &mut seed.inner.core.document_mut().sections[0];
             let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
             let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
             table.caption.as_mut().unwrap().direction = direction;
-            type Replace = fn(&mut crate::Document, u32, &crate::NestedCellAddress, &str, &str)
-                -> Result<bool, crate::EditDocumentError>;
-            let (replace, wrong_direction): (Replace, Replace) = if direction == CaptionDirection::Top {
-                (crate::Document::replace_nested_top_caption, crate::Document::replace_nested_bottom_caption)
-            } else {
-                (crate::Document::replace_nested_bottom_caption, crate::Document::replace_nested_top_caption)
+            let shape = table.caption.as_ref().unwrap().paragraphs[0].para_shape_id as usize;
+            let vertical = matches!(direction, CaptionDirection::Top | CaptionDirection::Bottom);
+            seed.inner.core.document_mut().doc_info.para_shapes[shape].alignment =
+                if vertical { Alignment::Center } else { Alignment::Left };
+            use crate::{NestedCaptionDirection as Side, NestedVerticalCaption as Vertical};
+            let (side, opposite) = match direction {
+                CaptionDirection::Top => (Side::Vertical(Vertical::Top), Side::Vertical(Vertical::Bottom)),
+                CaptionDirection::Bottom => (Side::Vertical(Vertical::Bottom), Side::Vertical(Vertical::Top)),
+                CaptionDirection::Left => (Side::Left, Side::Right),
+                CaptionDirection::Right => (Side::Right, Side::Left),
             };
+            let replace = |doc: &mut crate::Document, page, address: &crate::NestedCellAddress, source: &str, replacement: &str|
+                doc.replace_positioned_nested_caption(page, address, source, replacement, side);
             let input = seed.encode(format).unwrap();
             let mut doc = crate::open_document(&input).unwrap();
             let before = projection(&doc);
@@ -967,13 +978,9 @@ mod paper_boundary_tests {
                         column: inner_cell.columns.start as u16, paragraph: 0 },
                 ],
             };
-            let side = if direction == CaptionDirection::Top { crate::NestedVerticalCaption::Top }
-                else { crate::NestedVerticalCaption::Bottom };
-            let opposite = if direction == CaptionDirection::Top { crate::NestedVerticalCaption::Bottom }
-                else { crate::NestedVerticalCaption::Top };
-            assert_eq!(doc.read_nested_vertical_caption(0, &address, side), Ok(original.text.as_str()));
-            assert!(doc.read_nested_vertical_caption(0, &address, opposite).is_err());
-            assert!(wrong_direction(&mut doc, 0, &address, &original.text, &expected.text).is_err());
+            assert_eq!(doc.read_positioned_nested_caption(0, &address, side), Ok(original.text.as_str()));
+            assert!(doc.read_positioned_nested_caption(0, &address, opposite).is_err());
+            assert!(doc.replace_positioned_nested_caption(0, &address, &original.text, &expected.text, opposite).is_err());
             assert!(replace(&mut doc, 0, &address, "stale", &expected.text).is_err());
             assert!(replace(&mut doc, 0, &address, &original.text, "short").is_err());
             assert!(replace(&mut doc, 0, &address, &original.text, "Nested qroof").is_err());
@@ -997,7 +1004,7 @@ mod paper_boundary_tests {
                 Err(crate::EditDocumentError::UnsupportedContent));
             assert_eq!(caption_at(&protected, host, &path).text, original.text);
 
-            if direction == CaptionDirection::Bottom {
+            if direction != CaptionDirection::Top {
                 let mut twins = crate::open_document(&input).unwrap();
                 let section = &mut twins.inner.core.document_mut().sections[0];
                 let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };

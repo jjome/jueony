@@ -40,6 +40,13 @@ pub enum NestedVerticalCaption {
     Bottom,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedCaptionDirection {
+    Vertical(NestedVerticalCaption),
+    Left,
+    Right,
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CellPathStep {
     pub control: usize,
@@ -2386,13 +2393,25 @@ impl Document {
     pub fn replace_nested_vertical_caption(
         &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str, direction: NestedVerticalCaption,
     ) -> Result<bool, EditDocumentError> {
-        self.inner.replace_nested_vertical_caption(page, address, source, replacement, direction)
+        self.replace_positioned_nested_caption(page, address, source, replacement, NestedCaptionDirection::Vertical(direction))
     }
 
     pub fn read_nested_vertical_caption(
         &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
     ) -> Result<&str, EditDocumentError> {
-        self.inner.read_nested_vertical_caption(page, address, direction)
+        self.read_positioned_nested_caption(page, address, NestedCaptionDirection::Vertical(direction))
+    }
+
+    pub fn replace_positioned_nested_caption(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str, direction: NestedCaptionDirection,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_positioned_nested_caption(page, address, source, replacement, direction)
+    }
+
+    pub fn read_positioned_nested_caption(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedCaptionDirection,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.read_positioned_nested_caption(page, address, direction)
     }
 
     pub fn delete_cell_word(

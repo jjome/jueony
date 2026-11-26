@@ -7,6 +7,134 @@ thread_local! {
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
+    static READ_RANGE_REVIEW: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
+}
+
+fn invoke_read_range_review(owner: HWND, confirm: bool) -> bool {
+    unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some((confirm, _)) = READ_RANGE_REVIEW.get() else { return };
+        let Some(dialog) = owned_popup(owner) else { return };
+        let mut title = [0; 128];
+        let length = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+        READ_RANGE_REVIEW.set(Some((confirm, String::from_utf16_lossy(&title[..length]) == "읽은 본문의 편집 범위 확인")));
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            let code = if confirm { IDOK } else { IDCANCEL };
+            let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(code.0 as usize)), None);
+        }
+    }
+    READ_RANGE_REVIEW.set(Some((confirm, false)));
+    let timer = unsafe { SetTimer(Some(owner), 144, 20, Some(answer)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::ModelReviewReadParagraph);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    READ_RANGE_REVIEW.take().unwrap().1
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n030_successful_read_locks_only_one_local_selection_for_review() {
+    on_test_desktop("N030ReadRange", |_| {
+        use jueony_editor_native::{TextPosition, view_preferences::StoredBodySelection};
+        use serde_json::json;
+        use std::fs;
+        const BODY: &str = "가🧩를 읽습니다.";
+        const REPLY: &str = r#"{"name":"replace_body_text","replacement":"DO NOT APPLY"}"#;
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "읽기 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("other workspace") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = format!("LEFT{BODY}\n다른 문단");
+        let doc = editor.paste_body(blank, start, start, &text).unwrap().version;
+        let doc = editor.insert_section_break(doc, TextPosition { byte: 4, ..start }).unwrap().version;
+        let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(doc, format).unwrap();
+            let path = scratch.path().join(format!("read-range.{extension}"));
+            fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let version = state.preview.borrow().document_version();
+            let fingerprint = state.preview.borrow().view_source().unwrap().1;
+            let paragraph = Paragraph { section: 1, index: 0 };
+            let select = |target, start, end| {
+                let at = TextPosition { paragraph: target, byte: start };
+                let to = TextPosition { paragraph: target, byte: end };
+                let selection = StoredBodySelection::capture(fingerprint, at, to,
+                    |paragraph| editor.paragraph(doc, paragraph).ok()).unwrap();
+                state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+            };
+            for case in ["success", "cancel", "paragraph", "tab", "workspace", "source", "read-failed"] {
+                select(paragraph, 0, 0);
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let status = if case == "read-failed" { "503 Service Unavailable" } else { "200 OK" };
+                let (port, wire, server) = synthetic_model_server_on(listener.try_clone().unwrap(),
+                    vec![("200 OK", reply.clone()), (status, reply.clone())], false, None, true, String::new());
+                invoke_seed_menu(owner, port, 3, None);
+                wire.recv_timeout(Duration::from_secs(5)).unwrap();
+                complete_seed_text_response(state, owner, REPLY);
+                invoke_seed_followup(owner, port, 0, Some(BODY), true);
+                let sent: serde_json::Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                assert_eq!(sent["messages"][0]["content"], BODY);
+                assert!(state.read_paragraph_proof.borrow().is_none());
+                if case == "read-failed" {
+                    wait_for_worker(state);
+                    let worker = state.model_session.test_worker().unwrap();
+                    unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(worker.id)), None); }
+                    assert!(state.read_paragraph_proof.borrow().is_none());
+                } else {
+                    complete_seed_text_response(state, owner, REPLY);
+                    let proof = state.read_paragraph_proof.borrow();
+                    let ReadParagraphProof(proof) = proof.as_ref().unwrap();
+                    assert_eq!(proof.range.paragraph, paragraph);
+                    assert_eq!(proof.range.bytes, 0..BODY.len());
+                    assert_eq!(proof.scope.version, version);
+                }
+                server.join().unwrap();
+
+                select(paragraph, "가".len(), "가🧩".len());
+                if case == "paragraph" { select(Paragraph { section: 1, index: 1 }, 0, "다".len()); }
+                if case == "tab" { state.change_tab_during_test_prompt(owner); }
+                if case == "workspace" { store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap(); }
+                if case == "source" { fs::write(&path, b"changed outside the editor").unwrap(); }
+                assert_eq!(invoke_read_range_review(owner, case != "cancel"), matches!(case, "success" | "cancel"), "{format:?}/{case}");
+                if case == "success" {
+                    assert_eq!(state.preview.borrow().notice(), Some("읽은 본문의 선택 범위를 확인했습니다."));
+                }
+                if case == "tab" { state.change_tab_during_test_prompt(owner); }
+                if case == "workspace" { store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap(); }
+                if case == "source" { fs::write(&path, &bytes).unwrap(); }
+                select(paragraph, "가".len(), "가🧩".len());
+                assert!(!invoke_read_range_review(owner, true), "{format:?}/{case}: replay");
+                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert!(state.pending_read_paragraph.borrow().is_none());
+                assert!(!state.model_session.has_request());
+                assert!(!state.model_session.has_review());
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                eprintln!("{format:?}/{case}: one-shot review boundary and zero new connections");
+            }
+            state.close_active_tab(owner);
+        }
+        FIXTURE.take();
+    });
 }
 
 struct FollowupDriver {

@@ -339,6 +339,8 @@ impl WindowState {
     }
 
     fn exchange_tab(&self, document: TabDocument) -> TabDocument {
+        self.pending_read_paragraph.borrow_mut().take();
+        self.read_paragraph_proof.borrow_mut().take();
         self.manual_model_tab_epoch.set(self.manual_model_tab_epoch.get().wrapping_add(1));
         {
             let mut preview = self.preview.borrow_mut();

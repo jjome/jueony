@@ -336,6 +336,7 @@ enum ModelCommand {
     LocalPrompt,
     ReadSeed,
     ReadSeedParagraph,
+    ReviewReadParagraph,
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
@@ -455,6 +456,15 @@ struct SeedFollowup {
     source: (std::path::PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
 }
 
+struct ReadParagraphScope {
+    scope: jueony_editor_native::document_read_seed::ReadSeedScope,
+    editor: std::sync::Arc<()>,
+    range: jueony_editor_native::TextRange,
+    source: (std::path::PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+}
+
+struct ReadParagraphProof(ReadParagraphScope);
+
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
@@ -492,6 +502,8 @@ struct WindowState {
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
     seed_followup: RefCell<Option<SeedFollowup>>,
+    pending_read_paragraph: RefCell<Option<(usize, ReadParagraphScope)>>,
+    read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
     manual_model_tab_epoch: Cell<u64>,
 }
@@ -628,6 +640,8 @@ impl Window {
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
             seed_followup: RefCell::new(None),
+            pending_read_paragraph: RefCell::new(None),
+            read_paragraph_proof: RefCell::new(None),
             manual_model: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
         });
@@ -1029,6 +1043,7 @@ impl WindowState {
             MenuCommand::ModelOpenAiCompatible => self.run_model_command(hwnd, ModelCommand::LocalPrompt, None),
             MenuCommand::ModelReadSeed => self.run_model_command(hwnd, ModelCommand::ReadSeed, None),
             MenuCommand::ModelReadParagraph => self.run_model_command(hwnd, ModelCommand::ReadSeedParagraph, None),
+            MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1214,6 +1229,7 @@ impl WindowState {
                     ModelCommand::LocalPrompt => self.start_local_model_request(hwnd),
                     ModelCommand::ReadSeed => self.start_read_seed_request(hwnd),
                     ModelCommand::ReadSeedParagraph => self.start_seed_paragraph_request(hwnd),
+                    ModelCommand::ReviewReadParagraph => self.review_read_paragraph_selection(hwnd),
                     _ => self.start_model_request(hwnd, command, provider),
                 }
             }
@@ -1267,6 +1283,7 @@ impl WindowState {
             return self.set_notice(hwnd, "본문 주소를 읽을 문서 탭을 선택하세요.");
         };
         self.seed_followup.borrow_mut().take();
+        self.read_paragraph_proof.borrow_mut().take();
         let (version, section) = self.preview.borrow().header_footer_target();
         let source = self.preview.borrow().view_source().ok();
         let chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
@@ -1347,6 +1364,7 @@ impl WindowState {
     fn start_seed_paragraph_request(&self, hwnd: HWND) {
         use jueony_editor_native::Paragraph;
 
+        self.read_paragraph_proof.borrow_mut().take();
         let Some(mut followup) = self.seed_followup.borrow_mut().take() else {
             return self.set_notice(hwnd, "먼저 저장된 문서에서 본문 문단 주소를 승인하세요.");
         };
@@ -1392,8 +1410,12 @@ impl WindowState {
         }
         let settings = &followup.scope.chat;
         let approval = jueony_editor_native::model_runtime::ChatModelApproval::from_user_approval(settings);
+        let range = jueony_editor_native::TextRange { paragraph, bytes: 0..text.len() };
+        let editor = self.preview.borrow().read_paragraph_editor_identity();
         let mut failure = None;
+        let mut request = 0;
         let started = self.model_session.start(None, None, |id| {
+            request = id;
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
@@ -1404,9 +1426,63 @@ impl WindowState {
             })
         });
         match started {
-            Ok(()) => self.set_notice(hwnd, "본문 한 문단 읽기 응답을 기다립니다."),
+            Ok(()) => {
+                self.pending_read_paragraph.replace(Some((request, ReadParagraphScope {
+                    scope: followup.scope, editor, source: followup.source, range,
+                })));
+                self.set_notice(hwnd, "본문 한 문단 읽기 응답을 기다립니다.");
+            }
             Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
         }
+    }
+
+    fn read_paragraph_scope_is_current(&self, proof: &ReadParagraphScope) -> bool {
+        if self.active_document_tab().is_none_or(|tab| tab.get() != proof.scope.tab) {
+            return false;
+        }
+        let preview = self.preview.borrow();
+        if preview.document_version() != proof.scope.version
+            || !std::sync::Arc::ptr_eq(&proof.editor, &preview.read_paragraph_editor_identity())
+            || preview.view_source().ok().as_ref() != Some(&proof.source)
+        {
+            return false;
+        }
+        WorkspaceSession::model_context(workspace_session_fixture()).ok().flatten().is_some_and(|chat| {
+            chat.revision() == proof.scope.workspace_revision
+                && chat.confirm_local_settings(proof.scope.chat.selection().clone()).ok().as_ref() == Some(&proof.scope.chat)
+        })
+    }
+
+    fn review_read_paragraph_selection(&self, hwnd: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
+        let Some(ReadParagraphProof(proof)) = self.read_paragraph_proof.borrow_mut().take() else {
+            return self.set_notice(hwnd, "먼저 본문 한 문단 읽기를 완료하세요.");
+        };
+        let stale = "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 검토를 종료했습니다.";
+        if !self.read_paragraph_scope_is_current(&proof) {
+            return self.set_notice(hwnd, stale);
+        }
+        let selection = self.preview.borrow().capture_read_paragraph_review(proof.scope.version, &proof.range);
+        let Some((range, review)) = selection else {
+            return self.set_notice(hwnd, "방금 읽은 평문 문단 안에서 검토할 한 범위를 선택하세요.");
+        };
+        let display = format!("구역 {} · 문단 {} · UTF-8 바이트 {}..{}\r\n\r\n{}\r\n\r\n이 범위를 로컬에서 확인합니다. 전송하거나 편집하지 않습니다.",
+            range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end,
+            review.selected_text());
+        let display: Vec<u16> = display.encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(display.as_ptr()), w!("읽은 본문의 편집 범위 확인"),
+                MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDOK {
+            return;
+        }
+        let still_selected = self.preview.borrow().capture_read_paragraph_review(proof.scope.version, &proof.range)
+            .is_some_and(|(current, _)| current == range);
+        if !still_selected || !self.read_paragraph_scope_is_current(&proof) {
+            return self.set_notice(hwnd, stale);
+        }
+        self.set_notice(hwnd, "읽은 본문의 선택 범위를 확인했습니다.");
     }
 
     fn start_local_model_request(&self, hwnd: HWND) {
@@ -1507,7 +1583,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NestedTopCaption | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -2540,6 +2616,14 @@ impl WindowState {
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
         let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let pending = self.pending_read_paragraph.borrow_mut().take();
+        if let Some((request, proof)) = pending {
+            if request == id && !candidate_invalidated && !cancellation.is_cancelled()
+                && matches!(&result, Ok(Ok(ModelOutput::Text(_)))) && self.read_paragraph_scope_is_current(&proof)
+            {
+                self.read_paragraph_proof.replace(Some(ReadParagraphProof(proof)));
+            }
+        }
         if candidate_invalidated || cancellation.is_cancelled() || !matches!(&result, Ok(Ok(ModelOutput::Text(_)))) {
             let mut followup = self.seed_followup.borrow_mut();
             if followup.as_ref().is_some_and(|seed| seed.request == id) {

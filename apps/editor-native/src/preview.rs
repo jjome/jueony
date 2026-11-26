@@ -4848,6 +4848,26 @@ impl Preview {
         WindowAgentReview::capture(&self.editor, self.version, selection, slots)
     }
 
+    pub(crate) fn capture_read_paragraph_review(
+        &self, version: DocumentVersion, read: &TextRange,
+    ) -> Option<(TextRange, WindowAgentReview)> {
+        if self.version != version || self.editor.check_document_edit_policy(version).is_err() {
+            return None;
+        }
+        let range = self.agent_selection().ok().flatten()?;
+        if range.paragraph != read.paragraph || range.bytes.is_empty()
+            || range.bytes.start < read.bytes.start || range.bytes.end > read.bytes.end
+        {
+            return None;
+        }
+        let review = WindowAgentReview::capture(&self.editor, version, range.clone(), None).ok()?;
+        Some((range, review))
+    }
+
+    pub(crate) fn read_paragraph_editor_identity(&self) -> Arc<()> {
+        self.editor.review_identity()
+    }
+
     pub(crate) fn capture_agent_bookmark(&self) -> Result<crate::agent_review::BookmarkTarget, AgentEditError> {
         let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
         crate::agent_review::BookmarkTarget::capture(&self.editor, version, at)

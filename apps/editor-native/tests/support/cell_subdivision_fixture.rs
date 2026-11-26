@@ -57,6 +57,13 @@ fn build_fixture(height: u32, common_height: u32, with_zone: bool, width: Option
                 Some((attribute.range_value(), value.to_string()))
             }).collect::<Vec<_>>();
             assert_eq!(updates.len(), 5);
+            if width.is_some() {
+                // Only the first cell is divided. The 4x2 proof requires top alignment.
+                let first_cell = table.descendants().find(|node| node.tag_name().name() == "tc").unwrap();
+                let list = first_cell.children().find(|node| node.tag_name().name() == "subList").unwrap();
+                let alignment = list.attributes().find(|attr| attr.name() == "vertAlign").unwrap();
+                updates.push((alignment.range_value(), "TOP".into()));
+            }
             if with_zone {
                 let first_row = table.children().find(|node| node.tag_name().name() == "tr").unwrap().range().start;
                 let border = table.attribute("borderFillIDRef").unwrap();

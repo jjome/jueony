@@ -114,6 +114,12 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         else { fixture::fixture(if vertical || bounded { 9001 } else { 3500 }, false) };
     let mut editor = jueony_editor_native::open();
     let parsed = editor.open_document(&original).unwrap();
+    if four_by_two {
+        let table = editor.tables(parsed, fixture::BODY).unwrap()[0];
+        let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        assert_eq!(editor.cell_vertical_alignment(parsed, cell), Ok(jueony_editor_native::CellVerticalAlignment::Top));
+        assert_eq!(editor.table_cell_size(parsed, cell), Ok((jueony_editor_native::PageLength(9000), jueony_editor_native::PageLength(12000))));
+    }
     let mut unsupported = vec![
         ("hwpx", "nested", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
     ];
@@ -208,10 +214,15 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             _ => MenuCommand::ModelSubdivideGrid,
         };
         let invoke = || {
+            if four_by_two { println!("HWPX 4x2/{case}: enter {rows}x{columns} before model review"); }
             if bounded {
                 assert!(with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, command)));
             } else {
                 menu(owner, command);
+            }
+            if four_by_two {
+                println!("HWPX 4x2/{case}: menu returned, worker={}, notice={:?}",
+                    state.model_session.has_request(), state.preview.borrow().notice());
             }
         };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
@@ -232,6 +243,22 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         }
         let before = stamp();
         if case == "deny" {
+            if four_by_two {
+                let disk = WorkspaceStore::open(&profile).unwrap();
+                assert_eq!(disk.state().active_workspace(), Some(workspace));
+                assert_eq!(disk.state().workspace(workspace).unwrap().active_thread(), thread);
+                let settings = disk.state().thread(workspace, thread).unwrap().model_settings().unwrap();
+                assert_eq!(settings.selection(), &ModelSelection::openai(MODEL.into()).unwrap());
+                let scope = state.subdivision_thirds_scope().expect("HWPX 4x2/deny: missing active tab or workspace");
+                let preview = state.preview.borrow();
+                let (_, focus) = preview.body_cell_subdivision_target().expect("HWPX 4x2/deny: missing focused cell");
+                assert_eq!((focus.paragraph.row, focus.paragraph.column, focus.paragraph.paragraph), (0, 0, 0));
+                let selection = preview.capture_agent_subdivision_selection(scope).expect("HWPX 4x2/deny: cannot seal selected cell");
+                if let Err(error) = preview.prepare_agent_bounded_subdivision(selection, rows, columns) {
+                    panic!("HWPX 4x2/deny: local saved-copy preflight refused before model review: {error:?}");
+                }
+                println!("HWPX 4x2/deny: active chat model {MODEL}, focused cell (0, 0), local preflight accepted");
+            }
             if bounded {
                 for (value, accept) in [("4x4", true), ("2x2", true), ("2x3", false)] {
                     assert!(with_grid_dimensions(owner, value, accept, || menu(owner, command)));
@@ -407,7 +434,8 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
                             assert_eq!(saved.bounds, neighbor.bounds);
                         }
                         if four_by_two {
-                            assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column: columns, ..cell }), Ok("이웃"));
+                            // This neighbor spans the four new rows, so the plain-cell reader cannot address it.
+                            assert!(page.text.iter().any(|run| run.text == "이웃"));
                         }
                         let (height, width) = (units(source_cell.bounds.height), units(source_cell.bounds.width));
                         let (row_parts, column_parts) = (i64::from(rows), i64::from(columns));

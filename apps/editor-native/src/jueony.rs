@@ -2339,6 +2339,10 @@ impl Jueony {
     }
 
     /// Lists declaration IDs and names for one of the seven language slots.
+    pub fn is_plain_ttf_font(&self, version: DocumentVersion, language: usize, id: u16) -> Result<bool, DocumentError> {
+        self.host.is_plain_ttf_font(version, language, id)
+    }
+
     pub fn font_declarations(&self, version: DocumentVersion, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
         self.host.font_declarations(version, language)
     }

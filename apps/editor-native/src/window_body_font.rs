@@ -66,9 +66,9 @@ impl WindowState {
             }),
             Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 let committed = representative.ok().is_some_and(|expected| {
-                    let Ok(fonts) = preview.capture_representative_fonts(&captured) else { return false };
+                    let Ok((fonts, confirmed_ttf)) = preview.capture_representative_fonts(&captured) else { return false };
                     self.font_preferences_store()
-                        .is_ok_and(|store| store.save_representative_fonts(expected.as_ref(), fonts).is_ok())
+                        .is_ok_and(|store| store.save_verified_representative_fonts(expected.as_ref(), fonts, confirmed_ttf).is_ok())
                 });
                 preview.show_notice(if committed {
                     "선택의 대표 글꼴을 저장했습니다."

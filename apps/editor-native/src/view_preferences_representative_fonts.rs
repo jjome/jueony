@@ -38,9 +38,12 @@ pub struct RepresentativeFontSnapshot {
     target: PathBuf,
     bytes: Vec<u8>,
     value: RepresentativeFonts,
+    confirmed_ttf: Option<[bool; 7]>,
 }
 
 impl RepresentativeFontSnapshot {
+    pub fn confirmed_ttf(&self) -> Option<&[bool; 7]> { self.confirmed_ttf.as_ref() }
+
     pub fn value(&self) -> &RepresentativeFonts {
         &self.value
     }
@@ -51,15 +54,18 @@ impl RepresentativeFontSnapshot {
 struct Saved {
     schema: u32,
     fonts: RepresentativeFonts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confirmed_ttf: Option<[bool; 7]>,
 }
 
-fn decode(bytes: &[u8]) -> Result<RepresentativeFonts, ViewPreferencesError> {
+fn decode(bytes: &[u8]) -> Result<Saved, ViewPreferencesError> {
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-    if header.schema != 1 {
+    if !matches!(header.schema, 1 | 2) {
         return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
     }
     let saved: Saved = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-    saved.fonts.valid().then_some(saved.fonts).ok_or(ViewPreferencesError::CorruptSnapshot)
+    (saved.fonts.valid() && (header.schema == 2) == saved.confirmed_ttf.is_some())
+        .then_some(saved).ok_or(ViewPreferencesError::CorruptSnapshot)
 }
 
 impl ViewPreferencesStore {
@@ -70,12 +76,28 @@ impl ViewPreferencesStore {
         let _directory = checked_directory(&self.directory)?;
         let target = self.directory.join(FILE);
         let Some(bytes) = snapshot_bytes(&target, MAX_BYTES)? else { return Ok(None) };
-        let value = decode(&bytes)?;
-        Ok(Some(RepresentativeFontSnapshot { target, bytes, value }))
+        let Saved { fonts: value, confirmed_ttf, .. } = decode(&bytes)?;
+        Ok(Some(RepresentativeFontSnapshot { target, bytes, value, confirmed_ttf }))
     }
 
     pub fn save_representative_fonts(
         &self, expected: Option<&RepresentativeFontSnapshot>, fonts: RepresentativeFonts,
+    ) -> Result<(), ViewPreferencesError> {
+        self.save_representative_fonts_with_kind(expected, fonts, None)
+    }
+
+    /// Save the kind verified from the selected document's font tables by the editor.
+    pub fn save_verified_representative_fonts(
+        &self, expected: Option<&RepresentativeFontSnapshot>, fonts: RepresentativeFonts,
+        confirmed_ttf: [bool; 7],
+    ) -> Result<(), ViewPreferencesError> {
+        let kinds = confirmed_ttf.iter().any(|confirmed| *confirmed).then_some(confirmed_ttf);
+        self.save_representative_fonts_with_kind(expected, fonts, kinds)
+    }
+
+    fn save_representative_fonts_with_kind(
+        &self, expected: Option<&RepresentativeFontSnapshot>, fonts: RepresentativeFonts,
+        confirmed_ttf: Option<[bool; 7]>,
     ) -> Result<(), ViewPreferencesError> {
         if self.document || !fonts.valid() {
             return Err(ViewPreferencesError::InvalidEntry);
@@ -87,10 +109,11 @@ impl ViewPreferencesStore {
         if previous.as_ref() != expected {
             return Err(ViewPreferencesError::Conflict);
         }
-        if previous.as_ref().is_some_and(|snapshot| snapshot.value == fonts) {
+        if previous.as_ref().is_some_and(|snapshot| snapshot.value == fonts && snapshot.confirmed_ttf == confirmed_ttf) {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&Saved { schema: 1, fonts }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        let schema = if confirmed_ttf.is_some() { 2 } else { 1 };
+        let bytes = serde_json::to_vec(&Saved { schema, fonts, confirmed_ttf }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let mut stage = NamedTempFile::new_in(&self.directory)?;
         stage.write_all(&bytes)?;
         stage.as_file().sync_all()?;
@@ -153,6 +176,26 @@ mod tests {
         }
         let unrelated = tempfile::tempdir().unwrap();
         assert!(ViewPreferencesStore::open(unrelated.path()).unwrap().load_representative_fonts().unwrap().is_none());
+    }
+
+    #[test]
+    fn representative_font_v1_preserves_names_without_ttf_proof_and_v2_reopens_exact_slots() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ViewPreferencesStore::open(directory.path()).unwrap();
+        let names = fonts("G113 synthetic");
+        store.save_representative_fonts(None, names.clone()).unwrap();
+        let legacy = store.load_representative_fonts().unwrap().unwrap();
+        assert_eq!(legacy.value(), &names);
+        assert_eq!(legacy.confirmed_ttf(), None);
+        assert_eq!(legacy.value().resolve(|slot| Ok(vec![(12, names.0[slot].clone())])).unwrap(), [12; 7]);
+
+        let confirmed = [true, true, true, true, true, true, false];
+        store.save_verified_representative_fonts(Some(&legacy), names.clone(), confirmed).unwrap();
+        let reopened = ViewPreferencesStore::open(directory.path()).unwrap();
+        let current = reopened.load_representative_fonts().unwrap().unwrap();
+        assert_eq!(current.value(), &names);
+        assert_eq!(current.confirmed_ttf(), Some(&confirmed));
+        assert!(matches!(reopened.save_representative_fonts(Some(&legacy), names), Err(ViewPreferencesError::Conflict)));
     }
 
     #[test]

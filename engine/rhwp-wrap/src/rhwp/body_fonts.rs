@@ -45,6 +45,24 @@ impl EngineDocument {
             Ok((id, face.name.clone()))
         }).collect()
     }
+    pub(crate) fn is_plain_ttf_font(&self, language: usize, id: u16) -> Result<bool, EditDocumentError> {
+        use ::rhwp::model::style::FontTypeOrigin;
+        use ::rhwp::serializer::doc_info::serialize_face_name;
+
+        let font = self.core.document().doc_info.font_faces.get(language)
+            .and_then(|faces| faces.get(usize::from(id))).ok_or(EditDocumentError::InvalidRange)?;
+        if font.name.trim().is_empty() || font.name.len() > 512 || font.name.chars().any(char::is_control) {
+            return Ok(false);
+        }
+        let native_face = serialize_face_name(font);
+        Ok(font.alt_type == 1 && native_face.first() == Some(&1)
+            && matches!(font.hwpx_type_origin.as_ref(), None | Some(FontTypeOrigin::TrueType))
+            && !font.is_embedded && font.bin_item_id_ref.is_empty() && font.resolved_bin_data_id.is_none()
+            && font.alt_name.is_none() && font.type_info.is_none()
+            && font.default_name.is_none() && font.subst_font.is_none()
+            && font.raw_data.as_ref().is_none_or(|raw| raw == &native_face))
+    }
+
     pub(crate) fn body_font_ids_at(&self, position: TextPosition) -> Result<[u16; 7], CharacterFormatQueryError> {
         self.body_character_shape_at(position).map(|shape| shape.font_ids)
     }
@@ -199,6 +217,9 @@ mod tests {
         });
         let assert_declarations = |document: &crate::Document, format| {
             assert_eq!(declarations(document), all);
+            for (slot, id) in wanted.iter().copied().enumerate() {
+                assert!(document.is_plain_ttf_font(slot, id).unwrap());
+            }
             for (slot, fonts) in document.inner.core.document().doc_info.font_faces.iter().enumerate() {
                 for font in &fonts[existing[slot].len()..] {
                     assert_eq!(font.alt_type, 1);
@@ -254,6 +275,8 @@ mod tests {
         let hwpx = source.encode(DocumentFormat::Hwpx).unwrap();
         let unsupported = open_document(&hwpx).unwrap();
         assert!(matches!(unsupported.encode(DocumentFormat::Hwp), Err(EncodeDocumentError::ContentLoss)));
+        let rep_id = unsupported.font_declarations(0).unwrap().last().unwrap().0;
+        assert!(!unsupported.is_plain_ttf_font(0, rep_id).unwrap());
         let copy = open_document(&unsupported.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         assert_eq!(
             copy.inner.core.document().doc_info.font_faces[0].last().unwrap().hwpx_type_origin,

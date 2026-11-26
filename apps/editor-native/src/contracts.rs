@@ -1306,6 +1306,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn is_plain_ttf_font(&self, _: &Self::Document, _: usize, _: u16) -> Result<bool, DocumentError> {
+        Ok(false)
+    }
+
     fn font_declarations(&self, _: &Self::Document, _: usize) -> Result<Vec<(u16, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -2747,6 +2747,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_font_ids_at(&document.document, at)
     }
 
+    pub(crate) fn is_plain_ttf_font(
+        &self, document: &EngineDocument<E>, language: usize, id: u16,
+    ) -> Result<bool, DocumentError> {
+        self.engine.is_plain_ttf_font(&document.document, language, id)
+    }
+
     pub(crate) fn font_declarations(
         &self, document: &EngineDocument<E>, language: usize,
     ) -> Result<Vec<(u16, String)>, DocumentError> {

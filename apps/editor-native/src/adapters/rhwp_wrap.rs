@@ -2394,6 +2394,10 @@ impl DocumentEngine for RhwpWrap {
         document.body_font_ids_at(engine_position(at)).map_err(character_query_error)
     }
 
+    fn is_plain_ttf_font(&self, document: &Document, language: usize, id: u16) -> Result<bool, DocumentError> {
+        document.is_plain_ttf_font(language, id).map_err(edit_error)
+    }
+
     fn font_declarations(&self, document: &Document, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
         document.font_declarations(language).map_err(edit_error)
     }

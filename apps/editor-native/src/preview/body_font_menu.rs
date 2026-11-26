@@ -90,20 +90,22 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn capture_representative_fonts(&self, captured: &BodyFontMenu) -> Result<RepresentativeFonts, DocumentError> {
+    pub(crate) fn capture_representative_fonts(&self, captured: &BodyFontMenu) -> Result<(RepresentativeFonts, [bool; 7]), DocumentError> {
         self.validate_font_selection(captured)?;
         if captured.current.is_none() {
             return Err(DocumentError::Unsupported);
         }
         let mut names = std::array::from_fn(|_| String::new());
+        let mut confirmed_ttf = [false; 7];
         for (language, id) in captured.source_ids.iter().enumerate() {
             let declarations = self.editor.font_declarations(self.version, language)?;
             names[language] = declarations.iter().find(|(candidate, _)| candidate == id)
                 .ok_or(DocumentError::Unsupported)?.1.clone();
+            confirmed_ttf[language] = self.editor.is_plain_ttf_font(self.version, language, *id)?;
         }
         let fonts = RepresentativeFonts(names);
         fonts.resolve(|language| self.editor.font_declarations(self.version, language))?;
-        Ok(fonts)
+        Ok((fonts, confirmed_ttf))
     }
 
     pub(crate) fn apply_representative_fonts(

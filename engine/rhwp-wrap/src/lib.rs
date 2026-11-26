@@ -2890,6 +2890,11 @@ impl Document {
         self.inner.font_declarations(language)
     }
 
+    /// True only for an explicitly typed, non-embedded TTF declaration without extra face data.
+    pub fn is_plain_ttf_font(&self, language: usize, id: u16) -> Result<bool, EditDocumentError> {
+        self.inner.is_plain_ttf_font(language, id)
+    }
+
     /// Apply existing font references without changing other character properties.
     pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_font_ids(range, font_ids)

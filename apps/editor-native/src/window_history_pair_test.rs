@@ -148,29 +148,35 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             // The label is attached to the original save before editing the amount.
             run([Step::LabelFirstSave(submitted.name.clone(), format), Step::Name(Some(LABEL), None), Step::First(None)].into());
             assert_eq!(history.version_by_label(&document, format, LABEL).unwrap().as_ref(), Some(submitted));
-            let select_amount = || {
+            let select_amount = |stage| {
                 if agent {
+                    eprintln!("{extension}: {stage}");
                     let _ = unsafe { SetFocus(Some(hwnd)) };
-                    assert_eq!(unsafe { GetFocus() }, hwnd, "{extension}: editor focus before cell selection");
+                    assert_eq!(unsafe { GetFocus() }, hwnd, "{extension} {stage}: editor focus");
                 }
                 let mut preview = state.preview.borrow_mut();
-                preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: OLD.len() }, 0);
+                let expected = (DocumentSourceLocation::Cell(cell), OLD, OLD.len(), Some(0));
+                let already_selected = agent && preview.tsf_text_snapshot().is_ok_and(|selected| {
+                    (selected.paragraph, selected.text, selected.caret, selected.anchor) == expected
+                });
+                if !already_selected {
+                    preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: OLD.len() }, 0);
+                }
                 state.sync_active_tsf(&mut preview);
                 if agent {
                     let selected = preview.tsf_text_snapshot().unwrap();
                     assert_eq!((selected.paragraph, selected.text, selected.caret, selected.anchor),
-                        (DocumentSourceLocation::Cell(cell), OLD, OLD.len(), Some(0)),
-                        "{extension}: selected cell before opening menu 1811");
+                        expected, "{extension} {stage}: selected cell before opening menu 1811");
                 }
             };
             let unchanged = state.preview.borrow().document_version();
             if agent {
-                select_amount();
+                select_amount("decline local apply");
                 budget_cell_agent_review(state, hwnd, OLD, NEW, false, || {});
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
                 assert_eq!(history.versions(&document, format).unwrap(), first);
                 assert_eq!(fs::read(&path).unwrap(), before);
-                select_amount();
+                select_amount("switch workspace after local approval");
                 budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {
                     store.refresh().unwrap();
                     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
@@ -180,7 +186,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 assert_eq!(fs::read(&path).unwrap(), before);
                 store.refresh().unwrap();
                 store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
-                select_amount();
+                select_amount("approve and apply in original workspace");
                 budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {});
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, NEW);
                 let events = history.versions(&document, format).unwrap();
@@ -194,12 +200,13 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 assert_eq!(editor.cell_paragraph(after_edit, cell).unwrap(), NEW);
                 assert_eq!(fs::read(&path).unwrap(), before);
             } else {
-                select_amount();
+                select_amount("paste");
                 let mut preview = state.preview.borrow_mut();
                 preview.clipboard(ClipboardCommand::Paste, &mut AmountClipboard);
                 assert_eq!(preview.text_snapshot().unwrap().text, NEW);
                 state.sync_active_tsf(&mut preview);
             }
+            if agent { eprintln!("{extension}: save approved cell edit"); }
             state.run_file_command(hwnd, FileCommand::Save);
             let after = fs::read(&path).unwrap();
             let before_sha = hash(&before);
@@ -228,6 +235,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             };
             move_to_body();
             let revision = state.preview.borrow().document_version();
+            if agent { eprintln!("{extension}: compare with named submission and jump to cell"); }
             run([Step::BudgetCurrent(LABEL.into(), versions.len() as isize), Step::BudgetResult].into());
             let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
             let mut units = [0; 1024];
@@ -247,6 +255,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 assert_eq!(preview.active_caret_at(0).unwrap(), expected);
                 assert_eq!(preview.page().unwrap().index, 0);
             }
+            if agent { eprintln!("{extension}: reject old jump after workspace switch"); }
             move_to_body();
             store.refresh().unwrap();
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
@@ -257,6 +266,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             assert_eq!(state.preview.borrow().document_version(), revision);
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
 
+            if agent { eprintln!("{extension}: verify Undo/Redo and saved history"); }
             let mut preview = state.preview.borrow_mut();
             assert!(!preview.has_unsaved_changes());
             preview.restore_history(false);

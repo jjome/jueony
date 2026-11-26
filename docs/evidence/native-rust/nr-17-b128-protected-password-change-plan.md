@@ -37,3 +37,9 @@ Windows GNU 소형 래퍼에서 아래 첫 표적 1건과 기존 암호 사본 �
 - `file_storage::password_change_tests::password_change_preserves_replaced_or_locked_source_and_latches_uncertain_result`
 
 파일 표적 두 건은 Windows GNU 메타데이터 검사만 통과했다. 공유 잠금, 원본 교체, 실제 게시 뒤 공유 잠금 및 명시 재열기 단언의 실행은 통합 검수 범위다.
+
+## 화면 밖 기록의 원본 쓰기 제한
+
+기존 책갈피는 `Control::Bookmark`의 이름으로, 메모는 `Control::Field`의 명령과 메모 문단으로 모델링된다. 이 값들은 같은 개수의 제어와 페이지 투영 일치로 보존을 확인할 수 없다. 암호 변경은 본문 및 중첩 셀에서 구조 정의와 표만 비교 대상으로 허용한다. 이름·책갈피·메모·주석·기타 미검증 컨트롤, 문단 범위 태그 및 메모 DocInfo가 있는 원본은 게시 전에 내용 손실로 거절한다. HWP 추가 스트림, HWPX 보조 엔트리와 문단의 컨트롤 원시 데이터가 달라도 거절한다.
+
+소형 Windows 래퍼에서 두 쪽·표 양형식의 성공과, 양형식에서 실제 저장되고 인증 후 읽힌 책갈피가 있는 원본의 거절 `rhwp::protected_password_change_rejects_bookmarks_in_both_formats`를 확인했다. 로그는 `build/b128-password-change/wrapper-narrow.log`다. 메모·주석의 개별 합성 실행과 기타 화면 밖 레코드의 일반적인 손실 없는 변환은 입증하지 않았다.

@@ -1160,9 +1160,15 @@ pub(super) fn change_document_password(
         Err(_) => return Err(VerificationFailed),
     }
     let after = authenticated_document(&encrypted, format, new_password).map_err(|_| VerificationFailed)?;
-    let before_sections = &before.core.document().sections;
-    let after_sections = &after.core.document().sections;
+    let before_model = before.core.document();
+    let after_model = after.core.document();
+    let before_sections = &before_model.sections;
+    let after_sections = &after_model.sections;
     if before_sections.len() != after_sections.len()
+        || before_model.doc_info.memo_shape_count != 0 || after_model.doc_info.memo_shape_count != 0
+        || before_model.doc_info.memo_properties_xml.is_some() || after_model.doc_info.memo_properties_xml.is_some()
+        || before_model.extra_streams != after_model.extra_streams
+        || before_model.hwpx_aux_entries != after_model.hwpx_aux_entries
         || !before_sections.iter().zip(after_sections).all(|(a, b)| same_body_and_tables(&a.paragraphs, &b.paragraphs))
         || before.core.page_count() != after.core.page_count()
     {
@@ -1183,7 +1189,9 @@ fn same_body_and_tables(before: &[Paragraph], after: &[Paragraph]) -> bool {
         return false;
     }
     before.iter().zip(after).all(|(a, b)| {
-        a.text == b.text && a.controls.len() == b.controls.len()
+        a.text == b.text && a.range_tags.is_empty() && b.range_tags.is_empty()
+            && a.ctrl_data_records == b.ctrl_data_records
+            && a.controls.len() == b.controls.len()
             && a.controls.iter().zip(&b.controls).all(|(a, b)| match (a, b) {
                 (Control::Table(a), Control::Table(b)) => {
                     (a.row_count, a.col_count, a.cells.len()) == (b.row_count, b.col_count, b.cells.len())
@@ -1192,8 +1200,12 @@ fn same_body_and_tables(before: &[Paragraph], after: &[Paragraph]) -> bool {
                                 && same_body_and_tables(&a.paragraphs, &b.paragraphs)
                         })
                 }
-                (Control::Table(_), _) | (_, Control::Table(_)) => false,
-                _ => true,
+                (Control::SectionDef(_), Control::SectionDef(_)) | (Control::ColumnDef(_), Control::ColumnDef(_)) => {
+                    matches!((serde_json::to_vec(a), serde_json::to_vec(b)), (Ok(a), Ok(b)) if a == b)
+                }
+                // Other controls can retain names or non-rendered records. Their
+                // preservation is not established by the page projection.
+                _ => false,
             })
     })
 }
@@ -1213,6 +1225,26 @@ fn reopen_password_protected_copy(
         return Err(OpenDocumentError::InvalidDocument);
     }
     DocumentCore::from_bytes_with_password(bytes, password).map_err(|_| OpenDocumentError::OpenFailed)
+}
+
+#[cfg(test)]
+#[test]
+fn protected_password_change_rejects_bookmarks_in_both_formats() {
+    let old = [b'a'; 16];
+    let new = [b'b'; 16];
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let mut document = crate::new_document(NewDocument::A4Portrait).unwrap();
+    document.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: "책갈피 본문",
+    }).unwrap();
+    document.add_body_bookmark(TextPosition { paragraph, byte: 0 }, "숨은 이름").unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let source = document.encode_password_protected_copy(format, &old).unwrap();
+        let opened = authenticated_document(&source, format, &old).unwrap();
+        assert_eq!(opened.body_bookmarks().unwrap().len(), 1);
+        assert_eq!(change_document_password(&source, format, &old, &new), Err(crate::ChangeDocumentPasswordError::ContentLoss));
+        verify_password_protected_copy(&source, format, &old).unwrap();
+    }
 }
 
 #[cfg(test)]

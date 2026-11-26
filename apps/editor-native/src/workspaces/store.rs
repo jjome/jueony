@@ -367,11 +367,21 @@ impl WorkspaceStore {
         if self.state.active_workspace() != Some(workspace) {
             return Err(WorkspaceStoreError::Command(WorkspaceError::InactiveReferenceWorkspace));
         }
-        let (path, identity, _hold) = LinkedReferenceFile::capture(path).map_err(WorkspaceStoreError::Folder)?;
+        self.attach_reference_file_at_revision(workspace, self.state.revision(), path, display_name)
+    }
+
+    /// Registers a file selected against the specified workspace revision.
+    pub fn attach_reference_file_at_revision(
+        &mut self, workspace: WorkspaceId, revision: u64, path: &Path, display_name: &str,
+    ) -> Result<LinkedFileId, WorkspaceStoreError> {
         self.update(|next| {
+            if next.revision() != revision || next.active_workspace() != Some(workspace) {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let (path, identity, hold) = LinkedReferenceFile::capture(path).map_err(WorkspaceStoreError::Folder)?;
             let id = next.attach_reference_file(workspace, path, display_name, identity).map_err(WorkspaceStoreError::Command)?;
-            Ok((id, true))
-        })
+            Ok(((id, hold), true))
+        }).map(|(id, _hold)| id)
     }
 
     pub fn detach_reference_file(&mut self, workspace: WorkspaceId, id: LinkedFileId) -> Result<(), WorkspaceStoreError> {

@@ -135,6 +135,7 @@ fn command(window: HWND, state: &State<'_>, id: u16) -> windows::core::Result<()
     match id {
         ATTACH => {
             let name = read_name(window, DISPLAY_NAME)?.unwrap_or_default();
+            let revision = state.store.borrow().state().revision();
             let path = match (state.pick)(window) {
                 Ok(Some(path)) => path,
                 Ok(None) => return set_text(window, NOTICE, "파일 선택을 취소했습니다."),
@@ -142,13 +143,16 @@ fn command(window: HWND, state: &State<'_>, id: u16) -> windows::core::Result<()
             };
             let name = if name.trim().is_empty() { path.file_name().and_then(|name| name.to_str()).unwrap_or("") }
                 else { &name };
-            let result = state.store.borrow_mut().attach_reference_file(state.workspace, &path, name);
+            let result = state.store.borrow_mut().attach_reference_file_at_revision(state.workspace, revision, &path, name);
             match result {
                 Ok(_) => {
                     set_text(window, DISPLAY_NAME, "")?;
                     refresh(window, state, "원래 위치의 파일을 연결했습니다.")
                 }
-                Err(error) => set_text(window, NOTICE, &error.to_string()),
+                Err(error) => {
+                    refresh(window, state, "")?;
+                    set_text(window, NOTICE, &error.to_string())
+                }
             }
         }
         DETACH => {

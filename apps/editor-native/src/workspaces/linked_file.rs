@@ -71,7 +71,36 @@ fn parts(path: &Path) -> Result<(&Path, FolderRelativePath), LinkedFolderError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore, WorkspaceStoreError};
+
+    #[test]
+    fn reference_selection_cannot_publish_after_workspace_round_trip() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("selected.hwpx");
+        let bytes = include_bytes!("../../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&path, bytes).unwrap();
+        let mut picker = WorkspaceStore::open(scratch.path()).unwrap();
+        picker.apply(WorkspaceCommand::CreateWorkspace { name: "선택 업무" }).unwrap();
+        let owner = picker.state().active_workspace().unwrap();
+        let revision = picker.state().revision();
+
+        let mut writer = WorkspaceStore::open(scratch.path()).unwrap();
+        writer.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap();
+        writer.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+        let snapshot = scratch.path().join("workspaces.json");
+        let published = std::fs::read(&snapshot).unwrap();
+        picker.refresh().unwrap();
+        assert_eq!(picker.state().active_workspace(), Some(owner));
+        assert!(matches!(
+            picker.attach_reference_file_at_revision(owner, revision, &path, "이전 선택"),
+            Err(WorkspaceStoreError::StaleState)
+        ));
+        assert_eq!(std::fs::read(&snapshot).unwrap(), published);
+        assert!(picker.state().workspace(owner).unwrap().linked_reference_files().is_empty());
+        let id = picker.attach_reference_file_at_revision(owner, picker.state().revision(), &path, "새 선택").unwrap();
+        assert_eq!(picker.read_reference_file(owner, id).unwrap().0, bytes);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
 
     #[test]
     fn single_file_link_reopens_with_its_name_and_never_grants_neighbor_access() {

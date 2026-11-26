@@ -278,9 +278,10 @@ fn native_macro_catalog_same_name_preserves_action_and_recipe() {
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_business_form_menu_saves_only_approved_new_paths() {
     const FORM_ID: &str = "SYN-N040-001 / v1 / 시험용 합성 양식";
-    const UNFILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: PLACEHOLDER";
-    const FILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: 검토 완료";
-    const REPLACEMENT: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: ${term}";
+    const UNFILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 붙임 1: PLACEHOLDER";
+    const FILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 붙임 1: 검토 완료";
+    const REPLACEMENT: &str = "시험용 합성 양식 SYN-N040-001 v1 / 붙임 1: ${term}";
+    const OTHER_ENCLOSURE: &str = "붙임 2: PLACEHOLDER";
     const REOPEN: &str = "JUEONY_NR23_REOPEN_COPY";
     if std::env::var_os(REOPEN).is_some() {
         on_test_desktop("BusinessFormReopen", |_| {
@@ -292,6 +293,9 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             let view = window.state.preview.borrow();
             assert_eq!(view.file_path(), Some(path.as_path()));
             assert_eq!(view.paragraph_snapshot().unwrap().text, FILLED);
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(path).unwrap();
+            assert_eq!(reader.paragraph(reopened, Paragraph { section: 0, index: 1 }), Ok(OTHER_ENCLOSURE));
         });
         return;
     }
@@ -322,6 +326,14 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             let blank = editor.create_document().unwrap();
             let template = editor.replace_text(ReplaceText {
                 version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: UNFILLED,
+            }).unwrap();
+            let split = editor.split_paragraph(template, jueony_editor_native::TextPosition {
+                paragraph, byte: UNFILLED.len(),
+            }).unwrap();
+            let second = split.caret.paragraph;
+            let template = editor.replace_text(ReplaceText {
+                version: split.version, range: TextRange { paragraph: second, bytes: 0..0 },
+                replacement: OTHER_ENCLOSURE,
             }).unwrap();
             let source = scratch.path().join(format!("source.{ext}"));
             editor.save_new_file(template, source.clone()).unwrap();
@@ -431,6 +443,10 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             let saved = editor.open_file(target).unwrap();
             assert!(editor.encode_document(saved, format).is_ok());
             assert_eq!(editor.paragraph(saved, paragraph).unwrap(), FILLED);
+            assert_eq!(editor.paragraph(saved, second).unwrap(), OTHER_ENCLOSURE);
+            let repeated = editor.open_file(again).unwrap();
+            assert_eq!(editor.paragraph(repeated, paragraph).unwrap(), FILLED);
+            assert_eq!(editor.paragraph(repeated, second).unwrap(), OTHER_ENCLOSURE);
             unsafe {
                 SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), Some(LPARAM(0)));
             }

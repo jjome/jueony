@@ -13,3 +13,11 @@ Windows GNU 1.93.1로 기존 읽기 전용 rhwp, gix, Windows 의존성 캐시�
 후보 d546e61e8b350263da3c5752d8987e0fd83e6322의 정확한 소스로 Windows GNU 1.93.1에서 래퍼, Git 이력, 편집기 라이브러리의 rlib를 격리 경로에 생성했다. 앞서 타입 검사를 통과한 읽기 전용 의존성 조합을 재사용해 이전 Git 이력 메타데이터 오류는 재현되지 않았다. 시작 가용 메모리는 2,263,552,000바이트였다. 실행 파일 링크 직전 가용 메모리가 1,575,047,168바이트로 내려가 2 GiB 조건에서 스크립트를 종료했다(23). 링크나 native_file_flow 실행은 시작하지 않았다.
 
 재현 스크립트 build/b128-file-flow/repro.ps1, 빌드 로그 build/b128-file-flow/build.log, 로그 SHA-256 860d1f55f55b8b164bc970c195c8cc0b24ca5f00aed681147c247d0a22d67d93. 생성된 rlib를 그대로 재사용할 수 있으며 다음 실행에는 경쟁 링크가 없는 가용 메모리 2 GiB 이상이 필요하다. 실행 필터는 password_copy_preserves_bound_source_and_undo --exact --nocapture --test-threads=1이다. 앞선 소형 저장소 19건이 현재 실행 근거다.
+
+## 공개 파일 흐름 실행 완료
+
+정확한 후보 d546e61e8b350263da3c5752d8987e0fd83e6322의 기존 rlib 세 개를 그대로 재사용했다. 경쟁 링커 없이 링크 직전 가용 물리 메모리 4,909,047,808바이트, 커밋 여유 31,926,751,232바이트를 확인했다. Windows GNU 1.93.1로 native_file_flow 실행기를 단일 링커 스레드에서 한 번 링크했다. 재개 스크립트의 쓰이지 않는 param 행이 경고를 출력해 실행 후 재현 스크립트에서 제거했다.
+
+password_copy_preserves_bound_source_and_undo --exact --nocapture --test-threads=1은 1건 통과, 0건 실패, 5건 필터링, 0.66초였다. 암호 확인 거절, 별도 사본의 암호 재열기와 일반 열기 거절, 기존 대상 보호, 원본 외부 변경 거절, 원본 바인딩과 Undo 후 같은 경로 저장을 실제 확인했다. 정규 HWND 메뉴·암호 모달은 이 표적에서 실행하지 않았다.
+
+재현 build/b128-file-flow/resume.ps1. 실행기 SHA-256 1660f1b1a1b9b02836815bf4ad0d1f14b106475289054461cb1f5682dc09d84b. 실행 로그 build/b128-file-flow/run.log SHA-256 d91b00305a1597de7b6e50445a1496cb468bd59ecb9be0c19b83f29d2cb2d86c.

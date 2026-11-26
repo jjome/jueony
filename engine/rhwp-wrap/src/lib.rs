@@ -22,7 +22,7 @@ mod rhwp;
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
-    ProjectedCellText, ProjectedRightCaption, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
+    ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
 use std::fmt;

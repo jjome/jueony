@@ -397,6 +397,11 @@ mod cli {
             "control": caption.control, "kind": "table_caption_outside_paper",
             "first_visible_run_bounds": projected_bounds_json(caption.bounds),
         })).collect::<Vec<_>>());
+        result["right_body_text_box_issues"] = json!(projected.right_text_boxes.iter().map(|(page, text_box)| json!({
+            "page": page + 1, "section": text_box.owner.anchor.section, "paragraph": text_box.owner.anchor.paragraph,
+            "control": text_box.owner.control, "kind": "body_text_box_outside_paper",
+            "first_visible_run_bounds": projected_bounds_json(text_box.bounds),
+        })).collect::<Vec<_>>());
         Ok(result)
     }
 
@@ -649,6 +654,39 @@ mod cli {
                         assert!(issue["first_visible_run_bounds"].is_object());
                     }
                     assert!(!String::from_utf8(output).unwrap().contains("Caption proof"));
+                    assert_eq!(fs::read(file).unwrap(), bytes);
+                }
+            }
+        }
+
+        #[test]
+        fn g125_cli_reports_body_text_box_geometry_without_text() {
+            mod fixture {
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/right_text_box_audit_fixture.rs"));
+            }
+            use jueony_editor_native::DocumentFormat;
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (offset, expected) in [(45000, 0), (53000, 0), (56800, 1), (60500, 0)] {
+                    let version = editor.open_document(&fixture::right_text_box(offset)).unwrap();
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let file = dir.path().join(format!("box-{offset}.{ext}"));
+                    fs::write(&file, &bytes).unwrap();
+                    let mut output = Vec::new();
+                    run_with(&["audit".into(), file.as_os_str().to_owned(), "1".into()], &mut output).unwrap();
+                    let report: Value = serde_json::from_slice(&output).unwrap();
+                    let issues = report["right_body_text_box_issues"].as_array().unwrap();
+                    assert_eq!(issues.len(), expected, "{ext}/{offset}: {report}");
+                    if let [issue] = issues.as_slice() {
+                        assert_eq!(issue["page"], 1);
+                        assert_eq!(issue["section"], 0);
+                        assert_eq!(issue["paragraph"], 0);
+                        assert_eq!(issue["kind"], "body_text_box_outside_paper");
+                        assert!(issue["first_visible_run_bounds"].is_object());
+                    }
+                    assert!(report["right_table_caption_issues"].as_array().unwrap().is_empty());
+                    assert!(!String::from_utf8(output).unwrap().contains("Box proof"));
                     assert_eq!(fs::read(file).unwrap(), bytes);
                 }
             }

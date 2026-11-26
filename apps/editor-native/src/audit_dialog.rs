@@ -29,6 +29,10 @@ pub(super) fn choose(hwnd: HWND, report: &Report) -> windows::core::Result<Optio
         labels.push(format!("{}쪽 · 오른쪽 표 캡션이 종이 밖으로 넘침", page + 1)
             .encode_utf16().chain([0]).collect());
     }
+    for (page, _) in &report.right_text_boxes {
+        labels.push(format!("{}쪽 · 본문 글상자의 글줄이 종이 오른쪽으로 넘침", page + 1)
+            .encode_utf16().chain([0]).collect());
+    }
     let template = template(if report.limited { "표 셀 검사 (일부만 검사됨)" } else { "표 셀 검사" });
     let module = unsafe { GetModuleHandleW(PCWSTR::null()) }?;
     let result = unsafe { DialogBoxIndirectParamW(
@@ -118,6 +122,7 @@ mod tests {
         state: *const super::super::WindowState,
         reopen: Option<PathBuf>,
         replace_binding: Option<PathBuf>,
+        next_page: bool,
         label: Option<String>,
     }
 
@@ -158,7 +163,7 @@ mod tests {
                     assert_eq!(agent_report.cells.len(), 1);
                     for stale in [false, true] {
                         AUDIT_CLICK.replace(Some(AuditClick {
-                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, label: None,
+                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, next_page: false, label: None,
                         }));
                         assert_ne!(unsafe { SetTimer(Some(hwnd), 417, 25, Some(click_audit_row)) }, 0);
                         command(MenuCommand::AuditCells);
@@ -218,7 +223,7 @@ mod tests {
                             let scroll_before = state.view.get().saved_scroll();
                             AUDIT_CLICK.replace(Some(AuditClick {
                                 state: state.as_ref(), reopen: None,
-                                replace_binding: stale.then(|| path.clone()), label: None,
+                                replace_binding: stale.then(|| path.clone()), next_page: false, label: None,
                             }));
                             assert_ne!(unsafe { SetTimer(Some(hwnd), 418, 25, Some(click_audit_row)) }, 0);
                             audit();
@@ -244,6 +249,80 @@ mod tests {
         });
     }
 
+    #[test]
+    fn native_g125_right_text_box_menu_checks_current_target_without_edit() {
+        use super::super::{MenuCommand, Window};
+        use jueony_editor_native::{DocumentFormat, view_preferences::{ViewPreferences, ZoomPercent}};
+        mod box_fixture {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/right_text_box_audit_fixture.rs"));
+        }
+        super::super::on_test_desktop("AuditRightTextBox", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let command = |command: MenuCommand| unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+            };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (offset, positive) in [(45000, false), (53000, false), (56800, true), (60500, false)] {
+                    let version = editor.open_document(&box_fixture::right_text_box(offset)).unwrap();
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let path = dir.path().join(format!("box-{offset}.{ext}"));
+                    std::fs::write(&path, &bytes).unwrap();
+                    state.open_document_path(hwnd, path.clone());
+                    let before = state.preview.borrow().page_with_version().unwrap().0;
+                    let (_, report) = state.preview.borrow().current_cell_audit().unwrap();
+                    assert_eq!(report.right_text_boxes.len(), usize::from(positive), "{ext}/{offset}: {report:?}");
+                    assert!(report.issues.is_empty() && report.right_captions.is_empty());
+                    if positive {
+                        for stale in ["", "page", "editor", "file"] {
+                            state.view.set(crate::page::View::from_preference(
+                                ViewPreferences::Percent(ZoomPercent::new(300).unwrap())));
+                            let scroll_before = state.view.get().saved_scroll();
+                            AUDIT_CLICK.replace(Some(AuditClick {
+                                state: state.as_ref(), reopen: (stale == "editor").then(|| path.clone()),
+                                replace_binding: (stale == "file").then(|| path.clone()),
+                                next_page: stale == "page", label: None,
+                            }));
+                            assert_ne!(unsafe { SetTimer(Some(hwnd), 419, 25, Some(click_audit_row)) }, 0);
+                            command(MenuCommand::AuditCells);
+                            let _ = unsafe { KillTimer(Some(hwnd), 419) };
+                            assert_eq!(AUDIT_CLICK.take().unwrap().label.as_deref(),
+                                Some("1쪽 · 본문 글상자의 글줄이 종이 오른쪽으로 넘침"));
+                            let expected = if stale.is_empty() { "글상자의 시작 위치로 이동했습니다." }
+                                else { "현재 문서에서 검사 위치를 확인할 수 없습니다." };
+                            assert_eq!(state.preview.borrow().notice(), Some(expected), "{ext}/{stale}");
+                            if stale != "page" {
+                                assert_eq!(state.view.get().saved_scroll() == scroll_before, !stale.is_empty());
+                            } else {
+                                assert_eq!(state.preview.borrow().page().unwrap().index, 1);
+                                command(MenuCommand::PreviousPage);
+                                assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+                            }
+                            assert!(!state.preview.borrow().cell_view_active());
+                            let version = state.preview.borrow().page_with_version().unwrap().0;
+                            if stale.is_empty() { assert_eq!(version, before); }
+                            command(MenuCommand::Undo);
+                            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+                        }
+                    } else {
+                        command(MenuCommand::AuditCells);
+                        assert_eq!(state.preview.borrow().notice(), Some("이 쪽에서 표 셀 문제가 없습니다."));
+                        command(MenuCommand::Undo);
+                        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                    }
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("{ext}/{offset}: textbox report {positive}, menu and read-only invariants verified");
+                }
+            }
+        });
+    }
+
     unsafe extern "system" fn click_audit_row(owner: HWND, _: u32, timer: usize, _: u32) {
         let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
         if dialog == owner { return; }
@@ -262,6 +341,9 @@ mod tests {
                 displaced.push(".displaced");
                 std::fs::rename(&path, &displaced).unwrap();
                 std::fs::copy(displaced, path).unwrap();
+            }
+            if driver.next_page {
+                unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(super::super::MenuCommand::NextPage as usize)), None) };
             }
             if let Some(path) = driver.reopen.take() {
                 unsafe { &*driver.state }.preview.borrow_mut().open_file(path).unwrap();

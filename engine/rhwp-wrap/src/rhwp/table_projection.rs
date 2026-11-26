@@ -49,10 +49,17 @@ pub struct ProjectedRightCaption {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedRightTextBox {
+    pub owner: crate::BodyObjectAddress,
+    pub bounds: crate::Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct TableCellPage {
     pub index: u32,
     /// Render order, including distinct visible fragments of the same model cell.
     pub cells: Vec<ProjectedTableCell>,
+    pub right_text_boxes: Vec<ProjectedRightTextBox>,
     pub right_captions: Vec<ProjectedRightCaption>,
 }
 
@@ -64,9 +71,10 @@ impl EngineDocument {
         }
         range.0.map(|index| {
             let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
-            let mut page = TableCellPage { index, cells: Vec::new(), right_captions: Vec::new() };
+            let mut page = TableCellPage { index, cells: Vec::new(), right_text_boxes: Vec::new(), right_captions: Vec::new() };
             self.collect_table_cells(&tree.root, index, false, None, &mut page.cells);
             collect_right_captions(self, &tree.root, page_rect(tree.root.bbox), false, &page.cells, &mut page.right_captions);
+            page.right_text_boxes = project_right_text_boxes(self, &tree.root);
             Ok(page)
         }).collect()
     }
@@ -243,6 +251,108 @@ fn collect_text(
     }
 }
 
+fn project_right_text_boxes(engine: &EngineDocument, root: &RenderNode) -> Vec<ProjectedRightTextBox> {
+    let mut boxes = Vec::new();
+    if !matches!(root.node_type, RenderNodeType::Page(_)) || !root.visible || root.editor_only {
+        return Vec::new();
+    }
+    let paper = page_rect(root.bbox);
+    for child in &root.children {
+        // The renderer places paper-relative body shapes in the page's own z layer.
+        let body_shape = matches!(child.node_type, RenderNodeType::Rectangle(_))
+            && child.layer.is_some_and(|layer| !layer.master_page);
+        collect_body_text_boxes(engine, child, paper, paper, body_shape, &mut boxes);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut ambiguous = std::collections::HashSet::new();
+    let key = |owner: crate::BodyObjectAddress| (owner.anchor.section, owner.anchor.paragraph, owner.control);
+    for &(owner, _) in &boxes {
+        let address = key(owner);
+        if !seen.insert(address) { ambiguous.insert(address); }
+    }
+    boxes.into_iter().filter_map(|(owner, bounds)| {
+        let bounds = bounds?;
+        (!ambiguous.contains(&key(owner))).then_some(ProjectedRightTextBox { owner, bounds })
+    }).collect()
+}
+
+fn collect_body_text_boxes(
+    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, clip: crate::Rect, in_body: bool,
+    boxes: &mut Vec<(crate::BodyObjectAddress, Option<crate::Rect>)>,
+) {
+    if !node.visible || node.editor_only { return; }
+    let clip = if let RenderNodeType::Body { clip_rect: Some(body_clip) } = &node.node_type {
+        let Some(clip) = super::intersect_rects(clip, page_rect(*body_clip)) else { return; };
+        clip
+    } else {
+        clip
+    };
+    let in_body = match &node.node_type {
+        RenderNodeType::Body { .. } => true,
+        RenderNodeType::MasterPage | RenderNodeType::Header | RenderNodeType::Footer
+        | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_)
+        | RenderNodeType::Table(_) | RenderNodeType::TableCell(_) => return,
+        RenderNodeType::TextLine(line) if line.caption_owner.is_some() => return,
+        RenderNodeType::Rectangle(rectangle) => {
+            if in_body {
+                if let Some(box_info) = super::objects::preview_text_box(&engine.core, node, rectangle, clip) {
+                    let bounds = text_box_right_overflow(engine, node, paper, &box_info);
+                    boxes.push((box_info.owner, bounds));
+                }
+            }
+            return;
+        }
+        _ => in_body,
+    };
+    for child in &node.children {
+        collect_body_text_boxes(engine, child, paper, clip, in_body, boxes);
+    }
+}
+
+fn text_box_right_overflow(
+    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, box_info: &crate::PageTextBox,
+) -> Option<crate::Rect> {
+    if !box_info.restorable_selection { return None; }
+    let owner = box_info.owner;
+    let source = engine.body_text_box_text(owner, 0).ok()?;
+    if source.is_empty() || source.starts_with(char::is_whitespace) { return None; }
+
+    let story = only_visible_child(node)?;
+    if !matches!(story.node_type, RenderNodeType::TextBox) { return None; }
+    let line = only_visible_child(story)?;
+    let RenderNodeType::TextLine(line_data) = &line.node_type else { return None; };
+    if line_data.caption_owner.is_some() { return None; }
+    let glyphs = only_visible_child(line)?;
+    let RenderNodeType::TextRun(run) = &glyphs.node_type else { return None; };
+    let context = run.cell_context.as_ref()?;
+    let [step] = context.path.as_slice() else { return None; };
+    if !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
+        || step.control_index != owner.control || step.cell_index != 0 || step.cell_para_index != 0
+        || run.section_index != Some(owner.anchor.section) || run.para_index != Some(0)
+        || run.char_start != Some(0) || run.text != source || run.is_vertical || run.rotation != 0.0
+        || run.display_text.as_deref().is_some_and(|display| display != run.text)
+    { return None; }
+
+    let bounds = page_rect(glyphs.bbox);
+    let frame = page_rect(node.bbox);
+    let visible = super::intersect_rects(box_info.bounds, page_rect(story.bbox))?;
+    let right = paper.x + paper.width;
+    if ![bounds.x, bounds.y, bounds.width, bounds.height, frame.x, frame.width, right]
+        .into_iter().all(f64::is_finite)
+        || bounds.width <= 0.0 || bounds.height <= 0.0
+        || bounds.x < visible.x || bounds.x >= visible.x + visible.width
+        || bounds.y < visible.y || bounds.y >= visible.y + visible.height
+        || frame.x + frame.width <= right + 0.01 || bounds.x + bounds.width <= right + 0.01
+    { return None; }
+    Some(bounds)
+}
+
+fn only_visible_child(node: &RenderNode) -> Option<&RenderNode> {
+    let mut children = node.children.iter().filter(|child| child.visible && !child.editor_only);
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
 // A right caption can share model indices with header/footer content. The body
 // branch, caption tag and cell context must agree before a run is actionable.
 fn collect_right_captions(
@@ -321,7 +431,7 @@ fn collect_right_captions(
 }
 
 #[cfg(test)]
-mod right_caption_tests {
+mod paper_boundary_tests {
     use super::*;
     use crate::DocumentFormat;
     use ::rhwp::model::shape::CaptionDirection;
@@ -359,6 +469,66 @@ mod right_caption_tests {
             assert!(warnings.is_empty());
             println!("{format:?}: genuine body proof rejected with identical header/footer tags and cut cells");
         }
+    }
+
+    #[test]
+    fn same_address_text_box_is_refused_in_header_footer_and_duplicate_body_projections() {
+        use ::rhwp::model::shape::{HorzRelTo, ShapeObject};
+
+        let bytes = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = crate::open_document(bytes).unwrap();
+            let rectangle = seed.inner.core.document_mut().sections[0].paragraphs.iter_mut()
+                .flat_map(|paragraph| &mut paragraph.controls)
+                .find_map(|control| match control {
+                    Control::Shape(shape) => match shape.as_mut() {
+                        ShapeObject::Rectangle(rectangle) if rectangle.drawing.text_box.is_some() => Some(rectangle),
+                        _ => None,
+                    },
+                    _ => None,
+                }).unwrap();
+            rectangle.common.treat_as_char = false;
+            rectangle.common.allow_overlap = true;
+            rectangle.common.horz_rel_to = HorzRelTo::Paper;
+            rectangle.common.horizontal_offset = 56800;
+            let paragraph = &mut rectangle.drawing.text_box.as_mut().unwrap().paragraphs[0];
+            paragraph.delete_text_at(0, paragraph.text.chars().count());
+            paragraph.insert_text_at(0, "Box proof");
+            let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let root = document.inner.core.build_page_render_tree(0).unwrap().root;
+            let original = project_right_text_boxes(&document.inner, &root);
+            assert_eq!(original.len(), 1, "{format:?}");
+            for as_footer in [false, true] {
+                let mut outside = root.clone();
+                let index = outside.children.iter().position(|child|
+                    matches!(child.node_type, RenderNodeType::Rectangle(_))).unwrap();
+                let paper_shape = outside.children.remove(index);
+                let story = outside.children.iter_mut().find(|child|
+                    matches!(child.node_type, RenderNodeType::Body { .. })).unwrap();
+                story.node_type = if as_footer { RenderNodeType::Footer } else { RenderNodeType::Header };
+                story.children.push(paper_shape);
+                assert!(project_right_text_boxes(&document.inner, &outside).is_empty());
+                outside.children.extend(root.children.clone());
+                assert_eq!(project_right_text_boxes(&document.inner, &outside), original);
+            }
+            let mut duplicate = root.clone();
+            duplicate.children.extend(root.children.clone());
+            assert!(project_right_text_boxes(&document.inner, &duplicate).is_empty());
+            let mut wrong_control = root.clone();
+            assert!(change_text_box_run_control(&mut wrong_control));
+            assert!(project_right_text_boxes(&document.inner, &wrong_control).is_empty());
+            println!("{format:?}: header/footer, duplicate owner and mismatched control excluded");
+        }
+    }
+
+    fn change_text_box_run_control(node: &mut RenderNode) -> bool {
+        if let RenderNodeType::TextRun(run) = &mut node.node_type {
+            if let Some(context) = run.cell_context.as_mut().filter(|context| context.in_textbox) {
+                context.path[0].control_index += 1;
+                return true;
+            }
+        }
+        node.children.iter_mut().any(change_text_box_run_control)
     }
 
     fn replace_body_branch(node: &mut RenderNode, as_footer: bool) -> bool {

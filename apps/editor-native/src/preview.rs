@@ -141,6 +141,11 @@ struct TextCut {
 mod agent_section_columns;
 pub(crate) use agent_section_columns::SectionColumnsReview;
 
+pub(crate) struct AuditSource {
+    editor: Arc<()>,
+    file: Option<PathBuf>,
+}
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
@@ -2878,20 +2883,37 @@ impl Preview {
         Ok((checked, report))
     }
 
-    pub(crate) fn caption_audit_editor(&self) -> Arc<()> { self.editor.review_identity() }
+    pub(crate) fn audit_source(&self) -> AuditSource {
+        AuditSource { editor: self.editor.review_identity(), file: self.file_path().map(Path::to_owned) }
+    }
 
     pub(crate) fn caption_audit_point(
         &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
-        editor: &Arc<()>, caption: &(u32, rhwp_wrap::ProjectedRightCaption),
+        source: &AuditSource, caption: &(u32, rhwp_wrap::ProjectedRightCaption),
     ) -> Option<(f32, f32)> {
-        if checked.version != self.version || !Arc::ptr_eq(editor, &self.editor.review_identity())
-            || self.page()?.index != caption.0
+        let report = self.current_audit_for_navigation(checked, source, caption.0)?;
+        report.right_captions.contains(caption).then_some((caption.1.bounds.x as f32, caption.1.bounds.y as f32))
+    }
+
+    pub(crate) fn text_box_audit_point(
+        &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
+        source: &AuditSource, text_box: &(u32, rhwp_wrap::ProjectedRightTextBox),
+    ) -> Option<(f32, f32)> {
+        let report = self.current_audit_for_navigation(checked, source, text_box.0)?;
+        report.right_text_boxes.contains(text_box).then_some((text_box.1.bounds.x as f32, text_box.1.bounds.y as f32))
+    }
+
+    fn current_audit_for_navigation(
+        &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport, source: &AuditSource, page: u32,
+    ) -> Option<jueony_editor_native::layout_audit::projected_cells::Report> {
+        if checked.version != self.version || !Arc::ptr_eq(&source.editor, &self.editor.review_identity())
+            || source.file.as_deref() != self.file_path()
+            || self.page()?.index != page
             || !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding))
         {
             return None;
         }
-        let report = jueony_editor_native::layout_audit::projected_cells::audit(&self.editor, checked).ok()?;
-        report.right_captions.contains(caption).then_some((caption.1.bounds.x as f32, caption.1.bounds.y as f32))
+        jueony_editor_native::layout_audit::projected_cells::audit(&self.editor, checked).ok()
     }
 
     pub(crate) fn follow_cell_audit(

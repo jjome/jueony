@@ -444,6 +444,7 @@ pub mod projected_cells {
 
     #[derive(Default, Debug, PartialEq)]
     pub struct Report {
+        pub right_text_boxes: Vec<(u32, rhwp_wrap::ProjectedRightTextBox)>,
         pub right_captions: Vec<(u32, rhwp_wrap::ProjectedRightCaption)>,
         pub issues: Vec<Issue>,
         pub limited: bool,
@@ -451,7 +452,7 @@ pub mod projected_cells {
 
     impl Report {
         fn push(&mut self, page_index: u32, cell: &ProjectedTableCell, kind: Kind) {
-            if self.issues.len() + self.right_captions.len() >= MAX_ISSUES {
+            if self.issues.len() + self.right_captions.len() + self.right_text_boxes.len() >= MAX_ISSUES {
                 self.limited = true;
             } else {
                 self.issues.push(Issue { page_index, cell: cell.into(), kind });
@@ -481,11 +482,18 @@ pub mod projected_cells {
                         {
                             continue;
                         }
-                        if result.issues.len() + result.right_captions.len() >= MAX_ISSUES {
+                        if result.issues.len() + result.right_captions.len() + result.right_text_boxes.len() >= MAX_ISSUES {
                             result.limited = true;
                             break;
                         }
                         result.right_captions.push((index, caption.clone()));
+                    }
+                    for text_box in &page.right_text_boxes {
+                        if result.issues.len() + result.right_captions.len() + result.right_text_boxes.len() >= MAX_ISSUES {
+                            result.limited = true;
+                            break;
+                        }
+                        result.right_text_boxes.push((index, text_box.clone()));
                     }
                 }
                 _ => return Err(DocumentError::EngineFailure),
@@ -842,7 +850,7 @@ pub mod projected_cells {
             fragment.page_fragment = true;
             let mut other = original.clone();
             other.owner.anchor.paragraph = 5;
-            let page = TableCellPage { index: 1, right_captions: Vec::new(), cells: vec![original, duplicate, fragment, other] };
+            let page = TableCellPage { index: 1, right_captions: Vec::new(), right_text_boxes: Vec::new(), cells: vec![original, duplicate, fragment, other] };
             let mut result = Report::default();
             let (mut pairs, mut runs) = (MAX_CELL_PAIR_CHECKS, MAX_RUN_CHECKS);
             inspect(&page, &mut result, &mut pairs, &mut runs);
@@ -896,7 +904,7 @@ pub mod projected_cells {
             let mut fragment = cell(&right, 0, rect(0.0, 0.0, 10.0, 5.0));
             fragment.page_fragment = true;
             fragment.text = merged.text.clone();
-            let page = TableCellPage { index: 3, right_captions: Vec::new(), cells: vec![
+            let page = TableCellPage { index: 3, right_captions: Vec::new(), right_text_boxes: Vec::new(), cells: vec![
                 merged, cell(&left, 0, rect(0.0, 0.0, 10.0, 5.0)),
                 cell(&left, 1, rect(0.0, 4.0, 10.0, 4.0)), fragment,
                 cell(&[], 1, rect(0.0, 10.0, 20.0, 8.0)),

@@ -3800,13 +3800,13 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
-        let editor = self.preview.borrow().caption_audit_editor();
+        let source = self.preview.borrow().audit_source();
         let audit = self.preview.borrow().current_cell_audit();
         let (checked, report) = match audit {
             Ok(audit) => audit,
             Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
         };
-        if report.issues.is_empty() && report.right_captions.is_empty() {
+        if report.issues.is_empty() && report.right_captions.is_empty() && report.right_text_boxes.is_empty() {
             return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
         }
         match audit_dialog::choose(hwnd, &report) {
@@ -3814,8 +3814,15 @@ impl WindowState {
                 if tab != self.active_document_tab() {
                     return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
                 }
-                if let Some(caption) = index.checked_sub(report.issues.len()).and_then(|row| report.right_captions.get(row)) {
-                    let target = self.preview.borrow().caption_audit_point(&checked, &editor, caption);
+                if let Some(row) = index.checked_sub(report.issues.len()) {
+                    let (target, notice) = if let Some(caption) = report.right_captions.get(row) {
+                        (self.preview.borrow().caption_audit_point(&checked, &source, caption),
+                            "오른쪽 표 캡션의 시작 위치로 이동했습니다.")
+                    } else {
+                        let text_box = &report.right_text_boxes[row - report.right_captions.len()];
+                        (self.preview.borrow().text_box_audit_point(&checked, &source, text_box),
+                            "글상자의 시작 위치로 이동했습니다.")
+                    };
                     let Some(((x, y), size)) = target.zip(self.document_client_size(hwnd)) else {
                         return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
                     };
@@ -3827,7 +3834,7 @@ impl WindowState {
                         return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
                     }
                     self.view.set(view);
-                    self.set_notice(hwnd, "오른쪽 표 캡션의 시작 위치로 이동했습니다.");
+                    self.set_notice(hwnd, notice);
                     return;
                 }
                 if !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {

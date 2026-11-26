@@ -42,11 +42,20 @@ impl PreparedPlainFile {
     pub fn path(&self) -> &std::path::Path { self.file.path() }
 }
 
+// Versions can cross public call sites, so document IDs must not collide between hosts.
+fn allocate_document_id() -> Result<DocumentId, DocumentError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map(DocumentId)
+        .map_err(|_| DocumentError::DocumentIdExhausted)
+}
+
 pub(crate) struct Host {
     editing: Editing<RhwpWrap>,
     documents: HashMap<DocumentId, EngineDocument>,
     files: HashMap<DocumentId, FileBinding>,
-    next_id: u64,
 }
 
 impl Host {
@@ -97,7 +106,6 @@ impl Host {
             editing: Editing::new(factory::give()),
             documents: HashMap::new(),
             files: HashMap::new(),
-            next_id: 1,
         }
     }
 
@@ -105,12 +113,10 @@ impl Host {
         &mut self,
         prepare: impl FnOnce(&Editing<RhwpWrap>, DocumentId) -> Result<EngineDocument, DocumentError>,
     ) -> Result<DocumentVersion, DocumentError> {
-        let next = self.next_id.checked_add(1).ok_or(DocumentError::DocumentIdExhausted)?;
-        let id = DocumentId(self.next_id);
+        let id = allocate_document_id()?;
         let document = prepare(&self.editing, id)?;
         let version = document.version();
         self.documents.insert(id, document);
-        self.next_id = next;
         Ok(version)
     }
 
@@ -2386,8 +2392,7 @@ impl Host {
                 return Err(FileError::Document(DocumentError::ProtectedDocument));
             }
         }
-        let next = self.next_id.checked_add(1).ok_or(FileError::Document(DocumentError::DocumentIdExhausted))?;
-        let id = DocumentId(self.next_id);
+        let id = allocate_document_id().map_err(FileError::Document)?;
         let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
         file.validate_format(bytes)?;
         let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
@@ -2398,7 +2403,6 @@ impl Host {
         self.documents.remove(&version.document);
         self.documents.insert(id, restored);
         self.files.insert(id, file);
-        self.next_id = next;
         Ok((receipt, stamp))
     }
 

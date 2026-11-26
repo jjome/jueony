@@ -170,8 +170,15 @@ mod tests {
         let target = folder.path().join("copy.hwpx");
         let reviewed = Reviewed {
             source_hash: "source".into(), plan_hash: "approval".into(),
-            pages: vec![vec!["첫째 줄 🧭".into(), "둘째 줄".into()], vec!["".into()], vec!["마지막 쪽".into()]],
-            empty_pages: vec![2],
+            pages: vec![
+                vec![String::new()],
+                vec!["첫째 줄 🧭".into(), "둘째 줄".into()],
+                vec![String::new()],
+                vec![String::new()],
+                vec!["마지막 본문".into()],
+                vec![String::new()],
+            ],
+            empty_pages: vec![1, 3, 4, 6],
         };
         assert!(reviewed.save(&target, "stale").is_err());
         assert!(!target.exists());
@@ -179,12 +186,12 @@ mod tests {
         let original = fs::read(&target).unwrap();
         let mut editor = open();
         let version = editor.open_file(target.clone()).unwrap();
-        let layout = editor.page_layout(version, 0..3).unwrap();
-        assert_eq!(layout.total_pages, 3);
+        let layout = editor.page_layout(version, 0..6).unwrap();
+        assert_eq!(layout.total_pages, 6);
         let text = |index: usize| layout.pages[index].text.iter().map(|run| run.text.as_str()).collect::<String>();
-        assert!(text(0).contains("첫째 줄 🧭둘째 줄"));
-        assert!(text(1).trim().is_empty());
-        assert!(text(2).contains("마지막 쪽"));
+        assert!(text(1).contains("첫째 줄 🧭둘째 줄"));
+        for empty in [0, 2, 3, 5] { assert!(text(empty).trim().is_empty()); }
+        assert!(text(4).contains("마지막 본문"));
         assert!(matches!(reviewed.save(&target, "approval"), Err(PdfCopyError::SaveCopy(_))));
         assert_eq!(fs::read(target).unwrap(), original);
     }

@@ -77,7 +77,7 @@ mod tests {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let mut editor = open();
             let blank = editor.create_document().unwrap();
-            let original = editor.paste_body(blank, at(0, 0), at(0, 0), "앞한\n\n끝뒤다음구역").unwrap().version;
+            let original = editor.paste_body(blank, at(0, 0), at(0, 0), "앞한A🙂\n\n끝뒤다음구역").unwrap().version;
             let single = editor.encode_document(original, format).unwrap();
             let added = editor.insert_section_break(original, at(2, "끝뒤".len())).unwrap();
             let multi = editor.encode_document(added.version, format).unwrap();
@@ -85,10 +85,11 @@ mod tests {
                 let path = scratch.path().join(format!("body-span-{case}.{ext}"));
                 std::fs::write(&path, &bytes).unwrap();
                 let reopened = editor.open_file(path.clone()).unwrap();
-                assert_eq!(editor.body_span_plain_text(reopened, start, end).unwrap(), "한\r\n\r\n끝", "{case} {ext}");
+                assert_eq!(editor.body_span_plain_text(reopened, start, end).unwrap(), "한A🙂\r\n\r\n끝", "{case} {ext}");
                 let fragments = editor.body_span_fragments(reopened, 0, start, end).unwrap();
-                assert_eq!(fragments.iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 2, "{case} {ext}");
-                let inside_character = at(0, start.byte + 1);
+                // The emoji contributes two UTF-16 units to the painted selection.
+                assert_eq!(fragments.iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 5, "{case} {ext}");
+                let inside_character = at(0, "앞한A".len() + 1);
                 assert_eq!(editor.body_span_plain_text(reopened, inside_character, end), Err(DocumentError::InvalidRange));
                 assert_eq!(editor.body_span_fragments(reopened, 0, inside_character, end), Err(DocumentError::InvalidRange));
                 assert_eq!(editor.body_span_plain_text(reopened, start, added.caret), Err(DocumentError::InvalidRange));

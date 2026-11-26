@@ -273,12 +273,15 @@ impl EngineDocument {
     }
 
     fn final_paste_resolved_format(&self, target: BodyParagraph, shapes: &[u32]) -> Option<[u8; 32]> {
+        self.resolved_paragraph_format(body_paragraph(&self.core, target)?, shapes)
+    }
+
+    pub(super) fn resolved_paragraph_format(&self, paragraph: &Paragraph, shapes: &[u32]) -> Option<[u8; 32]> {
         use ::rhwp::model::style::{FillType, HeadType};
         use sha2::{Digest, Sha256};
         use std::collections::HashMap;
 
         let info = &self.core.document().doc_info;
-        let paragraph = body_paragraph(&self.core, target)?;
         let mut para = info.para_shapes.get(usize::from(paragraph.para_shape_id))?.clone();
         if para.head_type != HeadType::None || para.numbering_id != 0 {
             return None;

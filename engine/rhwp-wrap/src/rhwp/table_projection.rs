@@ -17,6 +17,42 @@ pub struct ProjectedTableOwner {
     pub control: usize,
 }
 
+/// Read-only comparison for the existing split, single-line top caption edit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NestedTopCaptionEvidence {
+    pub owner: ProjectedTableOwner,
+    pub text: String,
+    pub resolved_format: [u8; 32],
+    pub caption_width: u32,
+    pub caption_max_width: u32,
+    pub caption_spacing: i16,
+    pub runs: [CaptionRunGeometry; 3],
+}
+
+/// Page-local geometry in millionths of a DIP.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaptionRunGeometry {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+    pub baseline: i64,
+}
+
+impl CaptionRunGeometry {
+    fn capture(run: &crate::PageTextRun) -> Option<Self> {
+        let coordinate = |value: f64| {
+            let scaled = (value * 1_000_000.0).round();
+            (scaled.abs() < i64::MAX as f64).then_some(scaled as i64)
+        };
+        Some(Self {
+            x: coordinate(run.bounds.x)?, y: coordinate(run.bounds.y)?,
+            width: coordinate(run.bounds.width)?, height: coordinate(run.bounds.height)?,
+            baseline: coordinate(run.baseline_y)?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectedCellText {
     pub paragraph: usize,
@@ -103,7 +139,7 @@ impl EngineDocument {
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
         let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
-        let before = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, source, end_edit)?;
+        let before = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, source, end_edit, None)?;
         let document = self.core.document();
         let section = &document.sections[address.anchor.section];
         if !raw_section_can_rebuild(section, &copy_section_model(section)) {
@@ -148,7 +184,7 @@ impl EngineDocument {
         let result = (|| {
             let verify = |doc: &Self| {
                 if doc.nested_table_caption_with_mode(0, address, end_edit)?.1 != replacement
-                    || doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, replacement, end_edit)? != before
+                    || doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, replacement, end_edit, None)? != before
                     || section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected
                 {
                     return Err(EditFailed);
@@ -173,6 +209,7 @@ impl EngineDocument {
 
     fn nested_caption_edit_layout(
         &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str, end_edit: bool,
+        evidence: Option<&mut Option<[CaptionRunGeometry; 3]>>,
     ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, UnsupportedContent};
         let mut layout = self.layout(PageRange(0..1)).map_err(|_| EditFailed)?;
@@ -207,6 +244,13 @@ impl EngineDocument {
             let [first, emoji, last] = runs.as_mut_slice() else { return Err(UnsupportedContent); };
             if [first.text.as_str(), emoji.text.as_str(), last.text.as_str()].concat() != text {
                 return Err(UnsupportedContent);
+            }
+            if let Some(evidence) = evidence {
+                *evidence = Some([
+                    CaptionRunGeometry::capture(first).ok_or(UnsupportedContent)?,
+                    CaptionRunGeometry::capture(emoji).ok_or(UnsupportedContent)?,
+                    CaptionRunGeometry::capture(last).ok_or(UnsupportedContent)?,
+                ]);
             }
             first.bounds.x = 0.0;
             emoji.bounds.x = 0.0;
@@ -253,6 +297,42 @@ impl EngineDocument {
             return Err(crate::EditDocumentError::UnsupportedContent);
         }
         Ok(text)
+    }
+
+    pub(crate) fn nested_top_caption_evidence(
+        &self, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<NestedTopCaptionEvidence, crate::EditDocumentError> {
+        use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
+        use ::rhwp::model::style::Alignment;
+        if page != 0 || self.core.page_count() != 1 || self.opened_format.is_none() {
+            return Err(UnsupportedContent);
+        }
+        let text = self.read_nested_top_caption_for_end_edit(page, address)?;
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
+        let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
+        let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
+        let Control::Table(table) = &host.controls[*outer] else { return Err(InvalidRange); };
+        let Control::Table(table) = &table.cells[*cell].paragraphs[*parent].controls[*inner] else { return Err(InvalidRange); };
+        let caption = table.caption.as_ref().ok_or(UnsupportedContent)?;
+        let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
+        let shapes = super::preservation::character_shapes(paragraph).ok_or(UnsupportedContent)?;
+        let shape = shapes.first().filter(|first| shapes.iter().all(|shape| shape == *first)).ok_or(UnsupportedContent)?;
+        let info = &self.core.document().doc_info;
+        if paragraph.line_segs.len() != 1 || super::has_unmapped_annotations(paragraph)
+            || info.para_shapes.get(paragraph.para_shape_id as usize).is_none_or(|shape| shape.alignment != Alignment::Center)
+        {
+            return Err(UnsupportedContent);
+        }
+        let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
+        let mut runs = None;
+        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, true, Some(&mut runs))?;
+        Ok(NestedTopCaptionEvidence {
+            owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
+            text: text.to_owned(), resolved_format, runs: runs.ok_or(UnsupportedContent)?,
+            caption_width: caption.width, caption_max_width: caption.max_width,
+            caption_spacing: caption.spacing,
+        })
     }
 
     fn nested_table_caption_with_mode(
@@ -1122,6 +1202,53 @@ mod paper_boundary_tests {
                 let baseline_paragraph = caption_at(&baseline, host, &path);
                 assert_eq!(baseline_paragraph.text, "Nested 🍎proof");
                 assert_eq!(baseline_paragraph.line_segs.len(), 1);
+                let before_read = baseline.encode(format).unwrap();
+                let evidence = baseline.nested_top_caption_evidence(0, &address).unwrap();
+                assert_eq!(evidence.owner, ProjectedTableOwner {
+                    anchor: address.anchor, ancestors: vec![TableOwnerStep { control: outer, cell: 0, paragraph: parent }],
+                    control: inner,
+                });
+                assert_eq!(evidence.text, baseline_paragraph.text);
+                assert_eq!(baseline.encode(format).unwrap(), before_read);
+                for variant in ["equivalent-id", "color", "width", "origin"] {
+                    let mut candidate = crate::open_document(&baseline_bytes).unwrap();
+                    let mut model = candidate.inner.core.document().clone();
+                    let section = &mut model.sections[0];
+                    section.raw_stream = None;
+                    section.raw_provenance = None;
+                    if variant == "origin" { section.section_def.page_def.margin_left += 120; }
+                    let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+                    let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+                    let caption = table.caption.as_mut().unwrap();
+                    if variant == "width" { caption.width += 120; }
+                    if matches!(variant, "equivalent-id" | "color") {
+                        let paragraph = &mut caption.paragraphs[0];
+                        let id = paragraph.char_shapes[0].char_shape_id;
+                        let mut shape = model.doc_info.char_shapes[id as usize].clone();
+                        if variant == "color" { shape.text_color ^= 0x00ff00; }
+                        shape.raw_data = None;
+                        let new_id = model.doc_info.char_shapes.len() as u32;
+                        model.doc_info.char_shapes.push(shape);
+                        model.doc_info.raw_stream = None;
+                        model.doc_info.raw_stream_dirty = true;
+                        for shape in &mut paragraph.char_shapes { shape.char_shape_id = new_id; }
+                        assert_ne!(id, new_id);
+                    }
+                    candidate.inner.core.set_document(model);
+                    let observed = candidate.nested_top_caption_evidence(0, &address).unwrap();
+                    assert_eq!((&observed.owner, &observed.text), (&evidence.owner, &evidence.text));
+                    match variant {
+                        "equivalent-id" => {
+                            assert_eq!(observed, evidence);
+                            let copy = crate::open_document(&candidate.encode(format).unwrap()).unwrap();
+                            assert_eq!(copy.nested_top_caption_evidence(0, &address).unwrap(), evidence);
+                        }
+                        "color" => assert_ne!(observed.resolved_format, evidence.resolved_format),
+                        "width" => assert_ne!(observed.caption_width, evidence.caption_width),
+                        "origin" => assert_ne!(observed.runs, evidence.runs),
+                        _ => unreachable!(),
+                    }
+                }
                 let baseline_projection = projection(&baseline);
                 let readable = baseline.read_positioned_nested_caption(0, &address, side);
                 fn caption_runs(node: &RenderNode, runs: &mut Vec<(String, Option<usize>, Option<String>, crate::Rect)>) {

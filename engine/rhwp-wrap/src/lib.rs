@@ -22,6 +22,7 @@ mod rhwp;
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
+    CaptionRunGeometry, NestedTopCaptionEvidence,
     ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
@@ -2432,6 +2433,10 @@ impl Document {
 
     pub fn read_nested_top_caption_for_end_edit(&self, page: u32, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
         self.inner.read_nested_top_caption_for_end_edit(page, address)
+    }
+
+    pub fn nested_top_caption_evidence(&self, page: u32, address: &NestedCellAddress) -> Result<NestedTopCaptionEvidence, EditDocumentError> {
+        self.inner.nested_top_caption_evidence(page, address)
     }
 
     pub fn change_nested_top_caption_end(

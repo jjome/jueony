@@ -1,0 +1,145 @@
+use super::*;
+use crate::agent_review::{AgentReviewText, document_error, preflight_document, verify_copy};
+use jueony_editor_native::view_preferences::DocumentContentFingerprint;
+
+type Binding = (PathBuf, DocumentContentFingerprint);
+
+pub(crate) struct MonthFillTarget {
+    tab: Option<u64>,
+    source: Binding,
+    format: DocumentFormat,
+    proposal: TableFillPreview,
+    seed: String,
+    targets: Vec<(CellParagraph, String)>,
+    changed: usize,
+}
+
+impl MonthFillTarget {
+    pub(crate) fn comparison(&self) -> AgentReviewText {
+        let describe = |values: Vec<&str>| {
+            let seed = self.proposal.selection.first;
+            let mut lines = vec![format!("기준 셀 · {}행 {}열 · {}", u32::from(seed.row) + 1, u32::from(seed.column) + 1, self.seed)];
+            for ((cell, _), value) in self.targets.iter().zip(values) {
+                lines.push(format!("{}행 {}열 · {}", u32::from(cell.row) + 1, u32::from(cell.column) + 1,
+                    if value.is_empty() { "(빈 셀)" } else { value }));
+            }
+            lines.join("\n")
+        };
+        AgentReviewText {
+            before: describe(self.targets.iter().map(|(_, before)| before.as_str()).collect()),
+            after: describe(self.proposal.values.iter().map(String::as_str).collect()),
+            changed: self.changed,
+        }
+    }
+}
+
+impl Preview {
+    pub(crate) fn capture_agent_month_fill(&self, tab: Option<u64>) -> Result<MonthFillTarget, AgentEditError> {
+        let kind = TableFillKind::Dates(TableDateStep::Months(1));
+        let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(AgentEditError::InvalidRange)?;
+        let TableFillSelection { version, page, first, through } = selection;
+        let dr = i32::from(through.0) - i32::from(first.row);
+        let dc = i32::from(through.1) - i32::from(first.column);
+        let steps = dr.abs().max(dc.abs());
+        if page != 0 || steps > 24 {
+            return Err(AgentEditError::InvalidRange);
+        }
+        let layout = self.editor.page_layout(version, 0..1).map_err(document_error)?;
+        let [page] = layout.pages.as_slice() else { return Err(AgentEditError::InvalidRange); };
+        if layout.total_pages != 1 || page.tables.len() != 1 || !page.merged_cells.is_empty()
+            || page.table_cells.iter().any(|region| region.table != first.table)
+        {
+            return Err(AgentEditError::InvalidRange);
+        }
+        // The shared cell reader rejects contained tables and other controls.
+        for region in &page.table_cells {
+            self.editor.cell_paragraph(version, CellParagraph {
+                table: first.table, row: region.row, column: region.column, paragraph: 0,
+            }).map_err(document_error)?;
+        }
+        let source = source(&self.editor, version)?;
+        let format = self.preferred_format();
+        let seed = checked_cell(&self.editor, version, first)?.to_owned();
+        if seed.as_bytes().get(4) != Some(&b'-') { return Err(AgentEditError::InvalidRange); }
+        let proposal = self.preview_table_fill(kind).map_err(document_error)?;
+        let targets = (1..=steps).map(|index| {
+            let cell = CellParagraph {
+                row: (i32::from(first.row) + index * dr.signum()) as u16,
+                column: (i32::from(first.column) + index * dc.signum()) as u16,
+                ..first
+            };
+            Ok((cell, checked_cell(&self.editor, version, cell)?.to_owned()))
+        }).collect::<Result<Vec<_>, AgentEditError>>()?;
+        let changed = targets.iter().zip(&proposal.values).filter(|((_, before), after)| before != *after).count();
+        if changed == 0 { return Err(AgentEditError::InvalidRange); }
+        Ok(MonthFillTarget { tab, source, format, proposal, seed, targets, changed })
+    }
+
+    pub(crate) fn check_agent_month_fill(&self, tab: Option<u64>, target: &MonthFillTarget) -> Result<(), AgentEditError> {
+        let proposal = &target.proposal;
+        if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) { return Err(AgentEditError::StaleDocument); }
+        if proposal.selection.version != self.version { return Err(AgentEditError::StaleRevision); }
+        if target.tab != tab || target.format != self.preferred_format()
+            || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        if source(&self.editor, self.version)? != target.source { return Err(AgentEditError::SourceChanged); }
+        Ok(())
+    }
+
+    pub(crate) fn apply_agent_month_fill(&mut self, tab: Option<u64>, target: MonthFillTarget) -> Result<bool, AgentEditError> {
+        self.check_agent_month_fill(tab, &target)?;
+        let TableFillSelection { first, through, version, .. } = target.proposal.selection;
+        preflight_document(
+            &self.editor, version, target.format,
+            |copy, version| {
+                let step = TableDateStep::Months(1);
+                if copy.preview_table_dates(version, first, through, step).map_err(document_error)? != target.proposal.values {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let receipt = copy.edit_table_values(version, TableValueEdit::FillDates { seed: first, through, step })
+                    .map_err(document_error)?;
+                if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) if n == target.changed) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                for ((cell, _), result) in target.targets.iter().zip(&target.proposal.values) {
+                    if checked_cell(copy, receipt.version, *cell)? != result {
+                        return Err(AgentEditError::PreflightReadback);
+                    }
+                }
+                Ok(receipt.version)
+            },
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            |before, version, after, reopened| {
+                verify_copy(before, version, after, reopened)?;
+                for cell in std::iter::once(&first).chain(target.targets.iter().map(|(cell, _)| cell)) {
+                    if checked_cell(before, version, *cell)? != checked_cell(after, reopened, *cell)? {
+                        return Err(AgentEditError::PreflightReadback);
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        self.check_agent_month_fill(tab, &target)?;
+        self.apply_table_fill(target.proposal).map_err(document_error)
+    }
+}
+
+fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEditError> {
+    editor.check_document_edit_policy(version).map_err(document_error)?;
+    let binding = editor.view_source(version).map_err(|error| match error {
+        FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
+        _ => AgentEditError::SourceUnavailable,
+    })?;
+    let metadata = std::fs::metadata(&binding.0).map_err(|_| AgentEditError::SourceUnavailable)?;
+    if metadata.permissions().readonly() { return Err(AgentEditError::SourceUnavailable); }
+    Ok(binding)
+}
+
+fn checked_cell(editor: &Jueony, version: DocumentVersion, cell: CellParagraph) -> Result<&str, AgentEditError> {
+    let caret = editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: 0 })
+        .map_err(document_error)?;
+    if caret.page_index != 0 { return Err(AgentEditError::ChangedContext); }
+    editor.cell_paragraph(version, cell).map_err(document_error)
+}

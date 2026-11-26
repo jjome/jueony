@@ -1,0 +1,206 @@
+use super::*;
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
+use serde_json::{Value, json};
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
+    use super::super::super::window_tabs_test::{click_table_cell, shortcut};
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT};
+    use std::fs;
+
+    on_test_desktop("OpenAiMonthFill", |desktop| {
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: dir.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = dir.path().join("policy.json");
+        fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":ModelSelection::openai(MODEL.into()).unwrap().destination(),
+            "uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let invoke = || menu(owner, MenuCommand::ModelMonthFill);
+        let select = |rectangle| {
+            click_table_cell(&window, 0, 0, false);
+            for key in [VK_F5, VK_RIGHT, if rectangle { VK_DOWN } else { VK_RIGHT }] {
+                shortcut(state, owner, key.0, false, false);
+            }
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
+                "late-selection", "late-tab", "late-source", "apply"]
+            {
+                let mut seed = jueony_editor_native::open();
+                let blank = seed.create_document().unwrap();
+                let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+                let mut version = seed.insert_table(blank, at, 2, 3).unwrap();
+                let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+                let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+                let start = match scenario { "invalid" => "2024-02-30", "overflow" => "9999-12-31", _ => "2024-01-31" };
+                for (address, replacement) in [(cell(0, 0), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")] {
+                    version = seed.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+                    }).unwrap().version;
+                }
+                if scenario == "protected" {
+                    let xml = seed.encode_document(version, DocumentFormat::Hwpx).unwrap();
+                    version = seed.open_document(&protect_last_destination(&xml)).unwrap();
+                }
+                let bytes = seed.encode_document(version, format).unwrap();
+                let path = dir.path().join(format!("{scenario}.{ext}"));
+                fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                select(scenario == "rectangle");
+                let current = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = current();
+                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send") {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
+                    if scenario == "readonly" {
+                        let mut permissions = fs::metadata(&path).unwrap().permissions();
+                        permissions.set_readonly(true);
+                        fs::set_permissions(&path, permissions).unwrap();
+                    }
+                    if scenario == "deny-send" {
+                        decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                    } else {
+                        invoke();
+                    }
+                    assert!(OPENAI_WIRE.take().is_some());
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    if scenario == "readonly" {
+                        let metadata = fs::metadata(&path).unwrap();
+                        assert!(metadata.permissions().readonly());
+                        let mut permissions = metadata.permissions();
+                        permissions.set_readonly(false);
+                        fs::set_permissions(&path, permissions).unwrap();
+                    }
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(current(), before);
+                    assert_eq!(fs::read(&path).unwrap(), bytes);
+                    continue;
+                }
+                let call = json!({
+                    "type":"function_call","status":"completed","call_id":"month_fill",
+                    "name":"fill_month_dates","arguments": if scenario == "forged" { "{\"slot\":0,\"row\":1,\"date\":\"2050-01-01\"}" } else { "{\"slot\":0}" },
+                });
+                let calls = if scenario == "duplicate" { vec![call.clone(), call] } else { vec![call] };
+                let reply = json!({"status":"completed","output":calls}).to_string();
+                let (port, wire, server) = openai_server(reply.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                server.join().unwrap();
+                assert_eq!(payload["input"], jueony_editor_native::model_runtime::OpenAiResponses::MONTH_FILL_PROMPT);
+                assert_eq!(payload["tools"][0]["name"], "fill_month_dates");
+                assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+                assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+                for local in [start, "before", "이웃보존", "2024-02-29"] {
+                    assert!(!payload.to_string().contains(local));
+                }
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                let approve = scenario == "apply" || scenario.starts_with("late-");
+                REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(timer, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+                assert_eq!(REVIEW_ACTION.take().is_some(), matches!(scenario, "forged" | "duplicate"));
+                if !matches!(scenario, "forged" | "duplicate") {
+                    let [_, old, new] = OBSERVED.take().unwrap();
+                    assert!(old.contains("2024-01-31") && old.contains("before"));
+                    assert!(new.contains("2024-02-29") && new.contains("2024-03-31"));
+                }
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, approve);
+                match scenario {
+                    "late-source" => {
+                        let displaced = path.with_extension(format!("{ext}.displaced"));
+                        fs::rename(&path, &displaced).unwrap();
+                        fs::copy(displaced, &path).unwrap();
+                    }
+                    "late-selection" => {
+                        shortcut(state, owner, VK_LEFT.0, false, false);
+                    }
+                    "late-tab" => assert!(state.create_document_tab(owner, None)),
+                    _ => {}
+                }
+                let captured = current();
+                if queued { unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); } }
+                let has = |text: &str| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == text);
+                if scenario == "apply" {
+                    assert_eq!(current().revision, before.revision + 1);
+                    assert!(has("2024-02-29") && has("2024-03-31"));
+                    menu(owner, MenuCommand::Undo);
+                    assert!(has("before") && !has("2024-02-29"));
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                    menu(owner, MenuCommand::Redo);
+                    let output = dir.path().join(format!("approved.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let mut reopened = jueony_editor_native::open();
+                    let version = reopened.open_file(output).unwrap();
+                    for (address, expected) in [(cell(0,0), start), (cell(0,1), "2024-02-29"),
+                        (cell(0,2), "2024-03-31"), (cell(1,2), "이웃보존")]
+                    {
+                        assert_eq!(reopened.cell_paragraph(version, address), Ok(expected));
+                    }
+                } else {
+                    assert_eq!(current(), captured);
+                    assert!(!has("2024-02-29"));
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(current(), captured);
+                }
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                println!("{ext}/{scenario}: monthly date fill boundary verified");
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}
+
+fn protect_last_destination(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let target = tree.descendants().find(|node| {
+            node.tag_name().name() == "cellAddr" && node.attribute("colAddr") == Some("2")
+                && node.attribute("rowAddr") == Some("0")
+        }).unwrap().parent_element().unwrap();
+        let value = target.attribute_node("protect").unwrap().range_value();
+        xml.replace_range(value, "1");
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}

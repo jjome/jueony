@@ -44,6 +44,7 @@ pub(crate) enum ModelOutput {
     OpenAiRepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
     OpenAiTablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
+    OpenAiMonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiNestedTopCaption(crate::preview::nested_table_read::NestedTopCaptionReview),
     OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
@@ -107,6 +108,7 @@ pub(crate) enum OpenAiEditRequest {
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
+    MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
@@ -165,6 +167,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(_, target) if target.is_deletion() => OpenAiResponses::DELETE_MASTER_LINE_PROMPT,
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
+            Self::MonthFill(_) => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
             Self::NestedTopCaption(_) => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
             Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
@@ -362,6 +365,8 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
                 }
+                OpenAiEditRequest::MonthFill(target) => provider.generate_month_fill(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiMonthFill(target)),
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
                 OpenAiEditRequest::NestedTopCaption(review) => provider.generate_nested_top_caption(request, &key, cancellation, REQUEST_TIMEOUT)

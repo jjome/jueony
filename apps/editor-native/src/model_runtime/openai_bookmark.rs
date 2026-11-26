@@ -679,6 +679,18 @@ impl OpenAiResponses {
             "Propose applying the locally entered header or footer line at slot 0.")
     }
 
+    pub const MONTH_FILL_PROMPT: &str = "로컬 슬롯의 한 달 간격 날짜 채우기를 제안하세요.";
+
+    pub fn generate_month_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::MONTH_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_month_dates",
+            "Propose the locally prepared monthly date fill at slot 0.")
+    }
+
     pub const SECTION_TABS_PROMPT: &str = "로컬 슬롯의 구역 기본 탭 간격 적용을 제안하세요.";
 
     pub fn generate_section_tabs(

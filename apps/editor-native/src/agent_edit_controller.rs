@@ -177,6 +177,16 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_month_fill(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::preview::month_fill_agent::MonthFillTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_month_fill(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::MonthFill(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_section_tabs(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -690,6 +700,8 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| format!("{error:?}"))
                 }
             }
+            PendingDocumentEdit::MonthFill(target) => preview.apply_agent_month_fill(tab, target)
+                .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionTabs(target) => preview.apply_agent_section_tabs(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::NestedTopCaption(review) => next_style_scope().and_then(|scope| {

@@ -430,7 +430,7 @@ impl Surface {
                         }
                     }
                 }
-                for span in spans {
+                for span in &spans {
                     self.target.DrawTextLayout(
                         span.origin,
                         &span.layout,
@@ -496,6 +496,8 @@ impl Surface {
             self.target.EndDraw(None, None)?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             sampled.transpose()?;
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            rectangle_story_probe::after_draw(&spans, &paper, &viewport, dip_per_pixel, content_left);
             Ok(carets)
         }
     }
@@ -594,6 +596,74 @@ fn composition_hit(
 struct TextSpan {
     layout: IDWriteTextLayout,
     origin: Vector2,
+}
+
+/// Isolated observation of the same TextSpan instances passed to DrawTextLayout.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) mod rectangle_story_probe {
+    use super::*;
+    use std::{cell::RefCell, ops::Range};
+    use windows::core::BOOL;
+
+    type Request = (usize, Range<u32>);
+    thread_local! {
+        static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) };
+        static RECEIPT: RefCell<Option<[Hit; 2]>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) struct Hit {
+        pub(crate) client_pixel: (i32, i32),
+        pub(crate) utf16: u32,
+        pub(crate) caret: D2D_RECT_F,
+    }
+
+    pub(crate) fn request(run: usize, cluster: Range<u32>) {
+        REQUEST.replace(Some((run, cluster)));
+        RECEIPT.replace(None);
+    }
+
+    pub(crate) fn take() -> Option<[Hit; 2]> { RECEIPT.take() }
+
+    pub(super) fn after_draw(
+        spans: &[TextSpan], paper: &D2D_RECT_F, viewport: &D2D_RECT_F, dip_per_pixel: f32, content_left: i32,
+    ) {
+        let Some((index, cluster)) = REQUEST.take() else { return };
+        let Some(span) = spans.get(index) else { return };
+        let highlights = span.highlight(cluster.clone());
+        let [area] = highlights.as_slice() else { return };
+        if area.left < paper.left.max(viewport.left) || area.right > paper.right.min(viewport.right)
+            || area.top < paper.top.max(viewport.top) || area.bottom > paper.bottom.min(viewport.bottom)
+        {
+            return;
+        }
+        let hit = |fraction: f32| -> Option<Hit> {
+            let x = area.left + (area.right - area.left) * fraction;
+            let y = (area.top + area.bottom) * 0.5;
+            let physical = ((x / dip_per_pixel).round() as i32 + content_left, (y / dip_per_pixel).round() as i32);
+            let local_x = (physical.0 - content_left) as f32 * dip_per_pixel - span.origin.X;
+            let local_y = physical.1 as f32 * dip_per_pixel - span.origin.Y;
+            let (mut trailing, mut inside) = (BOOL(0), BOOL(0));
+            let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+            unsafe { span.layout.HitTestPoint(local_x, local_y, &mut trailing, &mut inside, &mut metrics) }.ok()?;
+            if !inside.as_bool() || metrics.textPosition != cluster.start
+                || metrics.textPosition.checked_add(metrics.length)? != cluster.end
+            {
+                return None;
+            }
+            let trailing = trailing.as_bool();
+            let mut caret = composition_hit(&span.layout, paper, span.origin, metrics.textPosition, trailing).ok()??;
+            caret.left += content_left as f32 * dip_per_pixel;
+            caret.right += content_left as f32 * dip_per_pixel;
+            Some(Hit {
+                client_pixel: physical,
+                utf16: if trailing { cluster.end } else { cluster.start },
+                caret,
+            })
+        };
+        if let (Some(leading), Some(trailing)) = (hit(0.25), hit(0.75)) {
+            RECEIPT.replace(Some([leading, trailing]));
+        }
+    }
 }
 
 impl TextSpan {

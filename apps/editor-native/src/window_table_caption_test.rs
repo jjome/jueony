@@ -2596,6 +2596,65 @@ fn g091_rectangle_canvas_selection_returns_after_forced_restart() {
     exercise_draft_text_box_process("6");
 }
 
+#[test]
+fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
+    on_caption_desktop("g091_drawn_rectangle_story_run_utf16_caret_roundtrip", || {
+        use crate::render::rectangle_story_probe;
+
+        for (_, extension, fixture) in text_box_fixtures() {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("rectangle.{extension}"));
+            std::fs::write(&source, fixture).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.state.open_document_path(hwnd, source.clone());
+            let owner = select_text_box_for_view(&window);
+            let (run, prefix, local, end, version) = {
+                let preview = window.state.preview.borrow();
+                let capture = preview.selected_text_box_for_edit().unwrap();
+                assert_eq!(capture.owner(), owner);
+                assert_eq!(capture.original, "가😀다");
+                let page = preview.page().unwrap();
+                let [textbox] = page.text_boxes.as_slice() else { panic!("expected one Rectangle") };
+                assert_eq!(textbox.owner, owner);
+                let bounds = textbox.bounds;
+                let mut text = String::new();
+                let mut emoji = None;
+                for (index, run) in page.text.iter().enumerate() {
+                    if run.bounds.x < bounds.x || run.bounds.y < bounds.y
+                        || run.bounds.x >= bounds.x + bounds.width || run.bounds.y >= bounds.y + bounds.height
+                    {
+                        continue;
+                    }
+                    if let Some(byte) = run.text.find('😀') {
+                        let local = u32::try_from(run.text[..byte].encode_utf16().count()).unwrap();
+                        assert!(emoji.replace((index, text.encode_utf16().count() as u32, local)).is_none());
+                    }
+                    text.push_str(&run.text);
+                }
+                assert_eq!(text, capture.original);
+                let (run, prefix, local) = emoji.expect("visible emoji run");
+                (run, prefix, local, local + 2, preview.document_version())
+            };
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            rectangle_story_probe::request(run, local..end);
+            window.draw_initial_frame().unwrap();
+            let [leading, trailing] = rectangle_story_probe::take().expect("painted emoji caret roundtrip");
+            assert_eq!((prefix + leading.utf16, prefix + trailing.utf16), (1, 3));
+            assert!(leading.client_pixel.0 < trailing.client_pixel.0);
+            assert!(leading.caret.left < trailing.caret.left && leading.caret.top == trailing.caret.top);
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.document_version(), version);
+            assert_eq!(preview.selected_text_box_for_edit().unwrap().owner(), owner);
+            assert_eq!(std::fs::read(source).unwrap(), fixture);
+            drop(preview);
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
 fn directly_formatted_draft_rectangle_fixture() -> Vec<u8> {
     rewrite_object_stories_section(|mut xml| {
         let start = xml.find("<hp:drawText ").unwrap();

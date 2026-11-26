@@ -142,14 +142,24 @@ foreach ($scope in @('normal', 'build', 'dev', 'optional', 'target normal', 'tar
         'build'        { "$wrapperOnly`n[build-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
         'dev'          { "$wrapperOnly`n[dev-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
         'optional'     { "$wrapperOnly`nhelper = { package = 'bridge', path = '../../engine/bridge', optional = true }" }
-        'target normal'{ "$wrapperOnly`n[target.'cfg(unix)'.dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
-        'target build' { "$wrapperOnly`n[target.'cfg(unix)'.build-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
-        'target dev'   { "$wrapperOnly`n[target.'cfg(unix)'.dev-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'target normal' { "$wrapperOnly`n[target.'cfg(windows)'.dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'target build'  { "$wrapperOnly`n[target.'cfg(windows)'.build-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'target dev'    { "$wrapperOnly`n[target.'cfg(windows)'.dev-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
     }
     $editorWithBridge | Set-Content -LiteralPath $editorManifest
-    "$bridgePackage`n[target.'cfg(unix)'.dependencies]`ncore_engine = { package = 'rhwp', path = '../../../prepared' }" |
+    "$bridgePackage`n[target.'cfg(windows)'.dependencies]`ncore_engine = { package = 'rhwp', path = '../../../prepared' }" |
         Set-Content -LiteralPath "$bridge/Cargo.toml"
     Update-FixtureLock
     Assert-Rejected 'editor-native bypasses local rhwp-wrap: jueony-editor-native -> bridge -> rhwp' $runDependencyFixture
     "PASS: aliased transitive bypass in $scope scope"
+}
+
+$bridgeEditor | Set-Content -LiteralPath $editorManifest
+"$bridgePackage`n[target.'cfg(unix)'.dependencies]`ncore_engine = { package = 'rhwp', path = '../../../prepared' }" |
+    Set-Content -LiteralPath "$bridge/Cargo.toml"
+Update-FixtureLock
+$null = & $runDependencyFixture
+'PASS: Windows audit excludes the Unix-only transitive bypass'
+Assert-Rejected 'editor-native bypasses local rhwp-wrap: jueony-editor-native -> bridge -> rhwp' {
+    & $verify -Repository $fixture -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo -AllTargets
 }

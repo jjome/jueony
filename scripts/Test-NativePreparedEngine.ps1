@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$PreparedEngine,
     [Parameter(Mandatory)][string]$ReferenceEngine,
     [string]$Repository = (Split-Path -Parent $PSScriptRoot),
-    [string]$Cargo
+    [string]$Cargo,
+    [switch]$AllTargets
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,8 +86,9 @@ function Assert-EditorEngineDependency([string]$Root) {
     })
     if ($adapter.Count -ne 1) { throw 'Expected one unconditional local rhwp-wrap dependency in editor-native.' }
 
-    # Resolve all features without a platform filter so target-specific edges are included.
-    $json = & $program metadata --offline --locked --all-features --format-version 1 --manifest-path $manifest
+    # The standard Windows audit uses the same target as the native release.
+    $platform = if ($AllTargets) { @() } else { @('--filter-platform', 'x86_64-pc-windows-gnu') }
+    $json = & $program metadata --offline --locked --all-features --format-version 1 --manifest-path $manifest @platform
     if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the offline editor-native Cargo dependency graph.' }
     $graph = $json | ConvertFrom-Json
     $canonicalWrapper = Join-Path $wrapper 'Cargo.toml'

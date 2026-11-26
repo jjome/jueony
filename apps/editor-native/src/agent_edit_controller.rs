@@ -178,6 +178,16 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_stored_sum(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::preview::table_calculation::StoredSumReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_stored_sum(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::StoredSum(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_formula_fill(
         &self, preview: &Preview, tab: Option<u64>, target: crate::preview::formula_fill_agent::FormulaFillReview,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -727,6 +737,8 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| format!("{error:?}"))
                 }
             }
+            PendingDocumentEdit::StoredSum(target) => preview.apply_agent_stored_sum(tab, target)
+                .map_err(|error| error.to_string()),
             PendingDocumentEdit::FormulaFill(target) => preview.apply_agent_formula_fill(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::MonthFill(target) => preview.apply_agent_month_fill(tab, target)

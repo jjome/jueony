@@ -717,6 +717,16 @@ impl OpenAiResponses {
             "Propose applying the locally entered header or footer line at slot 0.")
     }
 
+    pub const STORED_SUM_PROMPT: &str = "로컬 슬롯의 저장 합계 갱신을 제안하세요.";
+
+    pub fn generate_stored_sum(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::STORED_SUM_PROMPT { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "refresh_stored_sum",
+            "Propose refreshing the locally reviewed stored table sum at slot 0.")
+    }
+
     pub const FORMULA_FILL_PROMPT: &str = "로컬 슬롯의 표 수식 채우기를 제안하세요.";
 
     pub fn generate_formula_fill(

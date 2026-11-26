@@ -91,7 +91,7 @@ use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 use crate::text_store::ParagraphSnapshot;
 
 #[path = "preview_table_calculation.rs"]
-mod table_calculation;
+pub(crate) mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
 #[path = "preview_table_cell_size.rs"]

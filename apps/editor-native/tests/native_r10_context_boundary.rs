@@ -41,6 +41,11 @@ mod preview {
     pub(crate) enum HeaderFooterDeletionReview {}
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum SectionColumnsReview {}
+    pub(crate) mod table_calculation {
+        pub(crate) struct StoredSumReview {
+            pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+        }
+    }
     pub(crate) mod formula_fill_agent {
         pub(crate) struct FormulaFillReview {
             pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,

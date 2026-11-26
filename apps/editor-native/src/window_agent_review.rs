@@ -49,6 +49,11 @@ impl WindowState {
         Some(RepeatedRowWorkspace::from_store(store.ok()?.as_ref()))
     }
 
+    pub(super) fn stored_sum_target_is_current(&self, target: &crate::preview::table_calculation::StoredSumReview) -> bool {
+        self.month_fill_workspace().as_ref() == Some(&target.workspace)
+            && self.preview.borrow().check_agent_stored_sum(self.active_document_tab().map(|tab| tab.get()), target).is_ok()
+    }
+
     pub(super) fn formula_fill_target_is_current(&self, target: &crate::preview::formula_fill_agent::FormulaFillReview) -> bool {
         self.month_fill_workspace().as_ref() == Some(&target.workspace)
             && self.preview.borrow().check_agent_formula_fill(self.active_document_tab().map(|tab| tab.get()), target).is_ok()

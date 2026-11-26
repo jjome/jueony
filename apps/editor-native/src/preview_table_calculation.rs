@@ -1,5 +1,9 @@
 use super::*;
 
+use crate::agent_review::{AgentReviewText, document_error, preflight_document, verify_copy};
+use crate::window::window_agent_review::RepeatedRowWorkspace;
+use super::month_fill_agent::source;
+use jueony_editor_native::{StoredSumApproval, view_preferences::DocumentContentFingerprint};
 use jueony_editor_native::TablePrecision;
 use std::sync::Arc;
 
@@ -20,6 +24,94 @@ pub(crate) struct CalculationTarget {
     version: DocumentVersion,
     page: u32,
     focus: CellFocus,
+}
+
+pub(crate) struct StoredSumReview {
+    tab: Option<u64>,
+    pub(crate) workspace: RepeatedRowWorkspace,
+    target: CalculationTarget,
+    binding: (PathBuf, DocumentContentFingerprint),
+    cell: CellParagraph,
+    approval: StoredSumApproval,
+}
+
+impl StoredSumReview {
+    pub(crate) fn comparison(&self) -> AgentReviewText {
+        let describe = |value| format!("{}행 {}열 · {}\n{}",
+            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1,
+            self.approval.expression(), value);
+        AgentReviewText { before: describe(self.approval.stored()), after: describe(self.approval.calculated()), changed: 1 }
+    }
+
+    fn plan_matches(&self, plan: &StoredSumApproval) -> bool {
+        self.approval.field_id() == plan.field_id()
+            && self.approval.expression() == plan.expression()
+            && self.approval.stored() == plan.stored()
+            && self.approval.calculated() == plan.calculated()
+    }
+}
+
+impl Preview {
+    pub(crate) fn capture_agent_stored_sum(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
+    ) -> Result<StoredSumReview, AgentEditError> {
+        if self.preferred_format() != DocumentFormat::Hwpx { return Err(AgentEditError::ProtectedRange); }
+        let target = self.calculation_target().ok_or(AgentEditError::InvalidRange)?;
+        let binding = source(&self.editor, target.version)?;
+        let (cell, approval) = self.adjacent_sum_refresh(&target).ok_or(AgentEditError::ProtectedRange)?;
+        if approval.calculated() == approval.stored() { return Err(AgentEditError::InvalidRange); }
+        Ok(StoredSumReview { tab, workspace, target, binding, cell, approval })
+    }
+
+    pub(crate) fn check_agent_stored_sum(
+        &self, tab: Option<u64>, review: &StoredSumReview,
+    ) -> Result<(), AgentEditError> {
+        if tab != review.tab || !self.calculation_target_is_current(&review.target)
+            || self.preferred_format() != DocumentFormat::Hwpx
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        if source(&self.editor, self.version)? != review.binding { return Err(AgentEditError::SourceChanged); }
+        Ok(())
+    }
+
+    pub(crate) fn apply_agent_stored_sum(
+        &mut self, tab: Option<u64>, review: StoredSumReview,
+    ) -> Result<bool, AgentEditError> {
+        self.check_agent_stored_sum(tab, &review)?;
+        let version = review.target.version;
+        preflight_document(
+            &self.editor, version, DocumentFormat::Hwpx,
+            |copy, version| {
+                let plan = copy.preview_stored_sum_refresh(version, review.cell).map_err(document_error)?;
+                if !review.plan_matches(&plan) { return Err(AgentEditError::PreflightReadback); }
+                let updated = copy.apply_stored_sum_refresh(version, plan).map_err(document_error)?;
+                if updated == version || !copy.stored_formula_parts(updated, review.cell)
+                    .is_some_and(|(formula, _, value)| formula == review.approval.expression() && value == review.approval.calculated())
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(updated)
+            },
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            |before, version, after, reopened| {
+                verify_copy(before, version, after, reopened)?;
+                if before.stored_formula_parts(version, review.cell) != after.stored_formula_parts(reopened, review.cell) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let original = before.preview_stored_sum_refresh(version, review.cell).map_err(document_error)?;
+                let plan = after.preview_stored_sum_refresh(reopened, review.cell).map_err(document_error)?;
+                if plan.field_id() != original.field_id() || plan.expression() != original.expression()
+                    || plan.stored() != original.stored() || plan.calculated() != original.calculated()
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                Ok(())
+            },
+        )?;
+        self.check_agent_stored_sum(tab, &review)?;
+        self.apply_adjacent_sum_refresh(&review.target, review.approval).map_err(document_error)
+    }
 }
 
 impl Preview {

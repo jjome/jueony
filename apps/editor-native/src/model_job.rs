@@ -45,6 +45,7 @@ pub(crate) enum ModelOutput {
     OpenAiTablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiFormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
+    OpenAiStoredSum(crate::preview::table_calculation::StoredSumReview),
     OpenAiMonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiPositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
@@ -111,6 +112,7 @@ pub(crate) enum OpenAiEditRequest {
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
     FormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
+    StoredSum(crate::preview::table_calculation::StoredSumReview),
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
@@ -172,6 +174,7 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::FormulaFill(_) => OpenAiResponses::FORMULA_FILL_PROMPT,
+            Self::StoredSum(_) => OpenAiResponses::STORED_SUM_PROMPT,
             Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
@@ -378,6 +381,8 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
                 }
+                OpenAiEditRequest::StoredSum(target) => provider.generate_stored_sum(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiStoredSum(target)),
                 OpenAiEditRequest::FormulaFill(target) => provider.generate_formula_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiFormulaFill(target)),
                 OpenAiEditRequest::MonthFill(target) => {

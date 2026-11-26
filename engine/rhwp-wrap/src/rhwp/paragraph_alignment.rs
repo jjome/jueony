@@ -2255,10 +2255,21 @@ mod tests {
         exercise_g039_stored_rows(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g039_stored_rows(format: DocumentFormat) {
+    #[test]
+    #[ignore = "requires an explicit isolated synthetic-fixture directory"]
+    fn g039_export_native_style_alignment_fixtures() {
+        let directory = std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap();
+        let directory = std::path::PathBuf::from(directory);
+        let (seed, _, _, _) = g039_stored_rows_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "source.hwp"), (DocumentFormat::Hwpx, "source.hwpx")] {
+            use std::io::Write;
+            let mut file = std::fs::File::create_new(directory.join(name)).unwrap();
+            file.write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn g039_stored_rows_fixture() -> (EngineDocument, u8, u8, crate::SectionPageSetup) {
         let (mut seed, style, shared) = g039_style_fixture();
-        let second = BodyParagraph { paragraph: 1, ..BODY };
-        let third = BodyParagraph { paragraph: 2, ..BODY };
         let mut setup = seed.section_page_setup(0).unwrap();
         setup.margins.left.0 += 1000;
         assert_eq!(seed.set_section_page_setup(0, setup), Ok(true));
@@ -2270,6 +2281,13 @@ mod tests {
             }
         }
 
+        (seed, style, shared, setup)
+    }
+
+    fn exercise_g039_stored_rows(format: DocumentFormat) {
+        let (seed, style, shared, setup) = g039_stored_rows_fixture();
+        let second = BodyParagraph { paragraph: 1, ..BODY };
+        let third = BodyParagraph { paragraph: 2, ..BODY };
         let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
         let inherited = &doc.core.document().sections[0].paragraphs[0];
         assert!(!inherited.line_segs.is_empty(), "{format:?}: expected saved rows");

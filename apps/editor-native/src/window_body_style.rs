@@ -873,6 +873,10 @@ fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_g039_style_alignment_test.rs"]
+mod g039_win32;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     mod gallery_fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/style_gallery_profile.rs"));

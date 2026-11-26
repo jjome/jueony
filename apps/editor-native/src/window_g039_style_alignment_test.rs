@@ -1,0 +1,207 @@
+use std::{cell::Cell, path::PathBuf};
+
+use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment};
+use windows::{
+    Win32::{
+        Foundation::{HANDLE, LPARAM, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{VK_RETURN, VK_UP},
+            WindowsAndMessaging::{
+                FindWindowExW, GetDlgItemTextW, GetWindow, GetWindowLongPtrW, GWLP_USERDATA,
+                GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK, KillTimer, PostMessageW, SW_SHOWNOACTIVATE,
+                SendMessageW, SetTimer, ShowWindow, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
+            },
+        },
+    },
+    core::w,
+};
+
+use crate::{
+    preview::body_font_menu::DECLARATION_POPUP_ANCHOR,
+    profile_directory::MACRO_TEST_PROFILE,
+    window::{
+        HWND, MenuCommand, Window, WindowState, on_test_desktop,
+        window_body_font::tests::send_command,
+    },
+};
+
+#[derive(Clone, Copy)]
+enum Answer { Cancel, Approve, SwitchTab, ChangeRevision }
+
+#[derive(Clone, Copy)]
+struct Driver {
+    answer: Answer,
+    phase: u8,
+    ticks: u8,
+    comparison: bool,
+    changed_target: bool,
+}
+
+thread_local! {
+    static DRIVER: Cell<Option<Driver>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some(mut test) = DRIVER.get() else { return };
+    if test.phase == 3 { return; }
+    test.ticks = test.ticks.saturating_add(1);
+    if test.ticks >= 40 {
+        DRIVER.set(Some(test));
+        if let Ok(popup) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) } {
+            if unsafe { GetWindow(popup, GW_OWNER) }.ok() == Some(owner) {
+                unsafe { SendMessageW(popup, WM_CLOSE, None, None); }
+            }
+        }
+        unsafe { SendMessageW(owner, WM_CANCELMODE, None, None); }
+        return;
+    }
+    if test.phase < 2 {
+        if DECLARATION_POPUP_ANCHOR.take().is_some_and(|(window, _, _)| window == owner) {
+            test.phase += 1;
+            DRIVER.set(Some(test));
+            for key in std::iter::repeat_n(VK_UP, usize::from(test.phase)).chain([VK_RETURN]) {
+                let _ = unsafe { PostMessageW(Some(owner), WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1)) };
+            }
+        } else {
+            DRIVER.set(Some(test));
+        }
+        return;
+    }
+    DRIVER.set(Some(test));
+    let dialog = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 정의 정렬 변경 확인")) }.ok();
+    let Some(dialog) = dialog.filter(|dialog| unsafe { GetWindow(*dialog, GW_OWNER) }.ok() == Some(owner)) else { return };
+    let text = |id| {
+        let mut buf = [0; 128];
+        let len = unsafe { GetDlgItemTextW(dialog, id, &mut buf) } as usize;
+        String::from_utf16_lossy(&buf[..len])
+    };
+    let before = text(108);
+    let after = text(109);
+    test.comparison = before.starts_with("검증 스타일 (#")
+        && after.starts_with("검증 스타일 (#")
+        && after.ends_with("가운데") && before != after;
+    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+    if let Some(state) = state {
+        test.changed_target = match test.answer {
+            Answer::SwitchTab => {
+                let previous = state.active_document_tab();
+                state.change_tab_during_test_prompt(owner);
+                state.active_document_tab() != previous
+            }
+            Answer::ChangeRevision => state.preview.borrow_mut().insert_character('x'),
+            _ => true,
+        };
+    }
+    test.phase = 3;
+    DRIVER.set(Some(test));
+    let button = if matches!(test.answer, Answer::Cancel) { IDCANCEL } else { IDOK };
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+fn review(hwnd: HWND, answer: Answer) {
+    DECLARATION_POPUP_ANCHOR.take();
+    DRIVER.set(Some(Driver { answer, phase: 0, ticks: 0, comparison: false, changed_target: false }));
+    assert_ne!(unsafe { SetTimer(Some(hwnd), 873, 100, Some(drive)) }, 0);
+    send_command(hwnd, MenuCommand::ParagraphStyleAlignment);
+    let _ = unsafe { KillTimer(Some(hwnd), 873) };
+    let result = DRIVER.take().unwrap();
+    assert_eq!(result.phase, 3, "expected two owned popups and an owned approval");
+    assert!(result.comparison && result.changed_target);
+}
+
+#[test]
+#[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
+fn g039_native_style_alignment_hwp() {
+    on_test_desktop("G039StyleAlignmentHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp));
+}
+
+#[test]
+#[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
+fn g039_native_style_alignment_hwpx() {
+    on_test_desktop("G039StyleAlignmentHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx));
+}
+
+fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+    let fixtures = PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
+    let bytes = std::fs::read(fixtures.join(format!("source.{extension}"))).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+    super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+    let input = scratch.path().join(format!("input.{extension}"));
+    let peer = scratch.path().join(format!("peer.{extension}"));
+    std::fs::write(&input, &bytes).unwrap();
+    std::fs::write(&peer, &bytes).unwrap();
+
+    let mut reader = jueony_editor_native::open();
+    let original = reader.open_document(&bytes).unwrap();
+    let declarations = reader.paragraph_style_declarations(original).unwrap();
+    let style = declarations.iter().find(|(_, name)| name == "검증 스타일").unwrap().0;
+    let first = Paragraph { section: 0, index: 0 };
+    let second = Paragraph { index: 1, ..first };
+    let third = Paragraph { index: 2, ..first };
+    let initial = reader.paragraph_alignment(original, first).unwrap();
+    assert_ne!(initial, ParagraphAlignment::Center);
+
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let tab = state.active_document_tab().unwrap();
+    assert!(state.create_document_tab(hwnd, Some(peer.clone())));
+    let peer_tab = state.active_document_tab().unwrap();
+    assert_ne!(tab, peer_tab);
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(tab));
+
+    let version = || state.preview.borrow().page_with_version().unwrap().0;
+    let verify = |label: &str, expected: ParagraphAlignment, first_text: &str| {
+        let saved_path = scratch.path().join(format!("{label}.{extension}"));
+        let serialized = state.preview.borrow().serialize_for_page_approval_test(format);
+        std::fs::write(&saved_path, serialized).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let saved_bytes = std::fs::read(saved_path).unwrap();
+        let saved = editor.open_document(&saved_bytes).unwrap();
+        assert_eq!(editor.paragraph_style_declarations(saved).unwrap(), declarations);
+        assert_eq!(editor.paragraph_style(saved, first), Ok(style));
+        assert_eq!(editor.paragraph(saved, first), Ok(first_text));
+        assert_eq!(editor.paragraph_alignment(saved, first), Ok(expected));
+        assert_eq!(editor.paragraph_alignment(saved, second), Ok(ParagraphAlignment::Right));
+        assert_eq!(editor.paragraph_alignment(saved, third), Ok(initial));
+    };
+
+    let before = version();
+    review(hwnd, Answer::Cancel);
+    assert_eq!(version(), before);
+    review(hwnd, Answer::SwitchTab);
+    assert_eq!(state.active_document_tab(), Some(peer_tab));
+    verify("peer-after-stale", initial, "첫째");
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(version(), before);
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(version(), before);
+
+    review(hwnd, Answer::ChangeRevision);
+    assert_eq!(version().revision, before.revision + 1);
+    verify("late-typing-only", initial, "x첫째");
+    send_command(hwnd, MenuCommand::Undo);
+    verify("undo-late-typing", initial, "첫째");
+    let before_apply = version();
+    review(hwnd, Answer::Approve);
+    assert_eq!(version().revision, before_apply.revision + 1);
+    verify("applied", ParagraphAlignment::Center, "첫째");
+    send_command(hwnd, MenuCommand::Undo);
+    verify("undone", initial, "첫째");
+    let undone = version();
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(version(), undone);
+    send_command(hwnd, MenuCommand::Redo);
+    verify("redone", ParagraphAlignment::Center, "첫째");
+
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read(peer).unwrap(), bytes);
+}

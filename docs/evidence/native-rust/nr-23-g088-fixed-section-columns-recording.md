@@ -12,3 +12,11 @@ MacroLibrary의 별도 대화상자에서 기존 구역 단 ID 1511·1514를 사
 - `hidden_win32_equal_columns_menu_round_trips_both_formats`, `native_openai_a040_section_columns`, `section_page_setup_recording_keeps_edit_and_publication_atomic`, `section_default_tabs_macro_records_replays_and_rolls_back`, `section_line_numbers_macro_records_replays_and_rolls_back` 각각 통과했다.
 
 합성 자료와 폐기 프로필을 사용했다. 새 구역 단 매크로의 AI 전송, 정규 설치 키트, 전체 테스트 및 여러 쪽·복합 구역은 이번 검증 범위 밖이다.
+
+## 조판 비교 메모리 보완
+
+기준 후보는 `65a9d7d786512dc96ccde54d87df1093ce1cd422`다. 빈 범위로 전체 쪽 수만 읽는다. 대상 앞과 뒤의 모든 비대상 쪽은 문서별 최대 네 쪽씩 읽어 같은 범위의 전체 쪽 조판을 대조한다. 전체 쪽 수에 별도의 제한을 두지 않는다. 이 변경은 비교 중 보유하는 조판 결과를 제한하며, 엔진의 문서 및 인코딩 사본은 기존과 같이 보유한다.
+
+기존 Win32 표적의 합성 문서를 확대했다. 대상 첫 구역 한 쪽 뒤에 두 번째 구역의 여섯 쪽을 둬 두 개 비교 범위를 지나게 하고, 같은 형식으로 다시 열어 여섯 쪽 모두의 조판을 대조한다.
+
+가용 메모리 4,624,284 KiB 및 경쟁 컴파일·링크 0개 확인 후 하니스를 링크했다. 하니스 SHA256은 `4c6833169c3991a7a308fac9e24dcd9368c3aec72129ad260424eeacdb918d43`이다. `editor-batched-tests.exe --exact window::window_form_copy_test::fixed_columns_macro_replays_both_directions_and_formats --include-ignored --test-threads=1 --nocapture` 실행 결과 1 passed, 0 failed (10.71s). 로그는 `build/rhwp-wrap/nr23-g088-columns/batched-fixed_columns_macro_replays_both_directions_and_formats.log`에 있다.

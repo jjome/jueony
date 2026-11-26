@@ -52,14 +52,25 @@ impl SectionColumnsProposal {
         let updated = copy.set_section_columns(copied, section, count, gap).map_err(err)?;
         let after = copy.encode_document(updated, format).map_err(err)?;
         let reopened = copy.open_document(&after).map_err(err)?;
-        let count_pages = editor.page_layout(version, 0..1).map_err(err)?.total_pages;
-        let old_layout = editor.page_layout(version, 0..count_pages).map_err(err)?;
-        let new_layout = copy.page_layout(reopened, 0..count_pages).map_err(err)?;
+        let count_pages = editor.page_layout(version, 0..0).map_err(err)?.total_pages;
         if copy.section_columns(reopened, section).map_err(err)? != (count, gap)
-            || single_page(&copy, reopened, section)? != page || new_layout.total_pages != count_pages
-            || old_layout.pages.iter().zip(&new_layout.pages).any(|(old, new)| old.index != page && old != new)
+            || single_page(&copy, reopened, section)? != page
+            || copy.page_layout(reopened, 0..0).map_err(err)?.total_pages != count_pages
         {
             return Err(ReplayError::ChangedSectionColumns);
+        }
+        const PAGE_BATCH: u32 = 4;
+        for range in [0..page, page + 1..count_pages] {
+            let mut start = range.start;
+            while start < range.end {
+                let end = start.saturating_add(PAGE_BATCH).min(range.end);
+                let old_layout = editor.page_layout(version, start..end).map_err(err)?;
+                let new_layout = copy.page_layout(reopened, start..end).map_err(err)?;
+                if old_layout.pages != new_layout.pages {
+                    return Err(ReplayError::ChangedSectionColumns);
+                }
+                start = end;
+            }
         }
         Ok(Self { owner: editor.host_identity(), version, change: SectionColumnsChange {
             section, hwpx: format == DocumentFormat::Hwpx, to_two,

@@ -3127,7 +3127,17 @@ fn fixed_columns_macro_replays_both_directions_and_formats() {
         let body = editor.replace_text(ReplaceText {
             version: empty, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &format!("{text}다음 구역"),
         }).unwrap();
-        let seed = editor.insert_section_break(body, TextPosition { paragraph: first, byte: text.len() }).unwrap().version;
+        let mut seed = editor.insert_section_break(body, TextPosition { paragraph: first, byte: text.len() }).unwrap().version;
+        for index in 0..5 {
+            let end = Paragraph { section: 1, index };
+            let byte = editor.paragraph(seed, end).unwrap().len();
+            seed = editor.insert_page_break(seed, TextPosition { paragraph: end, byte }).unwrap().version;
+            seed = editor.replace_text(ReplaceText {
+                version: seed,
+                range: TextRange { paragraph: Paragraph { section: 1, index: index + 1 }, bytes: 0..0 },
+                replacement: "보존할 뒤쪽 쪽의 원문",
+            }).unwrap();
+        }
 
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for from_two in [false, true] {
@@ -3150,8 +3160,8 @@ fn fixed_columns_macro_replays_both_directions_and_formats() {
                 let original_bytes = editor.encode_document(input_version, format).unwrap();
                 std::fs::write(&source, &original_bytes).unwrap();
                 let original = editor.open_document(&original_bytes).unwrap();
-                let old_layout = editor.page_layout(original, 0..2).unwrap();
-                assert_eq!(old_layout.total_pages, 2);
+                let old_layout = editor.page_layout(original, 0..7).unwrap();
+                assert_eq!(old_layout.total_pages, 7);
                 let preserved_paper = editor.section_page_setup(original, 0).unwrap();
                 window.state.open_document_path(window.hwnd, source.clone());
                 let started = current();
@@ -3197,9 +3207,9 @@ fn fixed_columns_macro_replays_both_directions_and_formats() {
                 assert_eq!(editor.section_page_setup(reopened, 0), Ok(preserved_paper));
                 assert_eq!(editor.paragraph(reopened, first), Ok(text.as_str()));
                 assert_eq!(editor.paragraph(reopened, second), Ok("다음 구역"));
-                let layout = editor.page_layout(reopened, 0..2).unwrap();
-                assert_eq!(layout.total_pages, 2);
-                assert_eq!(layout.pages[1], old_layout.pages[1]);
+                let layout = editor.page_layout(reopened, 0..7).unwrap();
+                assert_eq!(layout.total_pages, 7);
+                assert_eq!(layout.pages[1..], old_layout.pages[1..]);
                 assert_ne!(layout.pages[0].text, old_layout.pages[0].text);
                 undo();
                 assert_eq!(columns(), original_columns);

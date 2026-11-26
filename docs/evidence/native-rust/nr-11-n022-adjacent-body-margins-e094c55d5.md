@@ -7,3 +7,5 @@
 기존 `g021_paragraph_measure_keys_roundtrip_and_preserve_input_target` 격리 표적에 HWP/HWPX 역선택, 두 문단의 +200, 원문 유지, 같은 형식 재열기 및 한 번의 Undo 검사를 추가했다. 기존 span 거절은 단일 문단 전용 첫 줄 키로 유지했다. 현 개정에서 `rustc --edition 2024 -Z parse-crate-root-only`로 변경된 Rust 파일 5개 구문 검증과 `git diff --check`를 통과했다. 타입 검증과 HWND 실행, 실제 한글 비교는 미실행이다. 큰 GUI 링크는 #17 통합과 경쟁하지 않도록 보류했다.
 
 구문 검사 로그는 `build/n022-two-paragraph/parse.log`에 있다. 후속 실행 필터는 `g021_paragraph_measure_keys_roundtrip_and_preserve_input_target`와 `n022_margin_chords_preserve_table_cell_and_body`다.
+
+후속 검증은 제품 후보 `abb1e1962335777e591ac8a342ac4dcde53e68a2`의 래퍼 및 앱 라이브러리를 당시 #17 검수 스크립트에 기록된 256패치 준비 엔진과 오프라인 캐시로 컴파일했다. 일반 바이너리와 격리 시험 바이너리는 `rustc --emit metadata`로 각각 종료 0이었다. 실제로 링크한 것은 별첨 도메인 실행기 한 개다. HWP·HWPX 각각 저장 후 재열기의 두 새 여백과 한 번의 Undo를 확인했다. 문단 한 개만 있는 저장본에서 두 번째 문단 쓰기를 실패시켰고 첫 번째 문단 모양과 빈 이력이 유지되었다. `build/n022-two-paragraph/`의 `bin-type-exit.log`, `test-type-exit.log`, `domain-link-exit.log`, `domain-run.log`가 원시 근거다. 전체 앱 링크와 HWND·한글 비교는 미실행이다.

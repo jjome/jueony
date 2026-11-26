@@ -150,7 +150,14 @@ pub struct ComparedCell {
 pub enum FlatTableComparison {
     Unavailable,
     TextBudgetExceeded(ComparisonSide),
-    Matched { table: TableAddress, changes: Vec<ComparedCell> },
+    Matched { table: TableAddress, changes: Vec<ComparedCell>, row_heights: Vec<ComparedRowHeight> },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComparedRowHeight {
+    pub row: u16,
+    pub before: crate::PageLength,
+    pub after: crate::PageLength,
 }
 
 impl DocumentComparison {
@@ -438,6 +445,8 @@ fn compare_flat_table(
         return Ok(Unavailable);
     }
     let table = crate::adapters::app_table(left.address);
+    let compare_heights = left.dimensions == (2, 2) && left.cells.len() == 4
+        && left.cells.iter().all(|cell| cell.span == (1, 1));
     let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];
     let mut changes = Vec::new();
     for (left, right) in left.cells.into_iter().zip(right.cells) {
@@ -458,7 +467,22 @@ fn compare_flat_table(
             });
         }
     }
-    Ok(Matched { table, changes })
+    let row_heights = if compare_heights {
+        let height = |editor: &Jueony, version, row| {
+            let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+            let (_, first) = editor.table_cell_size(version, cell).ok()?;
+            let (_, second) = editor.table_cell_size(version, CellParagraph { column: 1, ..cell }).ok()?;
+            (first == second && first.0 != 0).then_some(first)
+        };
+        (0..2).filter_map(|row| {
+            let before = height(before_editor, before.version, row)?;
+            let after = height(after_editor, after.version, row)?;
+            (before != after).then_some(ComparedRowHeight { row, before, after })
+        }).collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Matched { table, changes, row_heights })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

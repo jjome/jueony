@@ -283,7 +283,16 @@ fn representative(
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }
-    if targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+    let mut has_row_height = false;
+    if let Some(FlatTableComparison::Matched { table, row_heights, .. }) = report.flat_table() {
+        for row in row_heights {
+            let _ = writeln!(text, "\n표 행 높이 변경 · {} · {}행\n기준 {:.3} mm · 비교 {:.3} mm",
+                paragraph(table.anchor), row.row + 1,
+                f64::from(row.before.0) * 25.4 / 7200.0, f64::from(row.after.0) * 25.4 / 7200.0);
+            has_row_height = true;
+        }
+    }
+    if !has_row_height && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
     }
     if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {

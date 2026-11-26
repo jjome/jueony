@@ -4993,8 +4993,10 @@ impl WindowState {
     }
 
     fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
+        use crate::model_dialog::ProtectedOpenAction;
         let input = match crate::model_dialog::collect_open_password(hwnd) {
-            Ok(Some(input)) => input,
+            Ok(Some(ProtectedOpenAction::Authenticate(input))) => input,
+            Ok(Some(ProtectedOpenAction::ChangePassword)) => return self.change_protected_original_password(hwnd, selected),
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
         };

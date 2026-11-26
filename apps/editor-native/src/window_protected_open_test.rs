@@ -5,7 +5,8 @@ use crate::{
         FORM_SAVE_REQUEST, PASSWORD_FILTER_EXPECTED,
     },
     model_dialog::{
-        KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_EDIT_COPY, PROTECTED_EDIT_EXPECTED,
+        COPY_PASSWORD, PASSWORD_CONFIRMATION, KEY as AI_KEY_CONTROL, OPEN_PASSWORD,
+        PROTECTED_CHANGE_PASSWORD, PROTECTED_EDIT_COPY, PROTECTED_EDIT_EXPECTED,
         PROTECTED_EDIT_REPLACEMENT, PROTECTED_SAVE_ORIGINAL, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS,
         PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE,
     },
@@ -28,8 +29,11 @@ enum Step {
     Password(PasswordAction),
     Preview { number: u32, replace: bool },
     CopyReplacement { expected: Option<&'static str>, original: bool },
-    OriginalApproval { path: String, accept: bool },
+    OriginalApproval { path: String, accept: bool, change_password: bool },
     Reauthenticate(PasswordAction),
+    ChangePassword,
+    CurrentPassword(PasswordAction),
+    NewPassword { cancel: bool },
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -49,6 +53,9 @@ impl Step {
             Self::CopyReplacement { expected: Some(_), original: false } => "copy-edit-confirm",
             Self::OriginalApproval { .. } => "original-path-approval",
             Self::Reauthenticate(_) => "original-password-reentry",
+            Self::ChangePassword => "password-change-entry",
+            Self::CurrentPassword(_) => "password-change-current",
+            Self::NewPassword { .. } => "password-change-new",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
             Self::Message { .. } => "error-message",
@@ -58,7 +65,7 @@ impl Step {
     fn message_response(&self) -> Option<(&str, i32)> {
         match self {
             Self::Message { expected, button, .. } => Some((expected, *button)),
-            Self::OriginalApproval { path, accept } => Some((path, if *accept { IDYES.0 } else { IDNO.0 })),
+            Self::OriginalApproval { path, accept, .. } => Some((path, if *accept { IDYES.0 } else { IDNO.0 })),
             _ => None,
         }
     }
@@ -147,11 +154,14 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     }
     probe.observation.class = true;
     let title = match probe.step {
-        Step::Password(_) => "보호 문서 정보".to_owned(),
+        Step::Password(_) | Step::ChangePassword => "보호 문서 정보".to_owned(),
         Step::Preview { number, .. } => format!("{number}쪽 텍스트 미리보기"),
         Step::CopyReplacement { .. } => "보호 문서의 사본 편집".to_owned(),
-        Step::OriginalApproval { .. } => "보호 원본 저장 확인".to_owned(),
+        Step::OriginalApproval { change_password: false, .. } => "보호 원본 저장 확인".to_owned(),
+        Step::OriginalApproval { change_password: true, .. } => "보호 원본 암호 변경 확인".to_owned(),
         Step::Reauthenticate(_) => "보호 원본 암호 재입력".to_owned(),
+        Step::CurrentPassword(_) => "보호 원본 현재 암호 확인".to_owned(),
+        Step::NewPassword { .. } => "보호 원본 새 암호".to_owned(),
         Step::Message { title, .. } => (*title).to_owned(),
     };
     if control_text(dialog) != title { return true.into(); }
@@ -160,9 +170,20 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     probe.observation.password_id_present = password.is_some();
     probe.observation.password_edit = password.is_some_and(|field| has_class(field, "Edit"));
     match probe.step {
-        Step::Password(_) | Step::Reauthenticate(_) => {
+        Step::Password(_) | Step::Reauthenticate(_) | Step::CurrentPassword(_) | Step::ChangePassword => {
             if !probe.observation.password_edit { return true.into(); }
             probe.observation.expected_content = true;
+        }
+        Step::NewPassword { .. } => {
+            probe.observation.expected_content = [COPY_PASSWORD, PASSWORD_CONFIRMATION].into_iter().all(|id| {
+                unsafe { GetDlgItem(Some(dialog), i32::from(id)) }.ok().is_some_and(|field| {
+                    has_class(field, "Edit") && unsafe {
+                        GetWindowLongPtrW(field, GWL_STYLE) & ES_PASSWORD as isize != 0
+                            && GetWindowTextLengthW(field) == 0
+                    }
+                })
+            }) && !probe.observation.password_edit;
+            if !probe.observation.expected_content { return true.into(); }
         }
         Step::Preview { .. } => {
             let Ok(surface) = (unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_PREVIEW_SURFACE)) }) else {
@@ -238,7 +259,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             driver.valid &= mismatches == 0 && (*number != 2 || bold_italic > 0);
         }
         let button = match step {
-            Step::Password(action) | Step::Reauthenticate(action) => {
+            Step::Password(action) | Step::Reauthenticate(action) | Step::CurrentPassword(action) => {
                 let field = unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.ok()?;
                 driver.valid &= unsafe {
                     GetWindowLongPtrW(field, GWL_STYLE) & ES_PASSWORD as isize != 0
@@ -286,6 +307,26 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     }
                     IDOK.0
                 }
+            }
+            Step::ChangePassword => {
+                let control = unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_CHANGE_PASSWORD)) }.ok()?;
+                driver.valid &= has_class(control, "Button");
+                i32::from(PROTECTED_CHANGE_PASSWORD)
+            }
+            Step::NewPassword { cancel: true } => IDCANCEL.0,
+            Step::NewPassword { cancel: false } => {
+                if let Some(before_response) = BEFORE_ORIGINAL_PASSWORD_RESPONSE.take() {
+                    before_response();
+                }
+                if let Some((path, moved)) = driver.replacement.take() {
+                    driver.valid &= fs::rename(&path, &moved).and_then(|()| fs::copy(moved, path)).is_ok();
+                }
+                let mut text = Zeroizing::new([u16::from(b'b'); 17]);
+                text[16] = 0;
+                for id in [COPY_PASSWORD, PASSWORD_CONFIRMATION] {
+                    driver.valid &= unsafe { SetDlgItemTextW(dialog, i32::from(id), PCWSTR(text.as_ptr())).is_ok() };
+                }
+                IDOK.0
             }
             Step::Preview { replace: false, .. } => IDCANCEL.0,
             Step::Preview { replace: true, .. } => {
@@ -447,32 +488,45 @@ fn native_protected_selected_page_hwpx() {
 
 #[test]
 fn native_protected_edit_copy_hwp() {
-    on_worker_desktop("native_protected_edit_copy_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true, false));
+    on_worker_desktop("native_protected_edit_copy_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, ExerciseAction::Copy));
 }
 
 #[test]
 fn native_protected_edit_copy_hwpx() {
-    on_worker_desktop("native_protected_edit_copy_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true, false));
+    on_worker_desktop("native_protected_edit_copy_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, ExerciseAction::Copy));
 }
 
 #[test]
 fn native_protected_save_original_hwp() {
-    on_worker_desktop("native_protected_save_original_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true, true));
+    on_worker_desktop("native_protected_save_original_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, ExerciseAction::SaveOriginal));
 }
 
 #[test]
 fn native_protected_save_original_hwpx() {
-    on_worker_desktop("native_protected_save_original_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true, true));
+    on_worker_desktop("native_protected_save_original_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, ExerciseAction::SaveOriginal));
 }
+
+#[test]
+fn native_protected_change_password_hwp() {
+    on_worker_desktop("native_protected_change_password_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "형식 HWP\n페이지 1쪽", None, ExerciseAction::ChangePassword));
+}
+
+#[test]
+fn native_protected_change_password_hwpx() {
+    on_worker_desktop("native_protected_change_password_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "형식 HWPX\n페이지 1쪽", None, ExerciseAction::ChangePassword));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExerciseAction { Inspect, Copy, SaveOriginal, ChangePassword }
 
 fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>) {
-    exercise_case(format, extension, expected_summary, preview_page, false, false);
+    exercise_case(format, extension, expected_summary, preview_page, ExerciseAction::Inspect);
 }
 
-fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, edit_copy: bool, save_original: bool) {
+fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, action: ExerciseAction) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
-    let protected_root = if save_original {
+    let protected_root = if matches!(action, ExerciseAction::SaveOriginal | ExerciseAction::ChangePassword) {
         let root = scratch.path().join("protected-workspace");
         fs::create_dir(&root).unwrap();
         root
@@ -492,7 +546,7 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
             paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
             bytes: 0..0,
         },
-        replacement: if edit_copy { "보호 미리보기 보호" }
+        replacement: if matches!(action, ExerciseAction::Copy | ExerciseAction::SaveOriginal) { "보호 미리보기 보호" }
             else if preview_page == Some(2) { "첫째본문둘째본문" } else { "보호 미리보기" },
     }).unwrap();
     let with_text = if preview_page == Some(2) {
@@ -544,14 +598,99 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
     };
     let assert_preserved = || assert_state(&cipher);
 
-    if save_original {
+    if action == ExerciseAction::ChangePassword {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use std::{os::windows::fs::OpenOptionsExt, rc::Rc};
+        let approval = |accept| Step::OriginalApproval {
+            path: protected.to_str().unwrap().to_owned(), accept, change_password: true,
+        };
+        let error = |expected| Step::Message { title: "Jueony", expected, button: IDOK.0 };
+        let run = |steps, exchange| open_menu(hwnd, protected.clone(), steps, exchange);
+        let change = || vec![Step::ChangePassword, approval(true), Step::CurrentPassword(PasswordAction::Correct),
+            Step::NewPassword { cancel: false }];
+        for steps in [
+            vec![Step::ChangePassword, approval(false)],
+            vec![Step::ChangePassword, approval(true), Step::CurrentPassword(PasswordAction::Cancel)],
+            vec![Step::ChangePassword, approval(true), Step::CurrentPassword(PasswordAction::Wrong), error("현재 암호를 확인할 수 없습니다")],
+            vec![Step::ChangePassword, approval(true), Step::CurrentPassword(PasswordAction::Correct), Step::NewPassword { cancel: true }],
+        ] {
+            run(steps, None);
+            assert_preserved();
+        }
+        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&protected).unwrap();
+        let mut steps = change();
+        steps.push(error("파일 잠금과 쓰기 권한을 확인하세요."));
+        run(steps, None);
+        assert_preserved();
+        drop(lock);
+
+        let mut steps = change();
+        steps.push(error("선택한 보호 문서가 변경되었습니다"));
+        run(steps, Some((protected.clone(), displaced.clone())));
+        assert_preserved();
+        assert_eq!(fs::read(&displaced).unwrap(), cipher);
+
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 원본 업무" }).unwrap();
+        let owner = store.state().active_workspace().unwrap();
+        store.set_work_root(owner, Some(&protected_root)).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 인수 업무" }).unwrap();
+        let other = store.state().active_workspace().unwrap();
+        let profile_path = directory.clone();
+        let root_path = protected_root.clone();
+        BEFORE_ORIGINAL_PASSWORD_RESPONSE.set(Some(Box::new(move || {
+            let mut store = WorkspaceStore::open(&profile_path).unwrap();
+            store.set_work_root(owner, None).unwrap();
+            store.set_work_root(other, Some(&root_path)).unwrap();
+            eprintln!("protected-open stage=password-change-owner-transferred");
+        })));
+        let mut steps = change();
+        steps.push(error("원본과 업무 소유를 다시 확인하세요."));
+        run(steps, None);
+        assert!(BEFORE_ORIGINAL_PASSWORD_RESPONSE.take().is_none());
+        assert_preserved();
+
+        let run_verified_reopen = || {
+            run(vec![Step::Password(PasswordAction::Correct), error("암호를 확인할 수 없거나")], None);
+            run(vec![Step::Password(PasswordAction::Wrong),
+                Step::Message { title: "보호 문서 정보", expected: expected_summary, button: IDOK.0 }], None);
+        };
+        run(change(), None);
+        let saved = fs::read(&protected).unwrap();
+        assert_ne!(saved, cipher);
+        run_verified_reopen();
+        assert_state(&saved);
+
+        // Start a new transaction with the original synthetic credentials.
+        fs::write(&protected, &cipher).unwrap();
+        let readback_lock = Rc::new(RefCell::new(None));
+        let locked = readback_lock.clone();
+        jueony_editor_native::observe_next_save_readback(move |path| {
+            *locked.borrow_mut() = Some(fs::OpenOptions::new().write(true).share_mode(7).open(path).unwrap());
+            eprintln!("protected-open stage=password-change-readback-blocked");
+        });
+        let mut steps = change();
+        steps.push(error("원본을 다시 열어 변경 내용을 확인하세요."));
+        run(steps, None);
+        assert!(readback_lock.borrow_mut().take().is_some());
+        let observed = fs::read(&protected).unwrap();
+        run_verified_reopen();
+        assert_state(&observed);
+        assert_eq!(fs::read(displaced).unwrap(), cipher);
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        return;
+    }
+
+    if action == ExerciseAction::SaveOriginal {
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
         use std::os::windows::fs::OpenOptionsExt;
         use super::super::window_document_view::PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE;
 
         let selection = || Step::Password(PasswordAction::EditCopy { wrong: false });
         let replacement = |expected| Step::CopyReplacement { expected: Some(expected), original: true };
-        let approval = |accept| Step::OriginalApproval { path: protected.to_str().unwrap().to_owned(), accept };
+        let approval = |accept| Step::OriginalApproval { path: protected.to_str().unwrap().to_owned(), accept, change_password: false };
         let error = |expected| Step::Message { title: "Jueony", expected, button: IDOK.0 };
         let run = |steps, exchange| open_menu(hwnd, protected.clone(), steps, exchange);
         let format = match format {
@@ -665,7 +804,7 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
         return;
     }
 
-    if edit_copy {
+    if action == ExerciseAction::Copy {
         let run = |steps| open_menu(hwnd, protected.clone(), steps, None);
         let copy_password = || Step::Password(PasswordAction::EditCopy { wrong: false });
         let replace = || Step::CopyReplacement { expected: Some("미리보기"), original: false };

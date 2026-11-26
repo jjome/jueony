@@ -110,10 +110,28 @@ impl From<FileError> for PasswordChangeError {
 impl ProtectedFileOpen {
     pub(crate) fn from_bound(source: FileBinding) -> Self { Self(source) }
 
+    pub fn original_path(&self) -> &Path { self.0.path() }
+
+    /// Authenticates the selected file without consuming the selection or registering a document.
+    pub fn verify_current_password(&self, password: &[u8]) -> Result<(), FileError> {
+        let bytes = self.0.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        rhwp_wrap::verify_password_protected_copy(&bytes, protected_copy_format(self.0.format), password)
+            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let _verified = self.0.hold_verified_source()?;
+        Ok(())
+    }
+
     /// Changes the password of this exact protected file without creating an editor document.
     pub fn change_password(
         &mut self, old_password: &[u8], new_password: &[u8], confirmation: &[u8],
     ) -> Result<(), PasswordChangeError> {
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if let Some(observer) = NEXT_SAVE_READBACK.with_borrow_mut(Option::take) {
+            let path = self.0.file.path.clone();
+            return self.change_password_with(old_password, new_password, confirmation, |file, bytes| {
+                file.write_with_before_readback(bytes, || observer(&path))
+            });
+        }
         self.change_password_with(old_password, new_password, confirmation, DocumentFile::write)
     }
 

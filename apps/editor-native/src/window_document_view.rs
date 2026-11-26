@@ -13,6 +13,8 @@ use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
+use jueony_editor_native::workspaces::ProtectedOriginalSaveApproval;
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 thread_local! {
     pub(super) static PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE: Cell<bool> = const { Cell::new(false) };
@@ -30,6 +32,11 @@ fn protected_original_error(error: FileError) -> &'static str {
             "보호 원본의 저장 결과를 확인할 수 없습니다. 원본을 다시 열어 변경 내용을 확인하세요.",
         _ => file_error_message(error),
     }
+}
+
+struct ProtectedOriginalAuthorization {
+    canonical: PathBuf,
+    workspace: Option<ProtectedOriginalSaveApproval>,
 }
 
 pub(super) struct DocumentViewBinding {
@@ -229,17 +236,7 @@ impl WindowState {
         let Some(display_path) = original.to_str() else {
             return show_file_error(hwnd, "보호 원본의 정확한 경로를 표시할 수 없습니다.");
         };
-        let check_path = || original.canonicalize().map_err(|_| FileError::ExternalChange);
-        let prepare = || {
-            let canonical = check_path()?;
-            let approval = match self.document_file_session().file_policy_directory()? {
-                Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
-                    .prepare_protected_original_save(&canonical)?,
-                None => None,
-            };
-            Ok((canonical, approval))
-        };
-        let (canonical, approval) = match prepare() {
+        let approval = match self.document_file_session().authorize_protected_original(&original) {
             Ok(prepared) => prepared,
             Err(error) => return show_file_error(hwnd, protected_original_error(error)),
         };
@@ -254,17 +251,9 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "보호 원본의 암호 재입력 창을 열 수 없습니다."),
         };
-        let result = (|| {
-            if check_path()? != canonical {
-                return Err(FileError::ExternalChange);
-            }
-            match self.document_file_session().file_policy_directory()? {
-                Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
-                    .commit_protected_original_save(&canonical, approval, || edit.save_original(revision, &password)),
-                None if approval.is_none() => edit.save_original(revision, &password),
-                None => Err(FileError::ExternalChange),
-            }
-        })();
+        let result = self.document_file_session().write_authorized_protected_original(&original, approval, || {
+            edit.save_original(revision, &password)
+        });
         drop(password);
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         let result = if result.is_ok() && PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.replace(false) {
@@ -276,6 +265,67 @@ impl WindowState {
         match result {
             Ok(()) => self.set_notice(hwnd, "기존 암호를 유지하고 보호 원본을 저장했습니다."),
             Err(error) => show_file_error(hwnd, protected_original_error(error)),
+        }
+    }
+
+    pub(super) fn change_protected_original_password(
+        &self, hwnd: HWND, mut selected: jueony_editor_native::ProtectedFileOpen,
+    ) {
+        use jueony_editor_native::PasswordChangeError;
+        let original = selected.original_path().to_owned();
+        let Some(display_path) = original.to_str() else {
+            return show_file_error(hwnd, "보호 원본의 정확한 경로를 표시할 수 없습니다.");
+        };
+        let approval = match self.document_file_session().authorize_protected_original(&original) {
+            Ok(approval) => approval,
+            Err(error) => return show_file_error(hwnd, protected_original_error(error)),
+        };
+        let prompt: Vec<_> = format!("다음 보호 원본의 암호를 변경하시겠습니까?\n\n{display_path}")
+            .encode_utf16().chain([0]).collect();
+        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("보호 원본 암호 변경 확인"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) } != IDYES {
+            return;
+        }
+        let old = match crate::model_dialog::collect_current_password(hwnd) {
+            Ok(Some(password)) => password,
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "현재 암호 확인 창을 열 수 없습니다."),
+        };
+        if let Err(error) = selected.verify_current_password(&old) {
+            drop(old);
+            return show_file_error(hwnd, protected_original_error(error));
+        }
+        let [new, confirmation] = match crate::model_dialog::collect_updated_password(hwnd) {
+            Ok(Some(passwords)) => passwords,
+            Ok(None) => return,
+            Err(_) => {
+                drop(old);
+                return show_file_error(hwnd, "새 암호 입력 창을 열 수 없습니다.");
+            }
+        };
+        let mut password_error = None;
+        let result = self.document_file_session().write_authorized_protected_original(&original, approval, || {
+            match selected.change_password(&old, &new, &confirmation) {
+                Err(PasswordChangeError::File(error)) => Err(error),
+                Err(error) => {
+                    password_error = Some(error);
+                    Ok(())
+                }
+                Ok(()) => Ok(()),
+            }
+        });
+        drop((old, new, confirmation));
+        match (result, password_error) {
+            (Err(FileError::Document(DocumentError::ContentLoss)), _) =>
+                show_file_error(hwnd, "문서 내용의 보존을 확인할 수 없어 암호 변경을 중단했습니다."),
+            (Err(error), _) => show_file_error(hwnd, protected_original_error(error)),
+            (Ok(()), Some(PasswordChangeError::InvalidNewPassword)) =>
+                show_file_error(hwnd, "현재 암호와 다른 새 암호를 입력하세요."),
+            (Ok(()), Some(PasswordChangeError::InvalidConfirmation)) =>
+                show_file_error(hwnd, "새 암호와 확인 입력이 일치해야 합니다."),
+            (Ok(()), Some(PasswordChangeError::File(error))) =>
+                show_file_error(hwnd, protected_original_error(error)),
+            (Ok(()), None) => self.set_notice(hwnd, "보호 원본의 암호를 변경했습니다."),
         }
     }
 
@@ -556,6 +606,32 @@ impl DocumentFileSession<'_> {
             None => ProfileDirectory::for_current_user(ProfileArea::Workspaces).map_err(denied)?,
         };
         profile.existing().map_err(denied)
+    }
+
+    fn authorize_protected_original(&self, path: &Path) -> std::result::Result<ProtectedOriginalAuthorization, FileError> {
+        let canonical = path.canonicalize().map_err(|_| FileError::ExternalChange)?;
+        let workspace = match self.file_policy_directory()? {
+            Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
+                .prepare_protected_original_save(&canonical)?,
+            None => None,
+        };
+        Ok(ProtectedOriginalAuthorization { canonical, workspace })
+    }
+
+    fn write_authorized_protected_original(
+        &self, path: &Path, approval: ProtectedOriginalAuthorization,
+        write: impl FnOnce() -> std::result::Result<(), FileError>,
+    ) -> std::result::Result<(), FileError> {
+        let ProtectedOriginalAuthorization { canonical, workspace } = approval;
+        if path.canonicalize().map_err(|_| FileError::ExternalChange)? != canonical {
+            return Err(FileError::ExternalChange);
+        }
+        match self.file_policy_directory()? {
+            Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
+                .commit_protected_original_save(&canonical, workspace, write),
+            None if workspace.is_none() => write(),
+            None => Err(FileError::ExternalChange),
+        }
     }
 
     fn with_file_policy(

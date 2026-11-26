@@ -43,3 +43,14 @@ Windows GNU 소형 래퍼에서 아래 첫 표적 1건과 기존 암호 사본 �
 기존 책갈피는 `Control::Bookmark`의 이름으로, 메모는 `Control::Field`의 명령과 메모 문단으로 모델링된다. 이 값들은 같은 개수의 제어와 페이지 투영 일치로 보존을 확인할 수 없다. 암호 변경은 본문 및 중첩 셀에서 구조 정의와 표만 비교 대상으로 허용한다. 이름·책갈피·메모·주석·기타 미검증 컨트롤, 문단 범위 태그 및 메모 DocInfo가 있는 원본은 게시 전에 내용 손실로 거절한다. HWP 추가 스트림, HWPX 보조 엔트리와 문단의 컨트롤 원시 데이터가 달라도 거절한다.
 
 소형 Windows 래퍼에서 두 쪽·표 양형식의 성공과, 양형식에서 실제 저장되고 인증 후 읽힌 책갈피가 있는 원본의 거절 `rhwp::protected_password_change_rejects_bookmarks_in_both_formats`를 확인했다. 로그는 `build/b128-password-change/wrapper-narrow.log`다. 메모·주석의 개별 합성 실행과 기타 화면 밖 레코드의 일반적인 손실 없는 변환은 입증하지 않았다.
+
+## 보호 문서 Open의 별도 암호 변경 UI
+
+보호 문서 정보 창에서 `암호 변경…`을 선택해야 한다. 정확한 원본 경로와 기존 업무 정책으로 확인을 준비하고, 확인창의 기본값은 아니요다. 승인하면 별도 마스킹 입력에서 현재 암호를 검증한 뒤 새 암호와 확인을 받는다. 원본과 업무 소유를 게시 직전 재검사하고, 암호 값과 Win32 입력 Undo 버퍼는 각 사용 수명 뒤 정리한다. 읽기 전용 조회와 새 암호 사본은 기존 호출을 사용한다.
+
+격리 하니스는 승인·현재 암호·새 암호 단계의 취소, 오입력, 공유 잠금, 새 암호 창에서의 동일 바이트 원본 교체 및 업무 소유 이관을 확인한다. 성공 후 옛 암호가 거절되고 새 암호로 실제 읽기 전용 정보 창이 열리는지 확인한다. 게시 직후에는 기존 readback observer에서 Windows 공유 잠금을 주입해 재열기 안내를 대조한다. 전후 원본·일반 탭·Undo·복구본 단언을 유지한다.
+
+- `window::window_tabs_test::window_protected_open_test::native_protected_change_password_hwp`
+- `window::window_tabs_test::window_protected_open_test::native_protected_change_password_hwpx`
+
+신규 UI 타입 검사는 로컬 가용 메모리 628,752,384바이트에서 기존 하니스의 자원 검사로 중단됐다. 신규 GUI 링크와 HWND 실행은 통합 검수 범위다.

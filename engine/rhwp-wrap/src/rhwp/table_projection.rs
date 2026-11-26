@@ -535,7 +535,11 @@ fn nested_caption(
             .flat_map(|paragraph| &paragraph.controls).any(|control| matches!(control, Control::Table(_)))
     { return None; }
     let caption = table.caption.as_ref()?;
-    if caption.direction != CaptionDirection::Right { return None; }
+    match caption.direction {
+        CaptionDirection::Right => {}
+        CaptionDirection::Left if !overflow_only => {}
+        _ => return None,
+    }
     let [paragraph] = caption.paragraphs.as_slice() else { return None; };
     if !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace) { return None; }
     let (run, context) = caption_run(node, &paragraph.text)?;
@@ -739,7 +743,13 @@ mod paper_boundary_tests {
         paragraph.insert_text_at(0, "Nested proof");
         paragraph.line_segs[0].vertical_pos = 0;
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            for (spacing, expected) in [(0, 0), (5300, 1), (10500, 0)] {
+            for (direction, spacing, expected, readable, multiline) in [
+                (CaptionDirection::Right, 0, 0, true, false),
+                (CaptionDirection::Right, 5300, 1, false, false),
+                (CaptionDirection::Right, 10500, 0, false, false),
+                (CaptionDirection::Left, 0, 0, true, false),
+                (CaptionDirection::Left, 0, 0, false, true),
+            ] {
                 let mut seed = crate::open_document(source).unwrap();
                 let outer = seed.inner.core.document_mut().sections[0].paragraphs.iter_mut()
                     .flat_map(|p| &mut p.controls).find_map(|c| match c {
@@ -752,7 +762,12 @@ mod paper_boundary_tests {
                         _ => None,
                     }).unwrap();
                 nested.caption = Some(caption.clone());
-                nested.caption.as_mut().unwrap().spacing = spacing;
+                let nested_caption = nested.caption.as_mut().unwrap();
+                nested_caption.spacing = spacing;
+                nested_caption.direction = direction;
+                if multiline {
+                    nested_caption.paragraphs.push(nested_caption.paragraphs[0].clone());
+                }
                 let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
                 let page = document.project_table_cells(PageRange(0..1)).unwrap().remove(0);
                 assert_eq!(page.right_captions.len(), expected, "{format:?}/{spacing}: {:?}", page.right_captions);
@@ -772,10 +787,48 @@ mod paper_boundary_tests {
                 };
                 let before = document.encode(format).unwrap();
                 let read = document.read_nested_table_caption(0, &address);
-                if spacing == 0 {
-                    assert_eq!(read, Ok("Nested proof"), "{format:?}");
+                if readable {
+                    assert_eq!(read, Ok("Nested proof"), "{format:?}/{direction:?}");
                     let reopened = crate::open_document(&before).unwrap();
                     assert_eq!(reopened.read_nested_table_caption(0, &address), read);
+                    if direction == CaptionDirection::Left {
+                        let root = document.inner.core.build_page_render_tree(0).unwrap().root;
+                        let paper = page_rect(root.bbox);
+                        let mut projections = Vec::new();
+                        collect_captions(&document.inner, &root, paper, paper, false, &page.cells, &mut projections, false);
+                        let [projection] = projections.as_slice() else { panic!("expected one caption"); };
+                        let mut narrowed = paper;
+                        narrowed.x = projection.bounds.x + projection.bounds.width / 2.0;
+                        narrowed.width -= narrowed.x - paper.x;
+                        let mut clipped = Vec::new();
+                        collect_captions(&document.inner, &root, paper, narrowed, false, &page.cells, &mut clipped, false);
+                        assert!(clipped.is_empty());
+                        let mut foreign = root;
+                        assert!(move_nested_caption_to_adjacent_cell(&mut foreign));
+                        collect_captions(&document.inner, &foreign, paper, paper, false, &page.cells, &mut clipped, false);
+                        assert!(clipped.is_empty());
+
+                        // Give the neighboring table the same model caption. A
+                        // selection in that table must not read this table's run.
+                        let mut twin = crate::open_document(&before).unwrap();
+                        let body = &mut twin.inner.core.document_mut().sections[address.anchor.section]
+                            .paragraphs[address.anchor.paragraph];
+                        let Control::Table(outer) = &mut body.controls[parent.control] else { panic!("outer table"); };
+                        let source = outer.cells[parent.cell].paragraphs[parent.paragraph].clone();
+                        outer.cells[parent.cell + 1].paragraphs = vec![source];
+                        let twin = crate::open_document(&twin.encode(format).unwrap()).unwrap();
+                        let twin_page = twin.project_table_cells(PageRange(0..1)).unwrap().remove(0);
+                        assert!(twin_page.cells.iter().any(|cell| cell.owner.ancestors.first()
+                            .is_some_and(|owner| owner.cell == parent.cell + 1)));
+                        assert_eq!(twin.read_nested_table_caption(0, &address), read);
+                        let root = twin.inner.core.build_page_render_tree(0).unwrap().root;
+                        let mut foreign = root;
+                        assert!(move_nested_caption_to_adjacent_cell(&mut foreign));
+                        let mut collected = Vec::new();
+                        collect_captions(&twin.inner, &foreign, paper, paper, false, &twin_page.cells, &mut collected, false);
+                        assert!(!collected.iter().any(|caption| caption.ancestors == [parent]));
+                        assert!(collected.len() <= 1, "the moved run cannot claim the neighbor's table");
+                    }
                 } else {
                     assert!(read.is_err(), "{format:?}/{spacing}: {read:?}");
                 }

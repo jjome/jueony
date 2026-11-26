@@ -278,13 +278,23 @@ mod tests {
                 .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
             WORKSPACE.set(Some(work));
             let mut reader = jueony_editor_native::open();
-            let seed = reader.open_document(&fixture::nested_right_caption(0, false)).unwrap();
             let window = Window::create().unwrap();
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
-            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (side, format, ext) in [
+                ("RIGHT", DocumentFormat::Hwp, "hwp"),
+                ("RIGHT", DocumentFormat::Hwpx, "hwpx"),
+                ("LEFT", DocumentFormat::Hwp, "hwp"),
+                ("LEFT", DocumentFormat::Hwpx, "hwpx"),
+            ] {
+                let seed_bytes = if side == "RIGHT" {
+                    fixture::nested_right_caption(0, false)
+                } else {
+                    fixture::nested_side_caption(side, 0, false)
+                };
+                let seed = reader.open_document(&seed_bytes).unwrap();
                 let bytes = reader.encode_document(seed, format).unwrap();
-                let file = temp.path().join(format!("caption.{ext}"));
+                let file = temp.path().join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 window.state.open_document_path(window.hwnd, file.clone());
                 let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
@@ -312,8 +322,8 @@ mod tests {
                         SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(1700)), None);
                         let _ = KillTimer(Some(window.hwnd), timer);
                     }
-                    assert!(CAPTION_TRACE.get(), "{ext} timer {timer}: caption was not offered");
-                    assert_eq!(SHOWN.get(), timer == 6006, "{ext} timer {timer}");
+                    assert!(CAPTION_TRACE.get(), "{side}/{ext} timer {timer}: caption was not offered");
+                    assert_eq!(SHOWN.get(), timer == 6006, "{side}/{ext} timer {timer}");
                     assert_eq!(stamp(), before);
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                 }

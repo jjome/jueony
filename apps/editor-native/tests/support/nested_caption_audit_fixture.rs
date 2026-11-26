@@ -1,6 +1,10 @@
 use std::io::{Cursor, Read, Write};
 
 pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
+    nested_side_caption("RIGHT", gap, split)
+}
+
+pub fn nested_side_caption(side: &str, gap: u32, split: bool) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -18,7 +22,7 @@ pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
         let outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let before = nested.first_element_child().unwrap().range().start;
-        let caption = format!(r#"<hp:caption side="RIGHT" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>Nested proof</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
+        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>Nested proof</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
         let mut edits = vec![(before..before, caption)];
         if split {
             edits.push((outer.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()));

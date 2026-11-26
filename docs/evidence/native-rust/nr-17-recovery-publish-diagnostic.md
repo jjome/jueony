@@ -27,3 +27,17 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 | `run.log` | `61cb99073ef8488ddc2f6b3fb2bb6281ffcb39a481d8675ed282148aa2b853b3` |
 
 설치 환경의 실제 최초 노클로버 게시 원인과 새 GUI 타이머의 런타임 로그는 이번 합성 교체 실패와 별도이며 미검증이다.
+
+## 8b7a97843 의존성 캐시의 일반 Windows 앱 타입 검사
+
+후보 bba6ca391의 소스를 Windows GNU Rust 1.93.1, 8b7a97843 릴리스 영수증이 가리키는 기존 작업자 타깃에서 확인했다. Cargo.lock, 준비 엔진 및 경로 의존성 소스, Cargo 지문에 기록된 직접 의존성 해시를 대조했다. 새 라이브러리의 rustc --emit=metadata는 종료 0이었다. 그 rmeta를 직접 연결한 일반 앱 src/main.rs의 --emit=metadata도 종료 0이었다. 새 공개 진단을 사용하는 auto_recovery.rs가 일반 앱 구성에서 타입 검사됐다. 새 EXE나 GUI 링크는 없었다.
+
+실행 증거는 앞의 공개 저장소 합성 시험이다. 폴더/최종 게시의 경로 없는 진단과 코드 2/5, 양형식의 기존 바이트 보존과 재시도를 실제 확인했다. 새 앱이 타이머에서 stderr를 출력하는지, 이전 설치 Known Folder에 어떤 오류가 발생하는지, 8b7a97843 휴대용 키트의 실제 재시작 복구는 이 후속 검사에서 실행하지 않았다.
+
+| build/nr17-recovery-diagnostic/metadata-8b7a97843 산출물 | SHA-256 |
+| --- | --- |
+| library.log | dbad0b53b1892ea0136d136e1cf4fe1d6b0c2e0cedbd364a63fe11de8456240e |
+| app.log | e68a92311cacdd45e8254e40277858bb6c3422a71fe18464a12cfa49de341cb1 |
+| dependencies.log | a2010c83c8d7ade2ec3bf8bff784814a65f01ea9ecc7d659ac1cf722063159c4 |
+
+읽기 전용 캐시 재현은 작업트리 루트에서 build/nr17-recovery-diagnostic/metadata-8b7a97843/repro.ps1을 실행한다.

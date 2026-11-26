@@ -221,6 +221,11 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         ("override", None, OVERRIDE, Some(9), &["9. Item Alpha"][..]),
         ("pair", Some((4, 0)), "", Some(7), &["7. Item Alpha", "8. Item Beta"][..]),
         ("pair-override", Some((4, 0)), OVERRIDE, Some(9), &["9. Item Alpha", "10. Item Beta"][..]),
+        ("triple", Some((4, 0)), "", Some(7), &["7. Item Alpha", "8. Item Beta", "9. Item Gamma"][..]),
+        ("triple-override", Some((4, 0)), OVERRIDE, Some(9), &["9. Item Alpha", "10. Item Beta", "11. Item Gamma"][..]),
+        ("plain-tail", Some((4, 0)), "", None, &["Item Alpha", "Item Beta", "Item Gamma"][..]),
+        ("triple-limit", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="2147483645"/></w:lvlOverride>"#, Some(2147483645), &["2147483645. Item Alpha", "2147483646. Item Beta", "2147483647. Item Gamma"][..]),
+        ("triple-overflow", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="2147483646"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta", "Item Gamma"][..]),
         ("higher-override", Some((4, 0)), r#"<w:lvlOverride w:ilvl="1"><w:startOverride w:val="9"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
         ("level-replacement", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
         ("duplicate-override", Some((4, 0)), concat!(r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#, r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="10"/></w:lvlOverride>"#), None, &["Item Alpha", "Item Beta"][..]),
@@ -237,6 +242,11 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         );
         let first = paragraph(4, 0, "Item Alpha");
         let second = second.map(|(id, level)| paragraph(id, level, "Item Beta")).unwrap_or_default();
+        let third = match name {
+            "plain-tail" => "<w:p><w:r><w:t>Item Gamma</w:t></w:r></w:p>".to_owned(),
+            _ if expected_text.len() == 3 => paragraph(4, 0, "Item Gamma"),
+            _ => String::new(),
+        };
         let separate_instance = if name == "different-id" {
             r#"<w:num w:numId="5"><w:abstractNumId w:val="2"/></w:num>"#
         } else { "" };
@@ -244,7 +254,7 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
             ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#.to_owned()),
             ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
             ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#.to_owned()),
-            ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}<w:sectPr/></w:body></w:document>"#)),
+            ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}{third}<w:sectPr/></w:body></w:document>"#)),
             ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num>{separate_instance}</w:numbering>"#)),
         ] {
             zip.start_file(part, options).unwrap();
@@ -259,6 +269,8 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         let notice = match (expected_label, expected_text.len()) {
             (Some(first), 1) => format!("{first}. is retained as plain text"),
             (Some(first), 2) => format!("{first}. and {}. are retained as plain text", first + 1),
+            (Some(first), count) => format!("from {first}. through {}. are retained as plain text", first + count as u64 - 1),
+            (None, 3) if name == "plain-tail" => "on 2 top-level body paragraph(s) will be omitted".to_owned(),
             _ => format!("on {} top-level body paragraph(s) will be omitted", expected_text.len()),
         };
         assert!(losses.iter().any(|loss| loss.contains(&notice)));

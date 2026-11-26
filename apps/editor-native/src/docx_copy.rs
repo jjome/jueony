@@ -70,7 +70,7 @@ impl Reviewed {
             } else {
                 None
             };
-            let prefix = (matches!(paragraphs.len(), 1 | 2) && paragraphs.iter().all(|text| !text.trim().is_empty()))
+            let prefix = ((1..=MAX_PARAGRAPHS).contains(&paragraphs.len()) && paragraphs.iter().all(|text| !text.trim().is_empty()))
                 .then(|| decimal_prefix(&bytes, body, ns, paragraphs.len())).flatten();
             Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix))
         })
@@ -104,10 +104,13 @@ impl Reviewed {
     pub fn detailed_losses(&self) -> Vec<String> {
         let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
         if let Some(number) = self.preserved_decimal_prefix {
-            losses.push(if self.paragraphs.len() == 2 {
-                format!("List labels {number}. and {}. are retained as plain text; list structure is omitted.", number + 1)
-            } else {
-                format!("List label {number}. is retained as plain text; list structure is omitted.")
+            losses.push(match self.paragraphs.len() {
+                1 => format!("List label {number}. is retained as plain text; list structure is omitted."),
+                2 => format!("List labels {number}. and {}. are retained as plain text; list structure is omitted.", number + 1),
+                count => format!(
+                    "List labels from {number}. through {}. are retained as plain text; list structure is omitted.",
+                    number + count as u32 - 1,
+                ),
             });
         } else if self.numbered_body_paragraphs > 0 {
             losses.push(format!(
@@ -128,7 +131,7 @@ impl Reviewed {
     }
 }
 
-// Limit continuation to the entire body: one or two adjacent plain items.
+// Require one uninterrupted list across the entire body.
 fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: usize) -> Option<u32> {
     const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

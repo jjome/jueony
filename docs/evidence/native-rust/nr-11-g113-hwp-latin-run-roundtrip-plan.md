@@ -26,3 +26,11 @@ cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::bod
 ```
 
 47차 후보를 작성한 작업트리에서는 컴파일하거나 실행하지 않았다.
+
+## 47차 원인과 후속 대조
+
+기준 `70dde698b`의 47차 원시 로그 SHA-256은 `9d7c22dbc7c09814127827822138f4597dad33cf302a0fcab14a84a8ec123563`이다. DocInfo 전수 비교는 통과했고, 본문은 375바이트와 12레코드 중 `PARA_LINE_SEG`의 payload 마지막 바이트만 0에서 128로 바뀌었다.
+
+준비 엔진의 `apply_char_format_native`는 `font_ids` 속성이 들어오면 HWP 문단의 기존 LineSeg를 지우고 재조판한다. `reflow_line_segs_impl`은 원래 줄이 없으면 재생성 줄의 태그에 `TAG_IMPLEMENTATION_PROPERTY`(bit 31)를 넣는다. `serialize_para_line_seg`는 36바이트 행의 마지막 u32에 그 태그를 그대로 쓴다. 따라서 허용 차이는 이 합성 문단의 단일 36바이트 줄 레코드에서 원래 꺼져 있던 bit 31이 켜지는 경우로만 한정했다. 전체 본문 비교는 유지한다.
+
+같은 HWP의 독립 무편집 열기와 래퍼의 동일 값 재적용은 원래 바이트를 요구한다. 기존 글꼴 ID로 직접 네이티브 서식을 호출한 대조군은 DocInfo 무변경과 본문 bit 31만 변경을 요구한다. 새 글꼴을 적용하는 본시험에는 기존 DocInfo 전수 비교와 저장·재열기, 체크포인트 Undo·Redo가 그대로 있다. 이 대조군과 수정 표적은 이번 작업에서 컴파일하거나 실행하지 않았다. 공개 HWP 경로 확대는 보류 상태다.

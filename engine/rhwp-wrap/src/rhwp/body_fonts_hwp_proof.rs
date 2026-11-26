@@ -204,6 +204,7 @@ fn g113_hwp_doc_info_oracle_preserves_opaque_records_and_language_order() {
 
 #[test]
 fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
+    use ::rhwp::model::paragraph::LineSeg;
     use super::super::preservation::{copy_section_model, doc_info_can_rebuild, raw_section_can_rebuild};
     use super::{effective_shape_ids, section_model_digest};
     use crate::EditDocumentError;
@@ -271,10 +272,21 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     ).expect("canonical input DocInfo");
     let old_shape_digests: Vec<_> = info.char_shapes.iter().map(record_digest).collect();
 
-    // The only permitted body changes are the shape count and the run references.
+    // This one-line fixture reflows on font formatting. The writer emits the
+    // synthetic row's tag verbatim; no other line metric or flag may change.
     let raw_section = section.raw_stream.as_deref().unwrap();
     let mut records = Record::read_all(raw_section).unwrap();
     assert_eq!(write_records(&records), raw_section);
+    let mut line_records = records.iter_mut().filter(|record| record.tag_id == tags::HWPTAG_PARA_LINE_SEG);
+    let line_record = line_records.next().expect("one stored line");
+    assert!(line_records.next().is_none());
+    assert_eq!(line_record.data.len(), 36);
+    let tag = u32::from_le_bytes(line_record.data[32..36].try_into().unwrap());
+    assert_eq!(tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY, 0);
+    line_record.data[32..36].copy_from_slice(&(tag | LineSeg::TAG_IMPLEMENTATION_PROPERTY).to_le_bytes());
+    let expected_reflow_only = write_records(&records);
+
+    // In addition to that single bit, permit only the shape count and run references.
     let mut shape_records = 0;
     let mut headers = 0;
     for record in &mut records {
@@ -314,6 +326,18 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
         )
     };
     let before = snapshot(&target);
+    let range = TextRange { paragraph, bytes: 3..5 };
+    let mut control = open_document(&original_bytes).unwrap();
+    assert!(snapshot(&control) == before, "untouched HWP open/encode diverged");
+    assert!(!control.set_body_font_ids(range, old_refs).unwrap().changed);
+    assert!(snapshot(&control) == before, "wrapper no-op changed the stored line");
+    let unchanged_properties = serde_json::json!({ "fontIds": old_refs }).to_string();
+    control.inner.core.apply_char_format_native(0, 0, 1, 3, &unchanged_properties).unwrap();
+    let control_copy = open_document(&control.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+    let control_model = control_copy.inner.core.document();
+    assert_eq!(control_model.doc_info.raw_stream, before.1);
+    assert_eq!(control_model.sections[0].raw_stream.as_deref().unwrap(), expected_reflow_only);
+
     let undo = target.checkpoint().unwrap();
     target.inner.atomic_edit(|core| {
         core.document_mut().doc_info.font_faces[language].push(face);

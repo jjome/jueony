@@ -1260,7 +1260,7 @@ mod paper_boundary_tests {
                 assert_eq!(baseline_paragraph.text, "Nested 🍎proof");
                 assert_eq!(baseline_paragraph.line_segs.len(), 1);
                 let before_read = baseline.encode(format).unwrap();
-                let evidence = baseline.nested_top_caption_evidence::<3>(0, &address, false).unwrap();
+                let evidence = baseline.nested_top_caption_evidence(0, &address).unwrap();
                 assert_eq!(evidence.owner, ProjectedTableOwner {
                     anchor: address.anchor, ancestors: vec![TableOwnerStep { control: outer, cell: 0, paragraph: parent }],
                     control: inner,
@@ -1292,13 +1292,13 @@ mod paper_boundary_tests {
                         assert_ne!(id, new_id);
                     }
                     candidate.inner.core.set_document(model);
-                    let observed = candidate.nested_top_caption_evidence::<3>(0, &address, false).unwrap();
+                    let observed = candidate.nested_top_caption_evidence(0, &address).unwrap();
                     assert_eq!((&observed.owner, &observed.text), (&evidence.owner, &evidence.text));
                     match variant {
                         "equivalent-id" => {
                             assert_eq!(observed, evidence);
                             let copy = crate::open_document(&candidate.encode(format).unwrap()).unwrap();
-                            assert_eq!(copy.nested_top_caption_evidence::<3>(0, &address, false).unwrap(), evidence);
+                            assert_eq!(copy.nested_top_caption_evidence(0, &address).unwrap(), evidence);
                         }
                         "color" => assert_ne!(observed.resolved_format, evidence.resolved_format),
                         "width" => assert_ne!(observed.caption_width, evidence.caption_width),

@@ -11,3 +11,8 @@
 - 기존 본문 대조 `window::window_body_style::tests::g038_native_style_order_roundtrips_and_undoes_once` (`--ignored` 없이)
 
 새 GUI 링크와 실제 HWND 실행은 통합 단계에 남겨 둔다.
+
+d4b30fc86e6b15b8645dea9971a347a6382bb65d에서 래퍼 4건 및 시료 내보내기 1건이 통과했다. 메타데이터 전용 래퍼, 앱 라이브러리, 격리 앱 시험은 모두 종료 0이다. 시료 위치는 build/g038-header-direct/menu-fixtures이며 두 파일의 Windows 읽기 전용 속성을 지정했다.
+
+- header-order.hwp SHA-256 9d4a8012d257bff019e964002be56a82b982ed6158f49eb8de7daa6112e9f375
+- header-order.hwpx SHA-256 7fb7a54e077027fe1e034703c6e702576e1bb9e565d16658fc43f1dd8959b830

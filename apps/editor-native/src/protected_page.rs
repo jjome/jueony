@@ -24,7 +24,7 @@ pub struct ProtectedFirstPage {
     height: f64,
     runs: Vec<rhwp_wrap::PageTextRun>,
     #[cfg(feature = "native-isolated-desktop-tests")]
-    paint_weights: std::cell::Cell<(usize, usize)>,
+    paint_fonts: std::cell::Cell<(usize, usize)>,
 }
 
 impl ProtectedFirstPage {
@@ -40,21 +40,21 @@ impl ProtectedFirstPage {
         Ok(Self {
             source, number: page.index + 1, width, height, runs: page.text,
             #[cfg(feature = "native-isolated-desktop-tests")]
-            paint_weights: std::cell::Cell::new((0, 0)),
+            paint_fonts: std::cell::Cell::new((0, 0)),
         })
     }
 
     pub fn page_number(&self) -> u32 { self.number }
 
-    /// The isolated HWND test receipt counts bold draws and selected-font mismatches.
+    /// The isolated HWND test receipt counts bold italic draws and selected-font mismatches.
     #[cfg(feature = "native-isolated-desktop-tests")]
-    pub fn paint_weight_receipt(&self) -> (usize, usize) { self.paint_weights.get() }
+    pub fn paint_font_receipt(&self) -> (usize, usize) { self.paint_fonts.get() }
 
     /// Paint into a dedicated client window owned by the current UI thread.
     /// The original file is revalidated on every paint, including redraws.
     pub fn paint(&self, window: HWND) -> Result<usize, FileError> {
         #[cfg(feature = "native-isolated-desktop-tests")]
-        self.paint_weights.set((0, 0));
+        self.paint_fonts.set((0, 0));
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
         let mut process = 0;
         let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
@@ -95,8 +95,9 @@ impl ProtectedFirstPage {
                     rhwp_wrap::FontWeight::Regular => FW_NORMAL,
                     rhwp_wrap::FontWeight::Bold => FW_BOLD,
                 };
+                let italic = u32::from(run.font_slant == rhwp_wrap::FontSlant::Italic);
                 let font = unsafe {
-                    CreateFontW(height, 0, 0, 0, weight.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
+                    CreateFontW(height, 0, 0, 0, weight.0 as i32, italic, 0, 0, DEFAULT_CHARSET,
                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, 0, PCWSTR::null())
                 };
                 let object = HGDIOBJ(font.0);
@@ -112,10 +113,11 @@ impl ProtectedFirstPage {
                                 let mut selected = LOGFONTW::default();
                                 let size = size_of::<LOGFONTW>() as i32;
                                 let read = GetObjectW(GetCurrentObject(dc, OBJ_FONT), size, Some((&raw mut selected).cast()));
-                                let (bold, mismatches) = self.paint_weights.get();
-                                let bold_draw = usize::from(weight == FW_BOLD && read == size && selected.lfWeight == FW_BOLD.0 as i32);
-                                let mismatch = usize::from(read != size || selected.lfWeight != weight.0 as i32);
-                                self.paint_weights.set((bold + bold_draw, mismatches + mismatch));
+                                let (bold_italic, mismatches) = self.paint_fonts.get();
+                                let matches = read == size && selected.lfWeight == weight.0 as i32
+                                    && u32::from(selected.lfItalic) == italic;
+                                let bold_italic_draw = usize::from(matches && weight == FW_BOLD && italic != 0);
+                                self.paint_fonts.set((bold_italic + bold_italic_draw, mismatches + usize::from(!matches)));
                             }
                         }
                         SelectObject(dc, previous);

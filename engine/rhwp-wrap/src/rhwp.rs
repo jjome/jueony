@@ -2083,18 +2083,18 @@ fn protected_selected_page_projects_only_requested_body_in_both_formats() {
     document.insert_page_break(TextPosition { paragraph, byte: first.len() }).unwrap();
     document.set_body_character_format(crate::TextRange {
         paragraph: BodyParagraph { paragraph: 1, ..paragraph }, bytes: 0..last.len(),
-    }, crate::CharacterFormat { weight: Some(crate::FontWeight::Bold), slant: None }).unwrap();
+    }, crate::CharacterFormat { weight: Some(crate::FontWeight::Bold), slant: Some(crate::FontSlant::Italic) }).unwrap();
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let plain = document.encode(format).unwrap();
         let source = crate::open_document(&plain).unwrap();
         let protected = source.encode_password_protected_copy(format, &password).unwrap();
-        for (index, expected, excluded, weight) in [
-            (0, first, last, crate::FontWeight::Regular),
-            (1, last, first, crate::FontWeight::Bold),
+        for (index, expected, excluded, weight, slant) in [
+            (0, first, last, crate::FontWeight::Regular, crate::FontSlant::Upright),
+            (1, last, first, crate::FontWeight::Bold, crate::FontSlant::Italic),
         ] {
             let page = password_protected_page(&protected, format, &password, index).unwrap().unwrap();
             assert_eq!(page.index, index);
-            assert!(page.text.iter().any(|run| run.text.contains(expected) && run.font_weight == weight));
+            assert!(page.text.iter().any(|run| run.text.contains(expected) && run.font_weight == weight && run.font_slant == slant));
             assert!(!page.text.iter().any(|run| run.text.contains(excluded)));
         }
         assert!(password_protected_page(&protected, format, &password, 2).unwrap().is_none());

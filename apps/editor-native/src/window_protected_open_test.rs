@@ -1,5 +1,5 @@
 use super::*;
-use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_WEIGHTS, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE}};
+use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE}};
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -194,8 +194,8 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         eprintln!("protected-open modal-matched shell={} step={} observations={:?}",
             DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
         if let Step::Preview { number, .. } = step {
-            let (bold, mismatches) = PROTECTED_PAGE_WEIGHTS.get();
-            driver.valid &= mismatches == 0 && (*number != 2 || bold > 0);
+            let (bold_italic, mismatches) = PROTECTED_PAGE_FONTS.get();
+            driver.valid &= mismatches == 0 && (*number != 2 || bold_italic > 0);
         }
         let button = match step {
             Step::Password(action) => {
@@ -353,7 +353,8 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
                 bytes: 0.."둘째본문".len(),
             },
             format: jueony_editor_native::CharacterFormat {
-                weight: Some(jueony_editor_native::FontWeight::Bold), slant: None,
+                weight: Some(jueony_editor_native::FontWeight::Bold),
+                slant: Some(jueony_editor_native::FontSlant::Italic),
             },
         }).unwrap()
     } else { with_text };
@@ -406,7 +407,7 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
             Step::Message { title: "Jueony", expected: "다른 프로그램에서 파일을 변경했습니다", button: IDOK.0 },
         ], Some((protected.clone(), displaced.clone())));
         assert_eq!(PROTECTED_PAGE_PAINTED.get(), 0);
-        assert_eq!(PROTECTED_PAGE_WEIGHTS.get(), (0, 0));
+        assert_eq!(PROTECTED_PAGE_FONTS.get(), (0, 0));
         assert_eq!(fs::read(displaced).unwrap(), cipher);
         assert_preserved();
         command(hwnd, MenuCommand::Undo);

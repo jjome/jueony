@@ -12,6 +12,16 @@ mod stored_sum_probe {
     use ::rhwp::model::raw_provenance::record_digest;
 
     #[test]
+    fn n009_stored_sum_accepts_one_direct_cell_without_widening_the_grammar() {
+        for expression in ["=SUM(A2)", "=SUM(AA12)", "=SUM(A1:A2)"] {
+            assert!(direct_sum_reference(expression), "{expression}");
+        }
+        for expression in ["=SUM(A0)", "=SUM(A2,A3)", "=SUM(A2+1)", "=SUM(A3:A2)", "=SUM(Sheet1!A2)"] {
+            assert!(!direct_sum_reference(expression), "{expression}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires a local HWP path list in JUEONY_N009_HWP_INPUTS"]
     fn n009_refresh_stored_sum_witness_corpus() {
         use ::rhwp::model::control::FieldType;
@@ -236,7 +246,7 @@ impl EngineDocument {
         let (index, field, text) = self.stored_formula_field(source)?;
         let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
-        if stored != text || !forward_sum_range(expression) {
+        if stored != text || !direct_sum_reference(expression) {
             return None;
         }
         let anchor = source.table.anchor;
@@ -340,9 +350,9 @@ impl EngineDocument {
     }
 }
 
-fn forward_sum_range(expression: &str) -> bool {
-    let Some((first, last)) = expression.strip_prefix("=SUM(")
-        .and_then(|range| range.strip_suffix(')')).and_then(|range| range.split_once(':'))
+fn direct_sum_reference(expression: &str) -> bool {
+    let Some(reference) = expression.strip_prefix("=SUM(")
+        .and_then(|range| range.strip_suffix(')'))
     else { return false };
     let address = |cell: &str| {
         let boundary = cell.bytes().take_while(u8::is_ascii_uppercase).count();
@@ -355,7 +365,11 @@ fn forward_sum_range(expression: &str) -> bool {
         })?;
         Some((row.parse::<u16>().ok().filter(|&row| row != 0)?, column))
     };
-    matches!((address(first), address(last)), (Some((r1, c1)), Some((r2, c2))) if r1 <= r2 && c1 <= c2)
+    match reference.split_once(':') {
+        Some((first, last)) => matches!((address(first), address(last)),
+            (Some((r1, c1)), Some((r2, c2))) if r1 <= r2 && c1 <= c2),
+        None => address(reference).is_some(),
+    }
 }
 
 fn mask_targets(section: &mut Section, address: TableAddress, plan: &[(CellParagraph, String)]) -> Option<()> {

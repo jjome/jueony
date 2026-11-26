@@ -55,11 +55,11 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
         set_institutional_policy_fixture(Some(policy.into_os_string()));
         let invoke = || menu(owner, MenuCommand::ModelStoredSum);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            for scenario in ["apply", "dependent", "invalid", "readonly", "deny-send", "decline", "forged", "duplicate",
+            for scenario in ["apply", "apply-single-cell", "dependent", "invalid", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
                 "late-workspace", "late-revision", "late-protection", "late-lock"]
             {
-                if format == DocumentFormat::Hwp && scenario != "apply" { continue; }
+                if format == DocumentFormat::Hwp && !matches!(scenario, "apply" | "apply-single-cell") { continue; }
                 switch(original_workspace);
                 let mut seed = jueony_editor_native::open();
                 let blank = seed.create_document().unwrap();
@@ -67,7 +67,9 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
                 let mut version = seed.insert_table(blank, at, 3, 3).unwrap();
                 let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-                let formula = "=SUM(A1:A2)";
+                let single = matches!(scenario, "apply-single-cell" | "late-selection");
+                let (formula, stored, calculated) = if single { ("=SUM(A2)", "4.00", "40.00") }
+                    else { ("=SUM(A1:A2)", "6.00", "42.00") };
                 for (address, replacement) in [(cell(0, 0), "2"), (cell(1, 0), "4"),
                     (cell(0, 2), "오른쪽보존"), (cell(2, 2), "이웃보존")] {
                     version = seed.replace_cell_text(ReplaceCellText {
@@ -89,10 +91,10 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
                 let path = root.join(format!("{scenario}.{ext}"));
                 fs::write(&path, &bytes).unwrap();
                 let loaded = seed.open_file(path.clone()).unwrap();
-                assert_eq!(seed.stored_formula_parts(loaded, cell(0, 1)), Some((formula, "%.2f", "6.00")));
+                assert_eq!(seed.stored_formula_parts(loaded, cell(0, 1)), Some((formula, "%.2f", stored)));
                 if format == DocumentFormat::Hwpx && scenario != "dependent" {
                     let plan = seed.preview_stored_sum_refresh(loaded, cell(0, 1)).expect("fixture must contain a refreshable saved SUM");
-                    assert_eq!((plan.stored(), plan.calculated()), ("6.00", "42.00"));
+                    assert_eq!((plan.stored(), plan.calculated()), (stored, calculated));
                 }
                 println!("{ext}/{scenario}: fixture verified");
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -150,13 +152,13 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
                 assert_eq!(payload["tools"][0]["name"], "refresh_stored_sum");
                 assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
                 assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
-                for local in [formula, "42.00", "6.00", "2열", "오른쪽보존", "이웃보존"] {
+                for local in [formula, calculated, stored, "2열", "오른쪽보존", "이웃보존"] {
                     assert!(!payload.to_string().contains(local));
                 }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
                 if scenario == "result-workspace" { switch(other_workspace); }
-                let apply = scenario == "apply";
+                let apply = matches!(scenario, "apply" | "apply-single-cell");
                 let approve = apply || scenario.starts_with("late-");
                 REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
@@ -167,8 +169,8 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
                 assert_eq!(REVIEW_ACTION.take().is_some(), rejected_reply);
                 if !rejected_reply {
                     let [_, old, new] = OBSERVED.take().unwrap();
-                    assert!(old.contains(formula) && old.contains("6.00") && old.contains("2열"));
-                    assert!(new.contains(formula) && new.contains("42.00") && new.contains("2열"));
+                    assert!(old.contains(formula) && old.contains(stored) && old.contains("2열"));
+                    assert!(new.contains(formula) && new.contains(calculated) && new.contains("2열"));
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
@@ -217,23 +219,23 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
                 let has = |text: &str| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == text);
                 if apply {
                     assert_eq!(current().revision, before.revision + 1);
-                    assert!(has("42.00") && !has("6.00"));
+                    assert!(has(calculated) && !has(stored));
                     menu(owner, MenuCommand::Undo);
-                    assert!(has("6.00") && !has("42.00"));
+                    assert!(has(stored) && !has(calculated));
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                     menu(owner, MenuCommand::Redo);
-                    let output = dir.path().join("approved.hwpx");
+                    let output = dir.path().join(format!("approved-{scenario}.hwpx"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let version = reopened.open_file(output).unwrap();
-                    assert_eq!(reopened.stored_formula_parts(version, cell(0, 1)), Some((formula, "%.2f", "42.00")));
+                    assert_eq!(reopened.stored_formula_parts(version, cell(0, 1)), Some((formula, "%.2f", calculated)));
                     for (address, value) in [(cell(0, 0), "2"), (cell(1, 0), "40"),
                         (cell(0, 2), "오른쪽보존"), (cell(2, 2), "이웃보존")] {
                         assert_eq!(reopened.cell_paragraph(version, address), Ok(value));
                     }
                 } else {
                     assert_eq!(current(), captured);
-                    assert!(!has("42.00"));
+                    assert!(!has(calculated));
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(current(), captured);
                 }

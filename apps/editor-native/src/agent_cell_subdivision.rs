@@ -131,11 +131,11 @@ impl SubdivisionSelection {
         Ok(())
     }
 
-    pub(crate) fn hwp_horizontal(self, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
-        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!(columns, 2 | 3) {
+    pub(crate) fn hwp_subdivision(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
+        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!((rows, columns), (1, 2 | 3) | (2, 1)) {
             return Err(AgentEditError::InvalidRange);
         }
-        Ok(SubdivisionTarget { selection: self, rows: 1, columns })
+        Ok(SubdivisionTarget { selection: self, rows, columns })
     }
 
     pub(crate) fn bounded_grid(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {

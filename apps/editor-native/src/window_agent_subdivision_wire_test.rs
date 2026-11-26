@@ -401,15 +401,20 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
 
 #[test]
 fn native_openai_n005_hwp_1x2() {
-    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x2", || run_hwp_subdivision(2));
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x2", || run_hwp_subdivision(1, 2));
 }
 
 #[test]
 fn native_openai_n005_hwp_1x3() {
-    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x3", || run_hwp_subdivision(3));
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x3", || run_hwp_subdivision(1, 3));
 }
 
-fn run_hwp_subdivision(columns: u16) {
+#[test]
+fn native_openai_n005_hwp_2x1() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_2x1", || run_hwp_subdivision(2, 1));
+}
+
+fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
     let owner = window.hwnd;
@@ -447,13 +452,34 @@ fn run_hwp_subdivision(columns: u16) {
             replacement: value,
         }).unwrap().version;
     }
+    let target = CellParagraph { table: first.table, row: 0, column: 0, paragraph: 0 };
+    let mut vertical_rejects = Vec::new();
+    if rows == 2 {
+        let (width, _) = editor.table_cell_size(version, target).unwrap();
+        version = editor.set_table_cell_size(version, target, (width, PageLength(1801))).unwrap();
+        let short = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let short = editor.open_document(&short).unwrap();
+        let short = editor.set_cell_vertical_alignment(short, target, jueony_editor_native::CellVerticalAlignment::Top).unwrap();
+        vertical_rejects.push(("short-rendered-row", editor.encode_document(short, DocumentFormat::Hwp).unwrap(), target, false));
+        let long = "한😀 글자 잘림 확인 ".repeat(6);
+        let crowded = editor.replace_cell_text(ReplaceCellText {
+            version: short, range: CellTextRange { paragraph: target, bytes: 0.."한😀".len() },
+            replacement: &long,
+        }).unwrap().version;
+        vertical_rejects.push(("would-clip", editor.encode_document(crowded, DocumentFormat::Hwp).unwrap(), target, false));
+
+        version = editor.set_table_cell_size(version, target, (width, PageLength(9001))).unwrap();
+        let centered = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let tall = editor.open_document(&centered).unwrap();
+        vertical_rejects.push(("centered-retained-text", centered, target, false));
+        version = editor.set_cell_vertical_alignment(tall, target, jueony_editor_native::CellVerticalAlignment::Top).unwrap();
+    }
     let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
     let initial = editor.open_document(&original).unwrap();
     let old_layout = editor.page_layout(initial, 0..1).unwrap();
-    let target = CellParagraph { table: first.table, row: 0, column: 0, paragraph: 0 };
-    assert_eq!(editor.subdivide_body_cell(initial, target, 2, 1), Err(jueony_editor_native::DocumentError::Unsupported));
+    assert_eq!(editor.subdivide_body_cell(initial, target, 3, 1), Err(jueony_editor_native::DocumentError::Unsupported));
     let writable = editor.open_document(&original).unwrap();
-    let result = editor.subdivide_body_cell(writable, target, 1, columns);
+    let result = editor.subdivide_body_cell(writable, target, rows, columns);
     assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
     let body_end = (1..=10).map(|index| Paragraph { section: 0, index })
         .find(|&p| editor.paragraph(version, p) == Ok("본문 증거")).unwrap();
@@ -484,7 +510,12 @@ fn run_hwp_subdivision(columns: u16) {
             rejected.push((case, editor.encode_document(set, DocumentFormat::Hwp).unwrap(), cell, false));
         }
     }
-    let command = if columns == 3 { MenuCommand::ModelSubdivideThirds } else { MenuCommand::ModelSubdivideWide };
+    rejected.extend(vertical_rejects);
+    let command = match (rows, columns) {
+        (2, 1) => MenuCommand::ModelSubdivideTall,
+        (1, 3) => MenuCommand::ModelSubdivideThirds,
+        _ => MenuCommand::ModelSubdivideWide,
+    };
     for (case, bytes, cell, merged) in rejected {
         let path = scratch.path().join(format!("{case}.hwp"));
         std::fs::write(&path, &bytes).unwrap();
@@ -497,7 +528,7 @@ fn run_hwp_subdivision(columns: u16) {
         let v = state.preview.borrow().page_with_version().unwrap().0;
         let code = editor.open_document(&bytes).unwrap();
         let serialized = editor.encode_document(code, DocumentFormat::Hwp).unwrap();
-        assert_eq!(editor.subdivide_body_cell(code, cell, 1, columns), Err(jueony_editor_native::DocumentError::Unsupported), "{case}");
+        assert_eq!(editor.subdivide_body_cell(code, cell, rows, columns), Err(jueony_editor_native::DocumentError::Unsupported), "{case}");
         assert!(matches!(editor.undo(code), Err(jueony_editor_native::DocumentError::HistoryUnavailable)));
         assert_eq!(editor.encode_document(code, DocumentFormat::Hwp).unwrap(), serialized);
         menu(owner, command);
@@ -515,14 +546,14 @@ fn run_hwp_subdivision(columns: u16) {
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let before = stamp();
         let invoke = || menu(owner, command);
-        let dimensions = format!("1x{columns}");
+        let dimensions = format!("{rows}x{columns}");
         if case == "manual" {
             for unsupported in [MenuCommand::ModelSubdivideVerticalThirds, MenuCommand::ModelSubdivideBoundedGrid] {
                 menu(owner, unsupported);
                 assert!(!state.model_session.has_request());
                 assert_eq!(stamp(), before);
             }
-            for (value, accept) in [("2x1", true), (dimensions.as_str(), false)] {
+            for (value, accept) in [("3x1", true), (dimensions.as_str(), false)] {
                 assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
                 assert_eq!(stamp(), before);
             }
@@ -574,7 +605,7 @@ fn run_hwp_subdivision(columns: u16) {
                 unsafe { let _ = KillTimer(Some(owner), 127); }
                 assert!(REVIEW_ACTION.take().is_none());
                 let [_, _, description] = OBSERVED.take().unwrap();
-                assert!(description.contains(&format!("1행 × {columns}열")));
+                assert!(description.contains(&format!("{rows}행 × {columns}열")));
                 let mut message = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, accept);
@@ -598,17 +629,38 @@ fn run_hwp_subdivision(columns: u16) {
                 .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, 0)).unwrap();
             let units = |value: f64| (value * 75.0).round() as i64;
             let width = units(old_cell.bounds.width);
-            for column in 0..columns {
-                let part = layout.pages[0].table_cells.iter()
-                    .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, column)).unwrap();
-                assert_eq!(units(part.bounds.width), width / i64::from(columns)
-                    + if column == 0 { width % i64::from(columns) } else { 0 });
-                assert_eq!(part.bounds.height, old_cell.bounds.height);
-                if column != 0 {
-                    assert_eq!(editor.cell_paragraph(after, CellParagraph { column, ..target }), Ok(""));
+            if rows == 2 {
+                let part = |row| layout.pages[0].table_cells.iter()
+                    .find(|cell| (cell.table, cell.row, cell.column) == (first.table, row, 0)).unwrap().bounds;
+                let (a, b) = (part(0), part(1));
+                assert_eq!((units(a.width), units(b.width)), (width, width));
+                assert_eq!(units(a.y), units(old_cell.bounds.y));
+                assert_eq!(units(a.y + a.height), units(b.y));
+                assert_eq!(units(b.y + b.height), units(old_cell.bounds.y + old_cell.bounds.height));
+                assert_eq!(editor.cell_paragraph(after, CellParagraph { row: 1, ..target }), Ok(""));
+                // The adjacent cell spans both new rows. Its rendered value and
+                // character formatting must stay at the original location.
+                for value in ["한😀", "옆"] {
+                    let rendered = |page: &jueony_editor_native::DocumentPage| {
+                        let run = page.text.iter().find(|run| run.text == value).unwrap();
+                        (run.bounds, run.font_weight, run.font_size, run.font_slant, run.underline)
+                    };
+                    assert_eq!(rendered(&layout.pages[0]), rendered(&old_layout.pages[0]));
                 }
+                assert_eq!(editor.cell_paragraph(after, CellParagraph { row: 2, ..target }), Ok("아래"));
+            } else {
+                for column in 0..columns {
+                    let part = layout.pages[0].table_cells.iter()
+                        .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, column)).unwrap();
+                    assert_eq!(units(part.bounds.width), width / i64::from(columns)
+                        + if column == 0 { width % i64::from(columns) } else { 0 });
+                    assert_eq!(part.bounds.height, old_cell.bounds.height);
+                    if column != 0 {
+                        assert_eq!(editor.cell_paragraph(after, CellParagraph { column, ..target }), Ok(""));
+                    }
+                }
+                assert_eq!(editor.cell_paragraph(after, CellParagraph { column: columns, ..target }), Ok("옆"));
             }
-            assert_eq!(editor.cell_paragraph(after, CellParagraph { column: columns, ..target }), Ok("옆"));
             assert_eq!(editor.cell_paragraph(after, CellParagraph { table: second.table, ..target }), Ok("이웃 표"));
             menu(owner, MenuCommand::Undo);
             let output = scratch.path().join(format!("{case}-undo.hwp"));

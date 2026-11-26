@@ -3437,9 +3437,9 @@ impl Preview {
     }
 
     pub(crate) fn capture_hwp_subdivision(
-        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope, columns: u16,
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope, rows: u16, columns: u16,
     ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
-        let target = self.capture_hwp_subdivision_selection(scope)?.hwp_horizontal(columns)?;
+        let target = self.capture_hwp_subdivision_selection(scope)?.hwp_subdivision(rows, columns)?;
         target.check_supported(&self.editor, self.version)?;
         Ok(target)
     }
@@ -3516,19 +3516,19 @@ impl Preview {
     }
 
     pub(crate) fn apply_manual_hwp_subdivision(
-        &mut self, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection, columns: u16,
+        &mut self, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection, rows: u16, columns: u16,
     ) -> Result<(), AgentEditError> {
-        let sealed = selection.hwp_horizontal(columns)?;
+        let sealed = selection.hwp_subdivision(rows, columns)?;
         self.verify_agent_subdivision_target(&sealed)?;
         let target = self.subdivision_target_in_format(DocumentFormat::Hwp).ok_or(AgentEditError::ChangedContext)?;
-        self.subdivide_selected_body_cell(target, 1, columns).map_err(AgentEditError::Engine)
+        self.subdivide_selected_body_cell(target, rows, columns).map_err(AgentEditError::Engine)
     }
 
     pub(crate) fn subdivide_selected_body_cell(
         &mut self, target: (DocumentVersion, CellTextPosition), rows: u16, columns: u16,
     ) -> Result<(), DocumentError> {
         let format = self.preferred_format();
-        if format == DocumentFormat::Hwp && !matches!((rows, columns), (1, 2 | 3)) {
+        if format == DocumentFormat::Hwp && !matches!((rows, columns), (1, 2 | 3) | (2, 1)) {
             return Err(DocumentError::Unsupported);
         }
         if self.subdivision_target_in_format(format) != Some(target) {

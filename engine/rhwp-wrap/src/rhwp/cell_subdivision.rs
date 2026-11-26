@@ -22,7 +22,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, super::Control::Table(_))).count();
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
-            || (hwp && !matches!((rows, columns), (1, 2 | 3))) || document.sections.len() != 1
+            || (hwp && !matches!((rows, columns), (1, 2 | 3) | (2, 1))) || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
             || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
@@ -40,13 +40,14 @@ impl EngineDocument {
         let index = source.cell_index_at(row, column).ok_or(InvalidRange)?;
         let cell = &source.cells[index];
         if (cell.row, cell.col) != (row, column) || cell.paragraphs.len() != 1
+            || (hwp && rows == 2 && cell.vertical_align != ::rhwp::model::table::VerticalAlign::Top)
             || (hwp && !cell.raw_list_extra.is_empty() && !(cell.raw_list_extra.len() == 13
                 && cell.raw_list_extra[..4] == cell.width.to_le_bytes()
                 && cell.raw_list_extra[4..].iter().all(|&byte| byte == 0)))
             || i64::from(cell.width / u32::from(columns)) < 200.max(i64::from(cell.padding.left) + i64::from(cell.padding.right) + 1)
             // Horizontal HWP subdivision leaves the row track unchanged. Its stored minimum can exclude
             // the text height, which is checked against the visible cell below.
-            || (!hwp && i64::from(cell.height / u32::from(rows))
+            || ((!hwp || rows > 1) && i64::from(cell.height / u32::from(rows))
                 < 200.max(i64::from(cell.padding.top) + i64::from(cell.padding.bottom) + 1))
         {
             return Err(UnsupportedContent);
@@ -81,7 +82,7 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             if let Some(proof) = &hwp_proof {
-                proof.verify(core, address, row, column, columns - 1)?;
+                proof.verify(core, address, row, column, (rows - 1, columns - 1))?;
             }
             Ok(())
         })
@@ -195,8 +196,9 @@ fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, colu
 type RawRecord = (u16, u16, Vec<u8>);
 type VisibleBox = [i64; 4];
 
-#[derive(PartialEq, Eq, Default)]
+#[derive(Default)]
 struct HwpSubdivisionLayout {
+    target_cells: Vec<VisibleBox>,
     tables: Vec<VisibleBox>,
     cells: Vec<(u16, u16, VisibleBox)>,
     text: Vec<(String, VisibleBox, Option<u32>, Option<u16>)>,
@@ -234,17 +236,31 @@ impl HwpSubdivisionProof {
             table_ordinal,
             untouched: hwp_records_outside_table(section, table_ordinal)?,
             caret: hwp_caret(core),
-            layout: hwp_subdivision_layout(core, address, row, column, 0)?,
+            layout: hwp_subdivision_layout(core, address, row, column, (0, 0))?,
         })
     }
 
-    fn verify(&self, core: &DocumentCore, address: TableAddress, row: u16, column: u16, inserted_columns: u16) -> Result<(), EditDocumentError> {
+    fn verify(&self, core: &DocumentCore, address: TableAddress, row: u16, column: u16, inserted: (u16, u16)) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, UnsupportedContent};
         let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+        let actual = hwp_subdivision_layout(core, address, row, column, inserted)?;
         if !output.content_loss().is_empty() || hwp_caret(core) != self.caret
-            || hwp_subdivision_layout(core, address, row, column, inserted_columns)? != self.layout
+            || self.layout.tables != actual.tables || self.layout.cells != actual.cells || self.layout.text != actual.text
         {
             return Err(UnsupportedContent);
+        }
+        if inserted.0 == 1 {
+            let [[left, top, right, bottom]] = self.layout.target_cells.as_slice() else { return Err(UnsupportedContent) };
+            let [first, second] = actual.target_cells.as_slice() else { return Err(UnsupportedContent) };
+            // Compare rounded edges, not independently rounded heights. The stored
+            // odd unit and layout rounding can put the shared edge one unit off center.
+            if first != &[*left, *top, *right, second[1]]
+                || second != &[*left, first[3], *right, *bottom]
+                || first[3] <= *top || first[3] >= *bottom
+                || ((first[3] - top) - (bottom - second[1])).abs() > 2
+            {
+                return Err(UnsupportedContent);
+            }
         }
         let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
         let section = &saved.core.document().sections[address.anchor.section];
@@ -287,10 +303,10 @@ fn hwp_records_outside_table(
 }
 
 fn hwp_subdivision_layout(
-    core: &DocumentCore, address: TableAddress, row: u16, column: u16, inserted_columns: u16,
+    core: &DocumentCore, address: TableAddress, row: u16, column: u16, inserted: (u16, u16),
 ) -> Result<HwpSubdivisionLayout, EditDocumentError> {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
-    fn visit(node: &RenderNode, address: TableAddress, row: u16, column: u16, inserted_columns: u16,
+    fn visit(node: &RenderNode, address: TableAddress, row: u16, column: u16, inserted: (u16, u16),
         target: bool, out: &mut HwpSubdivisionLayout) {
         if !node.visible || node.editor_only { return; }
         let b = node.bbox;
@@ -303,10 +319,13 @@ fn hwp_subdivision_layout(
                     && table.para_index == Some(address.anchor.paragraph) && table.control_index == Some(address.control);
             }
             RenderNodeType::TableCell(cell) if target => {
-                let cut_end = column + inserted_columns;
-                if cell.row != row || !(column..=cut_end).contains(&cell.col) {
-                    let before_column = if cell.col > cut_end { cell.col - inserted_columns } else { cell.col };
-                    out.cells.push((cell.row, before_column, bounds));
+                let (row_end, column_end) = (row + inserted.0, column + inserted.1);
+                if (row..=row_end).contains(&cell.row) && (column..=column_end).contains(&cell.col) {
+                    out.target_cells.push([b.x, b.y, b.x + b.width, b.y + b.height].map(|v| (v * 75.0).round() as i64));
+                } else {
+                    let before_row = if cell.row > row_end { cell.row - inserted.0 } else { cell.row };
+                    let before_column = if cell.col > column_end { cell.col - inserted.1 } else { cell.col };
+                    out.cells.push((before_row, before_column, bounds));
                 }
             }
             RenderNodeType::TextRun(run) if !run.text.is_empty() => {
@@ -314,10 +333,10 @@ fn hwp_subdivision_layout(
             }
             _ => {}
         }
-        for child in &node.children { visit(child, address, row, column, inserted_columns, target, out); }
+        for child in &node.children { visit(child, address, row, column, inserted, target, out); }
     }
     let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
     let mut result = HwpSubdivisionLayout::default();
-    visit(&tree.root, address, row, column, inserted_columns, false, &mut result);
+    visit(&tree.root, address, row, column, inserted, false, &mut result);
     Ok(result)
 }

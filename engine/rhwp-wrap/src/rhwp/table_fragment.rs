@@ -368,33 +368,111 @@ mod tests {
     use crate::{CellCharacterFormat, DocumentEdit, TablePageBreak, TextRange};
     const WIDTH: PageLength = PageLength(21_500);
 
+    fn g114_table_cut_fixture(format: DocumentFormat) -> (Document, TableAddress) {
+        let mut baseline = canonical_blank(format).unwrap();
+        let mut at = START;
+        for (index, text) in ["앞 문단🙂", "", "뒤 문단"].into_iter().enumerate() {
+            baseline.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph: at.paragraph, bytes: 0..0 },
+                replacement: text,
+            }).unwrap();
+            if index < 2 {
+                at = baseline.apply(DocumentEdit::SplitParagraph {
+                    at: TextPosition { paragraph: at.paragraph, byte: text.len() },
+                }).unwrap().insertion_end.unwrap();
+            }
+        }
+        let blank = TextPosition { paragraph: BodyParagraph { paragraph: 1, ..FIRST }, byte: 0 };
+        let mut source = open_document(&baseline.encode(format).unwrap()).unwrap();
+        let table = source.insert_table_with_width(blank, 2, 2, WIDTH).unwrap().table;
+        for (slot, text) in SLOTS.into_iter().zip(["한🙂", "둘", "셋", "넷"]) {
+            source.replace_cell_text(CellTextRange {
+                paragraph: cell(table, slot), bytes: 0..0,
+            }, text).unwrap();
+        }
+        (source, table)
+    }
+
+    #[test]
+    fn g114_hwpx_table_cut_preserves_early_explicit_paragraph_reference_in_scratch() {
+        check_hwpx_table_cut_reference("앞 문단🙂", true);
+    }
+
+    #[test]
+    fn g114_hwpx_table_cut_detects_shifted_explicit_paragraph_reference_in_scratch() {
+        check_hwpx_table_cut_reference("뒤 문단", false);
+    }
+
+    fn check_hwpx_table_cut_reference(text: &str, same_id: bool) {
+        use ::rhwp::model::document::Document as EngineModel;
+        // The synthetic extension explicitly references XML p@id, unlike the
+        // standard settings.xml caret, whose paraIDRef is a body-list ordinal.
+        const PART: &str = "Scripts/g114-paragraph-reference.xml";
+        let format = DocumentFormat::Hwpx;
+        let paragraphs = |model: &EngineModel| {
+            model.sections[0].paragraphs.iter().map(|paragraph| {
+                let raw_id = paragraph.raw_header_extra[6..10].try_into().unwrap();
+                (u32::from_le_bytes(raw_id), paragraph.text.clone())
+            }).collect::<Vec<_>>()
+        };
+        let id_of = |body: &[(u32, String)]| {
+            let ids: Vec<_> = body.iter().filter_map(|(id, value)| (value == text).then_some(*id)).collect();
+            let [id] = ids.as_slice() else { panic!("expected one explicit reference target") };
+            *id
+        };
+        let (seed, table) = g114_table_cut_fixture(format);
+        let mut seed = open_document(&seed.encode(format).unwrap()).unwrap();
+        let id = id_of(&paragraphs(seed.inner.core.document()));
+        let reference = format!(r#"<g:reference xmlns:g="urn:jueony:test:g114" paragraphId="{id}"/>"#).into_bytes();
+        seed.inner.core.document_mut().hwpx_aux_entries.push((PART.to_owned(), reference.clone()));
+        let input = seed.encode(format).unwrap();
+        let mut source = open_document(&input).unwrap();
+        let before = source.encode(format).unwrap();
+        let before_model = source.inner.core.document();
+        let before_paragraphs = paragraphs(before_model);
+        assert_eq!(id_of(&before_paragraphs), id);
+        assert_eq!(before_paragraphs.iter().filter(|(value, _)| *value == id).count(), 1);
+        assert_eq!(before_model.hwpx_aux_entry(PART), Some(reference.as_slice()));
+        let fragment = source.extract_plain_table_fragment(table).unwrap();
+        assert!(source.prepare_plain_table_cut(table).is_err());
+        assert!(source.remove_plain_table_for_cut(table, &fragment).is_err());
+        assert_eq!(source.encode(format).unwrap(), before);
+
+        let mut scratch = open_document(&input).unwrap();
+        scratch.inner.core.delete_table_control_native(
+            table.anchor.section, table.anchor.paragraph, table.control,
+        ).unwrap();
+        scratch.inner.core.document_mut().sections[0].paragraphs[table.anchor.paragraph]
+            .control_mask &= !0x800;
+        let reopened = open_document(&scratch.encode(format).unwrap()).unwrap();
+        let after_model = reopened.inner.core.document();
+        let after_paragraphs = paragraphs(after_model);
+        assert_eq!(after_model.hwpx_aux_entry(PART), Some(reference.as_slice()));
+        assert_eq!(after_paragraphs.iter().map(|(_, text)| text).collect::<Vec<_>>(),
+            before_paragraphs.iter().map(|(_, text)| text).collect::<Vec<_>>());
+        assert!(reopened.tables_in_paragraph(table.anchor).unwrap().is_empty());
+        let new_id = id_of(&after_paragraphs);
+        let resolves = after_paragraphs.iter().filter(|(value, _)| *value == id).collect::<Vec<_>>();
+        if same_id {
+            assert_eq!(new_id, id);
+            assert_eq!(resolves.len(), 1);
+            assert_eq!(resolves[0].1, text);
+        } else {
+            assert_ne!(new_id, id);
+            assert!(resolves.iter().all(|(_, value)| value != text));
+        }
+        println!("explicit XML paragraph reference {id} -> {new_id}; preserved target={same_id}");
+        assert_eq!(source.encode(format).unwrap(), before);
+    }
+
     #[test]
     fn g114_native_table_removal_preservation_probe() {
         use crate::rhwp::preservation::{copy_section_model, document_resource_state, other_section_state};
         use ::rhwp::model::raw_provenance::section_model_digest;
 
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let mut baseline = canonical_blank(format).unwrap();
-            let mut at = START;
-            for (index, text) in ["앞 문단🙂", "", "뒤 문단"].into_iter().enumerate() {
-                baseline.apply(DocumentEdit::ReplaceText {
-                    range: TextRange { paragraph: at.paragraph, bytes: 0..0 },
-                    replacement: text,
-                }).unwrap();
-                if index < 2 {
-                    at = baseline.apply(DocumentEdit::SplitParagraph {
-                        at: TextPosition { paragraph: at.paragraph, byte: text.len() },
-                    }).unwrap().insertion_end.unwrap();
-                }
-            }
-            let blank = TextPosition { paragraph: BodyParagraph { paragraph: 1, ..FIRST }, byte: 0 };
-            let mut source = open_document(&baseline.encode(format).unwrap()).unwrap();
-            let table = source.insert_table_with_width(blank, 2, 2, WIDTH).unwrap().table;
-            for (slot, text) in SLOTS.into_iter().zip(["한🙂", "둘", "셋", "넷"]) {
-                source.replace_cell_text(CellTextRange {
-                    paragraph: cell(table, slot), bytes: 0..0,
-                }, text).unwrap();
-            }
+            let (source, table) = g114_table_cut_fixture(format);
+            let blank = TextPosition { paragraph: table.anchor, byte: 0 };
             let source_bytes = source.encode(format).unwrap();
             let source = open_document(&source_bytes).unwrap();
             let fragment = source.extract_plain_table_fragment(table).unwrap();

@@ -73,7 +73,16 @@ pub(crate) enum RecoveryErrorKind {
     File,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RecoveryPhase {
+    Directory,
+    Stage,
+    Publish,
+    Store,
+}
+
 pub(crate) struct RecoveryError {
+    phase: RecoveryPhase,
     kind: RecoveryErrorKind,
     path: PathBuf,
     source: Option<io::Error>,
@@ -88,6 +97,16 @@ impl fmt::Debug for RecoveryError {
 }
 
 impl RecoveryError {
+    fn at(mut self, phase: RecoveryPhase) -> Self {
+        self.phase = phase;
+        self
+    }
+
+    pub(crate) fn diagnostic(&self) -> String {
+        format!("phase={:?} recovery_kind={:?} io_kind={:?} os_code={:?}", self.phase, self.kind,
+            self.source.as_ref().map(io::Error::kind), self.source.as_ref().and_then(io::Error::raw_os_error))
+    }
+
     pub(crate) fn kind(&self) -> RecoveryErrorKind {
         self.kind
     }
@@ -124,15 +143,22 @@ impl RecoveryStore {
     /// The caller supplies an existing directory dedicated to Jueony recovery entries.
     pub(crate) fn open(directory: &Path) -> Result<Self, RecoveryError> {
         if !directory.is_absolute() {
-            return Err(failure(RecoveryErrorKind::InvalidDirectory, directory));
+            return Err(failure(RecoveryErrorKind::InvalidDirectory, directory).at(RecoveryPhase::Directory));
         }
         let directory = directory.canonicalize().map_err(|error| RecoveryError {
+            phase: RecoveryPhase::Directory,
             kind: RecoveryErrorKind::InvalidDirectory,
             path: directory.to_owned(),
             source: Some(error),
         })?;
-        if !directory.is_dir() {
-            return Err(failure(RecoveryErrorKind::InvalidDirectory, &directory));
+        let metadata = fs::metadata(&directory).map_err(|error| RecoveryError {
+            phase: RecoveryPhase::Directory,
+            kind: RecoveryErrorKind::InvalidDirectory,
+            path: directory.clone(),
+            source: Some(error),
+        })?;
+        if !metadata.is_dir() {
+            return Err(failure(RecoveryErrorKind::InvalidDirectory, &directory).at(RecoveryPhase::Directory));
         }
         Ok(Self { directory })
     }
@@ -143,10 +169,10 @@ impl RecoveryStore {
         let id = stage.path().file_name().and_then(|name| name.to_str())
             .and_then(|name| name.strip_prefix(STAGE_PREFIX)).and_then(RecoveryId::parse)
             .ok_or_else(|| failure(RecoveryErrorKind::InvalidSnapshot, stage.path()))?;
-        verify_stage(&mut stage, &id, snapshot)?;
+        verify_stage(&mut stage, &id, snapshot).map_err(|error| error.at(RecoveryPhase::Stage))?;
         let destination = self.entry_path(&id);
         stage.persist_noclobber(&destination)
-            .map_err(|error| file_failure(&destination, error.error))?;
+            .map_err(|error| file_failure(&destination, error.error).at(RecoveryPhase::Publish))?;
         Ok(id)
     }
 
@@ -157,7 +183,7 @@ impl RecoveryStore {
         snapshot: &RecoverySnapshot,
     ) -> Result<(), RecoveryError> {
         let mut stage = self.new_stage()?;
-        let written = verify_stage(&mut stage, id, snapshot)?;
+        let written = verify_stage(&mut stage, id, snapshot).map_err(|error| error.at(RecoveryPhase::Stage))?;
         let _gate = self.lock_writers()?;
         let destination = self.entry_path(id);
         let previous = {
@@ -179,7 +205,7 @@ impl RecoveryStore {
             }
             std::cmp::Ordering::Greater => stage.persist(&destination)
                 .map(|_| ())
-                .map_err(|error| file_failure(&destination, error.error)),
+                .map_err(|error| file_failure(&destination, error.error).at(RecoveryPhase::Publish)),
         }
     }
 
@@ -341,7 +367,7 @@ impl RecoveryStore {
 
     fn new_stage(&self) -> Result<NamedTempFile, RecoveryError> {
         Builder::new().prefix(STAGE_PREFIX).rand_bytes(KEY_LENGTH).tempfile_in(&self.directory)
-            .map_err(|error| file_failure(&self.directory, error))
+            .map_err(|error| file_failure(&self.directory, error).at(RecoveryPhase::Stage))
     }
 
     fn lock_writers(&self) -> Result<File, RecoveryError> {
@@ -625,11 +651,11 @@ fn read_number(header: &[u8; HEADER_LENGTH], offset: usize) -> u64 {
 }
 
 fn failure(kind: RecoveryErrorKind, path: &Path) -> RecoveryError {
-    RecoveryError { kind, path: path.to_owned(), source: None }
+    RecoveryError { phase: RecoveryPhase::Store, kind, path: path.to_owned(), source: None }
 }
 
 fn file_failure(path: &Path, error: io::Error) -> RecoveryError {
-    RecoveryError { kind: RecoveryErrorKind::File, path: path.to_owned(), source: Some(error) }
+    RecoveryError { phase: RecoveryPhase::Store, kind: RecoveryErrorKind::File, path: path.to_owned(), source: Some(error) }
 }
 
 fn read_failure(path: &Path, error: io::Error) -> RecoveryError {

@@ -1,8 +1,12 @@
-use crate::profile_directory::{ProfileArea, ProfileDirectory};
+use crate::profile_directory::{ProfileArea, ProfileDirectory, ProfileError};
 use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
 use jueony_editor_native::workspaces::WorkspaceStore;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+fn log_recovery_error(error: jueony_editor_native::DraftRecoveryError) {
+    eprintln!("jueony-auto-recovery {}", error.diagnostic());
+}
 
 const QUIET_PERIOD: Duration = Duration::from_secs(3);
 const RETRY_PERIOD: Duration = Duration::from_secs(15);
@@ -96,12 +100,19 @@ impl AutoRecovery {
         #[cfg(test)]
         let after_v3 = self.after_v3.take();
         let worker = thread::Builder::new().name("jueony-auto-recovery".into()).spawn(move || {
-            let directory = location.ensure().ok()?;
-            let store = DraftRecovery::open(&directory).ok()?;
+            let directory = location.ensure().map_err(|error| {
+                let io = match &error {
+                    ProfileError::File(error) => Some(error),
+                    _ => None,
+                };
+                eprintln!("jueony-auto-recovery phase=ProfileDirectory io_kind={:?} os_code={:?}",
+                    io.map(std::io::Error::kind), io.and_then(std::io::Error::raw_os_error));
+            }).ok()?;
+            let store = DraftRecovery::open(&directory).map_err(log_recovery_error).ok()?;
             let id = match store.publish(previous.as_ref(), &snapshot) {
-                Err(error) if error.is_missing_entry() => store.publish(None, &snapshot).ok(),
-                result => result.ok(),
-            }?;
+                Err(error) if error.is_missing_entry() => store.publish(None, &snapshot),
+                result => result,
+            }.map_err(log_recovery_error).ok()?;
             #[cfg(test)]
             if let Some(after_v3) = after_v3 {
                 after_v3();

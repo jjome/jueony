@@ -19,6 +19,12 @@ impl fmt::Debug for DraftId {
 pub struct DraftRecoveryError(RecoveryError);
 
 impl DraftRecoveryError {
+    /// Path-free diagnostics for recovery logging.
+    pub fn diagnostic(&self) -> String {
+        self.0.diagnostic()
+    }
+
+
     pub fn is_missing_entry(&self) -> bool {
         self.0.kind() == RecoveryErrorKind::MissingEntry
     }
@@ -223,4 +229,56 @@ impl DraftSnapshot {
     pub fn restore(&self, editor: &mut Jueony) -> Result<DocumentVersion, DocumentError> {
         editor.open_document(&self.0.bytes)
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn public_recovery_diagnostics_distinguish_directory_and_publish_failure() {
+    use std::fs;
+    use crate::{Paragraph, ReplaceText, TextRange};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let missing = scratch.path().join("synthetic-private-path");
+    let directory = DraftRecovery::open(&missing).err().unwrap();
+    let diagnostic = directory.diagnostic();
+    assert!(diagnostic.contains("phase=Directory") && diagnostic.contains("io_kind=Some(NotFound)"));
+    assert!(!diagnostic.contains("synthetic-private-path"));
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let directory = scratch.path().join(format!("{format:?}"));
+        fs::create_dir(&directory).unwrap();
+        let recovery = DraftRecovery::open(&directory).unwrap();
+        let mut editor = crate::open();
+        let first = editor.create_document().unwrap();
+        let id = recovery.publish(None, &DraftSnapshot::capture(&editor, first, format).unwrap()).unwrap();
+        let path = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
+            .find(|entry| entry.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+        let original = fs::read(&path).unwrap();
+        let second = editor.replace_text(ReplaceText {
+            version: first, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "synthetic",
+        }).unwrap();
+        let updated = DraftSnapshot::capture(&editor, second, format).unwrap();
+        let mutable = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = mutable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
+        let result = recovery.publish(Some(&id), &updated);
+        fs::set_permissions(&path, mutable).unwrap();
+        let diagnostic = result.unwrap_err().diagnostic();
+        assert!(diagnostic.contains("phase=Publish") && diagnostic.contains("os_code=Some(5)"), "{diagnostic}");
+        assert!(!diagnostic.contains(".snapshot"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(recovery.drafts().unwrap(), [id.clone()]);
+        assert!(!fs::read_dir(&directory).unwrap().any(|entry| {
+            entry.unwrap().file_name().to_string_lossy().starts_with(".stage-")
+        }));
+        assert_eq!(recovery.publish(Some(&id), &updated).unwrap(), id);
+        let reopened = DraftRecovery::open(&directory).unwrap();
+        let mut editor = crate::open();
+        let restored = reopened.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+        assert_eq!(editor.paragraph(restored, Paragraph { section: 0, index: 0 }).unwrap(), "synthetic");
+        println!("{format:?}: {diagnostic}; old bytes preserved, same-ID retry reopened");
+    }
+    println!("missing directory: {}", directory.diagnostic());
 }

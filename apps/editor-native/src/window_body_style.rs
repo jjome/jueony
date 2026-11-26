@@ -2601,8 +2601,20 @@ mod tests {
         on_test_desktop("G038FooterOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::Footer));
     }
 
+    #[test]
+    #[ignore = "requires generated G038 endnote fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_endnote_style_order_hwp() {
+        on_test_desktop("G038EndnoteOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::Endnote));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 endnote fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_endnote_style_order_hwpx() {
+        on_test_desktop("G038EndnoteOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::Endnote));
+    }
+
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote }
+    enum G038Story { Header, Footer, Footnote, Endnote }
 
     fn exercise_g038_story_order(desktop: usize, ext: &str, format: DocumentFormat, story: G038Story) {
         use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, profile_directory::MACRO_TEST_PROFILE, story_dialog::{STYLE_DOWN, STYLE_UP}};
@@ -2613,6 +2625,7 @@ mod tests {
         let dir = PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
         let (fixture, story_name, body_name, host_text, kind, story_text) = match story {
             G038Story::Footnote => ("footnote-order", "G039 직속 각주", "G039 인접 스타일", "앞😀본문", None, ""),
+            G038Story::Endnote => ("endnote-order", "G038 직속 미주", "G039 인접 스타일", "앞😀본문", None, "합성 미주"),
             G038Story::Header => ("header-order", "G039 직속 홀수", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Header), "합성 머리말"),
             G038Story::Footer => ("footer-order", "G038 직속 꼬리말", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Footer), "합성 꼬리말"),
         };
@@ -2641,7 +2654,22 @@ mod tests {
         let host = Paragraph { section: 0, index: 0 };
         let body = Paragraph { index: 1, ..host };
         assert_eq!(reader.paragraph_style(original, body), Ok(body_style));
-        let before_page = reader.page_layout(original, 0..1).unwrap();
+        let before_endnote = matches!(story, G038Story::Endnote).then(|| {
+            let notes = reader.body_notes(original, host).unwrap();
+            let [address] = notes.as_slice() else { panic!("fixture must have one direct endnote") };
+            assert_eq!(address.kind, jueony_editor_native::note_editing::BodyNoteKind::Endnote);
+            let marker = reader.body_note_return_position(original, *address).unwrap();
+            assert_eq!(marker, TextPosition { paragraph: host, byte: "앞😀".len() });
+            (*address, marker)
+        });
+        let pages = if before_endnote.is_some() { 0..2 } else { 0..1 };
+        let before_page = reader.page_layout(original, pages.clone()).unwrap();
+        if before_endnote.is_some() {
+            assert_eq!(before_page.total_pages, 2);
+            let text = |index: usize| before_page.pages[index].text.iter().map(|run| run.text.as_str()).collect::<String>();
+            assert!(!text(0).contains(story_text));
+            assert!(text(1).contains(story_text));
+        }
         let before_alignment = header.map(|address| reader.header_footer_alignment(original, address).unwrap());
         let verify = |bytes: &[u8], moved| {
             let mut editor = jueony_editor_native::open();
@@ -2672,7 +2700,12 @@ mod tests {
                 assert_eq!(editor.body_note_text(saved, actual.address),
                     reader.body_note_text(original, expected.address));
             }
-            assert_eq!(editor.page_layout(saved, 0..1).unwrap(), before_page);
+            if let Some((address, marker)) = before_endnote {
+                assert_eq!(editor.body_notes(saved, host).unwrap(), [address]);
+                assert_eq!(editor.body_note_return_position(saved, address), Ok(marker));
+                assert_eq!(editor.body_note_text(saved, address), reader.body_note_text(original, address));
+            }
+            assert_eq!(editor.page_layout(saved, pages.clone()).unwrap(), before_page);
         };
         let version = || state.preview.borrow().page_with_version().unwrap().0;
         let choose = |button, id| {

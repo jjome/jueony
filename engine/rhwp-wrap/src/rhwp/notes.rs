@@ -634,23 +634,64 @@ mod tests {
         exercise_g038_endnote_order(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g038_endnote_order(format: DocumentFormat) {
-        use ::rhwp::model::raw_provenance::record_digest;
+    #[test]
+    #[ignore = "requires an isolated G038 fixture directory"]
+    fn g038_export_endnote_order_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, note, marker, style, _, _) = g038_two_page_endnote_fixture();
+        let outputs = [(DocumentFormat::Hwp, "endnote-order.hwp"), (DocumentFormat::Hwpx, "endnote-order.hwpx")]
+            .map(|(format, name)| {
+                let bytes = seed.encode(format).unwrap();
+                let readback = open_document(&bytes).unwrap();
+                assert_g038_second_page_endnote(&readback, note, marker, style);
+                (name, bytes)
+            });
+        for (name, bytes) in outputs {
+            std::fs::File::create_new(directory.join(name)).unwrap().write_all(&bytes).unwrap();
+        }
+    }
+
+    fn g038_two_page_endnote_fixture() -> (crate::Document, BodyNoteAddress, TextPosition, u8, u8, (u16, u16)) {
         let (mut seed, note, marker, style, other, shapes) =
             direct_note_style_fixture(BodyNoteKind::Endnote, "합성 미주", "G038 직속 미주");
         assert_eq!(other, style + 1);
         seed.set_next_paragraph_style(style, other).unwrap();
         seed.set_next_paragraph_style(other, style).unwrap();
+        // The inline endnote occupies one native position in addition to the four scalars.
+        seed.inner.core.split_paragraph_native(0, 0, 5, None).unwrap();
+        seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
+        seed.inner.core.mark_page_break_at_paragraph_start_native(0, 1).unwrap();
         let section = &mut seed.inner.core.document_mut().sections[0];
         section.paragraphs[0].style_id = other;
+        section.paragraphs[1].style_id = other;
         section.raw_stream = None;
         section.raw_provenance = None;
-        let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
-        let before = doc.encode(format).unwrap();
+        let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, note, marker, style, other, shapes)
+    }
+
+    fn assert_g038_second_page_endnote(doc: &crate::Document, note: BodyNoteAddress, marker: TextPosition, style: u8) -> u64 {
         let (owner, recorded_marker, prior_style, page, virtual_index) =
             doc.inner.checked_style_order_endnote().expect("renderer must report the direct body endnote's page");
-        assert_eq!((owner, recorded_marker, prior_style), (note, marker, style));
-        let pages = 0..doc.inner.core.page_count();
+        assert_eq!((owner, recorded_marker, prior_style, page), (note, marker, style, 1));
+        let layout = doc.inner.layout(crate::PageRange(0..2)).unwrap();
+        assert_eq!(layout.total_pages, 2);
+        let text = |index: usize| layout.pages[index].text.iter().map(|run| run.text.as_str()).collect::<String>();
+        assert!(!text(0).contains("합성 미주"));
+        assert!(text(1).contains("합성 미주"));
+        virtual_index
+    }
+
+    fn exercise_g038_endnote_order(format: DocumentFormat) {
+        use ::rhwp::model::raw_provenance::record_digest;
+        let (seed, note, marker, style, other, shapes) = g038_two_page_endnote_fixture();
+        let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = doc.encode(format).unwrap();
+        let virtual_index = assert_g038_second_page_endnote(&doc, note, marker, style);
+        let independent = BodyParagraph { section: 0, paragraph: 1 };
+        assert_eq!(doc.body_paragraph_style(independent), Ok(other));
+        let pages = 0..2;
         let layout = doc.inner.layout(crate::PageRange(pages.clone())).unwrap();
         let mut body = doc.inner.core.document().sections[0].paragraphs[0].clone();
         body.style_id = style;
@@ -661,7 +702,9 @@ mod tests {
             assert_eq!(doc.move_paragraph_style(from, to), Ok(true), "{format:?}: {from}->{to}");
             let bytes = doc.encode(format).unwrap();
             let saved = open_document(&bytes).unwrap();
-            assert_eq!(saved.inner.checked_style_order_endnote(), Ok((note, marker, other, page, virtual_index)));
+            assert_eq!(assert_g038_second_page_endnote(&saved, note, marker, other), virtual_index);
+            assert_eq!(saved.body_paragraph_style(independent), Ok(style));
+            assert_eq!(saved.paragraph_text(independent), Ok("독립 본문"));
             assert!(saved.paragraph_style_declarations().contains(&(other, "G038 직속 미주".to_owned())));
             assert_eq!(saved.next_paragraph_style(other), Ok(Some(style)));
             assert_eq!(saved.next_paragraph_style(style), Ok(Some(other)));

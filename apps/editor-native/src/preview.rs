@@ -4246,6 +4246,18 @@ impl Preview {
             return clipboard.write_table_fragment(&fragment);
         }
 
+        if !cut {
+            if let Some((rectangle, _)) = self.selected_rectangle() {
+                let source = self.view_source().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                let fragment = self.editor.extract_plain_rectangle_fragment(self.version, rectangle.owner)
+                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if self.view_source().ok().as_ref() != Some(&source) {
+                    return Err(ClipboardError::UnsupportedTarget);
+                }
+                return clipboard.write_rectangle_fragment(&fragment);
+            }
+        }
+
         if cut && self.cell_view.is_some() {
             return self.cut_nested_text(clipboard);
         }
@@ -4373,6 +4385,17 @@ impl Preview {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
+            PasteInput::Rectangle(fragment) => {
+                if !self.can_paste_choice() || self.view_source().is_err() {
+                    return Err(ClipboardError::UnsupportedTarget);
+                }
+                let (version, at) = self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                let edit = self.editor.insert_plain_rectangle_fragment(version, at, &fragment)
+                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(edit));
+                return Ok(());
+            }
             PasteInput::Table(fragment) => {
                 if !self.can_paste_choice() || self.body_insertion().is_err() || self.caret.byte != 0 {
                     return Err(ClipboardError::UnsupportedTarget);

@@ -1,5 +1,5 @@
 use std::ptr::NonNull;
-use rhwp_wrap::PlainTableFragment;
+use rhwp_wrap::{PlainRectangleFragment, PlainTableFragment};
 
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
@@ -40,6 +40,7 @@ pub enum PasteInput {
     Text(Option<String>),
     Html(Vec<(String, bool)>),
     Table(PlainTableFragment),
+    Rectangle(PlainRectangleFragment),
 }
 
 pub trait TextClipboard {
@@ -57,6 +58,10 @@ pub trait TextClipboard {
     }
 
     fn write_table_fragment(&mut self, _: &PlainTableFragment) -> Result<(), ClipboardError> {
+        Err(ClipboardError::UnsupportedFormat)
+    }
+
+    fn write_rectangle_fragment(&mut self, _: &PlainRectangleFragment) -> Result<(), ClipboardError> {
         Err(ClipboardError::UnsupportedFormat)
     }
 
@@ -127,22 +132,27 @@ impl TextClipboard for WindowsClipboard {
             if result.is_ok() { SYNTHETIC_TABLE_PASTE.set(Some(payload)); }
             return result;
         }
-        let format = table_clipboard_format()?;
-        let mut packet = Vec::with_capacity(4 + payload.len());
-        packet.extend((payload.len() as u32).to_le_bytes());
-        packet.extend(&payload);
-        let memory = OwnedMemory::from_bytes(&packet)?;
-        let _access = ClipboardAccess::open(self.0)?;
-        unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::TransferFailed)?;
-        let expected = publish_open(format, memory)?;
-        let actual = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
-        confirm_publication(expected, HGLOBAL(actual.0), &packet)
+        self.write_structured_packet(table_clipboard_format()?, &payload)
+    }
+
+    fn write_rectangle_fragment(&mut self, fragment: &PlainRectangleFragment) -> Result<(), ClipboardError> {
+        let payload = fragment.encode_clipboard().map_err(|_| ClipboardError::InvalidText)?;
+        #[cfg(test)]
+        if let Some(result) = SYNTHETIC_RECTANGLE_WRITE.take() {
+            if result.is_ok() { SYNTHETIC_RECTANGLE_PASTE.set(Some(payload)); }
+            return result;
+        }
+        self.write_structured_packet(rectangle_clipboard_format()?, &payload)
     }
 
     fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
         #[cfg(test)]
         if let Some(bytes) = SYNTHETIC_TABLE_PASTE.take() {
             return decode_table_payload(&bytes);
+        }
+        #[cfg(test)]
+        if let Some(bytes) = SYNTHETIC_RECTANGLE_PASTE.take() {
+            return decode_rectangle_payload(&bytes);
         }
         #[cfg(test)]
         if let Some(bytes) = SYNTHETIC_HTML.take() {
@@ -153,9 +163,13 @@ impl TextClipboard for WindowsClipboard {
             return Err(ClipboardError::TransferFailed);
         }
         let table_format = table_clipboard_format().ok();
+        let rectangle_format = rectangle_clipboard_format().ok();
         let _access = ClipboardAccess::open(self.0)?;
         if let Some(table_format) = table_format.filter(|format| unsafe { IsClipboardFormatAvailable(*format) }.is_ok()) {
-            return read_table_packet(table_format);
+            return read_structured_packet(table_format, PlainTableFragment::MAX_WIRE_BYTES, decode_table_payload);
+        }
+        if let Some(rectangle_format) = rectangle_format.filter(|format| unsafe { IsClipboardFormatAvailable(*format) }.is_ok()) {
+            return read_structured_packet(rectangle_format, PlainRectangleFragment::MAX_WIRE_BYTES, decode_rectangle_payload);
         }
         if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
             return read_open_unicode().map(PasteInput::Text);
@@ -190,12 +204,33 @@ impl TextClipboard for WindowsClipboard {
     }
 }
 
+impl WindowsClipboard {
+    fn write_structured_packet(&self, format: u32, payload: &[u8]) -> Result<(), ClipboardError> {
+        let mut packet = Vec::with_capacity(4 + payload.len());
+        packet.extend((payload.len() as u32).to_le_bytes());
+        packet.extend(payload);
+        let memory = OwnedMemory::from_bytes(&packet)?;
+        let _access = ClipboardAccess::open(self.0)?;
+        unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::TransferFailed)?;
+        let expected = publish_open(format, memory)?;
+        let actual = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
+        confirm_publication(expected, HGLOBAL(actual.0), &packet)
+    }
+}
+
 fn table_clipboard_format() -> Result<u32, ClipboardError> {
     let format = unsafe { RegisterClipboardFormatW(w!("Jueony.PlainTable.v1")) };
     (format != 0).then_some(format).ok_or(ClipboardError::TransferFailed)
 }
 
-fn read_table_packet(format: u32) -> Result<PasteInput, ClipboardError> {
+fn rectangle_clipboard_format() -> Result<u32, ClipboardError> {
+    let format = unsafe { RegisterClipboardFormatW(w!("Jueony.PlainRectangle.v1")) };
+    (format != 0).then_some(format).ok_or(ClipboardError::TransferFailed)
+}
+
+fn read_structured_packet(format: u32, max_bytes: usize, decode: fn(&[u8]) -> Result<PasteInput, ClipboardError>)
+    -> Result<PasteInput, ClipboardError>
+{
     let handle = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
     let memory = HGLOBAL(handle.0);
     let size = unsafe { GlobalSize(memory) };
@@ -203,14 +238,18 @@ fn read_table_packet(format: u32) -> Result<PasteInput, ClipboardError> {
     let locked = LockedMemory::new(memory)?;
     let ptr = locked.address.as_ptr().cast::<u8>();
     let length = u32::from_le_bytes(unsafe { ptr.cast::<[u8; 4]>().read_unaligned() }) as usize;
-    if length > PlainTableFragment::MAX_WIRE_BYTES || length > size - 4 {
+    if length > max_bytes || length > size - 4 {
         return Err(ClipboardError::TooLarge);
     }
-    decode_table_payload(unsafe { std::slice::from_raw_parts(ptr.add(4), length) })
+    decode(unsafe { std::slice::from_raw_parts(ptr.add(4), length) })
 }
 
 fn decode_table_payload(bytes: &[u8]) -> Result<PasteInput, ClipboardError> {
     PlainTableFragment::decode_clipboard(bytes).map(PasteInput::Table).map_err(|_| ClipboardError::InvalidText)
+}
+
+fn decode_rectangle_payload(bytes: &[u8]) -> Result<PasteInput, ClipboardError> {
+    PlainRectangleFragment::decode_clipboard(bytes).map(PasteInput::Rectangle).map_err(|_| ClipboardError::InvalidText)
 }
 
 fn publish_open(format: u32, memory: OwnedMemory) -> Result<HGLOBAL, ClipboardError> {
@@ -269,6 +308,8 @@ thread_local! {
     pub(crate) static SYNTHETIC_FILE_CLIPBOARD: std::cell::Cell<Option<HDROP>> = const { std::cell::Cell::new(None) };
     pub(crate) static SYNTHETIC_TABLE_WRITE: std::cell::Cell<Option<Result<(), ClipboardError>>> = const { std::cell::Cell::new(None) };
     pub(crate) static SYNTHETIC_TABLE_PASTE: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static SYNTHETIC_RECTANGLE_WRITE: std::cell::Cell<Option<Result<(), ClipboardError>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static SYNTHETIC_RECTANGLE_PASTE: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
     pub(crate) static SYNTHETIC_HTML: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
 }
 

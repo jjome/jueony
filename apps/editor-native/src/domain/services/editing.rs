@@ -789,6 +789,22 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn extract_plain_rectangle_fragment(&self, document: &EngineDocument<E>, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        self.engine.extract_plain_rectangle_fragment(&document.document, owner)
+    }
+
+    pub(crate) fn insert_plain_rectangle_fragment(&self, document: &mut EngineDocument<E>,
+        version: DocumentVersion, at: TextPosition, fragment: &rhwp_wrap::PlainRectangleFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        if document.version() != version { return Err(DocumentError::StaleVersion); }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.insert_plain_rectangle_fragment(document, at, fragment)
+        })?;
+        Ok(EditReceipt { version, caret: at })
+    }
+
     pub(crate) fn extract_plain_table_fragment(&self, document: &EngineDocument<E>, table: TableAddress)
         -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
     {

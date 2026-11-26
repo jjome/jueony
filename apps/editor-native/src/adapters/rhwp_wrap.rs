@@ -1457,6 +1457,18 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn extract_plain_rectangle_fragment(&self, document: &Document, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        document.extract_plain_rectangle_fragment(engine_body_object(owner)).map_err(edit_error)
+    }
+
+    fn insert_plain_rectangle_fragment(&self, document: &mut Document, at: TextPosition, fragment: &rhwp_wrap::PlainRectangleFragment)
+        -> Result<(), DocumentError>
+    {
+        document.insert_plain_rectangle_fragment(engine_position(at), fragment).map(|_| ()).map_err(edit_error)
+    }
+
     fn extract_plain_table_fragment(&self, document: &Document, table: TableAddress)
         -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
     {

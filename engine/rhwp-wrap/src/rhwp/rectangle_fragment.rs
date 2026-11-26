@@ -9,7 +9,7 @@ use super::preservation::{copy_section_model, document_resource_state, raw_secti
 use super::{body_paragraph, has_unmapped_annotations, supports_plain_body_edit};
 use crate::{
     BodyObjectAddress, BodyParagraph, Document, DocumentFormat, EditDocumentError,
-    NewDocument, PageBasicRectangle, PageRange, TextPosition, new_document, open_document,
+    NewDocument, PageBasicRectangle, PageRange, Rect, TextPosition, new_document, open_document,
 };
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
@@ -20,6 +20,81 @@ pub struct PlainRectangleFragment {
     pub(super) geometry: RectangleGeometry,
     displayed: PageBasicRectangle,
     seal: [u8; 32],
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct RectangleWire {
+    version: u8,
+    size: [u32; 2],
+    offset: [u32; 2],
+    border: (u32, i32),
+    fill: u32,
+    // IEEE bits preserve the exact projected values without JSON float rounding.
+    bounds: [u64; 4],
+    stroke: u64,
+    seal: [u8; 32],
+}
+
+impl PlainRectangleFragment {
+    pub const MAX_WIRE_BYTES: usize = 1024;
+
+    pub fn encode_clipboard(&self) -> Result<Vec<u8>, EditDocumentError> {
+        let geometry = &self.geometry;
+        let Rect { x, y, width, height } = self.displayed.bounds;
+        let (_, stroke) = self.displayed.stroke.ok_or(UNSUPPORTED)?;
+        let wire = RectangleWire {
+            version: 1, size: [geometry.size.0, geometry.size.1],
+            offset: [geometry.offset.0, geometry.offset.1], border: geometry.border,
+            fill: geometry.fill, bounds: [x, y, width, height].map(f64::to_bits),
+            stroke: stroke.to_bits(), seal: self.seal,
+        };
+        wire.validate()?;
+        serde_json::to_vec(&wire).map_err(|_| UNSUPPORTED)
+    }
+
+    pub fn decode_clipboard(bytes: &[u8]) -> Result<Self, EditDocumentError> {
+        if bytes.len() > Self::MAX_WIRE_BYTES { return Err(UNSUPPORTED); }
+        let wire: RectangleWire = serde_json::from_slice(bytes).map_err(|_| UNSUPPORTED)?;
+        wire.validate()?;
+        if serde_json::to_vec(&wire).map_err(|_| UNSUPPORTED)? != bytes {
+            return Err(UNSUPPORTED);
+        }
+        let [x, y, width, height] = wire.bounds.map(f64::from_bits);
+        let rgb = |color: u32| {
+            let [r, g, b, _] = color.to_le_bytes();
+            [r, g, b]
+        };
+        Ok(Self {
+            geometry: RectangleGeometry {
+                size: (wire.size[0], wire.size[1]), offset: (wire.offset[0], wire.offset[1]),
+                border: wire.border, fill: wire.fill,
+            },
+            displayed: PageBasicRectangle {
+                // Ownership is local to each open document, never transported.
+                owner: BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control: 0 },
+                bounds: Rect { x, y, width, height },
+                fill: Some(rgb(wire.fill)), stroke: Some((rgb(wire.border.0), f64::from_bits(wire.stroke))),
+            },
+            seal: wire.seal,
+        })
+    }
+}
+
+impl RectangleWire {
+    fn validate(&self) -> Result<(), EditDocumentError> {
+        let [x, y, width, height] = self.bounds.map(f64::from_bits);
+        let stroke = f64::from_bits(self.stroke);
+        if self.version != 1 || self.size.iter().any(|length| !(1..=1_000_000).contains(length))
+            || self.offset.iter().any(|&length| length > 1_000_000)
+            || !(1..=1_000).contains(&self.border.1) || self.border.0 >> 24 != 0 || self.fill >> 24 != 0
+            || ![x, y, width, height, stroke].iter().all(|length| (0.0..=100_000.0).contains(length))
+            || width == 0.0 || height == 0.0 || stroke == 0.0
+        {
+            return Err(UNSUPPORTED);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

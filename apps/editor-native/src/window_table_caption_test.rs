@@ -975,6 +975,132 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
 }
 
 #[test]
+fn native_g114_plain_rectangle_copies_and_pastes_only_into_hwp() {
+    use crate::clipboard::{ClipboardError, SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
+    use jueony_editor_native::{DocumentError, PageRect, RectangleAxis, ReplaceText, TextPosition, TextRange};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_V};
+
+    on_test_desktop("G114RectangleClipboard", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        let mut editor = jueony_editor_native::open();
+        let hwp = DocumentFormat::Hwp;
+        let source_bytes = include_bytes!("../tests/fixtures/g114-plain-rectangle.hwp");
+        let source = scratch.path().join("source.hwp");
+        std::fs::write(&source, source_bytes).unwrap();
+        state.open_document_path(hwnd, source.clone());
+        window.draw_initial_frame().unwrap();
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let initial = version();
+        let shape = state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+        click(hwnd, point_for_bounds(&window, shape.bounds).0);
+        assert_eq!(state.preview.borrow().selected_rectangle().unwrap().0, shape);
+        let source_document = editor.open_file(source.clone()).unwrap();
+        let fragment = editor.extract_plain_rectangle_fragment(source_document, shape.owner).unwrap();
+        let wire = fragment.encode_clipboard().unwrap();
+
+        let unavailable = Err(ClipboardError::TransferFailed);
+        SYNTHETIC_RECTANGLE_WRITE.set(Some(unavailable));
+        shortcut(state, hwnd, VK_C.0, true, false);
+        assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none());
+        assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+        for menu in [false, true] {
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            if menu { command(hwnd, MenuCommand::Copy); }
+            else { shortcut(state, hwnd, VK_C.0, true, false); }
+            assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none());
+            assert_eq!(SYNTHETIC_RECTANGLE_PASTE.take(), Some(wire.clone()));
+            assert_eq!(version(), initial);
+        }
+        let backup = scratch.path().join("source-original.hwp");
+        std::fs::rename(&source, &backup).unwrap();
+        std::fs::write(&source, source_bytes).unwrap();
+        SYNTHETIC_RECTANGLE_WRITE.set(Some(unavailable));
+        command(hwnd, MenuCommand::Copy);
+        assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(unavailable));
+        assert_eq!(version(), initial);
+        std::fs::remove_file(&source).unwrap();
+        std::fs::rename(&backup, &source).unwrap();
+
+        let draft = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let draft = editor.replace_text(ReplaceText {
+            version: draft, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "대상 앞",
+        }).unwrap();
+        let host = editor.split_paragraph(draft, TextPosition { paragraph: first, byte: "대상 앞".len() }).unwrap();
+        let tail = editor.split_paragraph(host.version, host.caret).unwrap();
+        let draft = editor.replace_text(ReplaceText {
+            version: tail.version, range: TextRange { paragraph: tail.caret.paragraph, bytes: 0..0 }, replacement: "대상 뒤",
+        }).unwrap();
+        for (menu, format, extension) in [(false, hwp, "hwp"), (true, hwp, "hwp"), (true, DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(draft, format).unwrap();
+            let target = scratch.path().join(format!("target-{menu}.{extension}"));
+            std::fs::write(&target, &bytes).unwrap();
+            let saved_target = editor.open_file(target.clone()).unwrap();
+            let caret = editor.caret_rect(saved_target, host.caret).unwrap();
+            editor.bind_workspace_edit_policy(saved_target, None, target.clone());
+            assert_eq!(editor.insert_plain_rectangle_fragment(saved_target, host.caret, &fragment), Err(DocumentError::ProtectedDocument));
+            state.open_document_path(hwnd, target.clone());
+            window.draw_initial_frame().unwrap();
+            let paste = || {
+                if menu { command(hwnd, MenuCommand::Paste); }
+                else { shortcut(state, hwnd, VK_V.0, true, false); }
+            };
+            let before = version();
+            SYNTHETIC_RECTANGLE_PASTE.set(Some(wire.clone()));
+            paste();
+            assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+            assert_eq!(version(), before);
+            click(hwnd, point_for_bounds(&window, PageRect { x: caret.x, y: caret.y, width: 1.0, height: caret.height }).0);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, host.caret));
+            let mut tampered = wire.clone();
+            tampered.push(b' ');
+            for invalid in [tampered, vec![b' '; rhwp_wrap::PlainRectangleFragment::MAX_WIRE_BYTES + 1]] {
+                SYNTHETIC_RECTANGLE_PASTE.set(Some(invalid));
+                paste();
+                assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+                assert_eq!(version(), before);
+            }
+            SYNTHETIC_RECTANGLE_PASTE.set(Some(wire.clone()));
+            paste();
+            assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+            if format != hwp {
+                assert_eq!(version(), before);
+                continue;
+            }
+            assert_eq!(version().revision, before.revision + 1);
+            for (name, visible) in [("paste", true), ("undo", false), ("redo", true)] {
+                if name == "undo" { command(hwnd, MenuCommand::Undo); }
+                if name == "redo" { command(hwnd, MenuCommand::Redo); }
+                let path = scratch.path().join(format!("{name}-{menu}.hwp"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let saved = editor.open_file(path).unwrap();
+                let document = rhwp_wrap::open_document(&editor.encode_document(saved, hwp).unwrap()).unwrap();
+                let objects = document.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: host.caret.paragraph.index }).unwrap();
+                assert_eq!(objects.len(), usize::from(visible));
+                assert_eq!(editor.paragraph(saved, tail.caret.paragraph), Ok("대상 뒤"));
+            }
+            let actual = state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+            assert_eq!(actual.bounds, shape.bounds);
+            click(hwnd, point_for_bounds(&window, actual.bounds).0);
+            let mut preview = state.preview.borrow_mut();
+            let selection = preview.rectangle_selection(actual).unwrap();
+            assert!(preview.resize_rectangle_axis(selection, RectangleAxis::Width, PageLength(10_000)).unwrap());
+            let path = scratch.path().join(format!("resized-{menu}.hwp"));
+            preview.save_new_file(path.clone()).unwrap();
+            let resized = editor.open_file(path).unwrap();
+            let document = rhwp_wrap::open_document(&editor.encode_document(resized, hwp).unwrap()).unwrap();
+            assert_eq!(document.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: host.caret.paragraph.index }).unwrap()[0].width, rhwp_wrap::PageLength(10_000));
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+    });
+}
+
+#[test]
 fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
     use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE, SYNTHETIC_TEXT_CUT};
 

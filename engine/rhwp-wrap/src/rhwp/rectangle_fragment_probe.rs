@@ -34,6 +34,26 @@ fn g114_hwp_rectangle_port_verifies_reopen_and_preserves_checkpoints() {
     let source = open_document(&source.encode(hwp).unwrap()).unwrap();
     let source_bytes = source.encode(hwp).unwrap();
     let fragment = source.extract_plain_rectangle_fragment(owner).unwrap();
+    let wire = fragment.encode_clipboard().unwrap();
+    let decoded = crate::PlainRectangleFragment::decode_clipboard(&wire).unwrap();
+    assert_eq!(decoded.encode_clipboard().unwrap(), wire);
+    let mut version = wire.clone();
+    let version_at = b"{\"version\":".len();
+    assert_eq!(version[version_at], b'1');
+    version[version_at] = b'2';
+    assert!(crate::PlainRectangleFragment::decode_clipboard(&version).is_err());
+    let mut extra = wire.clone();
+    extra.pop();
+    extra.extend_from_slice(b",\"extra\":0}");
+    assert!(crate::PlainRectangleFragment::decode_clipboard(&extra).is_err());
+    let seal_marker = b"\"seal\":[";
+    let start = wire.windows(seal_marker.len()).position(|bytes| bytes == seal_marker).unwrap()
+        + seal_marker.len();
+    let end = start + wire[start..].iter().position(|&byte| byte == b',').unwrap();
+    let mut forged_wire = wire.clone();
+    let replacement = if &wire[start..end] == b"0" { b'1' } else { b'0' };
+    forged_wire.splice(start..end, [replacement]);
+    let forged_wire = crate::PlainRectangleFragment::decode_clipboard(&forged_wire).unwrap();
     let mut guarded = open_document(&source_bytes).unwrap();
     guarded.inner.core.set_shape_properties_native(0, ANCHOR.paragraph, 0, r#"{"sizeProtect":true}"#).unwrap();
     assert!(guarded.extract_plain_rectangle_fragment(owner).is_err());
@@ -45,6 +65,7 @@ fn g114_hwp_rectangle_port_verifies_reopen_and_preserves_checkpoints() {
     let mut target = blank_host(hwp, "대상 앞", "대상 뒤");
     let initial = target.encode(hwp).unwrap();
     let checkpoint = target.checkpoint().unwrap();
+    assert!(target.insert_plain_rectangle_fragment(at, &forged_wire).is_err());
     let mut forged = fragment.clone();
     forged.geometry.fill ^= 1;
     assert!(target.insert_plain_rectangle_fragment(at, &forged).is_err());
@@ -53,7 +74,7 @@ fn g114_hwp_rectangle_port_verifies_reopen_and_preserves_checkpoints() {
         assert!(target.insert_plain_rectangle_fragment(invalid, &fragment).is_err());
     }
     assert_eq!(target.encode(hwp).unwrap(), initial);
-    let inserted = target.insert_plain_rectangle_fragment(at, &fragment).unwrap();
+    let inserted = target.insert_plain_rectangle_fragment(at, &decoded).unwrap();
     let changed = target.encode(hwp).unwrap();
     let reopened = open_document(&changed).unwrap();
     assert_eq!(reopened.extract_plain_rectangle_fragment(inserted), Ok(fragment.clone()));

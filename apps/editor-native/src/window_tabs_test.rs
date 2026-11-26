@@ -3985,7 +3985,6 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             let lock = std::fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
             assert_eq!(std::fs::read(&source).unwrap(), bytes, "{extension}: locked source remains readable");
             r12_close_trace(format_args!("{extension}: bound source is readable with delete sharing denied"));
-            answer_locked_close_confirmation(hwnd);
             Some(lock)
         } else {
             cancel_next_confirmation(hwnd);
@@ -4003,8 +4002,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
                 }
             });
             r12_close_trace(format_args!("{extension}: sending WM_CLOSE"));
-            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
-            R12_LOCKED_CLOSE_TRACE.set(false);
+            drive_locked_close_dialogs(hwnd, || unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); });
             let _ = finished.send(());
             watchdog.join().unwrap();
             r12_close_trace(format_args!("{extension}: WM_CLOSE returned"));
@@ -4012,9 +4010,10 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         }
         println!("R12 {extension} save={save}: WM_CLOSE returned");
-        assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         if save {
             assert_eq!(R12_LOCKED_CLOSE_DIALOGS.take(), 2, "{extension}: save approval and file error");
+        } else {
+            assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         }
         drop(lock);
         assert!(unsafe { IsWindow(Some(hwnd)).as_bool() });
@@ -4038,6 +4037,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
 thread_local! {
     static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
     static R12_LOCKED_CLOSE_TRACE: Cell<bool> = const { Cell::new(false) };
+    static R12_LOCKED_CLOSE_OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
 
 pub(super) fn trace_r12_close(message: std::fmt::Arguments<'_>) {
@@ -4055,29 +4055,83 @@ fn r12_close_trace(message: std::fmt::Arguments<'_>) {
     let _ = stderr.flush();
 }
 
-fn answer_locked_close_confirmation(owner: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES};
-    unsafe extern "system" fn answer(owner: HWND, _: u32, id: usize, _: u32) {
-        let step = R12_LOCKED_CLOSE_DIALOGS.get();
-        let button = if step == 0 { IDYES } else { IDOK };
-        let mut previous = None;
-        while let Ok(dialog) = unsafe { FindWindowExW(None, previous, w!("#32770"), w!("Jueony")) } {
-            previous = Some(dialog);
-            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { continue; }
-            let Ok(control) = (unsafe { GetDlgItem(Some(dialog), button.0) }) else { continue };
-            r12_close_trace(format_args!("observed owned {} dialog", if step == 0 { "save confirmation" } else { "save error" }));
-            R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
-            if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
-            unsafe {
-                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), Some(LPARAM(control.0 as isize)));
-            }
-            r12_close_trace(format_args!("synchronous WM_COMMAND {} returned", button.0));
-            break;
-        }
+fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextW,
+        HCBT_ACTIVATE, HHOOK, IDOK, IDYES, PM_REMOVE, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+        WH_CBT, WH_GETMESSAGE, WM_APP,
+    };
+
+    const CHECK_DIALOG: u32 = WM_APP + 0x121;
+    fn text(window: HWND) -> String {
+        let mut buffer = [0u16; 256];
+        let len = unsafe { GetWindowTextW(window, &mut buffer) };
+        String::from_utf16_lossy(&buffer[..len.max(0) as usize])
     }
+
+    unsafe extern "system" fn activate(code: i32, word: WPARAM, data: LPARAM) -> LRESULT {
+        if code == HCBT_ACTIVATE as i32 {
+            let dialog = HWND(word.0 as _);
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(R12_LOCKED_CLOSE_OWNER.get())
+                && text(dialog) == "Jueony"
+            {
+                let _ = unsafe { PostMessageW(Some(dialog), CHECK_DIALOG, WPARAM(0), LPARAM(0)) };
+            }
+        }
+        unsafe { CallNextHookEx(None, code, word, data) }
+    }
+
+    fn answer(dialog: HWND) {
+        let step = R12_LOCKED_CLOSE_DIALOGS.get();
+        let (button, expected) = match step {
+            0 => (IDYES, "저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?"),
+            1 => (IDOK, "파일에 접근할 수 있는 권한이 없습니다."),
+            _ => return,
+        };
+        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(R12_LOCKED_CLOSE_OWNER.get())
+            || text(dialog) != "Jueony"
+        {
+            return;
+        }
+        let mut children = unsafe { GetWindow(dialog, GW_CHILD) };
+        while let Ok(child) = children {
+            if text(child) == expected {
+                if let Ok(control) = unsafe { GetDlgItem(Some(dialog), button.0) } {
+                    R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
+                    r12_close_trace(format_args!("owned dialog step {step}: {expected}"));
+                    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), Some(LPARAM(control.0 as isize))); }
+                }
+                return;
+            }
+            children = unsafe { GetWindow(child, GW_HWNDNEXT) };
+        }
+        r12_close_trace(format_args!("owned dialog did not match step {step}: {expected}"));
+    }
+
+    unsafe extern "system" fn message(code: i32, word: WPARAM, data: LPARAM) -> LRESULT {
+        if code >= 0 && word.0 == PM_REMOVE.0 as usize {
+            if let Some(message) = unsafe { (data.0 as *const MSG).as_ref() } {
+                if message.message == CHECK_DIALOG { answer(message.hwnd); }
+            }
+        }
+        unsafe { CallNextHookEx(None, code, word, data) }
+    }
+
+    struct Hook(HHOOK);
+    impl Drop for Hook {
+        fn drop(&mut self) { unsafe { let _ = UnhookWindowsHookEx(self.0); } }
+    }
+
     R12_LOCKED_CLOSE_DIALOGS.set(0);
+    R12_LOCKED_CLOSE_OWNER.set(owner);
+    let thread = unsafe { GetCurrentThreadId() };
+    let _activate = Hook(unsafe { SetWindowsHookExW(WH_CBT, Some(activate), None, thread) }.unwrap());
+    let _message = Hook(unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(message), None, thread) }.unwrap());
     R12_LOCKED_CLOSE_TRACE.set(true);
-    assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(answer)) }, 0);
+    invoke();
+    R12_LOCKED_CLOSE_TRACE.set(false);
+    R12_LOCKED_CLOSE_OWNER.take();
 }
 
 #[test]

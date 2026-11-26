@@ -202,8 +202,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
             Step::Message { button, .. } => *button,
         };
+        let response_control = probe.response_control;
         driver.steps.pop_front();
-        Some((dialog, button, probe.response_control))
+        Some((dialog, button, response_control))
     });
     if let Some((dialog, button, response_control)) = response {
         let control = response_control.or_else(|| unsafe { GetDlgItem(Some(dialog), button) }.ok());

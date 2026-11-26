@@ -3570,6 +3570,9 @@ impl Preview {
         &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
     ) -> Result<crate::agent_review::agent_cell_subdivision::SubdivisionSelection, AgentEditError> {
         use crate::agent_review::agent_cell_subdivision::SubdivisionSelection;
+        if self.preferred_format() == DocumentFormat::Hwp {
+            return self.capture_hwp_subdivision_selection(scope);
+        }
         let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ProtectedRange)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         if self.file_path().is_none() {

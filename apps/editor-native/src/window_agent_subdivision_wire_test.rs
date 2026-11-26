@@ -424,6 +424,11 @@ fn native_openai_n005_hwp_2x2() {
     window_tabs_test::on_worker_desktop("native_openai_n005_hwp_2x2", || run_hwp_subdivision(2, 2));
 }
 
+#[test]
+fn native_openai_n005_hwp_2x3() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_2x3", || run_hwp_subdivision(2, 3));
+}
+
 fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
@@ -449,7 +454,8 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let at = TextPosition { paragraph: fixture::BODY, byte: 0 };
     let blank = editor.create_document().unwrap();
     let body = editor.paste_body(blank, at, at, "\n이웃 닻\n본문 증거").unwrap().version;
-    let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(if (rows, columns) == (2, 2) { 18000 } else { 17001 })).unwrap();
+    let rectangle = rows == 2 && columns > 1;
+    let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(if rectangle { 18000 } else { 17001 })).unwrap();
     let anchor = (1..=8).map(|index| Paragraph { section: 0, index })
         .find(|&p| editor.paragraph(first.version, p) == Ok("이웃 닻")).unwrap();
     let second = editor.insert_table_with_width(first.version, TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(14000)).unwrap();
@@ -478,7 +484,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         }).unwrap().version;
         vertical_rejects.push(("would-clip", editor.encode_document(crowded, DocumentFormat::Hwp).unwrap(), target, false));
 
-        version = editor.set_table_cell_size(version, target, (width, PageLength(if rows == 3 || columns == 2 { 9000 } else { 9001 }))).unwrap();
+        version = editor.set_table_cell_size(version, target, (width, PageLength(9000))).unwrap();
         let centered = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
         let tall = editor.open_document(&centered).unwrap();
         vertical_rejects.push(("centered-retained-text", centered, target, false));
@@ -487,7 +493,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
     let initial = editor.open_document(&original).unwrap();
     let old_layout = editor.page_layout(initial, 0..1).unwrap();
-    assert_eq!(editor.subdivide_body_cell(initial, target, 2, 3), Err(jueony_editor_native::DocumentError::Unsupported));
+    assert_eq!(editor.subdivide_body_cell(initial, target, 3, 2), Err(jueony_editor_native::DocumentError::Unsupported));
     let writable = editor.open_document(&original).unwrap();
     let result = editor.subdivide_body_cell(writable, target, rows, columns);
     assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
@@ -524,9 +530,18 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let command = match (rows, columns) {
         (2, 1) => MenuCommand::ModelSubdivideTall,
         (2, 2) => MenuCommand::ModelSubdivideGrid,
+        (2, 3) => MenuCommand::ModelSubdivideBoundedGrid,
         (3, 1) => MenuCommand::ModelSubdivideVerticalThirds,
         (1, 3) => MenuCommand::ModelSubdivideThirds,
         _ => MenuCommand::ModelSubdivideWide,
+    };
+    let invoke = || {
+        if (rows, columns) == (2, 3) {
+            with_grid_dimensions(owner, "2x3", true, || menu(owner, command))
+        } else {
+            menu(owner, command);
+            true
+        }
     };
     for (case, bytes, cell, merged) in rejected {
         let path = scratch.path().join(format!("{case}.hwp"));
@@ -543,7 +558,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         assert_eq!(editor.subdivide_body_cell(code, cell, rows, columns), Err(jueony_editor_native::DocumentError::Unsupported), "{case}");
         assert!(matches!(editor.undo(code), Err(jueony_editor_native::DocumentError::HistoryUnavailable)));
         assert_eq!(editor.encode_document(code, DocumentFormat::Hwp).unwrap(), serialized);
-        menu(owner, command);
+        let _ = invoke();
         assert!(!state.model_session.has_request());
         menu(owner, MenuCommand::Undo);
         assert_eq!(state.preview.borrow().page_with_version().unwrap().0, v);
@@ -557,22 +572,21 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         window_tabs_test::click_owned_table_cell(&window, first.table, 0, 0);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let before = stamp();
-        let invoke = || menu(owner, command);
         let dimensions = format!("{rows}x{columns}");
         println!("HWP {dimensions}/{case}: begin");
         if case == "manual" {
-            menu(owner, MenuCommand::ModelSubdivideBoundedGrid);
+            assert!(with_grid_dimensions(owner, "2x3", false, || menu(owner, MenuCommand::ModelSubdivideBoundedGrid)));
             assert!(!state.model_session.has_request());
             assert_eq!(stamp(), before);
             println!("HWP {dimensions}/manual: unsupported Agent menu checks returned");
-            for (value, accept) in [("2x3", true), ("3x", true), (dimensions.as_str(), false)] {
+            for (value, accept) in [("3x2", true), ("3x", true), (dimensions.as_str(), false)] {
                 assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
                 assert_eq!(stamp(), before);
             }
             println!("HWP {dimensions}/manual: unsupported shape and cancellation preserved revision");
             assert!(with_grid_dimensions(owner, &dimensions, true, || menu(owner, MenuCommand::SubdivideBodyCell)));
         } else if case == "deny" {
-            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || assert!(invoke()));
             assert_eq!(stamp(), before);
             assert!(std::fs::read(path).unwrap() == original);
             continue;
@@ -581,7 +595,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
             let mut flags = saved.clone();
             flags.set_readonly(true);
             std::fs::set_permissions(&path, flags).unwrap();
-            invoke();
+            let _ = invoke();
             assert!(!state.model_session.has_request());
             assert_eq!(stamp(), before);
             std::fs::set_permissions(&path, saved).unwrap();
@@ -595,7 +609,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
             let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
             OPENAI_WIRE.set(Some(port));
             set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || assert!(invoke()));
             set_institutional_policy_fixture(None);
             assert!(state.model_session.has_request());
             let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
@@ -642,22 +656,28 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                 .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, 0)).unwrap();
             let units = |value: f64| (value * 75.0).round() as i64;
             let width = units(old_cell.bounds.width);
-            if (rows, columns) == (2, 2) {
+            if rectangle {
                 let part = |row, column| layout.pages[0].table_cells.iter()
                     .find(|cell| (cell.table, cell.row, cell.column) == (first.table, row, column)).unwrap().bounds;
                 let edges = |bounds: jueony_editor_native::PageRect| {
                     [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height].map(units)
                 };
                 let [left, top, right, bottom] = edges(old_cell.bounds);
-                let first_part = edges(part(0, 0));
-                let [_, _, middle_x, middle_y] = first_part;
-                assert_eq!(first_part, [left, top, middle_x, middle_y]);
-                assert_eq!(edges(part(0, 1)), [middle_x, top, right, middle_y]);
-                assert_eq!(edges(part(1, 0)), [left, middle_y, middle_x, bottom]);
-                assert_eq!(edges(part(1, 1)), [middle_x, middle_y, right, bottom]);
-                for (row, column) in [(0, 1), (1, 0), (1, 1)] {
-                    assert_eq!(editor.cell_paragraph(after, CellParagraph { row, column, ..target }), Ok(""));
+                let middle_y = edges(part(0, 0))[3];
+                let mut x = left;
+                for column in 0..columns {
+                    let next = edges(part(0, column))[2];
+                    assert_eq!(edges(part(0, column)), [x, top, next, middle_y]);
+                    assert_eq!(edges(part(1, column)), [x, middle_y, next, bottom]);
+                    assert!(((next - x) * i64::from(columns) - width).abs() <= 2);
+                    assert_eq!(editor.cell_paragraph(after, CellParagraph { row: 1, column, ..target }), Ok(""));
+                    if column != 0 {
+                        assert_eq!(editor.cell_paragraph(after, CellParagraph { column, ..target }), Ok(""));
+                    }
+                    x = next;
                 }
+                assert_eq!(x, right);
+                assert!(((middle_y - top) - (bottom - middle_y)).abs() <= 2);
                 for text in ["한😀", "옆", "아래", "이웃 표"] {
                     let rendered = |page: &jueony_editor_native::DocumentPage| {
                         let run = page.text.iter().find(|run| run.text == text).unwrap();

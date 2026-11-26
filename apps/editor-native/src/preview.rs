@@ -3343,6 +3343,27 @@ impl Preview {
         Ok(sealed)
     }
 
+    pub(crate) fn capture_agent_subdivision_selection(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
+    ) -> Result<crate::agent_review::agent_cell_subdivision::SubdivisionSelection, AgentEditError> {
+        use crate::agent_review::agent_cell_subdivision::SubdivisionSelection;
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ProtectedRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        if self.file_path().is_none() {
+            return Err(AgentEditError::SourceUnavailable);
+        }
+        SubdivisionSelection::capture(&self.editor, target, page, Some(scope))
+    }
+
+    pub(crate) fn prepare_agent_bounded_subdivision(
+        &self, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection, rows: u16, columns: u16,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = selection.bounded_grid(rows, columns)?;
+        self.verify_agent_subdivision_target(&target)?;
+        target.check_supported(&self.editor, self.version)?;
+        Ok(target)
+    }
+
     pub(crate) fn verify_agent_subdivision_target(
         &self, sealed: &crate::agent_review::SubdivisionTarget,
     ) -> Result<(), AgentEditError> {

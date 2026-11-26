@@ -8,7 +8,7 @@ const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
 const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3 중 하나를 선택할 수 있습니다.";
 
-fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
+pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
     match choice.trim() {
         "1x2" => Some((1, 2)),
         "1x3" => Some((1, 3)),

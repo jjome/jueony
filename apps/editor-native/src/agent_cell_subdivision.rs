@@ -12,10 +12,14 @@ pub(crate) struct SubdivisionScope {
     pub(crate) workspace: Option<(std::path::PathBuf, Option<jueony_editor_native::workspaces::WorkspaceId>, u64)>,
 }
 
-pub(crate) struct SubdivisionTarget {
+pub(crate) struct SubdivisionSelection {
     scope: Option<SubdivisionScope>,
     owner: SplitPrimaryTarget,
     caret: CellTextPosition,
+}
+
+pub(crate) struct SubdivisionTarget {
+    selection: SubdivisionSelection,
     rows: u16,
     columns: u16,
 }
@@ -40,33 +44,23 @@ impl SubdivisionTarget {
         if !matches!((rows, columns), (1, 3) | (3, 1)) {
             return Err(AgentEditError::InvalidRange);
         }
-        let target = Self::capture_dimensions(editor, target, page, rows, columns, Some(scope))?;
-        target.owner.verify_writable_source()?;
-        Ok(target)
+        Self::capture_dimensions(editor, target, page, rows, columns, Some(scope))
     }
 
     fn capture_dimensions(
         editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, rows: u16, columns: u16,
         scope: Option<SubdivisionScope>,
     ) -> Result<Self, AgentEditError> {
-        let (version, caret) = target;
-        let owner = SplitPrimaryTarget::seal(editor, version, page, caret.paragraph, DocumentFormat::Hwpx)?;
-        Ok(Self { owner, caret, rows, columns, scope })
+        let selection = SubdivisionSelection::capture(editor, target, page, scope)?;
+        Ok(Self { selection, rows, columns })
     }
 
-    pub(crate) fn scope(&self) -> Option<&SubdivisionScope> { self.scope.as_ref() }
+    pub(crate) fn scope(&self) -> Option<&SubdivisionScope> { self.selection.scope.as_ref() }
 
     pub(crate) fn verify(
         &self, editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
     ) -> Result<(), AgentEditError> {
-        if target.1 != self.caret {
-            return Err(AgentEditError::ChangedContext);
-        }
-        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), DocumentFormat::Hwpx)?;
-        if self.scope.is_some() {
-            self.owner.verify_writable_source()?;
-        }
-        Ok(())
+        self.selection.verify(editor, target, page)
     }
 
     pub(crate) fn propose(
@@ -76,7 +70,7 @@ impl SubdivisionTarget {
             return Err(AgentEditError::InvalidBatch);
         }
         self.verify(editor, target, page)?;
-        let cell = self.caret.paragraph;
+        let cell = self.selection.caret.paragraph;
         self.check_supported(editor, target.0)?;
         let description = AgentReviewText {
             before: format!("{}쪽 · {}행 {}열의 비병합 셀", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
@@ -87,7 +81,7 @@ impl SubdivisionTarget {
     }
 
     pub(crate) fn check_supported(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
-        let cell = self.caret.paragraph;
+        let cell = self.selection.caret.paragraph;
         preflight_document(editor, version, DocumentFormat::Hwpx,
             |copy, version| copy.subdivide_body_cell(version, cell, self.rows, self.columns).map_err(document_error),
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
@@ -101,6 +95,37 @@ impl SubdivisionTarget {
                 Ok(())
             },
         )
+    }
+}
+
+impl SubdivisionSelection {
+    pub(crate) fn capture(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: Option<SubdivisionScope>,
+    ) -> Result<Self, AgentEditError> {
+        let (version, caret) = target;
+        let owner = SplitPrimaryTarget::seal(editor, version, page, caret.paragraph, DocumentFormat::Hwpx)?;
+        if scope.is_some() {
+            owner.verify_writable_source()?;
+        }
+        Ok(Self { owner, caret, scope })
+    }
+
+    fn verify(&self, editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32) -> Result<(), AgentEditError> {
+        if target.1 != self.caret {
+            return Err(AgentEditError::ChangedContext);
+        }
+        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), DocumentFormat::Hwpx)?;
+        if self.scope.is_some() {
+            self.owner.verify_writable_source()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bounded_grid(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
+        if self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
+            return Err(AgentEditError::InvalidRange);
+        }
+        Ok(SubdivisionTarget { selection: self, rows, columns })
     }
 }
 

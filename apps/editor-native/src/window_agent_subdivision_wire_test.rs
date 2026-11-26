@@ -22,10 +22,57 @@ fn native_openai_n005_vertical_thirds_release_menu() {
     window_tabs_test::on_worker_desktop("native_openai_n005_vertical_thirds_release_menu", || run_subdivision_menu(Some((3, 1))));
 }
 
+#[test]
+fn native_openai_n005_bounded_grid_2x3() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_bounded_grid_2x3", || run_subdivision_menu(Some((2, 3))));
+}
+
+#[test]
+fn native_openai_n005_bounded_grid_3x2() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_bounded_grid_3x2", || run_subdivision_menu(Some((3, 2))));
+}
+
+#[test]
+fn native_openai_n005_bounded_grid_3x3() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_bounded_grid_3x3", || run_subdivision_menu(Some((3, 3))));
+}
+
+thread_local! {
+    static GRID_INPUT: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+unsafe extern "system" fn drive_grid_dimensions(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK, WM_CHAR};
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
+    let Ok(edit) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+    let Some((dimensions, accept)) = GRID_INPUT.take() else { return };
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        for unit in dimensions.encode_utf16() {
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(unit.into())), None);
+        }
+        let button = if accept { IDOK } else { IDCANCEL };
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+    }
+}
+
+fn with_grid_dimensions(owner: HWND, dimensions: &str, accept: bool, invoke: impl FnOnce()) -> bool {
+    GRID_INPUT.set(Some((dimensions.to_owned(), accept)));
+    let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_grid_dimensions)) };
+    assert_ne!(timer, 0);
+    invoke();
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    GRID_INPUT.take().is_none()
+}
+
 fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     let thirds = thirds_shape.is_some();
     let vertical = thirds_shape == Some((3, 1));
-    let thirds_menu = if vertical { MenuCommand::ModelSubdivideVerticalThirds } else { MenuCommand::ModelSubdivideThirds };
+    let bounded = matches!(thirds_shape, Some((2, 3) | (3, 2 | 3)));
+    let thirds_menu = if bounded { MenuCommand::ModelSubdivideBoundedGrid }
+        else if vertical { MenuCommand::ModelSubdivideVerticalThirds }
+        else { MenuCommand::ModelSubdivideThirds };
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
     let window = Window::create().unwrap();
     let owner = window.hwnd;
@@ -57,7 +104,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     std::fs::write(&policy, json!({"version":1,"rules":[{
         "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
     }]}).to_string()).unwrap();
-    let original = fixture::fixture(if vertical { 9001 } else { 3500 }, false);
+    let original = fixture::fixture(if vertical || bounded { 9001 } else { 3500 }, false);
     let mut editor = jueony_editor_native::open();
     let parsed = editor.open_document(&original).unwrap();
     let mut unsupported = vec![
@@ -81,7 +128,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             ("hwpx", "table-lock", fixture::set_first_grid_flag(&original, "tbl", "lock")),
         ]);
     }
-    if vertical {
+    if matches!(thirds_shape, Some((3, _))) {
         unsupported.push(("hwpx", "short-cell", fixture::fixture(1900, false)));
     }
     for (extension, kind, bytes) in unsupported {
@@ -98,11 +145,22 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         let before = state.preview.borrow().page_with_version().unwrap().0;
         if let Some((rows, columns)) = thirds_shape {
             let scope = state.subdivision_thirds_scope().unwrap();
-            assert!(state.preview.borrow().capture_agent_thirds(scope, rows, columns).is_err(), "{kind}");
+            let preview = state.preview.borrow();
+            let rejected = if bounded {
+                preview.capture_agent_subdivision_selection(scope)
+                    .and_then(|selection| preview.prepare_agent_bounded_subdivision(selection, rows, columns)).is_err()
+            } else {
+                preview.capture_agent_thirds(scope, rows, columns).is_err()
+            };
+            assert!(rejected, "{kind}");
         } else {
             assert!(state.preview.borrow().capture_agent_subdivision(2, 2).is_err());
         }
-        menu(owner, if thirds { thirds_menu } else { MenuCommand::ModelSubdivideGrid });
+        if let Some((rows, columns)) = thirds_shape.filter(|_| bounded) {
+            with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, thirds_menu));
+        } else {
+            menu(owner, if thirds { thirds_menu } else { MenuCommand::ModelSubdivideGrid });
+        }
         assert!(!state.model_session.has_request());
         menu(owner, MenuCommand::Undo);
         assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
@@ -124,19 +182,33 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         assert!(state.create_document_tab(owner, Some(path.clone())));
         window_tabs_test::click_table_cell(&window, 0, 0, false);
         let command = match (rows, columns) {
-            (1, 3) | (3, 1) => thirds_menu,
+            (1, 3) | (2, 3) | (3, 1..=3) => thirds_menu,
             (1, 2) => MenuCommand::ModelSubdivideWide,
             (2, 1) => MenuCommand::ModelSubdivideTall,
             _ => MenuCommand::ModelSubdivideGrid,
         };
+        let invoke = || {
+            if bounded {
+                assert!(with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, command)));
+            } else {
+                menu(owner, command);
+            }
+        };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let before = stamp();
         if case == "deny" {
+            if bounded {
+                for (value, accept) in [("4x4", true), ("2x2", true), ("2x3", false)] {
+                    assert!(with_grid_dimensions(owner, value, accept, || menu(owner, command)));
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(stamp(), before);
+                }
+            }
             if thirds {
                 assert!(matches!(state.preview.borrow().capture_agent_subdivision(rows, columns),
                     Err(crate::agent_review::AgentEditError::InvalidRange)));
             }
-            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
+            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
             assert!(!state.model_session.has_request());
             assert_eq!(stamp(), before);
             continue;
@@ -147,7 +219,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             let port = listener.local_addr().unwrap().port();
             OPENAI_WIRE.set(Some(port));
             set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
-            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
             set_institutional_policy_fixture(None);
             assert_eq!(OPENAI_WIRE.take(), Some(port));
             assert!(listener.accept().is_err());
@@ -168,7 +240,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
         OPENAI_WIRE.set(Some(port));
         set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
         set_institutional_policy_fixture(None);
         assert!(state.model_session.has_request());
         let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
@@ -293,24 +365,22 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
                         let saved_run = page.text.iter().find(|run| run.text.contains('한')).unwrap();
                         assert_eq!((saved_run.font_weight, saved_run.font_size), (original_run.font_weight, original_run.font_size));
                         for neighbor in source.pages[0].table_cells.iter().filter(|cell| (cell.row, cell.column) != (0, 0)) {
-                            let row = neighbor.row + if vertical && neighbor.row != 0 { 2 } else { 0 };
-                            let column = neighbor.column + if !vertical && neighbor.column != 0 { 2 } else { 0 };
+                            let row = neighbor.row + if neighbor.row != 0 { rows - 1 } else { 0 };
+                            let column = neighbor.column + if neighbor.column != 0 { columns - 1 } else { 0 };
                             let saved = page.table_cells.iter().chain(&page.merged_cells)
                                 .find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
                             assert_eq!(saved.bounds, neighbor.bounds);
                         }
-                        let axes = |bounds: jueony_editor_native::PageRect| if vertical {
-                            (units(bounds.height), units(bounds.width))
-                        } else {
-                            (units(bounds.width), units(bounds.height))
-                        };
-                        let (length, unchanged) = axes(source_cell.bounds);
-                        for index in 0..3 {
-                            let (row, column) = if vertical { (index, 0) } else { (0, index) };
-                            let segment = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
-                            assert_eq!(axes(segment.bounds), (length / 3 + if index == 0 { length % 3 } else { 0 }, unchanged));
-                            if index != 0 {
-                                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row, column, ..cell }), Ok(""));
+                        let (height, width) = (units(source_cell.bounds.height), units(source_cell.bounds.width));
+                        let (row_parts, column_parts) = (i64::from(rows), i64::from(columns));
+                        for row in 0..rows {
+                            for column in 0..columns {
+                                let segment = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
+                                assert_eq!(units(segment.bounds.height), height / row_parts + if row == 0 { height % row_parts } else { 0 });
+                                assert_eq!(units(segment.bounds.width), width / column_parts + if column == 0 { width % column_parts } else { 0 });
+                                if (row, column) != (0, 0) {
+                                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row, column, ..cell }), Ok(""));
+                                }
                             }
                         }
                     } else {

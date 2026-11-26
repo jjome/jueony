@@ -754,7 +754,10 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<StyleImportChoice>, &'static
     let bytes = read_style_source(&path)?;
     let fingerprint = DocumentContentFingerprint::of(&bytes);
     let mut source = jueony_editor_native::open();
-    let version = source.open_file(path.clone()).map_err(|_| "원본 한글 문서를 읽을 수 없습니다.")?;
+    let version = source.open_file(path).map_err(|error| match error {
+        jueony_editor_native::FileError::FormatMismatch => "원본 파일의 확장자와 실제 문서 형식이 다릅니다.",
+        _ => "원본 한글 문서를 읽을 수 없습니다.",
+    })?;
     if source.view_source(version).ok().map(|(_, stamp)| stamp) != Some(fingerprint) {
         return Err("선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.");
     }
@@ -2851,6 +2854,16 @@ mod tests {
                 import_via_menu(hwnd, Some(&missing), None, 1);
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("원본 파일"));
+                let wrong_extension = if source_ext == "hwp" { "hwpx" } else { "hwp" };
+                let mismatched = scratch.path().join(format!("mismatched-{source_ext}.{wrong_extension}"));
+                std::fs::write(&mismatched, &bytes).unwrap();
+                import_via_menu(hwnd, Some(&mismatched), None, 1);
+                assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
+                assert_eq!(state.preview.borrow().notice(), Some("원본 파일의 확장자와 실제 문서 형식이 다릅니다."));
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before);
+                assert_eq!(std::fs::read(mismatched).unwrap(), bytes);
                 const NAME: &str = "외부 스타일";
                 // The replacement is a valid, compatible document with different bytes.
                 let replacement = editor.encode_document(source_version, source_format).unwrap();

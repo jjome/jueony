@@ -213,14 +213,18 @@ fn trailing_only_paragraph_reopens_immediately_after_the_table() {
 }
 
 #[test]
-fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
+fn explicit_decimal_labels_reopen_with_proven_start_override() {
     let scratch = tempfile::tempdir().unwrap();
     const OVERRIDE: &str = r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#;
     for (name, second, level_override, expected_label, expected_text) in [
         ("plain", None, "", Some(7), &["7. Item Alpha"][..]),
-        ("override", None, OVERRIDE, None, &["Item Alpha"][..]),
+        ("override", None, OVERRIDE, Some(9), &["9. Item Alpha"][..]),
         ("pair", Some((4, 0)), "", Some(7), &["7. Item Alpha", "8. Item Beta"][..]),
-        ("pair-override", Some((4, 0)), OVERRIDE, None, &["Item Alpha", "Item Beta"][..]),
+        ("pair-override", Some((4, 0)), OVERRIDE, Some(9), &["9. Item Alpha", "10. Item Beta"][..]),
+        ("higher-override", Some((4, 0)), r#"<w:lvlOverride w:ilvl="1"><w:startOverride w:val="9"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
+        ("level-replacement", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
+        ("duplicate-override", Some((4, 0)), concat!(r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#, r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="10"/></w:lvlOverride>"#), None, &["Item Alpha", "Item Beta"][..]),
+        ("number-overflow", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="2147483647"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
         ("different-id", Some((5, 0)), "", None, &["Item Alpha", "Item Beta"][..]),
         ("mixed-depth", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
     ] {
@@ -253,8 +257,8 @@ fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
         let losses = review.detailed_losses();
         assert_eq!(review.paragraph_count(), expected_text.len());
         let notice = match (expected_label, expected_text.len()) {
-            (Some(_), 1) => "7. is retained as plain text".to_owned(),
-            (Some(_), 2) => "7. and 8. are retained as plain text".to_owned(),
+            (Some(first), 1) => format!("{first}. is retained as plain text"),
+            (Some(first), 2) => format!("{first}. and {}. are retained as plain text", first + 1),
             _ => format!("on {} top-level body paragraph(s) will be omitted", expected_text.len()),
         };
         assert!(losses.iter().any(|loss| loss.contains(&notice)));

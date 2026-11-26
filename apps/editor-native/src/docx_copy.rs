@@ -181,7 +181,7 @@ fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: 
     let definitions = exact_children(root, ns, &["abstractNum", "num"], &[])?;
     let abstract_id = definitions[0].attribute((ns, "abstractNumId"))?.parse::<u32>().ok()?;
     if definitions[1].attribute((ns, "numId"))?.parse::<u32>().ok()? != instance_id
-        || exact_children(definitions[1], ns, &["abstractNumId"], &[])?[0]
+        || exact_children(definitions[1], ns, &["abstractNumId"], &["lvlOverride"])?[0]
             .attribute((ns, "val"))?.parse::<u32>().ok()? != abstract_id
     { return None; }
     let definition = exact_children(definitions[0], ns, &["multiLevelType", "lvl"], &[])?;
@@ -193,7 +193,19 @@ fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: 
         || level[2].attribute((ns, "val")) != Some("space")
         || level[3].attribute((ns, "val")) != Some("%1.")
     { return None; }
-    let start = level[0].attribute((ns, "val"))?.parse::<u32>().ok()?;
+    let base = level[0].attribute((ns, "val"))?.parse::<u32>().ok()
+        .filter(|number| (1..=i32::MAX as u32).contains(number))?;
+    let mut overrides = definitions[1].children().filter(|node| node.has_tag_name((ns, "lvlOverride")));
+    let start = match overrides.next() {
+        None => base,
+        Some(node) => {
+            if overrides.next().is_some() || node.attribute((ns, "ilvl")) != Some("0") {
+                return None;
+            }
+            exact_children(node, ns, &["startOverride"], &[])?[0]
+                .attribute((ns, "val"))?.parse::<u32>().ok()?
+        }
+    };
     let last = start.checked_add((count - 1) as u32)?;
     (start > 0 && last <= i32::MAX as u32).then_some(start)
 }

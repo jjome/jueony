@@ -318,11 +318,19 @@ impl ModelSession {
             if tab != original_tab || !preview.check_agent_master_line(&target) {
                 return Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into());
             }
-            let section = target.section() + 1;
+            let (page, anchor) = target.scope();
             let (before, after) = target.comparison();
+            let scope = format!(
+                "{}구역 바탕쪽 · 기준 {}쪽 · 본문 {}문단",
+                anchor.section + 1, page + 1, anchor.index + 1,
+            );
+            let describe = |text: Option<&str>| match text {
+                Some(text) => format!("{scope}\n바탕쪽 문구 1개\n{text}"),
+                None => format!("{scope}\n바탕쪽 문구 없음"),
+            };
             let comparison = AgentReviewText {
-                before: format!("구역 {section}\n{}", before.unwrap_or("바탕쪽 문구 없음")),
-                after: format!("구역 {section}\n{}", after.unwrap_or("바탕쪽 문구 없음")),
+                before: describe(before),
+                after: describe(after),
                 changed: 1,
             };
             Ok((PendingDocumentEdit::MasterLine(original_tab, target), comparison))

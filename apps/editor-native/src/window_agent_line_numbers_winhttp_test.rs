@@ -1,5 +1,6 @@
 use super::*;
 use crate::model_dialog::{confirm_agent_edit, confirm_model_request, chat_model_win32_test::decline_network_review};
+use jueony_editor_native::DocumentFormat;
 use jueony_editor_native::model_runtime::{
     OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::{PolicyError, check_configured_request},
 };
@@ -7,6 +8,108 @@ use serde_json::{Value, json};
 
 const TOOL: &str = "set_section_line_numbers";
 const PROMPT: &str = "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.";
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop"]
+fn n029_master_line_approval_structure_hwp() {
+    on_test_desktop("N029MasterLineHwp", |desktop| exercise_n029_master_line(desktop, DocumentFormat::Hwp, "hwp"));
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop"]
+fn n029_master_line_approval_structure_hwpx() {
+    on_test_desktop("N029MasterLineHwpx", |desktop| exercise_n029_master_line(desktop, DocumentFormat::Hwpx, "hwpx"));
+}
+
+fn exercise_n029_master_line(desktop: usize, format: DocumentFormat, ext: &str) {
+    use jueony_editor_native::{DocumentError, TextPosition};
+    use windows::Win32::Foundation::HANDLE;
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let owner = window.hwnd;
+    state.enable_document_tabs(owner).unwrap();
+    let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("n029-master.{ext}"));
+    let mut fixture = jueony_editor_native::open();
+    let blank = fixture.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let at = TextPosition { paragraph, byte: 0 };
+    let body = fixture.paste_body(blank, at, at, "대상 본문이웃 본문").unwrap().version;
+    let split = fixture.insert_section_break(body, TextPosition { paragraph, byte: "대상 본문".len() }).unwrap().version;
+    let first = fixture.set_section_master_line(split, 0, Some("지울 바탕쪽")).unwrap();
+    let seeded = fixture.set_section_master_line(first, 1, Some("보존할 이웃 바탕쪽")).unwrap();
+    let original = fixture.encode_document(seeded, format).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    state.open_document_path(owner, path.clone());
+    window.draw_initial_frame().unwrap();
+    let tab = state.active_document_tab().map(|id| id.get());
+    let review = || state.preview.borrow().review_agent_master_line_deletion().unwrap();
+    let before = state.preview.borrow().current_master_line().unwrap();
+
+    let wrong_page = review();
+    assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+    assert!(state.model_session.prepare_master_line(&state.preview.borrow(), tab, tab, wrong_page).is_err());
+    assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+    let mut other = Preview::new().unwrap();
+    other.open_file(path.clone()).unwrap();
+    assert!(state.model_session.prepare_master_line(&other, tab, tab, review()).is_err());
+    let previous_revision = other.current_master_line().unwrap().0.0.revision;
+    let stale = other.review_agent_master_line_deletion().unwrap();
+    assert!(other.committed_unit('x' as u16));
+    assert_eq!(other.current_master_line().unwrap().0.0.revision, previous_revision + 1);
+    assert!(state.model_session.prepare_master_line(&other, tab, tab, stale).is_err());
+    assert_eq!(state.preview.borrow().current_master_line(), Ok(before.clone()));
+
+    for (approved, move_before_apply) in [(false, false), (true, true), (true, false)] {
+        let staged = state.model_session.prepare_master_line(&state.preview.borrow(), tab, tab, review());
+        assert!(staged.is_ok());
+        REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+        assert_ne!(timer, 0);
+        state.confirm_staged_agent_review(owner, staged);
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        assert!(REVIEW_ACTION.take().is_none());
+        let [_, old, new] = OBSERVED.take().unwrap();
+        let scope = "1구역 바탕쪽 · 기준 1쪽 · 본문 1문단";
+        assert!(old.contains(scope) && new.contains(scope), "{ext}: {old:?} {new:?}");
+        assert!(old.contains("바탕쪽 문구 1개") && old.contains("지울 바탕쪽"));
+        assert!(new.contains("바탕쪽 문구 없음") && !new.contains("지울 바탕쪽"));
+        assert!(!old.contains("이웃 바탕쪽") && !new.contains("이웃 바탕쪽"));
+        assert_eq!(state.preview.borrow().current_master_line(), Ok(before.clone()));
+        let mut message = MSG::default();
+        let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+        assert_eq!(queued, approved);
+        if approved {
+            if move_before_apply {
+                assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+            }
+            unsafe { DispatchMessageW(&message); }
+            if move_before_apply {
+                assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+            }
+        }
+        if !approved || move_before_apply {
+            assert_eq!(state.preview.borrow().current_master_line(), Ok(before.clone()));
+            assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+
+    let after = state.preview.borrow().current_master_line().unwrap();
+    assert_eq!(after.0.0.revision, before.0.0.revision + 1);
+    assert_eq!(after.1, None);
+    let output = scratch.path().join(format!("n029-result.{ext}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let reopened = fixture.open_file(output).unwrap();
+    assert_eq!(fixture.section_master_line(reopened, 0), Ok(None));
+    assert_eq!(fixture.section_master_line(reopened, 1).unwrap().as_deref(), Some("보존할 이웃 바탕쪽"));
+    menu(owner, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().current_master_line().unwrap().1, before.1);
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]

@@ -28,3 +28,32 @@
 | N016 소형 라이브러리 | view_preferences::footnote_view::tests::same_paragraph_endnotes_restore_only_the_saved_marker_and_page |
 
 #16 성능 관측과 다음 큐 결정이 끝날 때까지 타입·컴파일·링크·실제 HWND 및 라이브러리 실행은 대기한다. 예상 표적의 모듈 경로는 새 EXE의 --list로 확인한다.
+
+## 실행 결과
+
+고정 f2524e789b806ccec1dc5967b055d4c4f452911a에서 공식 257패치 ccf528d99a449241, 잠긴 오프라인 Windows GNU 일반·격리 타입 검사 및 단일 저메모리 격리 앱 빌드가 모두 종료 0이었다. 링크 시작 시 물리 4,539,797,504바이트, 커밋 32,686,784,512바이트, 경합 컴파일러 0개. --list 등록 842개 중 각 별도 폐기 프로세스의 정확 표적 6/6 통과, 실패·미등록·시간 초과 0. 나머지 836개 미실행.
+
+| 표적 | 결과 |
+| --- | --- |
+| n032_regular_menu_reads_and_replans_without_document_edits | 통과, HWP·HWPX 각 8개 완료 |
+| n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats | 통과, 기존 직접 셀 드라이버 |
+| endnote_view_win32_preserves_and_isolates_note_selection_after_restart | 통과 |
+| nr24_import_copy_uses_native_picker_and_selects_copy | 통과, 늦은 잠금 거절 뒤 잠금 해제와 사본 반입 |
+| history_picker_restores_both_formats_and_rechecks_late_protection | 통과 |
+| native_protected_tabs_follow_path_owner_after_workspace_switch | 통과 |
+
+N032 로그에서 두 형식 각각 success는 업무 없음, workspace-success는 활성 업무 안의 정상 승인·재계획, stale-workspace는 업무 왕복 후 응답 거절이다. 세 경우와 나머지 서버 오류·사용자 거절·정책·취소·선택 변경 사례 전부 verified였으므로 첫 실패가 없었다. N016 별도 라이브러리 same_paragraph_endnotes_restore_only_the_saved_marker_and_page는 1/1 통과했다.
+
+| build/nr26/batch21 산출물 | SHA-256 |
+| --- | --- |
+| isolated-app-tests.exe | b9fa8f235a8624bab863710209aabb5c5caeb54977d1f8c56b27f0f6ca0f442c |
+| type-regular.log | 0b2b0aeee92062f87ecb3a85920549e1f0dfcbeb4f3e75c67e613860160b4ad7 |
+| type-isolated.log | 7e7a54dc7d173d9eacdcb24d45bab4d9fb1ad9f5ceacb715c5ee400c3bb2019a |
+| cargo-test.jsonl | dc7319ee3df99d0e029c4b4ba16b895efb921cb32c145bcffad11180424caa3c |
+| hwnd-driver.log | 4293649b4cb0b678bdedcfb6979cb3ff89c6e10fa2bcebfe48f4644e9cf15abd |
+| N032 개별 stdout | cb1f2ce5abe74a82b809814ebcb9281e80971c34916939db65c9e66fd2c7f9df |
+| optional-lib.exe | 85477ec8749521b5b508ebd54783934aa8fa6fdfdedf6803935a83099fd19b79 |
+| N016 개별 라이브러리 로그 | 3cf6c0256c10a20f978fe31d7c40903bb33d43f26eef5bdbdc80f0ae38952d49 |
+| preserved-before / after / after-optional.json | 21a1a04dd07d4f436bb89bcbb5c2b9242f5838877174ed966cfc658821b7b280 |
+
+보존 항목 123개의 SHA-256은 주 실행 및 라이브러리 실행 뒤 모두 일치했다. 머리말·인수인계 후보, 정규 설치, 한글 2024, 물리 입출력 및 운영 계정·외부 모델은 이 기준에서 미실행이다.

@@ -698,6 +698,110 @@ mod tests {
     }
 
     #[test]
+    fn g039_propagates_exact_header_style_and_preserves_direct_runs_and_neighbors() {
+        use ::rhwp::{model::paragraph::CharShapeRef, wasm_api::HwpDocument};
+
+        let mut fixture = fixture();
+        let (header, footer, other) = assert_current_declarations(&fixture);
+        let original = plain_paragraph(&fixture.inner.core, header).unwrap();
+        let direct = character_shapes(original).unwrap();
+        let style = fixture.create_paragraph_style(original.style_id, "G039 머리말 공유").unwrap();
+        let neighbor_style = fixture.create_paragraph_style(style, "G039 이웃 유지").unwrap();
+        let (old_para, old_char) = fixture.paragraph_style_shape_ids(style).unwrap();
+        let inherited = u32::from(old_char);
+        assert_ne!(direct[0], inherited);
+        assert_ne!(direct[2], inherited);
+        fixture.inner.core.insert_text_in_header_footer_native(0, true, 2, 0, 1, "중").unwrap();
+
+        let model = fixture.inner.core.document_mut();
+        for address in [header, footer, other] {
+            let section = &mut model.sections[address.anchor.section];
+            let mut paragraph = remove_story_paragraph(section, address).unwrap();
+            paragraph.style_id = if address == header { style } else { neighbor_style };
+            paragraph.para_shape_id = old_para;
+            paragraph.char_shapes = if address == header {
+                vec![
+                    CharShapeRef { start_pos: 0, char_shape_id: direct[0] },
+                    CharShapeRef { start_pos: paragraph.char_offsets[1], char_shape_id: inherited },
+                    CharShapeRef { start_pos: *paragraph.char_offsets.last().unwrap(), char_shape_id: direct[2] },
+                ]
+            } else {
+                vec![CharShapeRef { start_pos: 0, char_shape_id: inherited }]
+            };
+            match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
+                Control::Header(story) => story.paragraphs.push(paragraph),
+                Control::Footer(story) => story.paragraphs.push(paragraph),
+                _ => unreachable!(),
+            }
+            section.raw_stream = None;
+        }
+
+        let story_identity = |document: &Document, address| {
+            let paragraph = plain_paragraph(&document.inner.core, address).unwrap();
+            (paragraph.style_id, paragraph.para_shape_id, character_shapes(paragraph).unwrap(), paragraph.text.clone())
+        };
+        for format in FORMATS {
+            let original = fixture.encode(format).unwrap();
+            let source = open_document(&original).unwrap();
+            assert_eq!(source.direct_page_header_footer(0, HeaderFooterKind::Header), Ok(Some(header)));
+            assert_eq!(story_identity(&source, header),
+                (style, old_para, vec![direct[0], inherited, inherited, direct[2]], "가중🙂다".into()));
+            let unchanged = [story_identity(&source, footer), story_identity(&source, other)];
+            assert!(unchanged.iter().all(|(id, para, runs, _)| {
+                (*id, *para) == (neighbor_style, old_para) && runs.iter().all(|&id| id == inherited)
+            }));
+            let old = &source.inner.core.document().doc_info;
+            let char_count = old.char_shapes.len();
+            let para_count = old.para_shapes.len();
+            let size = old.char_shapes[usize::from(old_char)].base_size + 100;
+            let original_copy = source.encode(format).unwrap();
+            let mut engine = HwpDocument::new(&original).unwrap();
+            let export = |engine: &HwpDocument| match format {
+                DocumentFormat::Hwp => engine.export_hwp().unwrap(),
+                DocumentFormat::Hwpx => engine.export_hwpx().unwrap(),
+            };
+            let before_style = export(&engine);
+            let style_undo = engine.save_snapshot();
+            assert!(engine.update_style_shapes(u32::from(style),
+                &format!(r#"{{"fontSize":{size}}}"#), r#"{"alignment":"center"}"#));
+            let changed = export(&engine);
+            engine.restore_snapshot(style_undo).unwrap();
+            assert_eq!(export(&engine), before_style, "{format:?} style undo");
+            let copy = open_document(&changed).unwrap().encode(format).unwrap();
+            let mut saved = open_document(&copy).unwrap();
+            let (new_para, new_char) = saved.paragraph_style_shape_ids(style).unwrap();
+            let target_runs = vec![direct[0], u32::from(new_char), u32::from(new_char), direct[2]];
+            assert_eq!(story_identity(&saved, header), (style, new_para, target_runs.clone(), "가중🙂다".into()), "{format:?}");
+            assert_eq!(saved.direct_page_header_footer(0, HeaderFooterKind::Header), Ok(Some(header)));
+            assert_eq!([story_identity(&saved, footer), story_identity(&saved, other)], unchanged);
+            let new = &saved.inner.core.document().doc_info;
+            assert_eq!(new.char_shapes[usize::from(new_char)].base_size, size);
+            assert_eq!(new.para_shapes[usize::from(new_para)].alignment, Alignment::Center);
+            assert_eq!((new.char_shapes.len(), new.para_shapes.len()), (char_count + 1, para_count + 1));
+            assert_eq!(record_digest(&&new.char_shapes[..char_count]), record_digest(&old.char_shapes));
+            assert_eq!(record_digest(&&new.para_shapes[..para_count]), record_digest(&old.para_shapes));
+            assert_eq!(record_digest(&new.styles[usize::from(neighbor_style)]), record_digest(&old.styles[usize::from(neighbor_style)]));
+            assert_eq!(saved.paragraph_text(FIRST), source.paragraph_text(FIRST));
+            assert_eq!(saved.paragraph_text(SECOND), source.paragraph_text(SECOND));
+
+            let before_edit = saved.encode(format).unwrap();
+            let checkpoint = saved.checkpoint().unwrap();
+            let stale = HeaderFooterAddress { control: footer.control, ..header };
+            let range = "가중".len().."가중🙂".len();
+            assert_eq!(saved.replace_header_footer_text(stale, range.clone(), "😃"), Err(HeaderFooterError::StoryNotFound));
+            assert_eq!(saved.encode(format).unwrap(), before_edit);
+            let edit = saved.replace_header_footer_text(header, range, "😃").unwrap();
+            assert_eq!(edit.caret_byte, "가중😃".len());
+            let edited = open_document(&saved.encode(format).unwrap()).unwrap();
+            assert_eq!(story_identity(&edited, header), (style, new_para, target_runs, "가중😃다".into()));
+            assert_eq!([story_identity(&edited, footer), story_identity(&edited, other)], unchanged);
+            saved.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(saved.encode(format).unwrap(), before_edit);
+            assert_eq!(source.encode(format).unwrap(), original_copy);
+        }
+    }
+
+    #[test]
     fn deletion_of_one_direct_story_preserves_other_declarations_and_checkpoint() {
         let fixture = fixture();
         for format in FORMATS {

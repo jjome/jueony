@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{IDOK, IsWindow, MB_DEFBUTTON2, MB_OKCANCEL, MessageBoxW};
+use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDOK, IDYES, IsWindow, MB_DEFBUTTON2, MB_OKCANCEL, MESSAGEBOX_RESULT, MessageBoxW};
 use windows::core::{PCWSTR, w};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
@@ -286,11 +286,12 @@ impl WindowState {
         }
         let target = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.close_target());
         let Some(target) = target else {
-            self.new_document(hwnd);
+            self.new_document_after_confirmation(hwnd, || self.confirm_tab_close(hwnd, Self::ask_document_change));
             return;
         };
-        if !self.confirm_document_change(hwnd) || self.active_document_tab() != Some(target)
-            || !self.drain_tsf(hwnd, true) || self.active_document_tab() != Some(target)
+        let document = self.preview.borrow().document_version().document;
+        if !self.confirm_tab_close(hwnd, Self::ask_document_change) || !self.drain_tsf(hwnd, true)
+            || self.active_document_tab() != Some(target) || self.preview.borrow().document_version().document != document
         {
             return;
         }
@@ -309,6 +310,26 @@ impl WindowState {
         match result {
             Ok(()) => self.refresh_active_tab(hwnd),
             Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
+    pub(super) fn confirm_tab_close(&self, hwnd: HWND, ask: impl FnOnce(HWND) -> MESSAGEBOX_RESULT) -> bool {
+        let tab = self.active_document_tab();
+        let version = {
+            let preview = self.preview.borrow();
+            if !preview.has_unsaved_changes() {
+                return true;
+            }
+            preview.document_version()
+        };
+        let choice = ask(hwnd);
+        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            return false;
+        }
+        match choice {
+            IDYES => self.save_file(hwnd, false),
+            IDNO => true,
+            _ => false,
         }
     }
 

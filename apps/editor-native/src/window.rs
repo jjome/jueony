@@ -6896,10 +6896,14 @@ impl WindowState {
     }
 
     fn new_document(&self, hwnd: HWND) {
+        self.new_document_after_confirmation(hwnd, || self.confirm_document_change(hwnd));
+    }
+
+    fn new_document_after_confirmation(&self, hwnd: HWND, confirm: impl FnOnce() -> bool) {
         let Ok(defaults) = self.new_document_defaults() else {
             return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
         };
-        if !self.confirm_document_change(hwnd) {
+        if !confirm() {
             return;
         }
         self.persist_document_view();
@@ -7549,18 +7553,21 @@ impl WindowState {
         if !self.preview.borrow().has_unsaved_changes() {
             return true;
         }
-        let choice = unsafe {
+        match Self::ask_document_change(hwnd) {
+            IDYES => self.save_file(hwnd, false),
+            IDNO => true,
+            _ => false,
+        }
+    }
+
+    fn ask_document_change(hwnd: HWND) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+        unsafe {
             MessageBoxW(
                 Some(hwnd),
                 w!("저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?"),
                 w!("Jueony"),
                 MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3,
             )
-        };
-        match choice {
-            IDYES => self.save_file(hwnd, false),
-            IDNO => true,
-            _ => false,
         }
     }
 

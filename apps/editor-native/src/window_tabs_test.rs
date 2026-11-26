@@ -338,6 +338,46 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn tab_close_confirmation_rejects_a_different_document_or_revision() {
+    use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDYES};
+
+    on_worker_desktop("tab_close_confirmation_rejects_a_different_document_or_revision", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let tab = state.active_document_tab();
+        assert!(state.preview.borrow_mut().insert_character('X'));
+        assert!(!state.confirm_tab_close(hwnd, |_| {
+            state.preview.borrow_mut().new_document_with_defaults(Default::default()).unwrap();
+            IDNO
+        }));
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(!state.preview.borrow().has_unsaved_changes());
+
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("close.hwpx");
+        let original = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&path, original).unwrap();
+        state.preview.borrow_mut().open_file(path.clone()).unwrap();
+        assert!(state.preview.borrow_mut().insert_character('X'));
+        assert!(!state.confirm_tab_close(hwnd, |_| {
+            assert!(state.preview.borrow_mut().insert_character('Y'));
+            IDYES
+        }));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(state.preview.borrow().has_unsaved_changes());
+
+        assert!(!state.confirm_tab_close(hwnd, |_| {
+            assert!(state.create_document_tab(hwnd, None));
+            IDNO
+        }));
+        assert_ne!(state.active_document_tab(), tab);
+    });
+}
+
+#[test]
 fn native_first_general_save_uses_active_workspace_root_and_cancel_preserves_tab() {
     use crate::file_dialog::modal_test::WORKSPACE_FIRST_SAVE_RESULT;
     use crate::profile_directory::MACRO_TEST_PROFILE;

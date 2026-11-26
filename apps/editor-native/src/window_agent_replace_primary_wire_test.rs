@@ -70,24 +70,32 @@ fn native_openai_replace_primary_release_menu() {
         let tabs = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-tab.hwpx")).unwrap();
         let tab_owner = source.page_layout(tabs, 0..1).unwrap().pages[0].merged_cells[0].table;
         let tab_owner = CellParagraph { table: tab_owner, ..primary };
-        for (format, ext, with_tabs, merged, primary) in [
-            (DocumentFormat::Hwp, "hwp", false, merged, primary),
-            (DocumentFormat::Hwpx, "hwpx", false, merged, primary),
-            (DocumentFormat::Hwp, "hwp", true, tabs, tab_owner),
-            (DocumentFormat::Hwpx, "hwpx", true, tabs, tab_owner),
+        let numbers = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-number.hwpx")).unwrap();
+        let number_owner = source.page_layout(numbers, 0..1).unwrap().pages[0].merged_cells[0].table;
+        let number_owner = CellParagraph { table: number_owner, ..primary };
+        for (format, ext, sibling, merged, primary) in [
+            (DocumentFormat::Hwp, "hwp", "plain", merged, primary),
+            (DocumentFormat::Hwpx, "hwpx", "plain", merged, primary),
+            (DocumentFormat::Hwp, "hwp", "tab", tabs, tab_owner),
+            (DocumentFormat::Hwpx, "hwpx", "tab", tabs, tab_owner),
+            (DocumentFormat::Hwp, "hwp", "number", numbers, number_owner),
+            (DocumentFormat::Hwpx, "hwpx", "number", numbers, number_owner),
         ] {
-            let original_text = if with_tabs { "상단" } else { "둘째" };
+            let protected_sibling = sibling != "plain";
+            let original_text = if protected_sibling { "상단" } else { "둘째" };
             let original = source.encode_document(merged, format).unwrap();
             let readback = source.open_document(&original).unwrap();
             let original_layout = source.page_layout(readback, 0..1).unwrap();
             let target = CellParagraph { paragraph: 1, ..primary };
             let original_shapes = source.merged_primary_paragraph_shape_ids(readback, target).unwrap();
             let blank = source.open_document(&original).unwrap();
-            let blank_bytes = if with_tabs { Vec::new() } else {
+            let blank_bytes = if protected_sibling { Vec::new() } else {
                 let blank = source.replace_merged_primary_paragraph(blank, target, original_text, "").unwrap();
                 source.encode_document(blank, format).unwrap()
             };
-            let scenarios: &[&str] = if with_tabs {
+            let scenarios: &[&str] = if sibling == "number" {
+                &["slot", "decline", "late-revision", "late-lock", "stale-source", "apply"]
+            } else if protected_sibling {
                 &["slot", "decline", "stale-selection", "late-lock", "stale-source", "apply"]
             } else {
                 &["policy", "address", "decline", "stale-selection", "late-lock", "apply", "short", "expand", "empty",
@@ -97,7 +105,7 @@ fn native_openai_replace_primary_release_menu() {
                 let reentry = scenario.starts_with("reentry");
                 let input_bytes = if reentry { &blank_bytes } else { &original };
                 let case = if scenario == "reentry-decline-again" { "reentry-decline" } else { scenario };
-                let filename = format!("{case}-{with_tabs}.{ext}");
+                let filename = format!("{case}-{sibling}.{ext}");
                 let path = work.join(&filename);
                 if scenario != "reentry-decline-again" {
                     std::fs::write(&path, input_bytes).unwrap();
@@ -105,7 +113,7 @@ fn native_openai_replace_primary_release_menu() {
                 }
                 click_table_cell(&window, 0, 0, true);
                 let before = state.preview.borrow().document_version();
-                let timer_id = if with_tabs { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
+                let timer_id = if protected_sibling { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
                 let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
                 if matches!(scenario, "policy" | "blank-nonempty") {
@@ -150,6 +158,12 @@ fn native_openai_replace_primary_release_menu() {
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 assert_eq!(payload["input"], "교체 문자열로 첫을 제안하세요.");
                 assert_eq!(payload["tool_choice"], json!({"type":"function","name":TOOL}));
+                if sibling == "number" {
+                    let wire = payload.to_string();
+                    for private in ["앞🙂", "상단", "numbering_id", "cellContext"] {
+                        assert!(!wire.contains(private));
+                    }
+                }
                 server.join().unwrap();
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
@@ -193,6 +207,16 @@ fn native_openai_replace_primary_release_menu() {
                     unsafe { DispatchMessageW(&msg); }
                     assert_eq!(state.preview.borrow().document_version(), before);
                     mutations.protect_file(&relative, false).unwrap();
+                } else if scenario == "late-revision" {
+                    let edited = {
+                        let mut preview = state.preview.borrow_mut();
+                        let target = preview.merged_paragraph_target().unwrap();
+                        assert_eq!(preview.apply_merged_paragraph(&target, 1, original_text, "직접"), Ok(true));
+                        preview.document_version()
+                    };
+                    assert_eq!(edited.revision, before.revision + 1);
+                    unsafe { DispatchMessageW(&msg); }
+                    assert_eq!(state.preview.borrow().document_version(), edited);
                 } else if scenario == "stale-source" {
                     let parked = path.with_extension("parked");
                     std::fs::rename(&path, &parked).unwrap();
@@ -206,12 +230,12 @@ fn native_openai_replace_primary_release_menu() {
                     let undone = if reentry { "" } else { original_text };
                     for (phase, expected) in [("changed", replacement), ("undo", undone)] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
-                        let output = scratch.path().join(format!("{scenario}-{phase}-{with_tabs}.{ext}"));
+                        let output = scratch.path().join(format!("{scenario}-{phase}-{sibling}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
                         assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(expected));
                         assert_eq!(reopened.merged_primary_paragraph_shape_ids(version, target), Ok(original_shapes));
-                        if with_tabs {
+                        if protected_sibling {
                             assert!(reopened.merged_primary_paragraph(version, primary).is_err());
                             assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("뒤🦀"));
                         } else {
@@ -235,9 +259,9 @@ fn native_openai_replace_primary_release_menu() {
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(undone));
-                    if with_tabs {
+                    if protected_sibling {
                         menu(owner, MenuCommand::Redo);
-                        let output = scratch.path().join(format!("tabs-redo.{ext}"));
+                        let output = scratch.path().join(format!("{sibling}-redo.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
                         assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(replacement));
@@ -246,7 +270,7 @@ fn native_openai_replace_primary_release_menu() {
                     assert_eq!(state.preview.borrow().document_version(), before);
                 }
                 assert_eq!(&std::fs::read(path).unwrap(), input_bytes);
-                println!("{ext}/{scenario}: verified");
+                println!("{ext}/{sibling}/{scenario}: verified");
             }
         }
         set_institutional_policy_fixture(None);

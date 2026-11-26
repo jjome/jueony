@@ -729,6 +729,18 @@ impl OpenAiResponses {
             "Propose the locally prepared monthly date fill at slot 0.")
     }
 
+    pub const DATE_INTERVAL_FILL_PROMPT: &str = "로컬 슬롯의 표 날짜 채우기를 제안하세요.";
+
+    pub fn generate_date_interval_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::DATE_INTERVAL_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_interval_dates",
+            "Propose applying the locally prepared date fill at slot 0.")
+    }
+
     pub const SECTION_TABS_PROMPT: &str = "로컬 슬롯의 구역 기본 탭 간격 적용을 제안하세요.";
 
     pub fn generate_section_tabs(

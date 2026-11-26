@@ -6,6 +6,7 @@ use crate::agent_review::{
     RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
 use crate::model_dialog::confirm_agent_edit;
+use jueony_editor_native::TableDateStep;
 use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -64,6 +65,34 @@ impl WindowState {
             return Err("현재 표나 업무가 바뀌었습니다.".into());
         }
         self.preview.borrow().capture_agent_formula_fill(tab.map(|id| id.get()), workspace, selection, template)
+            .map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn capture_agent_date_fill_request(
+        &self, hwnd: HWND, month_shortcut: bool,
+    ) -> Result<Option<crate::preview::month_fill_agent::MonthFillTarget>, String> {
+        let workspace = self.month_fill_workspace().ok_or("현재 문서의 표를 편집할 수 없습니다.")?;
+        let tab = self.active_document_tab();
+        let step = if month_shortcut {
+            TableDateStep::Months(1)
+        } else {
+            let selection = self.preview.borrow().table_fill_selection(1)
+                .ok_or("날짜 기준 셀에서 한 행이나 열의 셀을 선택하세요.")?;
+            let Some(input) = crate::story_dialog::edit_single_line(
+                hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년. 간격과 날짜는 전송되지 않습니다.", "1",
+            ).map_err(|error| error.to_string())? else { return Ok(None); };
+            if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace)
+                || self.preview.borrow().table_fill_selection(1) != Some(selection)
+            {
+                return Err("현재 표나 업무가 바뀌었습니다.".into());
+            }
+            match input.trim() {
+                "1" => TableDateStep::Days(1),
+                "2" => TableDateStep::Years(1),
+                _ => return Err("하루는 1, 1년은 2를 입력하세요.".into()),
+            }
+        };
+        self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step)
             .map(Some).map_err(|error| error.to_string())
     }
 

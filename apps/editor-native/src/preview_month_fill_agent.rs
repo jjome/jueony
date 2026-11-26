@@ -18,10 +18,20 @@ pub(crate) struct MonthFillTarget {
 }
 
 impl MonthFillTarget {
+    pub(crate) fn is_month_shortcut(&self) -> bool {
+        matches!(self.proposal.kind, TableFillKind::Dates(TableDateStep::Months(1)))
+    }
+
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let describe = |values: Vec<&str>| {
             let seed = self.proposal.selection.first;
-            let mut lines = vec![format!("기준 셀 · {}행 {}열 · {}", u32::from(seed.row) + 1, u32::from(seed.column) + 1, self.seed)];
+            let interval = match self.proposal.kind {
+                TableFillKind::Dates(TableDateStep::Days(1)) => "하루",
+                TableFillKind::Dates(TableDateStep::Years(1)) => "1년",
+                _ => "한 달",
+            };
+            let mut lines = vec![format!("간격 · {interval}"), format!("기준 셀 · {}행 {}열 · {}",
+                u32::from(seed.row) + 1, u32::from(seed.column) + 1, self.seed)];
             for ((cell, _), value) in self.targets.iter().zip(values) {
                 lines.push(format!("{}행 {}열 · {}", u32::from(cell.row) + 1, u32::from(cell.column) + 1,
                     if value.is_empty() { "(빈 셀)" } else { value }));
@@ -37,8 +47,13 @@ impl MonthFillTarget {
 }
 
 impl Preview {
-    pub(crate) fn capture_agent_month_fill(&self, tab: Option<u64>, workspace: RepeatedRowWorkspace) -> Result<MonthFillTarget, AgentEditError> {
-        let kind = TableFillKind::Dates(TableDateStep::Months(1));
+    pub(crate) fn capture_agent_month_fill(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep,
+    ) -> Result<MonthFillTarget, AgentEditError> {
+        if !matches!(step, TableDateStep::Days(1) | TableDateStep::Months(1) | TableDateStep::Years(1)) {
+            return Err(AgentEditError::InvalidRange);
+        }
+        let kind = TableFillKind::Dates(step);
         let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
@@ -51,7 +66,9 @@ impl Preview {
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
         let seed = checked_cell(&self.editor, version, first)?.to_owned();
-        if seed.as_bytes().get(4) != Some(&b'-') { return Err(AgentEditError::InvalidRange); }
+        if step == TableDateStep::Months(1) && seed.as_bytes().get(4) != Some(&b'-') {
+            return Err(AgentEditError::InvalidRange);
+        }
         let proposal = self.preview_table_fill(kind).map_err(document_error)?;
         let targets = (1..=steps).map(|index| {
             let cell = CellParagraph {
@@ -82,10 +99,10 @@ impl Preview {
     pub(crate) fn apply_agent_month_fill(&mut self, tab: Option<u64>, target: MonthFillTarget) -> Result<bool, AgentEditError> {
         self.check_agent_month_fill(tab, &target)?;
         let TableFillSelection { first, through, version, .. } = target.proposal.selection;
+        let TableFillKind::Dates(step) = target.proposal.kind else { return Err(AgentEditError::InvalidRange); };
         preflight_document(
             &self.editor, version, target.format,
             |copy, version| {
-                let step = TableDateStep::Months(1);
                 if copy.preview_table_dates(version, first, through, step).map_err(document_error)? != target.proposal.values {
                     return Err(AgentEditError::PreflightReadback);
                 }

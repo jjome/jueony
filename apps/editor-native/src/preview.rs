@@ -273,7 +273,7 @@ struct CellFocus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TableFillSelection {
+pub(crate) struct TableFillSelection {
     version: DocumentVersion,
     page: u32,
     first: CellParagraph,
@@ -3276,7 +3276,7 @@ impl Preview {
         }
     }
 
-    fn table_fill_selection(&self, minimum_distance: u16) -> Option<TableFillSelection> {
+    pub(crate) fn table_fill_selection(&self, minimum_distance: u16) -> Option<TableFillSelection> {
         let selected = self.active_cell_view()?;
         let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
         let rows = anchor.row.abs_diff(focus.row);

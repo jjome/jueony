@@ -6,14 +6,47 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
+    verify_native_date_fill::<false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_n010_date_interval_fill_uses_a_local_plan() {
+    verify_native_date_fill::<true>();
+}
+
+fn verify_native_date_fill<const INTERVAL: bool>() {
     use super::super::super::window_tabs_test::{click_table_cell, shortcut};
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT};
-    use std::fs;
+    use std::{cell::Cell, fs};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
+
+    thread_local! {
+        static INTERVAL_INPUT: Cell<Option<i32>> = const { Cell::new(None) };
+    }
+
+    unsafe extern "system" fn enter_interval(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(dialog) = owned_popup(owner) else { return };
+        let mut title = [0u16; 64];
+        let count = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+        if !title[..count].iter().copied().eq("AI 표 날짜 채우기 간격".encode_utf16()) { return; }
+        let Some(choice) = INTERVAL_INPUT.take() else { return };
+        let command = if choice < 0 { IDCANCEL } else {
+            let input = [b'0' as u16 + choice as u16, 0];
+            unsafe { SetDlgItemTextW(dialog, 610, windows::core::PCWSTR(input.as_ptr())).unwrap(); }
+            IDOK
+        };
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
+        }
+    }
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
 
-    on_test_desktop("OpenAiMonthFill", |desktop| {
+    on_test_desktop(if INTERVAL { "OpenAiDateIntervalFill" } else { "OpenAiMonthFill" }, |desktop| {
+        let interval = INTERVAL;
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
@@ -53,18 +86,49 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
             "uploads":["prompt"],
         }]}).to_string()).unwrap();
         set_institutional_policy_fixture(Some(policy.into_os_string()));
-        let invoke = || menu(owner, MenuCommand::ModelMonthFill);
-        let select = |rectangle| {
-            click_table_cell(&window, 0, 0, false);
-            for key in [VK_F5, VK_RIGHT, if rectangle { VK_DOWN } else { VK_RIGHT }] {
+        let select = |rectangle, reverse| {
+            click_table_cell(&window, 0, if reverse { 2 } else { 0 }, false);
+            let horizontal = if reverse { VK_LEFT } else { VK_RIGHT };
+            for key in [VK_F5, horizontal, if rectangle { VK_DOWN } else { horizontal }] {
                 shortcut(state, owner, key.0, false, false);
             }
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
-                "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply"]
+                "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply",
+                "day-reverse", "year", "year-reverse", "cancel-input", "invalid-input"]
             {
+                let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "cancel-input" | "invalid-input");
+                if extra && !interval { continue; }
+                let reverse = matches!(scenario, "day-reverse" | "year-reverse");
+                let anchor = if reverse { 2 } else { 0 };
+                let end = if reverse { 0 } else { 2 };
+                let apply = matches!(scenario, "apply" | "day-reverse" | "year" | "year-reverse");
+                let (choice, start, first, last, label) = match (interval, scenario) {
+                    (true, "invalid") => (1, "2024.02.30", "", "", "하루"),
+                    (true, "overflow") => (2, "9998.12.31", "", "", "1년"),
+                    (true, "day-reverse") => (1, "2024-02-28", "2024-02-29", "2024-03-01", "하루"),
+                    (true, "year") => (2, "2024.02.29", "2025.02.28", "2026.02.28", "1년"),
+                    (true, "year-reverse") => (2, "2024-02-29", "2025-02-28", "2026-02-28", "1년"),
+                    (true, "cancel-input") => (-1, "2024.02.28", "", "", "하루"),
+                    (true, "invalid-input") => (0, "2024.02.28", "", "", "하루"),
+                    (true, _) => (1, "2024.02.28", "2024.02.29", "2024.03.01", "하루"),
+                    (false, "invalid") => (0, "2024-02-30", "", "", "한 달"),
+                    (false, "overflow") => (0, "9999-12-31", "", "", "한 달"),
+                    (false, _) => (0, "2024-01-31", "2024-02-29", "2024-03-31", "한 달"),
+                };
+                let invoke = || {
+                    if !interval {
+                        menu(owner, MenuCommand::ModelMonthFill);
+                        return;
+                    }
+                    INTERVAL_INPUT.set(Some(choice));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 149, 25, Some(enter_interval)) }, 0);
+                    menu(owner, MenuCommand::ModelDateIntervalFill);
+                    unsafe { let _ = KillTimer(Some(owner), 149); }
+                    INTERVAL_INPUT.take();
+                };
                 switch(original_workspace);
                 let mut seed = jueony_editor_native::open();
                 let blank = seed.create_document().unwrap();
@@ -72,8 +136,7 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 let mut version = seed.insert_table(blank, at, 2, 3).unwrap();
                 let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-                let start = match scenario { "invalid" => "2024-02-30", "overflow" => "9999-12-31", _ => "2024-01-31" };
-                for (address, replacement) in [(cell(0, 0), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")] {
+                for (address, replacement) in [(cell(0, anchor), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")] {
                     version = seed.replace_cell_text(ReplaceCellText {
                         version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
                     }).unwrap().version;
@@ -86,10 +149,10 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 let path = root.join(format!("{scenario}.{ext}"));
                 fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                select(scenario == "rectangle");
+                select(scenario == "rectangle", reverse);
                 let current = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = current();
-                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send" | "send-workspace") {
+                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send" | "send-workspace" | "cancel-input" | "invalid-input") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
@@ -125,9 +188,10 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     println!("{ext}/{scenario}: blocked before transmission");
                     continue;
                 }
+                let tool = if interval { "fill_interval_dates" } else { "fill_month_dates" };
                 let call = json!({
-                    "type":"function_call","status":"completed","call_id":"month_fill",
-                    "name":"fill_month_dates","arguments": if scenario == "forged" { "{\"slot\":0,\"row\":1,\"date\":\"2050-01-01\"}" } else { "{\"slot\":0}" },
+                    "type":"function_call","status":"completed","call_id":"date_fill",
+                    "name":tool,"arguments": if scenario == "forged" { "{\"slot\":0,\"row\":1,\"date\":\"2050-01-01\",\"interval\":\"years\"}" } else { "{\"slot\":0}" },
                 });
                 let calls = if scenario == "duplicate" { vec![call.clone(), call] } else { vec![call] };
                 let reply = json!({"status":"completed","output":calls}).to_string();
@@ -136,17 +200,23 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 server.join().unwrap();
-                assert_eq!(payload["input"], jueony_editor_native::model_runtime::OpenAiResponses::MONTH_FILL_PROMPT);
-                assert_eq!(payload["tools"][0]["name"], "fill_month_dates");
+                use jueony_editor_native::model_runtime::OpenAiResponses;
+                let prompt = if interval { OpenAiResponses::DATE_INTERVAL_FILL_PROMPT } else { OpenAiResponses::MONTH_FILL_PROMPT };
+                assert_eq!(payload["input"], prompt);
+                assert_eq!(payload["tools"][0]["name"], tool);
                 assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
                 assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
-                for local in [start, "before", "이웃보존", "2024-02-29"] {
-                    assert!(!payload.to_string().contains(local));
+                let body = payload.to_string();
+                for local in [start, "before", "이웃보존", first, last, "1행"] {
+                    assert!(!body.contains(local), "request leaked {local}");
+                }
+                if interval {
+                    assert!(!body.contains(label), "request leaked the selected interval");
                 }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
                 if scenario == "result-workspace" { switch(other_workspace); }
-                let approve = scenario == "apply" || scenario.starts_with("late-");
+                let approve = apply || scenario.starts_with("late-");
                 REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -156,8 +226,8 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 assert_eq!(REVIEW_ACTION.take().is_some(), rejected_reply);
                 if !rejected_reply {
                     let [_, old, new] = OBSERVED.take().unwrap();
-                    assert!(old.contains("2024-01-31") && old.contains("before"));
-                    assert!(new.contains("2024-02-29") && new.contains("2024-03-31"));
+                    assert!(old.contains(start) && old.contains("before"));
+                    assert!(new.contains(first) && new.contains(last) && new.contains(label));
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
@@ -211,25 +281,25 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     assert!(!state.model_session.has_review());
                 }
                 let has = |text: &str| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == text);
-                if scenario == "apply" {
+                if apply {
                     assert_eq!(current().revision, before.revision + 1);
-                    assert!(has("2024-02-29") && has("2024-03-31"));
+                    assert!(has(first) && has(last));
                     menu(owner, MenuCommand::Undo);
-                    assert!(has("before") && !has("2024-02-29"));
+                    assert!(has("before") && !has(first));
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                     menu(owner, MenuCommand::Redo);
-                    let output = dir.path().join(format!("approved.{ext}"));
+                    let output = dir.path().join(format!("approved-{scenario}.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let version = reopened.open_file(output).unwrap();
-                    for (address, expected) in [(cell(0,0), start), (cell(0,1), "2024-02-29"),
-                        (cell(0,2), "2024-03-31"), (cell(1,2), "이웃보존")]
+                    for (address, expected) in [(cell(0, anchor), start), (cell(0, 1), first),
+                        (cell(0, end), last), (cell(1, 2), "이웃보존")]
                     {
                         assert_eq!(reopened.cell_paragraph(version, address), Ok(expected));
                     }
                 } else {
                     assert_eq!(current(), captured);
-                    assert!(!has("2024-02-29"));
+                    assert!(!has(first));
                     if scenario == "late-tsf-pending" {
                         let mut update = MSG::default();
                         let mut dispatched = false;
@@ -249,7 +319,7 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     }
                 }
                 assert_eq!(fs::read(&path).unwrap(), bytes);
-                println!("{ext}/{scenario}: monthly date fill boundary verified");
+                println!("{ext}/{scenario}: date fill boundary verified");
             }
         }
         set_institutional_policy_fixture(None);

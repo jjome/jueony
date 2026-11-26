@@ -50,6 +50,11 @@ mod preview {
         pub(crate) struct MonthFillTarget {
             pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
         }
+        impl MonthFillTarget {
+            pub(crate) fn is_month_shortcut(&self) -> bool {
+                match self.workspace {}
+            }
+        }
     }
     pub(crate) mod nested_table_read {
         pub(crate) enum PositionedNestedCaptionReview {}

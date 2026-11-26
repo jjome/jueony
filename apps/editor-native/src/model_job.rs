@@ -170,7 +170,8 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::FormulaFill(_) => OpenAiResponses::FORMULA_FILL_PROMPT,
-            Self::MonthFill(_) => OpenAiResponses::MONTH_FILL_PROMPT,
+            Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
+            Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
             Self::PositionedNestedCaption(review) => match review.direction() {
                 jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
@@ -375,8 +376,14 @@ impl ModelJob {
                 }
                 OpenAiEditRequest::FormulaFill(target) => provider.generate_formula_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiFormulaFill(target)),
-                OpenAiEditRequest::MonthFill(target) => provider.generate_month_fill(request, &key, cancellation, REQUEST_TIMEOUT)
-                    .map(|()| ModelOutput::OpenAiMonthFill(target)),
+                OpenAiEditRequest::MonthFill(target) => {
+                    let result = if target.is_month_shortcut() {
+                        provider.generate_month_fill(request, &key, cancellation, REQUEST_TIMEOUT)
+                    } else {
+                        provider.generate_date_interval_fill(request, &key, cancellation, REQUEST_TIMEOUT)
+                    };
+                    result.map(|()| ModelOutput::OpenAiMonthFill(target))
+                }
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
                 OpenAiEditRequest::PositionedNestedCaption(review) => {

@@ -465,6 +465,17 @@ mod tests {
     }
 
     #[test]
+    fn plaintext_at_native_slot_is_rejected_without_rewrite() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let path = scratch.path().join(Slot::for_provider(PROVIDER).unwrap().filename);
+        let plaintext = b"synthetic-plaintext-fixture";
+        fs::write(&path, plaintext).unwrap();
+        assert_eq!(store.get(PROVIDER).unwrap_err(), CredentialError::Damaged);
+        assert_eq!(fs::read(path).unwrap(), plaintext);
+    }
+
+    #[test]
     fn tampered_and_mis_scoped_dpapi_files_are_rejected_and_preserved() {
         let scratch = tempfile::tempdir().unwrap();
         let store = CredentialStore::open(scratch.path()).unwrap();

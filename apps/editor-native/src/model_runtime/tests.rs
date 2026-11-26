@@ -328,9 +328,14 @@ fn assert_reference_wire(model: ModelSelection, format: DocumentFormat, reject_t
     const PROMPT: &str = "승인한 \"질문\"\n둘째 줄";
     let provider = model.provider();
     let response = match provider {
-        ProviderId::OpenAiResponses if reject_tool_reply => completion(json!([{
-            "type":"function_call", "name":"edit_document", "arguments":"{}",
-        }])),
+        // Text already accumulated by the parser must be discarded when a tool item follows.
+        ProviderId::OpenAiResponses if reject_tool_reply => completion(json!([
+            {
+                "type":"message", "role":"assistant", "status":"completed",
+                "content":[{"type":"output_text","text":"합성 요약"}],
+            },
+            {"type":"function_call", "name":"edit_document", "arguments":"{}"},
+        ])),
         ProviderId::OpenAiResponses => completion(json!([{
             "type":"message", "role":"assistant", "status":"completed",
             "content":[{"type":"output_text","text":"합성 결과"}],

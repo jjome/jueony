@@ -3908,8 +3908,19 @@ fn cancel_next_confirmation(owner: HWND) {
 
 #[test]
 fn r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab() {
-    on_worker_desktop("r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab", || {
+    r12_check_window_close_preserves_chat_focus(false);
+}
+
+#[test]
+fn r12_failed_save_on_window_close_restores_chat_focus_with_parked_dirty_tab() {
+    r12_check_window_close_preserves_chat_focus(true);
+}
+
+fn r12_check_window_close_preserves_chat_focus(save: bool) {
+    on_worker_desktop(if save { "r12_failed_save_on_window_close_restores_chat_focus_with_parked_dirty_tab" }
+        else { "r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab" }, move || {
         use jueony_editor_native::workspaces::WorkspaceCommand;
+        use std::os::windows::fs::OpenOptionsExt;
         use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
         let scratch = tempfile::tempdir().unwrap();
@@ -3949,9 +3960,20 @@ fn r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab() {
             let chat_focus = unsafe { GetFocus() };
             assert_ne!(chat_focus, hwnd);
             assert!(!chat_focus.0.is_null());
-            cancel_next_confirmation(hwnd);
+            let lock = if save {
+                let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap();
+                answer_locked_close_confirmation(hwnd);
+                Some(lock)
+            } else {
+                cancel_next_confirmation(hwnd);
+                None
+            };
             unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
             assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
+            if save {
+                assert_eq!(R12_LOCKED_CLOSE_DIALOGS.take(), 2, "{extension}: save approval and file error");
+            }
+            drop(lock);
             assert!(unsafe { IsWindow(Some(hwnd)).as_bool() });
             assert_eq!(state.active_document_tab(), initial);
             assert_eq!(unsafe { GetFocus() }, chat_focus, "{extension}");
@@ -3969,6 +3991,31 @@ fn r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab() {
         }
         crate::profile_directory::MACRO_TEST_PROFILE.take();
     });
+}
+
+thread_local! {
+    static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
+}
+
+fn answer_locked_close_confirmation(owner: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES, PostMessageW};
+    unsafe extern "system" fn answer(owner: HWND, _: u32, id: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
+        let step = R12_LOCKED_CLOSE_DIALOGS.get();
+        // A timer can run again before the confirmation processes its posted reply.
+        let button = match step {
+            0 if unsafe { GetDlgItem(Some(dialog), IDYES.0) }.is_ok() => IDYES,
+            1 if unsafe { GetDlgItem(Some(dialog), IDOK.0) }.is_ok() => IDOK,
+            _ => return,
+        };
+        if unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0)) }.is_ok() {
+            R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
+            if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
+        }
+    }
+    R12_LOCKED_CLOSE_DIALOGS.set(0);
+    assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(answer)) }, 0);
 }
 
 #[test]

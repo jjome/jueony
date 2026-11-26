@@ -6,6 +6,8 @@
 
 이 사이드바는 읽기 전용 채팅 기록이고 편집 중인 채팅 입력창은 별도 모달이다. 이 표적은 채팅 초안이나 원본 저장 실패 프롬프트를 실행하지 않는다. 정적 변경 검사만 통과했으며 31차 링크와 겹치지 않도록 새 앱 바이너리를 링크하지 않았다.
 
+별도 후속 표적 `window::window_tabs_test::r12_failed_save_on_window_close_restores_chat_focus_with_parked_dirty_tab`은 같은 HWP/HWPX 창 시료를 사용한다. 원본을 Windows 공유 모드 0으로 잠그고 소유 HWND의 실제 종료 확인에서 ‘예’, 이어지는 저장 오류에서 ‘확인’을 보낸다. 두 창을 모두 관측한 경우에만 원래 탭과 읽기 전용 채팅 구분선 포커스, 미저장 리비전, Undo 및 원본 바이트를 검사한다. 기존 제품 코드는 그대로다. 후속은 오프라인 `cargo metadata --locked --no-deps`와 변경 검사를 통과했으며 Rust 소스 타입 검사 및 실제 HWND 실행은 대기 중이다. 아래 명령의 필터를 후속 표적 이름으로 바꿔 실행한다.
+
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests --bin jueony-editor-native r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab -- --test-threads=1 --nocapture
 ```

@@ -57,3 +57,14 @@ git diff --check와 실행기 구문 검사는 통과했다. #16 빌드·링크 
 | type-regular.log | 5b33233151c33130e29013d5cad5218506b79fa01aa3bd6729ff6e39c4cc1570 |
 | type-isolated.log | 3e5dc60da2b11cdaeff42e80cf9462701e363a102dd5941b0c22e2d116d9e8f4 |
 | preserved-before.json 및 preserved-after.json | 7a5b7507fc474a0f7434e427b8447dfaf2d3963f425a05be325fa6df58d84b58 |
+
+## 테스트 진입부 진단 재검사
+
+감독 측의 최종 수정 대기 요청 전에 시작한 독립 진단 소스는 953ccd01d116432a8dd8ac30dddaa70aed394bcb이다. 아카이브 SHA-256은 e53d88ab5be10a0be9e8e86d02bd14ebc51365397b6ada5777a26a0f2edd8cac이다. 캡처 없는 각 테스트 진입점만 분리하자 E0308이 사라졌고 일반 타입은 종료 0이었다. 격리 타입은 같은 R12 시험의 3947행에서 E0716으로 종료 101이었다. 원문 스냅샷의 `text`가 임시 `state.preview.borrow()`를 참조하고, 그 참조를 편집과 Undo 이후 단언에서 다시 사용한다. 원문을 소유 문자열로 복사하면 기존 단언을 유지할 수 있다. 이 진단 소스도 링크·GUI·파일 실행 단계에 도달하지 않았다. 앞선 기록을 포함한 1152개 경로와 SHA-256을 전후 대조해 차이 0을 확인했다.
+
+| build/nr26/batch32-r12-fix 기록 | SHA-256 |
+| --- | --- |
+| type-regular.log | 14e8be9f477fdd347370180c711aa1a34d2b4aa8933e8726a153aba1e876ff06 |
+| type-isolated.log | 00b1da7a6ea46c46c50a83710b09cb64c2882a9743620090a57e3a7845fe8d52 |
+| preserved-before.json | 54633854261a73acc6b269bdf874531a69b5ca5d761647e2640e7bda30575c45 |
+| preserved-after.json | 40e67d0f4707239ac1dbdf0c0c39ee08d4c7b058599ca66a8cbe7119e296e6ba |

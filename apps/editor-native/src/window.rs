@@ -480,6 +480,13 @@ struct ReadParagraphScope {
 
 struct ReadParagraphProof(ReadParagraphScope);
 
+struct ReferenceTabScope {
+    profile: PathBuf,
+    workspace: jueony_editor_native::workspaces::WorkspaceId,
+    document: jueony_editor_native::DocumentId,
+    editor: Arc<()>,
+}
+
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
@@ -487,6 +494,7 @@ struct WindowState {
     inline_png: Cell<Option<window_inline_png_copy::CapturedInlinePng>>,
     png_capture_scope: Cell<Option<window_inline_png_copy::PngTabScope>>,
     png_tab_scope: RefCell<std::collections::HashMap<crate::document_tabs::DocumentTabId, window_inline_png_copy::PngTabScope>>,
+    reference_tab_scope: RefCell<std::collections::HashMap<crate::document_tabs::DocumentTabId, ReferenceTabScope>>,
     png_body_page: Cell<Option<window_inline_png_copy::CapturedInlinePng>>,
     accessibility: RefCell<Option<PageAccessibility>>,
     accessible_version: Cell<Option<(DocumentVersion, u32)>>,
@@ -671,6 +679,7 @@ impl Window {
             inline_png: Cell::new(None),
             png_capture_scope: Cell::new(None),
             png_tab_scope: RefCell::new(std::collections::HashMap::new()),
+            reference_tab_scope: RefCell::new(std::collections::HashMap::new()),
             png_body_page: Cell::new(None),
             accessibility: RefCell::new(None),
             accessible_version: Cell::new(None),
@@ -1686,6 +1695,18 @@ impl WindowState {
         }
     }
 
+    fn reference_tab_is_owned(
+        &self, tab: crate::document_tabs::DocumentTabId, preview: &Preview,
+        store: &WorkspaceStore, workspace: jueony_editor_native::workspaces::WorkspaceId,
+    ) -> bool {
+        store.state().active_workspace() == Some(workspace)
+            && self.reference_tab_scope.borrow().get(&tab).is_some_and(|scope| {
+                scope.profile.as_path() == store.directory() && scope.workspace == workspace
+                    && scope.document == preview.document_version().document
+                    && Arc::ptr_eq(&scope.editor, &preview.reference_editor().review_identity())
+            })
+    }
+
     fn select_active_tab_reference(
         &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>, version: DocumentVersion,
     ) -> std::result::Result<Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>> {
@@ -1695,9 +1716,7 @@ impl WindowState {
             if Some(active_tab) != tab || !preview.is_current_version(version) {
                 return Err(std::io::Error::other("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다."));
             }
-            let belongs_to_workspace = self.png_tab_scope.borrow().get(&active_tab)
-                .is_some_and(|stamp| stamp.workspace == Some(workspace) && stamp.document == version.document);
-            if !belongs_to_workspace {
+            if !self.reference_tab_is_owned(active_tab, &preview, store, workspace) {
                 return Ok(None);
             }
             let Some(path) = preview.file_path() else { return Ok(None) };
@@ -1732,7 +1751,6 @@ impl WindowState {
         let root = store.state().linked_folder(workspace, folder).ok_or_else(changed)?;
         let tabs = self.tabs.borrow();
         let session = &tabs.as_ref().ok_or_else(changed)?.session;
-        let scopes = self.png_tab_scope.borrow();
         let mut clean_selected = false;
         for entry in session.entries() {
             let Some(parked) = session.parked_preview(entry.id) else { continue };
@@ -1757,10 +1775,7 @@ impl WindowState {
                 return Err(must_close());
             }
             let Some(selected) = closed.iter().find(|candidate| matches_path(candidate)) else { continue };
-            let version = parked.document_version();
-            if clean_selected || !scopes.get(&entry.id).is_some_and(|scope| {
-                scope.workspace == Some(workspace) && scope.document == version.document
-            }) {
+            if clean_selected || !self.reference_tab_is_owned(entry.id, parked, store, workspace) {
                 return Err(must_close());
             }
             let (bytes, identity, _hold) = store.read_linked_original_held(workspace, folder, selected)
@@ -6983,7 +6998,7 @@ impl WindowState {
     fn finish_open_document(&self, hwnd: HWND, result: std::result::Result<(), FileError>) {
         match result {
             Ok(()) => {
-                self.stamp_png_tab_scope();
+                self.stamp_open_tab_scopes();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);

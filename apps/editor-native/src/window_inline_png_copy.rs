@@ -108,12 +108,23 @@ fn png_workspace() -> std::result::Result<Option<WorkspaceId>, DocumentError> {
 }
 
 impl WindowState {
-    pub(super) fn stamp_png_tab_scope(&self) {
+    pub(super) fn stamp_open_tab_scopes(&self) {
         let Some(tab) = self.active_document_tab() else { return };
         let mut scopes = self.png_tab_scope.borrow_mut();
         scopes.remove(&tab);
-        if let (Ok(workspace), Some((version, _))) = (png_workspace(), self.preview.borrow().page_with_version()) {
+        self.reference_tab_scope.borrow_mut().remove(&tab);
+        let preview = self.preview.borrow();
+        if let (Ok(session), Some((version, _))) = (
+            WorkspaceSession::existing(workspace_session_fixture()), preview.page_with_version(),
+        ) {
+            let workspace = session.as_ref().and_then(WorkspaceSession::active_workspace_id);
             scopes.insert(tab, PngTabScope { document: version.document, workspace });
+            if let (Some(session), Some(workspace), Some(_)) = (session, workspace, preview.file_path()) {
+                self.reference_tab_scope.borrow_mut().insert(tab, super::ReferenceTabScope {
+                    profile: session.store().directory().to_owned(), workspace,
+                    document: version.document, editor: preview.reference_editor().review_identity(),
+                });
+            }
         }
     }
 

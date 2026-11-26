@@ -35,7 +35,8 @@ impl WindowState {
         self.tabs.replace(Some(WindowTabs { strip, session }));
         self.update_tab_name();
         self.png_tab_scope.borrow_mut().clear();
-        self.stamp_png_tab_scope();
+        self.reference_tab_scope.borrow_mut().clear();
+        self.stamp_open_tab_scopes();
         Ok(())
     }
 
@@ -210,7 +211,7 @@ impl WindowState {
         })();
         match result {
             Ok(()) => {
-                self.stamp_png_tab_scope();
+                self.stamp_open_tab_scopes();
                 self.refresh_active_tab(hwnd);
                 true
             }
@@ -308,7 +309,10 @@ impl WindowState {
             Ok::<_, DocumentTabsError>(())
         })();
         match result {
-            Ok(()) => self.refresh_active_tab(hwnd),
+            Ok(()) => {
+                self.reference_tab_scope.borrow_mut().remove(&target);
+                self.refresh_active_tab(hwnd);
+            }
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }

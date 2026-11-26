@@ -1541,6 +1541,94 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool) {
     FIXTURE.take();
 }
 
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn native_parked_dirty_reference_snapshot_requires_its_original_owner() {
+    on_test_desktop("ParkedDirtyReferenceOwner", |_| {
+        use jueony_editor_native::{
+            reference_open_snapshot::OpenReferenceSnapshot, workspaces::FolderRelativePath,
+        };
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("linked");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut create = |name| {
+            let WorkspaceChange::WorkspaceCreated(id) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
+            else { panic!("expected a workspace") };
+            id
+        };
+        let workspace = create("합성 원본 업무");
+        let other = create("다른 합성 업무");
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let folder = store.attach_folder(workspace, &root).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        let seed = |name, format, replacement| {
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+            let saved = editor.paste_body(blank, at, at, "SAVED-101").unwrap().version;
+            let bytes = editor.encode_document(saved, format).unwrap();
+            let path = root.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path)));
+            let mut preview = state.preview.borrow_mut();
+            preview.replace_all_search_matches("SAVED-101", replacement);
+            state.sync_active_tsf(&mut preview);
+            (state.active_document_tab().unwrap(), bytes)
+        };
+        let (parked_tab, parked_bytes) = seed("parked.hwpx", DocumentFormat::Hwpx, "PARKED-303");
+        let (active_tab, active_bytes) = seed("active.hwp", DocumentFormat::Hwp, "ACTIVE-404");
+        let tabs = state.tabs.borrow();
+        let parked = tabs.as_ref().unwrap().session.parked_preview(parked_tab).unwrap();
+        let active = state.preview.borrow();
+        assert_eq!(state.active_document_tab(), Some(active_tab));
+        assert!(state.reference_tab_is_owned(parked_tab, parked, &store, workspace));
+        assert!(!state.reference_tab_is_owned(parked_tab, &active, &store, workspace));
+        assert!(!state.reference_tab_is_owned(parked_tab, parked, &store, other));
+        let foreign_profile = tempfile::tempdir().unwrap();
+        let foreign_store = WorkspaceStore::open(foreign_profile.path()).unwrap();
+        assert!(!state.reference_tab_is_owned(parked_tab, parked, &foreign_store, workspace));
+
+        let revision = store.state().revision();
+        let lookup = |store: &mut WorkspaceStore, tab: crate::document_tabs::DocumentTabId, preview: &Preview| {
+            assert!(state.reference_tab_is_owned(tab, preview, store, workspace));
+            let path = preview.file_path().unwrap();
+            let relative = FolderRelativePath::parse(std::path::Path::new(path.file_name().unwrap())).unwrap();
+            OpenReferenceSnapshot::capture(store, workspace, revision, folder, &relative, tab.get(),
+                preview.reference_editor(), preview.dirty_version().unwrap(), path).unwrap().unwrap()
+        };
+        let left = lookup(&mut store, parked_tab, parked);
+        let right = lookup(&mut store, active_tab, &active);
+        assert_ne!(left.original_identity(), right.original_identity());
+        let left_hit = left.find("PARKED-303").unwrap().citations.remove(0);
+        let right_hit = right.find("ACTIVE-404").unwrap().citations.remove(0);
+        assert!(!left_hit.same_source(&right_hit));
+        assert!(left.preview(&right_hit).is_err());
+        assert!(right.preview(&left_hit).is_err());
+        assert!(left.find("SAVED-101").unwrap().citations.is_empty());
+        assert!(right.find("SAVED-101").unwrap().citations.is_empty());
+        assert!(left.verify(&mut store, active_tab.get(), active.reference_editor(), active.document_version()).is_err());
+
+        let path = root.join("parked.hwpx");
+        std::fs::rename(&path, root.join("old.hwpx")).unwrap();
+        std::fs::write(&path, &parked_bytes).unwrap();
+        assert!(left.verify(&mut store, parked_tab.get(), parked.reference_editor(), parked.document_version()).is_err());
+        assert_eq!(state.active_document_tab(), Some(active_tab));
+        assert_eq!(std::fs::read(path).unwrap(), parked_bytes);
+        assert_eq!(std::fs::read(root.join("active.hwp")).unwrap(), active_bytes);
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert!(!state.reference_tab_is_owned(parked_tab, parked, &store, workspace));
+        FIXTURE.take();
+    });
+}
+
 #[path = "../tests/support/excel_fixture.rs"]
 mod observer_excel;
 #[path = "../tests/support/pdf_fixture.rs"]

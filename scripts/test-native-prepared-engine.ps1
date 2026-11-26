@@ -85,7 +85,7 @@ foreach ($root in @($reference, $prepared)) {
 }
 
 $editorManifest = "$fixture/apps/editor-native/Cargo.toml"
-@'
+$wrapperOnly = @'
 [package]
 name = "jueony-editor-native"
 version = "0.1.0"
@@ -93,16 +93,25 @@ edition = "2024"
 
 [dependencies]
 rhwp-wrap = { path = "../../engine/rhwp-wrap" }
-'@ | Set-Content -LiteralPath $editorManifest
+'@
+$wrapperOnly | Set-Content -LiteralPath $editorManifest
 $runDependencyFixture = { & $verify -Repository $fixture -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo }
 $receipt = & $runDependencyFixture
 if ($receipt.sourceId -cne $pin.sourceId -or $receipt.sourceFileCount -ne 2) {
     throw 'Wrapper-only dependency fixture failed.'
 }
 'PASS: wrapper-only editor dependency'
-@'
-
-[target.'cfg(windows)'.dev-dependencies]
-engine = { package = "rhwp", path = "../../../prepared" }
-'@ | Add-Content -LiteralPath $editorManifest
-Assert-Rejected 'editor-native directly depends on rhwp.' $runDependencyFixture
+$engine = 'engine = { package = "rhwp", path = "../../../prepared" }'
+foreach ($scope in @('normal', 'build', 'dev', 'target normal', 'target build', 'target dev')) {
+    $manifest = switch ($scope) {
+        'normal'        { "$wrapperOnly`n$engine" }
+        'build'         { "$wrapperOnly`n[build-dependencies]`n$engine" }
+        'dev'           { "$wrapperOnly`n[dev-dependencies]`n$engine" }
+        'target normal' { "$wrapperOnly`n[target.'cfg(windows)'.dependencies]`n$engine" }
+        'target build'  { "$wrapperOnly`n[target.'cfg(windows)'.build-dependencies]`n$engine" }
+        'target dev'    { "$wrapperOnly`n[target.'cfg(windows)'.dev-dependencies]`n$engine" }
+    }
+    $manifest | Set-Content -LiteralPath $editorManifest
+    Assert-Rejected 'editor-native directly depends on rhwp.' $runDependencyFixture
+    "PASS: aliased direct dependency in $scope scope"
+}

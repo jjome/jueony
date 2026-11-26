@@ -712,7 +712,9 @@ impl EngineDocument {
             || (index == 0 && (table.row_count, table.col_count) != (4, 2))
             || self.core.page_count() != 1
             || self.core.document().sections.len() != 1
-            || !self.is_repeated_first_body_row(address, headings, table)
+            || headings >= table.row_count
+            || !(self.is_repeated_first_body_row(address, headings, table)
+                || (index != 0 && supports_one_earlier_heading_span(table, headings)))
             || table.cells.iter().any(Cell::editable_in_form)
             || table.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
             || table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height)
@@ -752,7 +754,16 @@ impl EngineDocument {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
-        let page = simple_grid_page(&self.core, address, table.row_count, columns)
+        let heading_span = inserted_title && index != 0 && supports_one_earlier_heading_span(table, index);
+        let grid_page = |core: &DocumentCore, table: &Table| {
+            if heading_span {
+                let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+                complete_grid_page(core, address, table.row_count, columns, &coordinates)
+            } else {
+                simple_grid_page(core, address, table.row_count, columns)
+            }
+        };
+        let page = grid_page(&self.core, table)
             .map_err(|_| TableStructureError::UpdateFailed)?
             .ok_or(TableStructureError::UnsupportedContent)?;
         let page_count = self.core.page_count();
@@ -771,8 +782,9 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = inserted_title.then(|| flat_title_bands(&self.core, address, old_table.row_count, columns))
+        let title_layout = inserted_title.then(|| title_bands(&self.core, address, &old_table))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
+        let split = old_table.cells.partition_point(|cell| cell.row < index);
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
                 .map_err(|_| EditDocumentError::EditFailed)?;
@@ -780,8 +792,7 @@ impl EngineDocument {
                 // Native insertion at the title/body boundary creates a body row.
                 // Promote only the new band while still inside the atomic edit.
                 core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
-                let start = usize::from(index) * usize::from(columns);
-                let mark = (start..start + usize::from(columns)).try_for_each(|cell| {
+                let mark = (split..split + usize::from(columns)).try_for_each(|cell| {
                     core.set_cell_properties_native(section_index, address.anchor.paragraph, address.control,
                         cell, r#"{"isHeader":true}"#).map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
                 });
@@ -792,14 +803,14 @@ impl EngineDocument {
             let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
             let mut updated = copy_section_model(updated);
             let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_inserted_row(&old_table, &table, index, template, inserted_title)
+            if !matches_inserted_row(&old_table, &table, index, template, inserted_title, heading_span)
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
             {
                 return Err(EditDocumentError::EditFailed);
             }
-            let new_page = simple_grid_page(core, address, rows, columns)?.ok_or(EditDocumentError::EditFailed)?;
+            let new_page = grid_page(core, &table)?.ok_or(EditDocumentError::EditFailed)?;
             if preserve_page && (new_page != page || core.page_count() != page_count) {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -807,8 +818,7 @@ impl EngineDocument {
                 if table.cells.iter().any(|cell| cell.is_header != (cell.row < if index == 0 { 3 } else { index + 1 })) {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
-                let (after, new_bands) = flat_title_bands(core, address, rows, columns)?;
-                let split = usize::from(index) * usize::from(columns);
+                let (after, new_bands) = title_bands(core, address, &table)?;
                 let added = old_bands[split];
                 let same = |a: f64, b: f64| (a - b).abs() < 0.02;
                 if !same_table_origin_and_width(*before, after)
@@ -858,6 +868,29 @@ fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16, colum
         RenderNodeType::TableCell(_) => Some(page_rect(node.bbox)),
         _ => None,
     }).collect();
+    Ok((page_rect(fragment.bbox), bands))
+}
+
+fn title_bands(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<(Rect, Vec<Rect>), EditDocumentError> {
+    if table.cells.iter().all(|cell| cell.col_span == 1 && cell.row_span == 1) {
+        return flat_title_bands(core, address, table.row_count, table.col_count);
+    }
+    let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+    let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
+    let mut fragment = None;
+    inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox),
+        table.row_count, table.col_count, &coordinates, &mut fragment)
+        .map_err(|_| EditDocumentError::UnsupportedContent)?;
+    let fragment = fragment.ok_or(EditDocumentError::UnsupportedContent)?;
+    let bands = fragment.children.iter().filter_map(|node| match &node.node_type {
+        RenderNodeType::TableCell(cell) => Some((cell, page_rect(node.bbox))),
+        _ => None,
+    }).zip(&table.cells).map(|((shown, bounds), stored)| {
+        if (shown.row_span, shown.col_span) != (stored.row_span, stored.col_span) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(bounds)
+    }).collect::<Result<_, _>>()?;
     Ok((page_rect(fragment.bbox), bands))
 }
 
@@ -1028,8 +1061,30 @@ fn supports_repeated_flat_grid(table: &Table) -> bool {
     supports_simple_table_grid(&flat)
 }
 
-fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool) -> bool {
-    let supported = if before.repeat_header {
+fn supports_one_earlier_heading_span(table: &Table, headings: u16) -> bool {
+    let mut spans = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1));
+    let Some(cell) = spans.next() else { return false };
+    if table.col_count != 2 || spans.next().is_some() || (cell.col, cell.row_span, cell.col_span) != (0, 1, 2)
+        || cell.row.checked_add(1).is_none_or(|row| row >= headings)
+        || cell.width != table.common.width || cell.cell_protect() || cell.editable_in_form()
+        || table.row_sizes.len() != usize::from(table.row_count)
+        || table.row_sizes.iter().enumerate().any(|(row, &count)| {
+            count != if row == usize::from(cell.row) { 1 } else { 2 }
+        })
+    {
+        return false;
+    }
+    let mut flat = table.clone();
+    if flat.split_cell(cell.row, cell.col).is_err() {
+        return false;
+    }
+    supports_repeated_flat_grid(&flat)
+}
+
+fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool, heading_span: bool) -> bool {
+    let supported = if heading_span {
+        supports_one_earlier_heading_span(after, index + 1)
+    } else if before.repeat_header {
         supports_repeated_flat_grid(after)
     } else {
         supports_simple_table(after)
@@ -1057,7 +1112,7 @@ fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16
         }
     }
     (0..before.col_count).all(|col| {
-        let source = &before.cells[usize::from(template) * usize::from(before.col_count) + usize::from(col)];
+        let Some(source) = before.cell_index_at(template, col).and_then(|cell| before.cells.get(cell)) else { return false; };
         let mut expected = Cell::new_from_template(col, index, source.width, source_height, source);
         if inserted_title {
             expected.set_header(true);
@@ -2181,6 +2236,66 @@ mod tests {
             let protected = doc.encode(format).unwrap();
             assert_eq!(doc.insert_last_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), protected);
+        }
+    }
+
+    #[test]
+    fn trailing_title_insertion_preserves_one_earlier_horizontal_span() {
+        for merged_row in [0, 1] {
+            let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+            sample.core.create_table_native(0, 0, 0, 4, 2).unwrap();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            for index in 0..8 {
+                sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0,
+                    &format!("셀{index}")).unwrap();
+            }
+            let section = &mut sample.core.document_mut().sections[0];
+            section.raw_stream = None;
+            let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+            table.merge_cells(merged_row, 0, merged_row, 1).unwrap();
+            let heights = [2600, 2700, 2800, 2900];
+            table.common.height = heights.iter().sum();
+            if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+                raw.copy_from_slice(&table.common.height.to_le_bytes());
+            }
+            table.repeat_header = true;
+            table.page_break = TablePageBreak::RowBreak;
+            for cell in &mut table.cells {
+                cell.set_header(cell.row < 2);
+                cell.height = heights[usize::from(cell.row)];
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut doc = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+                let before = doc.encode(format).unwrap();
+                let checkpoint = doc.checkpoint().unwrap();
+                let old = body_table(&doc.core, address).unwrap().clone();
+                let result = doc.insert_last_repeated_title_row(address);
+                if merged_row == 1 {
+                    assert_eq!(result, Err(TableStructureError::UnsupportedContent));
+                    assert_eq!(doc.encode(format).unwrap(), before);
+                    continue;
+                }
+                let receipt = result.unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+                assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (2, 5, 2));
+                let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 3);
+                let model = body_table(&reopened.core, address).unwrap();
+                assert_eq!(model.row_sizes, [1, 2, 2, 2, 2]);
+                assert_eq!(model.get_raw_row_heights(), [2600, 2700, 2800, 2800, 2900]);
+                assert_eq!((model.cells[0].row_span, model.cells[0].col_span, model.cells[0].width),
+                    (1, 2, old.common.width));
+                for prior in old.cells {
+                    let shifted = prior.row + u16::from(prior.row >= 2);
+                    let actual = &model.cells[model.cell_index_at(shifted, prior.col).unwrap()];
+                    assert_eq!((actual.row, actual.col, actual.width, actual.height),
+                        (shifted, prior.col, prior.width, prior.height));
+                    assert!(actual.paragraphs.iter().map(|p| p.text.as_str())
+                        .eq(prior.paragraphs.iter().map(|p| p.text.as_str())));
+                }
+                assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+                doc.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(doc.encode(format).unwrap(), before);
+            }
         }
     }
 

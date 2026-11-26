@@ -31,3 +31,9 @@ Windows GNU release cargo check --locked --offline --jobs 1 --target x86_64-pc-w
 | batch15-preserved-before.json 및 batch15-preserved-after.json | 6ce822e11343bdae095959b6a45c55e244022d5c786164fab041eda61cbdc9e0 |
 
 정규 설치, 한글 2024, 물리 입력·출력, 운영 프로필·계정 및 외부 요청은 미실행이다.
+
+## 로컬 main 준비본
+
+`549a31f8b`에 합친 뒤 프로젝트에서 `Build-RhwpWrap.ps1 -Action Prepare -Offline -Jobs 1`을 실행했다. 고정 upstream `1a76570e833917d15817415a53c09ad61ab3203f`의 257패치 준비본은 `ccf528d99a449241`이다. 프로젝트 준비 매니페스트 SHA-256은 `d6dac3baa7e2b64ce44cfecb2e7d0c1f2a60c1c8bc2bb89e804ea3a44d2b9293`이며, 이전 256패치 준비본은 `build/rhwp-wrap/previous-rhwp-934fb4ec682f487bacbad0cc803a50c7`에 보존했다.
+
+로컬 Cargo 인덱스에 `gix-pack`과 `walkdir 2.5.1`이 없어 첫 Windows 오프라인 의존 해석이 실패했다. 검증 브랜치의 로컬 캐시에서 `Cargo.lock` SHA-256과 일치하는 누락 아카이브 68개와 인덱스 54개를 복사했다. 이전 `walkdir` 인덱스의 버전 목록이 모두 남아 있음을 확인하고 이전 파일은 `build/rhwp-wrap/offline-index-backup-c756390f51704e64a802fdb881a63657`에 보존했다. Windows GNU 잠금 의존 그래프와 독립 준비본 대조가 종료 0이며 패치 257개와 소스 파일 2,117개가 일치했다.

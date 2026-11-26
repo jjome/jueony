@@ -34,7 +34,8 @@ pub(crate) enum SelectedReference {
     OpenTab(jueony_editor_native::reference_open_snapshot::OpenReferenceSelection),
     OpenPair {
         pair: jueony_editor_native::reference_open_snapshot::OpenReferencePair,
-        citation: Citation,
+        selection: OpenPairCitation,
+        companion: Option<OpenPairDisk>,
     },
     ClosedWithOpenTab {
         source: SelectedWorkspaceCitation,
@@ -44,6 +45,43 @@ pub(crate) enum SelectedReference {
     Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
     Excel { reference: ExcelReference, citation: ExcelCitation },
     Word { reference: WordReference, citation: WordCitation },
+}
+
+pub(crate) enum OpenPairCitation {
+    Live(Citation),
+    Disk(SelectedWorkspaceCitation),
+}
+
+pub(crate) struct OpenPairDisk {
+    pub(crate) profile: std::path::PathBuf,
+    pub(crate) workspace: WorkspaceId,
+    pub(crate) revision: u64,
+    pub(crate) folder: FolderId,
+    pub(crate) path: FolderRelativePath,
+    pub(crate) identity: LinkedFileIdentity,
+    pub(crate) digest: [u8; 32],
+}
+
+impl OpenPairDisk {
+    pub(crate) fn verify(&self, store: &mut WorkspaceStore) -> std::io::Result<LinkedDocumentHold> {
+        let check_scope = |store: &mut WorkspaceStore| {
+            store.refresh().map_err(std::io::Error::other)?;
+            if store.directory() != self.profile.as_path() || store.state().active_workspace() != Some(self.workspace)
+                || store.state().revision() != self.revision
+            {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "참고 자료를 선택한 업무가 바뀌었습니다."));
+            }
+            Ok(())
+        };
+        check_scope(store)?;
+        let (bytes, identity, hold) = store.read_linked_original_held(self.workspace, self.folder, &self.path)
+            .map_err(std::io::Error::other)?;
+        check_scope(store)?;
+        if identity != self.identity || <[u8; 32]>::from(Sha256::digest(bytes)) != self.digest {
+            return Err(std::io::Error::other("저장 참고 문서가 바뀌었습니다. 다시 검색하세요."));
+        }
+        Ok(hold)
+    }
 }
 
 pub(crate) fn review_native<E: Error + 'static>(
@@ -110,6 +148,44 @@ fn check_reference_scope(store: &mut WorkspaceStore, source: &SelectedWorkspaceC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirty_pair_disk_companion_rejects_replacement_and_changed_workspace() {
+        use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("linked");
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+        else { panic!("expected a workspace") };
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("expected another workspace") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let folder = store.attach_folder(workspace, &root).unwrap();
+        let path = FolderRelativePath::parse(std::path::Path::new("saved.hwpx")).unwrap();
+        let file = root.join(path.as_path());
+        let bytes = b"synthetic linked file bytes";
+        std::fs::write(&file, bytes).unwrap();
+        let (_, identity) = store.read_linked_original_snapshot(workspace, folder, &path).unwrap();
+        let proof = OpenPairDisk {
+            profile: store.directory().to_owned(), workspace, revision: store.state().revision(),
+            folder, path, identity, digest: Sha256::digest(bytes).into(),
+        };
+        drop(proof.verify(&mut store).unwrap());
+        let parked = root.join("original.hwpx");
+        std::fs::rename(&file, &parked).unwrap();
+        std::fs::write(&file, bytes).unwrap();
+        assert!(proof.verify(&mut store).is_err());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(parked, &file).unwrap();
+        let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
+        competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert!(matches!(proof.verify(&mut store), Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied));
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+    }
 
     #[test]
     fn approved_workspace_source_is_rechecked_for_external_changes() {

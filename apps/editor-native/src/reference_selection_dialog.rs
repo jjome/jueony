@@ -12,6 +12,7 @@ use jueony_editor_native::{
 use sha2::{Digest, Sha256};
 
 pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceCitation};
+use crate::reference_approval::{OpenPairCitation, OpenPairDisk};
 
 #[path = "reference_office_selection.rs"]
 mod office;
@@ -138,13 +139,16 @@ pub(crate) struct OpenTabAccess<'a> {
     pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
     pub(crate) capture_pair: &'a OpenPairCapture<'a>,
     pub(crate) verify_pair: &'a OpenPairVerify<'a>,
+    pub(crate) verify_disk: &'a OpenPairDiskVerify<'a>,
 }
 
 type OpenPairCapture<'a> = dyn Fn(
-    &mut WorkspaceStore, WorkspaceId, u64, FolderId, [&FolderRelativePath; 2],
-) -> std::io::Result<Option<OpenReferencePair>> + 'a;
+    &mut WorkspaceStore, WorkspaceId, u64, FolderId, &[FolderRelativePath],
+) -> std::io::Result<Option<(OpenReferencePair, Option<usize>)>> + 'a;
 type OpenPairVerify<'a> = dyn Fn(&mut WorkspaceStore, &OpenReferencePair)
     -> std::io::Result<[jueony_editor_native::workspaces::LinkedDocumentHold; 2]> + 'a;
+type OpenPairDiskVerify<'a> = dyn Fn(&mut WorkspaceStore, &OpenPairDisk)
+    -> std::io::Result<jueony_editor_native::workspaces::LinkedDocumentHold> + 'a;
 
 pub(crate) fn select_workspace_citation_with_open_tab(
     owner: HWND,
@@ -203,11 +207,18 @@ pub(crate) fn select_workspace_citation_with_open_tab(
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
     if let Some(access) = access
-        && let [first, second] = paths.as_slice()
+        && (2..=3).contains(&paths.len())
         && paths.iter().all(|path| path_format(path.as_path()).is_some())
-        && let Some(pair) = (access.capture_pair)(store, workspace, revision, folder, [first, second])
+        && let Some((pair, disk_position)) = (access.capture_pair)(store, workspace, revision, folder, &paths)
             .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?
     {
+        if let Some(position) = disk_position {
+            let disk = |store: &WorkspaceStore| {
+                native::NativeSources::new(store, workspace, revision, folder, vec![paths[position].clone()])
+                    .map_err(|error| error.to_string())
+            };
+            return select_dirty_pair_with_disk(owner, store, pair, access, position, &disk);
+        }
         return select_dirty_pair(owner, store, pair, access.verify_pair);
     }
     if let Some(access) = access
@@ -404,7 +415,88 @@ fn select_dirty_pair(
             let _holds = verify(&mut store.borrow_mut(), &pair)
                 .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?;
             pair.preview(&citation).map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?;
-            Ok(Some(SelectedReference::OpenPair { pair, citation }))
+            Ok(Some(SelectedReference::OpenPair { pair, selection: OpenPairCitation::Live(citation), companion: None }))
+        }
+        Some(SearchCitation::Office(_)) => Err(WrongFormat),
+        None => Ok(None),
+    }
+}
+
+fn select_dirty_pair_with_disk(
+    owner: HWND, store: &mut WorkspaceStore, pair: OpenReferencePair, access: &OpenTabAccess<'_>,
+    disk_position: usize, disk: &dyn Fn(&WorkspaceStore) -> Result<native::NativeSources, String>,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Windows, WrongFormat};
+    let error = |message: String| Windows(Error::new(E_FAIL, message));
+    let store = RefCell::new(store);
+    let closed = RefCell::new(None::<native::NativeSources>);
+    let pending_live = RefCell::new(None);
+    let start = |generation, query: String, _, stable| {
+        let hits = pair.ordered_sources().map(|(_, source)| source.find(&query).map_err(|error| error.to_string()));
+        let [first, second] = hits;
+        let live = [first?, second?];
+        let sources = match closed.borrow_mut().take() {
+            Some(sources) => sources,
+            None => disk(&store.borrow())?,
+        };
+        let pending = PendingSearch::start(sources, generation, query, false, stable,
+            WorkspaceStore::read_linked_original_snapshot)?;
+        pending_live.replace(Some((generation, live)));
+        Ok(pending)
+    };
+    let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let (stored, disk_matches, _holds) = completion.confirm(&mut store.borrow_mut(), generation)?;
+        let companion = stored.sole_disk_reference()?;
+        if pair.ordered_sources().iter().any(|(_, source)| source.original_identity() == companion.identity) {
+            return Err("같은 원본 파일은 두 번 선택할 수 없습니다.".into());
+        }
+        let _live_holds = (access.verify_pair)(&mut store.borrow_mut(), &pair).map_err(|error| error.to_string())?;
+        let _disk_hold = (access.verify_disk)(&mut store.borrow_mut(), &companion).map_err(|error| error.to_string())?;
+        let (_, live) = pending_live.take().filter(|(seen, _)| *seen == generation)
+            .ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        let (mut disk_rows, disk_more, unavailable) = native_rows(&stored, disk_matches)?;
+        for (label, _) in &mut disk_rows { *label = format!("저장 문서 · {label}"); }
+        let mut rows = Vec::new();
+        let mut more = disk_more;
+        for (position, ((active, source), matches)) in pair.ordered_sources().into_iter().zip(live).enumerate() {
+            if position == disk_position { rows.append(&mut disk_rows); }
+            let label = if active { "활성 열린 문서" } else { "비활성 열린 문서" };
+            more |= matches.has_more;
+            rows.extend(matches.citations.into_iter().map(|citation| (
+                format!("{label} · {} · {}", display_path(source.relative_path().as_path()), citation_location(&citation)),
+                SearchCitation::Native(citation),
+            )));
+        }
+        rows.append(&mut disk_rows);
+        more |= rows.len() > MAX_MATCHES;
+        rows.truncate(MAX_MATCHES);
+        closed.replace(Some(stored));
+        publish((rows, more, unavailable)).map_err(|error| error.to_string())
+    };
+    let preview = |hit: &SearchCitation| {
+        let SearchCitation::Native(citation) = hit else { return Err(WrongFormat.to_string()) };
+        let _live_holds = (access.verify_pair)(&mut store.borrow_mut(), &pair).map_err(|error| error.to_string())?;
+        let slot = closed.borrow();
+        let sources = slot.as_ref().ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        let _disk_hold = (access.verify_disk)(&mut store.borrow_mut(), &sources.sole_disk_reference()?)
+            .map_err(|error| error.to_string())?;
+        match pair.preview(citation) {
+            Ok(text) => Ok(text.to_owned()),
+            Err(_) => sources.read(citation).map(|(_, text)| text.to_owned()),
+        }
+    };
+    let background = BackgroundSearch::new(&start, &finish);
+    match search_citation(owner, 3, false, true, None, &preview, None, Some(background))? {
+        Some(SearchCitation::Native(citation)) => {
+            let sources = closed.into_inner().ok_or(WrongFormat)?;
+            let companion = sources.sole_disk_reference().map_err(error)?;
+            let _live_holds = (access.verify_pair)(&mut store.borrow_mut(), &pair)
+                .map_err(|err| error(err.to_string()))?;
+            let _disk_hold = (access.verify_disk)(&mut store.borrow_mut(), &companion)
+                .map_err(|err| error(err.to_string()))?;
+            let selection = if pair.preview(&citation).is_ok() { OpenPairCitation::Live(citation) }
+                else { OpenPairCitation::Disk(sources.into_selection(citation).map_err(error)?) };
+            Ok(Some(SelectedReference::OpenPair { pair, selection, companion: Some(companion) }))
         }
         Some(SearchCitation::Office(_)) => Err(WrongFormat),
         None => Ok(None),

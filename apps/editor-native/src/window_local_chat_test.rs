@@ -1415,6 +1415,12 @@ fn native_local_reference_pair_with_two_dirty_tabs_sends_only_the_selected_snaps
     on_test_desktop("LocalTwoDirtyReferences", |_| exercise_local_open_reference_set(false, false, true));
 }
 
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn native_local_two_dirty_and_one_saved_reference_require_all_originals() {
+    on_test_desktop("LocalTwoDirtyOneSaved", |_| exercise_local_open_reference_set(true, false, true));
+}
+
 fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: bool) {
     use serde_json::{Value, json};
 
@@ -1468,7 +1474,11 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
     state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-COMMON");
     let live = state.preview.borrow().dirty_version().unwrap();
     let invoke = |port, row, label, search_label, decide: Box<dyn FnMut() -> bool>| {
-        let expected_rows: &[&str] = if three { &[
+        let expected_rows: &[&str] = if three && open_dirty { &[
+            "저장 문서 · a-first.hwpx · 1구역 본문 1번째 문단 · UTF-8 6..12",
+            "활성 열린 문서 · b-open.hwp · 1구역 본문 1번째 문단 · UTF-8 5..11",
+            "비활성 열린 문서 · c-closed.hwpx · 1구역 본문 1번째 문단 · UTF-8 7..13",
+        ] } else if three { &[
             "저장 문서 · a-first.hwpx · 1구역 본문 1번째 문단 · UTF-8 6..12",
             "열린 문서 · 1구역 본문 1번째 문단 · UTF-8 5..11",
             "저장 문서 · c-closed.hwpx · 1구역 본문 1번째 문단 · UTF-8 8..14",
@@ -1487,9 +1497,11 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         });
         assert_eq!(visited, 3);
     };
-    let closed_label = if open_dirty { "비활성 열린 문서 · b-closed.hwpx" }
+    let closed_label = if open_dirty && three { "비활성 열린 문서 · c-closed.hwpx" }
+        else if open_dirty { "비활성 열린 문서 · b-closed.hwpx" }
         else if three { "저장 문서 · c-closed.hwpx" } else { "저장 문서 · b-closed.hwpx" };
-    let opened_label = if open_dirty { "활성 열린 문서 · a-open.hwp" } else { "열린 문서" };
+    let opened_label = if open_dirty && three { "활성 열린 문서 · b-open.hwp" }
+        else if open_dirty { "활성 열린 문서 · a-open.hwp" } else { "열린 문서" };
     let requests = [
         (live_row, live_name, 5, opened_label),
         (closed_row, closed_name, if open_dirty { 7 } else { 8 }, closed_label),
@@ -1514,12 +1526,14 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
     let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     no_request.set_nonblocking(true).unwrap();
     let port = no_request.local_addr().unwrap().port();
-    if open_clean {
+    if open_clean || three && open_dirty {
         let target = first_path.clone();
         let original = first_path.with_extension("parked");
         let parked = original.clone();
         let replacement = first_bytes.clone().unwrap();
-        invoke(port, 0, "a-first.hwpx", "저장 문서 · a-first.hwpx", Box::new(move || {
+        let (row, label, marked) = if open_dirty { (live_row, live_name, opened_label) }
+            else { (0, "a-first.hwpx", "저장 문서 · a-first.hwpx") };
+        invoke(port, row, label, marked, Box::new(move || {
             std::fs::rename(&target, &parked).unwrap();
             std::fs::write(&target, &replacement).unwrap();
             true
@@ -1532,7 +1546,9 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
     let target = closed_path.clone();
     let original = parked.clone();
     let replacement = closed_bytes.clone();
-    invoke(port, closed_row, closed_name, closed_label, Box::new(move || {
+    let (row, name, label) = if three && open_dirty { (live_row, live_name, opened_label) }
+        else { (closed_row, closed_name, closed_label) };
+    invoke(port, row, name, label, Box::new(move || {
         std::fs::rename(&target, &original).unwrap();
         std::fs::write(&target, &replacement).unwrap();
         true

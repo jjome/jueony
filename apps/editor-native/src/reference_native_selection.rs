@@ -143,6 +143,17 @@ impl NativeSources {
             .ok_or_else(|| ReferenceError::StaleCitation.to_string())
     }
 
+    pub(super) fn sole_disk_reference(&self) -> Result<crate::reference_approval::OpenPairDisk, String> {
+        let [source] = self.slots.as_slice() else { return Err(ReferenceError::StaleCitation.to_string()) };
+        let stale = || ReferenceError::StaleCitation.to_string();
+        if source.reference.is_none() { return Err(stale()); }
+        Ok(crate::reference_approval::OpenPairDisk {
+            profile: self.profile.clone(), workspace: self.workspace, revision: self.revision,
+            folder: self.folder, path: source.path.clone(),
+            identity: source.identity.ok_or_else(stale)?, digest: source.digest.ok_or_else(stale)?,
+        })
+    }
+
     pub(super) fn read(&self, citation: &Citation) -> Result<(&str, &str), String> {
         self.index.read(self.workspace, citation).map_err(|error| error.to_string())
     }

@@ -1731,7 +1731,7 @@ impl WindowState {
             self.verify_open_reference_set(store, snapshot, workspace, folder, closed)
         };
         let dirty = self.preview.borrow().dirty_version() == Some(version);
-        let capture_pair = |store: &mut WorkspaceStore, workspace, revision, folder, paths: [&_; 2]| {
+        let capture_pair = |store: &mut WorkspaceStore, workspace, revision, folder, paths: &[_]| {
             if !dirty { return Ok(None); }
             let tabs = self.tabs.borrow();
             let Some(tabs) = tabs.as_ref() else { return Ok(None) };
@@ -1742,30 +1742,48 @@ impl WindowState {
             });
             let Some((parked_tab, parked, parked_version, parked_path)) = dirty_parked.next() else { return Ok(None) };
             if dirty_parked.next().is_some() { return Ok(None); }
-            let (opened, parked_selection, active_first) = if let Some(active) = capture(store, workspace, revision, folder, paths[0])? {
-                (active, paths[1], true)
-            } else if let Some(active) = capture(store, workspace, revision, folder, paths[1])? {
-                (active, paths[0], false)
-            } else {
-                return Ok(None);
-            };
+            let mut opened = None;
+            for (position, path) in paths.iter().enumerate() {
+                if let Some(snapshot) = capture(store, workspace, revision, folder, path)? {
+                    if opened.replace((position, snapshot)).is_some() {
+                        return Err(std::io::Error::other("활성 참고 문서가 중복 선택됐습니다."));
+                    }
+                }
+            }
+            let Some((active_position, opened)) = opened else { return Ok(None) };
             if !self.reference_tab_is_owned(parked_tab, parked, store, workspace) {
                 return Err(std::io::Error::other("비활성 참고 탭의 업무 또는 문서가 바뀌었습니다."));
             }
-            let parked = jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
-                store, workspace, revision, folder, parked_selection, parked_tab.get(),
-                parked.reference_editor(), parked_version, parked_path,
-            )?;
-            parked.map(|parked| OpenReferencePair::new(opened, parked, active_first)).transpose()
+            let mut parked_source = None;
+            let mut disk_position = None;
+            for (position, path) in paths.iter().enumerate().filter(|(position, _)| *position != active_position) {
+                let captured = jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
+                    store, workspace, revision, folder, path, parked_tab.get(),
+                    parked.reference_editor(), parked_version, parked_path,
+                )?;
+                if let Some(snapshot) = captured {
+                    if parked_source.replace((position, snapshot)).is_some() {
+                        return Err(std::io::Error::other("비활성 참고 문서가 중복 선택됐습니다."));
+                    }
+                } else {
+                    disk_position = Some(position);
+                }
+            }
+            let Some((parked_position, parked)) = parked_source else { return Ok(None) };
+            Ok(Some((OpenReferencePair::new(opened, parked, active_position < parked_position)?, disk_position)))
         };
         let verify_pair = |store: &mut WorkspaceStore, pair: &OpenReferencePair| {
             self.with_dirty_reference_pair(pair, |active, parked| pair.verify(store, active, parked))
+        };
+        let verify_disk = |store: &mut WorkspaceStore, disk: &crate::reference_approval::OpenPairDisk| {
+            self.verify_open_pair_disk(store, disk)
         };
         let access = crate::reference_selection_dialog::OpenTabAccess {
             capture: &capture,
             verify_set: dirty.then_some(&verify),
             capture_pair: &capture_pair,
             verify_pair: &verify_pair,
+            verify_disk: &verify_disk,
         };
         open_reference_source_with_tab(hwnd, Some(&access))
     }
@@ -1793,6 +1811,26 @@ impl WindowState {
             (active_tab, active.reference_editor(), active.dirty_version().ok_or_else(changed)?),
             (parked_tab, parked.reference_editor(), parked.dirty_version().ok_or_else(changed)?),
         )
+    }
+
+    fn verify_open_pair_disk(
+        &self, store: &mut WorkspaceStore, disk: &crate::reference_approval::OpenPairDisk,
+    ) -> std::io::Result<jueony_editor_native::workspaces::LinkedDocumentHold> {
+        let hold = disk.verify(store)?;
+        let root = store.state().linked_folder(disk.workspace, disk.folder)
+            .ok_or_else(|| std::io::Error::other("저장 참고 문서의 연결이 바뀌었습니다."))?;
+        let canonical = root.directory().join(disk.path.as_path()).canonicalize()?;
+        let tabs = self.tabs.borrow();
+        let session = &tabs.as_ref().ok_or_else(|| std::io::Error::other("참고 자료 탭 세션이 닫혔습니다."))?.session;
+        if session.entries().iter().filter_map(|entry| session.parked_preview(entry.id))
+            .filter_map(Preview::file_path).any(|path| path == canonical.as_path()
+                || path.file_name().zip(canonical.file_name())
+                    .is_some_and(|(opened, selected)| opened.eq_ignore_ascii_case(selected))
+                    && path.canonicalize().is_ok_and(|opened| opened == canonical))
+        {
+            return Err(std::io::Error::other("세 번째 참고 자료는 닫힌 파일이어야 합니다."));
+        }
+        Ok(hold)
     }
 
     fn verify_open_reference_set(
@@ -1856,17 +1894,33 @@ impl WindowState {
     fn approve_reference_request(
         &self, hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
     ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
-        if let SelectedReference::OpenPair { pair, citation } = source {
+        if let SelectedReference::OpenPair { pair, selection, companion } = source {
+            use crate::reference_approval::{OpenPairCitation, review_native};
             if !matches!(model.provider(), ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_)) {
                 return Err("열린 문서 인용을 지원하는 모델을 선택하세요.".into());
             }
-            self.with_dirty_reference_pair(pair, |active, parked| pair.verify(store, active, parked))?;
-            let review = pair.review(model, citation)?;
-            let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
-            return Ok(Some(self.with_dirty_reference_pair(pair, |active, parked| {
-                pair.consume_approval(citation, approved, store, active, parked, model)
-                    .map(ModelReferenceData::from_approved)
-            })?));
+            let verify = |store: &mut WorkspaceStore| {
+                let pair_holds = self.with_dirty_reference_pair(pair, |active, parked| pair.verify(store, active, parked))?;
+                let disk_hold = companion.as_ref().map(|disk| self.verify_open_pair_disk(store, disk)).transpose()?;
+                Ok::<_, std::io::Error>((pair_holds, disk_hold))
+            };
+            drop(verify(store)?);
+            return match selection {
+                OpenPairCitation::Live(citation) => {
+                    let review = pair.review(model, citation)?;
+                    let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
+                    let _disk_hold = companion.as_ref().map(|disk| self.verify_open_pair_disk(store, disk)).transpose()?;
+                    Ok(Some(self.with_dirty_reference_pair(pair, |active, parked| {
+                        pair.consume_approval(citation, approved, store, active, parked, model)
+                            .map(ModelReferenceData::from_approved)
+                    })?))
+                }
+                OpenPairCitation::Disk(source) => {
+                    let approved = review_native(store, source, model, |review| confirm_reference_transfer(hwnd, review))?;
+                    if approved.is_some() { let _holds = verify(store)?; }
+                    Ok(approved)
+                }
+            };
         }
         if let SelectedReference::ClosedWithOpenTab { source, opened } = source {
             use crate::reference_approval::{WorkspaceCitationOrigin, check_reference_source, review_native};

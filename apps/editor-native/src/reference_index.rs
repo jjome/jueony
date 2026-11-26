@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const MAX_ATTACHMENTS: usize = 64;
 const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BLOCKS: usize = 32_768;
-const MAX_MATCHES: usize = 64;
+pub const MAX_MATCHES: usize = 64;
 static NEXT_INDEX: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -58,6 +58,10 @@ pub struct Citation {
 impl Citation {
     pub fn reference(&self) -> ReferenceId {
         self.reference
+    }
+
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.index == other.index && self.workspace == other.workspace && self.reference == other.reference
     }
 
     pub fn location(&self) -> DocumentSourceLocation {

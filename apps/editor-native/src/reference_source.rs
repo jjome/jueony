@@ -3,7 +3,7 @@ use std::{error::Error, path::Path};
 use jueony_editor_native::{pdf_reference::PopplerPdfExtractor, workspaces::WorkspaceStore};
 use windows::Win32::Foundation::HWND;
 
-use crate::reference_selection_dialog::{OpenTabCapture, SelectedReference, select_workspace_citation, select_workspace_citation_with_open_tab};
+use crate::reference_selection_dialog::{OpenTabAccess, SelectedReference, select_workspace_citation, select_workspace_citation_with_open_tab};
 
 pub(crate) type ReferenceSource = (WorkspaceStore, SelectedReference);
 
@@ -19,12 +19,12 @@ pub(crate) fn select(
 }
 
 pub(crate) fn select_with_open_tab(
-    owner: HWND, directory: &Path, pdf_tool: Option<&Path>, capture: &OpenTabCapture<'_>,
+    owner: HWND, directory: &Path, pdf_tool: Option<&Path>, access: &OpenTabAccess<'_>,
 ) -> Result<Option<ReferenceSource>, Box<dyn Error>> {
     with_selection(directory, pdf_tool, |store, pdf| {
         Ok(select_workspace_citation_with_open_tab(owner, store, pdf, WorkspaceStore::read_linked_original_snapshot,
             |owner| crate::file_dialog::open_temporary_reference(owner).map_err(|error| error.to_string().into()),
-            capture)?)
+            Some(access))?)
     })
 }
 

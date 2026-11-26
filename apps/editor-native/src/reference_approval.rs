@@ -32,6 +32,10 @@ pub(crate) enum WorkspaceCitationOrigin {
 pub(crate) enum SelectedReference {
     Native(SelectedWorkspaceCitation),
     OpenTab(jueony_editor_native::reference_open_snapshot::OpenReferenceSelection),
+    ClosedWithOpenTab {
+        source: SelectedWorkspaceCitation,
+        opened: jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot,
+    },
     Temporary { references: TemporaryReferences, citation: Citation, revision: u64 },
     Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
     Excel { reference: ExcelReference, citation: ExcelCitation },

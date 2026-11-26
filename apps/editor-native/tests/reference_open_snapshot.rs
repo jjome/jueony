@@ -174,6 +174,8 @@ fn open_reference_selection_rejects_the_closed_documents_identical_citation() {
     let snapshot = capture(&mut store);
     let live_hit = snapshot.find("303원").unwrap().citations.remove(0);
     assert_eq!((live_hit.location(), live_hit.bytes()), (disk_hit.location(), disk_hit.bytes()));
+    assert_eq!(live_hit.reference(), disk_hit.reference());
+    assert!(!live_hit.same_source(&disk_hit));
     assert_eq!(snapshot.preview(&live_hit).unwrap(), index.read(workspace, &disk_hit).unwrap().1);
     assert!(capture(&mut store).select(disk_hit.clone()).is_err());
     let selected = snapshot.select(live_hit).unwrap();

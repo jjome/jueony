@@ -80,6 +80,14 @@ impl OpenReferenceSnapshot {
         self.index.find(self.workspace, &[self.reference], query).map_err(io::Error::other)
     }
 
+    pub fn original_identity(&self) -> LinkedFileIdentity {
+        self.identity
+    }
+
+    pub fn relative_path(&self) -> &FolderRelativePath {
+        &self.relative
+    }
+
     pub fn preview(&self, citation: &Citation) -> io::Result<&str> {
         self.index.read(self.workspace, citation).map(|(_, excerpt)| excerpt).map_err(io::Error::other)
     }

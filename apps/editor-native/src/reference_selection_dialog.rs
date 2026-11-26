@@ -5,7 +5,8 @@ use jueony_editor_native::{
     DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
     temporary_references::{ExcelCitation, ExcelOriginal, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
-    reference_index::{Citation, ReferenceError},
+    reference_index::{Citation, ReferenceError, MAX_MATCHES},
+    reference_open_snapshot::OpenReferenceSnapshot,
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
@@ -122,12 +123,20 @@ pub(crate) fn select_workspace_citation(
     load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
     pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
-    select_workspace_citation_with_open_tab(owner, store, pdf, load_file, pick_file, &|_, _, _, _, _| Ok(None))
+    select_workspace_citation_with_open_tab(owner, store, pdf, load_file, pick_file, None)
 }
 
-pub(crate) type OpenTabCapture<'a> = dyn Fn(
+type OpenTabCapture<'a> = dyn Fn(
     &mut WorkspaceStore, WorkspaceId, u64, FolderId, &FolderRelativePath,
-) -> std::io::Result<Option<jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot>> + 'a;
+) -> std::io::Result<Option<OpenReferenceSnapshot>> + 'a;
+type OpenPairVerify<'a> = dyn Fn(
+    &mut WorkspaceStore, &OpenReferenceSnapshot, WorkspaceId, FolderId, &FolderRelativePath,
+) -> std::io::Result<()> + 'a;
+
+pub(crate) struct OpenTabAccess<'a> {
+    pub(crate) capture: &'a OpenTabCapture<'a>,
+    pub(crate) verify_pair: Option<&'a OpenPairVerify<'a>>,
+}
 
 pub(crate) fn select_workspace_citation_with_open_tab(
     owner: HWND,
@@ -135,7 +144,7 @@ pub(crate) fn select_workspace_citation_with_open_tab(
     pdf: Option<&PopplerPdfExtractor>,
     load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
     pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
-    capture: &OpenTabCapture<'_>,
+    access: Option<&OpenTabAccess<'_>>,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::*;
 
@@ -185,8 +194,9 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         return linked_file::select(owner, store, workspace, revision, &browser.selected_registered.into_inner());
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
-    if let [path] = paths.as_slice()
-        && let Some(snapshot) = capture(store, workspace, revision, folder, path)
+    if let Some(access) = access
+        && let [path] = paths.as_slice()
+        && let Some(snapshot) = (access.capture)(store, workspace, revision, folder, path)
             .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?
     {
         let find = |query: &str, _| {
@@ -207,6 +217,32 @@ pub(crate) fn select_workspace_citation_with_open_tab(
             Some(SearchCitation::Office(_)) => Err(WrongFormat),
             None => Ok(None),
         };
+    }
+    if let Some(access) = access
+        && let Some(verify) = access.verify_pair
+        && let [first, second] = paths.as_slice()
+        && paths.iter().all(|path| path_format(path.as_path()).is_some())
+    {
+        let capture = |store: &mut WorkspaceStore, path| {
+            (access.capture)(store, workspace, revision, folder, path)
+                .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))
+        };
+        let pair = match (capture(store, first)?, capture(store, second)?) {
+            (Some(snapshot), None) => Some((snapshot, second, true)),
+            (None, Some(snapshot)) => Some((snapshot, first, false)),
+            (None, None) => None,
+            (Some(_), Some(_)) => return Err(Windows(Error::new(E_FAIL, "같은 열린 문서가 두 번 선택됐습니다."))),
+        };
+        if let Some((snapshot, closed, open_first)) = pair {
+            let disk = |store: &WorkspaceStore| {
+                native::NativeSources::new(store, workspace, revision, folder, vec![closed.clone()])
+                    .map_err(|error| error.to_string())
+            };
+            let verify = |store: &mut WorkspaceStore, snapshot: &OpenReferenceSnapshot| {
+                verify(store, snapshot, workspace, folder, closed).map_err(|error| error.to_string())
+            };
+            return select_open_pair(owner, store, snapshot, &disk, open_first, &load_file, &verify);
+        }
     }
     if paths.iter().all(|path| is_office(path.as_path())) {
         return office::select(owner, store, folder, paths, pdf, revision);
@@ -317,6 +353,81 @@ fn supported_mixed_selection<'a>(mut paths: impl Iterator<Item = &'a Path>) -> b
     paths.try_fold(0, |count, path| {
         (count < 64 && (path_format(path).is_some() || is_excel(path))).then_some(count + 1)
     }).is_some()
+}
+
+fn select_open_pair(
+    owner: HWND,
+    store: &mut WorkspaceStore,
+    opened: OpenReferenceSnapshot,
+    disk: &dyn Fn(&WorkspaceStore) -> Result<native::NativeSources, String>,
+    open_first: bool,
+    load_file: &dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
+        -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
+    verify: &dyn Fn(&mut WorkspaceStore, &OpenReferenceSnapshot) -> Result<(), String>,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Windows, WrongFormat};
+    let error = |message: String| Windows(Error::new(E_FAIL, message));
+    verify(store, &opened).map_err(error)?;
+    let store = RefCell::new(store);
+    let closed = RefCell::new(None::<native::NativeSources>);
+    let live_results = RefCell::new(None);
+    let start = |generation, query: String, _, stable| {
+        let live = opened.find(&query).map_err(|error| error.to_string())?;
+        let sources = match closed.borrow_mut().take() {
+            Some(sources) => sources,
+            None => disk(&store.borrow())?,
+        };
+        let pending = PendingSearch::start(sources, generation, query, false, stable,
+            WorkspaceStore::read_linked_original_snapshot)?;
+        live_results.replace(Some((generation, live)));
+        Ok(pending)
+    };
+    let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
+        let (stored, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
+        if stored.contains_file_identity(opened.original_identity()) {
+            return Err("같은 원본 파일은 두 번 선택할 수 없습니다.".into());
+        }
+        verify(&mut store.borrow_mut(), &opened)?;
+        let (_, live) = live_results.take().filter(|(current, _)| *current == generation)
+            .ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        let (mut disk_rows, disk_more, unavailable) = native_rows(&stored, matches)?;
+        for (label, _) in &mut disk_rows {
+            *label = format!("저장 문서 · {label}");
+        }
+        let open_rows = live.citations.into_iter().map(|citation| (
+            format!("열린 문서 · {}", citation_location(&citation)),
+            SearchCitation::Native(citation),
+        )).collect::<Vec<_>>();
+        let (mut rows, mut other) = if open_first { (open_rows, disk_rows) } else { (disk_rows, open_rows) };
+        rows.append(&mut other);
+        let more = live.has_more || disk_more || rows.len() > MAX_MATCHES;
+        rows.truncate(MAX_MATCHES);
+        closed.replace(Some(stored));
+        publish((rows, more, unavailable)).map_err(|error| error.to_string())
+    };
+    let preview = |hit: &SearchCitation| {
+        let SearchCitation::Native(citation) = hit else { return Err(WrongFormat.to_string()) };
+        verify(&mut store.borrow_mut(), &opened)?;
+        if let Ok(text) = opened.preview(citation) {
+            return Ok(text.to_owned());
+        }
+        closed.borrow().as_ref().ok_or_else(|| ReferenceError::StaleCitation.to_string())?
+            .preview(&mut store.borrow_mut(), load_file, citation)
+    };
+    let background = BackgroundSearch::new(&start, &finish);
+    match search_citation(owner, 2, false, true, None, &preview, None, Some(background))? {
+        Some(SearchCitation::Native(citation)) => {
+            verify(&mut store.borrow_mut(), &opened).map_err(error)?;
+            if opened.preview(&citation).is_ok() {
+                return opened.select(citation).map(SelectedReference::OpenTab).map(Some)
+                    .map_err(|failure| error(failure.to_string()));
+            }
+            let source = closed.into_inner().ok_or(WrongFormat)?.into_selection(citation).map_err(error)?;
+            Ok(Some(SelectedReference::ClosedWithOpenTab { source, opened }))
+        }
+        Some(SearchCitation::Office(_)) => Err(WrongFormat),
+        None => Ok(None),
+    }
 }
 
 fn native_rows(
@@ -658,7 +769,7 @@ enum SearchCitation {
 impl SearchCitation {
     fn same_source(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Native(left), Self::Native(right)) => left.reference() == right.reference(),
+            (Self::Native(left), Self::Native(right)) => left.same_source(right),
             (Self::Office(left), Self::Office(right)) => left.same_source(right),
             _ => false,
         }

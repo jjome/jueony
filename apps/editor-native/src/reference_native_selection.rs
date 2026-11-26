@@ -128,6 +128,10 @@ impl NativeSources {
         self.slots.iter().filter(|source| source.reference.is_none()).count()
     }
 
+    pub(super) fn contains_file_identity(&self, identity: LinkedFileIdentity) -> bool {
+        self.slots.iter().any(|source| source.identity == Some(identity))
+    }
+
     pub(super) fn read(&self, citation: &Citation) -> Result<(&str, &str), String> {
         self.index.read(self.workspace, citation).map_err(|error| error.to_string())
     }

@@ -211,3 +211,38 @@ fn trailing_only_paragraph_reopens_immediately_after_the_table() {
     }
     assert_eq!(fs::read(source).unwrap(), original);
 }
+
+#[test]
+fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (name, level_override, expected_label, expected_text) in [
+        ("plain", "", Some(7), "7. Item Alpha"),
+        ("override", r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#, None, "Item Alpha"),
+    ] {
+        let source = scratch.path().join(format!("{name}.docx"));
+        let target = scratch.path().join(format!("{name}.hwpx"));
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (part, xml) in [
+            ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#.to_owned()),
+            ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+            ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#.to_owned()),
+            ("word/document.xml", r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Item Alpha</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#.to_owned()),
+            ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num></w:numbering>"#)),
+        ] {
+            zip.start_file(part, options).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        fs::write(&source, &bytes).unwrap();
+        let review = docx_copy::Reviewed::load(&source).unwrap();
+        assert_eq!(review.report()["preserved_decimal_prefix"].as_u64(), expected_label);
+        assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
+        assert!(!target.exists());
+        docx_copy::save(&source, &target, review.source_hash()).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(target).unwrap();
+        assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap(), expected_text);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+}

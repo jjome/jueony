@@ -56,22 +56,27 @@ pub struct Reviewed {
     paragraphs: Vec<String>,
     table: Option<PlainTable>,
     numbered_body_paragraphs: usize,
+    preserved_decimal_prefix: Option<u32>,
 }
 
 impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let (paragraphs, table, numbered_body_paragraphs) = with_docx_body(&bytes, |body, ns| {
+        let (mut paragraphs, table, numbered_body_paragraphs, preserved_decimal_prefix) = with_docx_body(&bytes, |body, ns| {
             let paragraphs = extract_paragraphs(body, ns)?;
             let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
                 plain_table(body, ns, paragraphs.len())
             } else {
                 None
             };
-            Ok((paragraphs, table, numbered_body_paragraphs(body, ns)))
+            let prefix = (paragraphs.len() == 1 && !paragraphs[0].trim().is_empty()).then(|| single_decimal_prefix(&bytes, body, ns)).flatten();
+            Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
+        if let Some(number) = preserved_decimal_prefix {
+            paragraphs[0].insert_str(0, &format!("{number}. "));
+        }
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
             return Err(DocxCopyError::Import("DOCX exceeds the supported paragraph or text limit."));
         }
@@ -81,7 +86,7 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, preserved_decimal_prefix })
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
@@ -95,7 +100,9 @@ impl Reviewed {
     /// Review notices for this source, including any detected numbering loss.
     pub fn detailed_losses(&self) -> Vec<String> {
         let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
-        if self.numbered_body_paragraphs > 0 {
+        if let Some(number) = self.preserved_decimal_prefix {
+            losses.push(format!("List label {number}. is retained as plain text; list structure is omitted."));
+        } else if self.numbered_body_paragraphs > 0 {
             losses.push(format!(
                 "Explicit list numbering on {} top-level body paragraph(s) will be omitted; paragraph text remains.",
                 self.numbered_body_paragraphs,
@@ -108,9 +115,85 @@ impl Reviewed {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
             "paragraph_count": self.paragraphs.len(), "explicitly_numbered_body_paragraphs": self.numbered_body_paragraphs,
+            "preserved_decimal_prefix": self.preserved_decimal_prefix,
             "losses": self.detailed_losses(),
         })
     }
+}
+
+// The single-body-item scope avoids restart, continuation and inherited numbering.
+fn single_decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str) -> Option<u32> {
+    const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+    const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    if ns != WORD_NS { return None; }
+    let blocks: Vec<_> = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr"))).collect();
+    let [paragraph] = blocks.as_slice() else { return None };
+    if !is_plain_paragraph(*paragraph, ns) { return None; }
+    let properties = exact_children(*paragraph, ns, &["pPr"], &["r"])?[0];
+    let numbering = exact_children(properties, ns, &["numPr"], &[])?[0];
+    let fields = exact_children(numbering, ns, &["ilvl", "numId"], &[])?;
+    if fields[0].attribute((ns, "val")) != Some("0") { return None; }
+    let instance_id = fields[1].attribute((ns, "val"))?.parse::<u32>().ok().filter(|id| *id != 0)?;
+
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut read = |path: &str| {
+        // Bound the additional XML inspection.
+        let mut xml = String::new();
+        archive.by_name(path).ok()?.take(64 * 1024 + 1).read_to_string(&mut xml).ok()?;
+        (xml.len() <= 64 * 1024).then_some(xml)
+    };
+    const TYPES_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+    let types = read("[Content_Types].xml")?;
+    let types_doc = roxmltree::Document::parse(&types).ok()?;
+    if !types_doc.root_element().has_tag_name((TYPES_NS, "Types")) { return None; }
+    let mut overrides = types_doc.root_element().children().filter(|node| {
+        node.has_tag_name((TYPES_NS, "Override")) && node.attribute("PartName") == Some("/word/numbering.xml")
+    });
+    if overrides.next()?.attribute("ContentType")
+        != Some("application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml")
+        || overrides.next().is_some()
+    { return None; }
+    let relations = read("word/_rels/document.xml.rels")?;
+    let rel_doc = roxmltree::Document::parse(&relations).ok()?;
+    let root = rel_doc.root_element();
+    if !root.has_tag_name((REL_NS, "Relationships")) { return None; }
+    let relation = exact_children(root, REL_NS, &["Relationship"], &[])?[0];
+    if relation.attribute("Type") != Some("http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering")
+        || relation.attribute("Target") != Some("numbering.xml") || relation.attribute("TargetMode").is_some()
+    { return None; }
+    let xml = read("word/numbering.xml")?;
+    let number_doc = roxmltree::Document::parse(&xml).ok()?;
+    let root = number_doc.root_element();
+    if !root.has_tag_name((ns, "numbering")) { return None; }
+    let definitions = exact_children(root, ns, &["abstractNum", "num"], &[])?;
+    let abstract_id = definitions[0].attribute((ns, "abstractNumId"))?.parse::<u32>().ok()?;
+    if definitions[1].attribute((ns, "numId"))?.parse::<u32>().ok()? != instance_id
+        || exact_children(definitions[1], ns, &["abstractNumId"], &[])?[0]
+            .attribute((ns, "val"))?.parse::<u32>().ok()? != abstract_id
+    { return None; }
+    let definition = exact_children(definitions[0], ns, &["multiLevelType", "lvl"], &[])?;
+    if definition[0].attribute((ns, "val")) != Some("singleLevel")
+        || definition[1].attribute((ns, "ilvl")) != Some("0")
+    { return None; }
+    let level = exact_children(definition[1], ns, &["start", "numFmt", "suff", "lvlText"], &[])?;
+    if level[1].attribute((ns, "val")) != Some("decimal")
+        || level[2].attribute((ns, "val")) != Some("space")
+        || level[3].attribute((ns, "val")) != Some("%1.")
+    { return None; }
+    level[0].attribute((ns, "val"))?.parse::<u32>().ok().filter(|number| (1..=i32::MAX as u32).contains(number))
+}
+
+fn exact_children<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>, ns: &str, required: &[&str], trailing: &[&str],
+) -> Option<Vec<roxmltree::Node<'a, 'input>>> {
+    let mut elements = node.children().filter(roxmltree::Node::is_element);
+    let mut result = Vec::new();
+    for &name in required {
+        let child = elements.next().filter(|child| child.has_tag_name((ns, name)))?;
+        result.push(child);
+    }
+    elements.all(|child| child.tag_name().namespace() == Some(ns) && trailing.contains(&child.tag_name().name()))
+        .then_some(result)
 }
 
 fn numbered_body_paragraphs(body: roxmltree::Node<'_, '_>, ns: &str) -> usize {
@@ -326,7 +409,7 @@ fn reports_only_explicit_nonzero_top_level_list_ids() {
         </w:body>"#).unwrap();
     assert_eq!(numbered_body_paragraphs(xml.root_element(), "urn:word"), 1);
     let mut review = Reviewed {
-        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1,
+        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, preserved_decimal_prefix: None,
     };
     assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
     let generic: &'static [&'static str] = review.losses();

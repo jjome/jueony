@@ -7,3 +7,5 @@
 `cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --jobs 1 rhwp::pictures:: -- --test-threads=1`
 
 로컬 Windows 스크립트와 로그는 전용 worktree의 무시 경로 `build/rhwp-wrap/nr15-image-d436c6ad5`에 있다. Windows RLIB 지문 확인과 `git diff --check`는 통과했다. 검사 시작 시 가용 메모리가 약 1.27–1.55 GiB로 스크립트의 2 GiB 조건보다 낮아 컴파일·링크 전에 중단했다. 신설 표적의 양형식 실행과 실제 그림 속성 모달은 미검증이다.
+
+후속 실행에서 `4cb1a2fb706536d1b90683d7102c841227d65b6e`를 기존 Windows RLIB로 단일 잡 컴파일했다. 시작 시 가용 메모리는 4,191,715,328바이트였고 다른 컴파일러는 감지되지 않았다. `rhwp::pictures::` **4건 통과, 실패 0건**이다. 새 양형식 테스트에서 정상 PNG의 동일 형식 재열기와 이모지 뒤 앵커·크기·PNG 바이트를 확인했고, 밝기 효과·0 치수·잘못된 주소 거절과 기준 조판·바이트 복원을 확인했다. 실행 로그는 같은 경로의 `wrapper-final.log`에 있다. `pictures.rs`는 7차 HWND 검수 기준 `ec9e45f7c01e18488e953059fcdd9049d25111e8`과 일치한다. 이번 후속 실행에서는 HWND를 다시 링크하거나 실행하지 않았다.

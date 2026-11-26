@@ -27,6 +27,7 @@ thread_local! {
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static BEFORE_FORM_SELECTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static BEFORE_SECTION_RECORD_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static CATALOG_DETAILS: RefCell<Option<[String; 3]>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
@@ -64,6 +65,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     assert_eq!(selected.0, target as isize);
                 }
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+                if matches!(command, 617 | 648) {
+                    CATALOG_DETAILS.set(Some([612, 613, 614].map(|id| {
+                        let mut text = [0; 128];
+                        let count = GetDlgItemTextW(popup, id, &mut text) as usize;
+                        String::from_utf16_lossy(&text[..count])
+                    })));
+                }
                 if command == 622 && let Some(inject) = BEFORE_FORM_SELECTION.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize; String::from_utf16_lossy(&title[..len]) == "본문 한 줄 입력 기록" }
@@ -200,6 +208,15 @@ pub(super) fn before_macro_review_response(action: impl FnOnce() + 'static) {
 }
 
 pub(super) fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, output: Option<(PathBuf, bool)>, pick_expected: bool) {
+    drive_macro_steps(window, steps, output, pick_expected, || unsafe {
+        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::MacroLibrary as usize)), Some(LPARAM(0)));
+    });
+}
+
+fn drive_macro_steps<T>(
+    window: &Window, steps: VecDeque<(&str, usize)>, output: Option<(PathBuf, bool)>,
+    pick_expected: bool, invoke: impl FnOnce() -> T,
+) -> T {
     STEPS.set(Some(ModalSteps {
         steps: steps.into_iter().map(|(title, command)| (title.encode_utf16().chain([0]).collect(), command)).collect(),
         deadline: Instant::now() + Duration::from_secs(10),
@@ -207,12 +224,54 @@ pub(super) fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, o
     FORM_SAVE_REQUEST.set(output);
     let timer = unsafe { SetTimer(Some(window.hwnd), 1, 20, Some(drive)) };
     assert_ne!(timer, 0);
-    unsafe {
-        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::MacroLibrary as usize)), Some(LPARAM(0)));
-        let _ = KillTimer(Some(window.hwnd), timer);
-    }
+    let result = invoke();
+    unsafe { let _ = KillTimer(Some(window.hwnd), timer); }
     assert!(STEPS.take().unwrap().steps.is_empty());
     assert_eq!(FORM_SAVE_REQUEST.take().is_none(), pick_expected, "save dialog invocation");
+    result
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_macro_catalog_same_name_preserves_action_and_recipe() {
+    use jueony_editor_native::macro_store::final_two_line::{
+        FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording,
+    };
+
+    on_test_desktop("SameNameMacroCatalog", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(scratch.path()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+        else { panic!("workspace creation") };
+        let store = MacroStore::open(scratch.path()).unwrap();
+        let name = "동일 이름";
+        store.save(workspace, name, "정의 원문", "정의 치환").unwrap();
+        let recording = FinalTwoLineRecording {
+            format: FinalTwoLineFormat::Hwpx, source: "기록 원문".into(),
+            lines: ["첫 줄".into(), "둘째 줄".into()], local_style: "본문".into(), english_style: String::new(),
+            direction: FinalTwoLineDirection::Default, resolved_format: Some([1; 32]),
+        };
+        store.save_final_two_line_recording(workspace, name, &recording).unwrap();
+        let definitions = store.list(workspace).unwrap();
+        let recordings = store.list_final_two_line_recordings(workspace).unwrap();
+        let window = Window::create().unwrap();
+        for (row, command, action, before, after) in [
+            (0, 617, MacroLibraryAction::Run(0), "정의 원문", "정의 치환"),
+            (1, 648, MacroLibraryAction::RunFinalTwoLine(0), "기록 원문", "첫 줄\r\n둘째 줄"),
+        ] {
+            MACRO_INDEX.set(row);
+            let selected = drive_macro_steps(&window, VecDeque::from([("저장된 반복 치환", command)]), None, true,
+                || show_macro_library(window.hwnd, "합성 업무", &definitions, &recordings)).unwrap();
+            assert_eq!(selected, Some(action));
+            if let Some(MacroLibraryAction::RunFinalTwoLine(index)) = selected {
+                assert_eq!(recordings[index].1, recording);
+            }
+            assert_eq!(CATALOG_DETAILS.take().unwrap(), [name, before, after].map(str::to_owned));
+        }
+        MACRO_INDEX.set(0);
+        MACRO_TEST_PROFILE.set(None);
+    });
 }
 
 #[test]

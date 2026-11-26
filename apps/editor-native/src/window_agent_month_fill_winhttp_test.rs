@@ -11,6 +11,7 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT};
     use std::fs;
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
 
     on_test_desktop("OpenAiMonthFill", |desktop| {
         use windows::Win32::Foundation::HANDLE;
@@ -21,8 +22,21 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
         let owner = window.hwnd;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(owner)) };
         window.draw_initial_frame().unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("documents");
+        fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(dir.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(original_workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "월 채우기".into() }).unwrap()
+        else { panic!("source workspace was not created") };
+        store.set_work_root(original_workspace, Some(&root)).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무".into() }).unwrap()
+        else { panic!("second workspace was not created") };
+        let switch = |workspace| WorkspaceStore::open(dir.path()).unwrap()
+            .apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: dir.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         state.last_provider.set(ProviderId::OpenAiResponses);
@@ -45,8 +59,10 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
-                "late-selection", "late-tab", "late-source", "apply"]
+                "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
+                "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply"]
             {
+                switch(original_workspace);
                 let mut seed = jueony_editor_native::open();
                 let blank = seed.create_document().unwrap();
                 let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
@@ -64,13 +80,13 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     version = seed.open_document(&protect_last_destination(&xml)).unwrap();
                 }
                 let bytes = seed.encode_document(version, format).unwrap();
-                let path = dir.path().join(format!("{scenario}.{ext}"));
+                let path = root.join(format!("{scenario}.{ext}"));
                 fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
                 select(scenario == "rectangle");
                 let current = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = current();
-                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send") {
+                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send" | "send-workspace") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
@@ -81,6 +97,13 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     }
                     if scenario == "deny-send" {
                         decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                    } else if scenario == "send-workspace" {
+                        let profile = dir.path().to_owned();
+                        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, Some(Box::new(move || {
+                            WorkspaceStore::open(&profile).unwrap()
+                                .apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                        })), invoke);
+                        assert!(state.preview.borrow().notice().unwrap().contains("전송하지 않았습니다"));
                     } else {
                         invoke();
                     }
@@ -96,6 +119,7 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(current(), before);
                     assert_eq!(fs::read(&path).unwrap(), bytes);
+                    println!("{ext}/{scenario}: blocked before transmission");
                     continue;
                 }
                 let call = json!({
@@ -118,13 +142,15 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
+                if scenario == "result-workspace" { switch(other_workspace); }
                 let approve = scenario == "apply" || scenario.starts_with("late-");
                 REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
-                assert_eq!(REVIEW_ACTION.take().is_some(), matches!(scenario, "forged" | "duplicate"));
-                if !matches!(scenario, "forged" | "duplicate") {
+                let rejected_reply = matches!(scenario, "forged" | "duplicate" | "result-workspace");
+                assert_eq!(REVIEW_ACTION.take().is_some(), rejected_reply);
+                if !rejected_reply {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains("2024-01-31") && old.contains("before"));
                     assert!(new.contains("2024-02-29") && new.contains("2024-03-31"));
@@ -142,10 +168,44 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                         shortcut(state, owner, VK_LEFT.0, false, false);
                     }
                     "late-tab" => assert!(state.create_document_tab(owner, None)),
+                    "late-workspace" => { switch(other_workspace); }
+                    "late-revision" => {
+                        switch(other_workspace);
+                        switch(original_workspace);
+                        assert_eq!(WorkspaceStore::open(dir.path()).unwrap().state().active_workspace(), Some(original_workspace));
+                    }
+                    "late-protection" => {
+                        let store = WorkspaceStore::open(dir.path()).unwrap();
+                        let revision = store.state().revision();
+                        let workspace_root = store.state().workspace(original_workspace).unwrap().work_root().unwrap();
+                        let service = WorkspaceMutations::for_workspace(workspace_root, dir.path(), original_workspace).unwrap();
+                        let relative = FolderRelativePath::parse(std::path::Path::new(path.file_name().unwrap())).unwrap();
+                        service.protect_file(&relative, true).unwrap();
+                        assert_eq!(WorkspaceStore::open(dir.path()).unwrap().state().revision(), revision);
+                        assert!(!state.active_document_allows_cell_edit());
+                    }
+                    "late-tsf-pending" => {
+                        click_table_cell(&window, 0, 1, false);
+                        let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                        assert!(service.start().unwrap());
+                        service.set_text(0, 1, "X").unwrap();
+                        service.end().unwrap();
+                        assert!(!state.tsf.borrow().as_ref().unwrap().document_change_ready());
+                    }
                     _ => {}
                 }
                 let captured = current();
-                if queued { unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); } }
+                if scenario == "late-lock" {
+                    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                    service.with_write_lock(|| unsafe { DispatchMessageW(&msg); });
+                    unsafe { DispatchMessageW(&msg); }
+                } else if queued {
+                    unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
+                }
+                if matches!(scenario, "late-workspace" | "late-revision" | "late-protection" | "late-lock" | "late-tsf-pending") {
+                    assert_eq!(state.preview.borrow().notice(), Some("검토하던 업무나 표 편집 상태가 바뀌었습니다."));
+                    assert!(!state.model_session.has_review());
+                }
                 let has = |text: &str| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == text);
                 if scenario == "apply" {
                     assert_eq!(current().revision, before.revision + 1);
@@ -166,8 +226,23 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 } else {
                     assert_eq!(current(), captured);
                     assert!(!has("2024-02-29"));
-                    menu(owner, MenuCommand::Undo);
-                    assert_eq!(current(), captured);
+                    if scenario == "late-tsf-pending" {
+                        let mut update = MSG::default();
+                        let mut dispatched = false;
+                        unsafe {
+                            while PeekMessageW(&mut update, Some(owner), TSF_UPDATE_MESSAGE, TSF_UPDATE_MESSAGE, PM_REMOVE).as_bool() {
+                                DispatchMessageW(&update);
+                                dispatched = true;
+                            }
+                        }
+                        assert!(dispatched);
+                        assert_eq!(current().revision, captured.revision + 1, "only the staged TSF commit may edit");
+                        menu(owner, MenuCommand::Undo);
+                        assert!(has("before"));
+                    } else {
+                        menu(owner, MenuCommand::Undo);
+                        assert_eq!(current(), captured);
+                    }
                 }
                 assert_eq!(fs::read(&path).unwrap(), bytes);
                 println!("{ext}/{scenario}: monthly date fill boundary verified");

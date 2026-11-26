@@ -364,7 +364,7 @@ impl WindowState {
     }
 }
 
-fn document_protection(
+pub(super) fn document_protection(
     store: &std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>>,
     path: Option<&std::path::Path>,
 ) -> TabProtection {

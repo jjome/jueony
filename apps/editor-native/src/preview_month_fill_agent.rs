@@ -2,10 +2,13 @@ use super::*;
 use crate::agent_review::{AgentReviewText, document_error, preflight_document, verify_copy};
 use jueony_editor_native::view_preferences::DocumentContentFingerprint;
 
+use crate::window::window_agent_review::RepeatedRowWorkspace;
+
 type Binding = (PathBuf, DocumentContentFingerprint);
 
 pub(crate) struct MonthFillTarget {
     tab: Option<u64>,
+    pub(crate) workspace: RepeatedRowWorkspace,
     source: Binding,
     format: DocumentFormat,
     proposal: TableFillPreview,
@@ -34,7 +37,7 @@ impl MonthFillTarget {
 }
 
 impl Preview {
-    pub(crate) fn capture_agent_month_fill(&self, tab: Option<u64>) -> Result<MonthFillTarget, AgentEditError> {
+    pub(crate) fn capture_agent_month_fill(&self, tab: Option<u64>, workspace: RepeatedRowWorkspace) -> Result<MonthFillTarget, AgentEditError> {
         let kind = TableFillKind::Dates(TableDateStep::Months(1));
         let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
@@ -72,7 +75,7 @@ impl Preview {
         }).collect::<Result<Vec<_>, AgentEditError>>()?;
         let changed = targets.iter().zip(&proposal.values).filter(|((_, before), after)| before != *after).count();
         if changed == 0 { return Err(AgentEditError::InvalidRange); }
-        Ok(MonthFillTarget { tab, source, format, proposal, seed, targets, changed })
+        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seed, targets, changed })
     }
 
     pub(crate) fn check_agent_month_fill(&self, tab: Option<u64>, target: &MonthFillTarget) -> Result<(), AgentEditError> {

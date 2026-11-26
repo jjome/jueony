@@ -37,3 +37,9 @@ cargo test --release --offline --locked -j 1 --config profile.release.opt-level=
 | `native_formula_fill_menu_opens_and_saves_both_formats.log` | `edf2102a351ce99eee946fe37acbd791e2842f6acda463803a1286573bbf9f1d` |
 | `win32_menu_ids_match_only_genuine_menu_commands.log` | `02a205966ddc4f589ebb23831d27523d542e1a79ef8736c3484895f1cc3ffefc` |
 | Win32 시험 바이너리 | `7d58652b26ffd127979958eab74890d6112ea289d3ba7819f367b3f6b1ceb1e4` |
+
+## 업무 및 TSF 경계 보완
+
+`4a5357649511aa01bbba28efe96b06c52d4fe5bd`의 후속 후보는 기존 반복 행이 사용하는 업무 저장소 위치·활성 업무·리비전을 보존한다. 모델 전송 직전, 결과 수신 뒤 편집 확인창 표시 전, 그리고 대기 중인 적용 메시지를 처리할 때 스냅샷이 같아야 한다. 각 경계에서 같은 저장소를 열어 최신 원본 보호 상태를 확인하고 TSF 조합·대기·잠금을 검사한다. 적용 메시지에서 거절한 승인도 소비된다. 기존 문서·탭·개정·셀 선택·파일 신원과 실제 편집 정책 검사는 계속 적용된다.
+
+Win32 표적에 전송 확인 중 업무 변경, 모델 응답 뒤 업무 변경, 승인 뒤 업무 변경, 활성 업무로 돌아왔지만 리비전이 바뀐 경우, 업무 리비전이 유지된 외부 원본 보호 변경, TSF 쓰기 잠금, TSF 커밋 대기를 추가했다. 이전의 양형식 정상 채우기, 원본·Undo/Redo, 고정 슬롯 검사는 같은 실행에 포함한다.

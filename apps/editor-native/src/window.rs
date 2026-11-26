@@ -1886,10 +1886,10 @@ impl WindowState {
                     Err(error) => return self.set_notice(hwnd, error),
                 }
             } else if month_fill {
-                if !self.active_document_allows_cell_edit() {
+                let Some(workspace) = self.month_fill_workspace() else {
                     return self.set_notice(hwnd, "현재 문서의 표를 편집할 수 없습니다.");
-                }
-                let captured = self.preview.borrow().capture_agent_month_fill(self.active_document_tab().map(|id| id.get()));
+                };
+                let captured = self.preview.borrow().capture_agent_month_fill(self.active_document_tab().map(|id| id.get()), workspace);
                 match captured {
                     Ok(target) => Ok(OpenAiEditRequest::MonthFill(target)),
                     Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -2259,10 +2259,10 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::MonthFill(target)) = &openai_edit {
-            if !self.active_document_allows_cell_edit()
+            if self.month_fill_workspace().as_ref() != Some(&target.workspace)
                 || self.preview.borrow().check_agent_month_fill(self.active_document_tab().map(|tab| tab.get()), target).is_err()
             {
-                return self.set_notice(hwnd, "확인한 표 선택이나 원본이 바뀌어 전송하지 않았습니다.");
+                return self.set_notice(hwnd, "확인한 업무, 표 선택 또는 원본이 바뀌어 전송하지 않았습니다.");
             }
         }
         if let Some(OpenAiEditRequest::SectionTabs(target)) = &openai_edit {
@@ -2769,8 +2769,8 @@ impl WindowState {
                 self.review_agent_style_rename(hwnd, target, comparison);
             }
             Ok(Ok(ModelOutput::OpenAiMonthFill(target))) => {
-                if !self.active_document_allows_cell_edit() {
-                    return self.set_notice(hwnd, "현재 문서의 표를 편집할 수 없습니다.");
+                if self.month_fill_workspace().as_ref() != Some(&target.workspace) {
+                    return self.set_notice(hwnd, "확인한 업무나 표 편집 상태가 바뀌었습니다.");
                 }
                 let tab = self.active_document_tab().map(|tab| tab.get());
                 let staged = self.model_session.prepare_month_fill(&self.preview.borrow(), tab, target);

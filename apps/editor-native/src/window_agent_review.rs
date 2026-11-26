@@ -15,16 +15,37 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedRowWorkspace(Option<(
     std::path::PathBuf, Option<jueony_editor_native::workspaces::WorkspaceId>, u64,
 )>);
 
+impl RepeatedRowWorkspace {
+    fn from_store(store: Option<&jueony_editor_native::workspaces::WorkspaceStore>) -> Self {
+        Self(store.map(|store| {
+            (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())
+        }))
+    }
+}
+
 impl WindowState {
     pub(super) fn repeated_row_workspace(&self) -> std::io::Result<RepeatedRowWorkspace> {
-        self.tab_protection_store().map(|store| RepeatedRowWorkspace(store.map(|store| {
-            (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())
-        })))
+        self.tab_protection_store().map(|store| RepeatedRowWorkspace::from_store(store.as_ref()))
+    }
+
+    pub(super) fn month_fill_workspace(&self) -> Option<RepeatedRowWorkspace> {
+        if !self.tsf.try_borrow().is_ok_and(|slot|
+            slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready()))
+        {
+            return None;
+        }
+        let store = self.tab_protection_store();
+        if super::window_tabs::document_protection(&store, self.preview.borrow().file_path())
+            != super::document_tab_session::TabProtection::Unprotected
+        {
+            return None;
+        }
+        Some(RepeatedRowWorkspace::from_store(store.ok()?.as_ref()))
     }
 
     pub(super) fn review_local_paragraph_tabs(&self, hwnd: HWND) {
@@ -1332,6 +1353,12 @@ impl WindowState {
         {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
+        }
+        if self.model_session.confirmed_month_fill_workspace(id)
+            .is_some_and(|captured| self.month_fill_workspace().as_ref() != Some(&captured))
+        {
+            self.model_session.discard_document_review(id);
+            return self.set_notice(hwnd, "검토하던 업무나 표 편집 상태가 바뀌었습니다.");
         }
         match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             // OnEndComposition can queue a text commit before the document reflects it.

@@ -218,6 +218,17 @@ impl ModelSession {
         }
     }
 
+    pub(crate) fn confirmed_month_fill_workspace(&self, id: usize)
+        -> Option<crate::window::window_agent_review::RepeatedRowWorkspace>
+    {
+        let slot = self.review.borrow();
+        let pending = slot.as_ref().filter(|pending| pending.id == id && pending.confirmed)?;
+        match &pending.review {
+            PendingDocumentEdit::MonthFill(target) => Some(target.workspace.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn take_review(&self, id: usize) -> Option<PendingDocumentEdit> {
         let mut slot = self.review.borrow_mut();
         if !slot.as_ref().is_some_and(|pending| pending.id == id && pending.confirmed) {

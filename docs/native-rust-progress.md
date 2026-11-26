@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 71.5%** · 기능별 실행 작업 완료 176/246 · 부분 65
+**전체 구현 완료율 72.0%** · 기능별 실행 작업 완료 177/246 · 부분 64
 
 검증 86/246 · 부분 154 · Agent 70/121 · 부분 20
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 9 | 11/21 · 부분 10 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 7/25 · 부분 18 | 6/25 · 부분 18 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 8/25 · 부분 17 | 6/25 · 부분 18 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -644,7 +644,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [R06](<features/16-architecture-and-validation.md#r06>) 업무와 채팅 모델 및 저장 Port 분리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [업무 채팅 동시 저장의 버전 경계](evidence/native-rust/r06-stale-workspace-chat-save.md) |
 | [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ☑ 완료 | ☑ 완료 | — | [두 프로세스의 보기 저장과 오류](evidence/native-rust/r08-view-settings-boundary.md) · [시작·문서·채팅 보기의 소유 및 오래된 창 표시 설정 게시 경계](evidence/native-rust/r08-view-settings-concurrency-audit.md) · [두 격리 창의 채팅 표시·집중 보기 CAS와 기존 형식·손상 보존](evidence/native-rust/r08-chat-pane-view-conflict.md) · [실제 Win32 분리 막대의 지연된 폭 저장 충돌 재현](evidence/native-rust/r08-chat-pane-width-stale-drag.md) · [Win32 패널 폭 동시 저장·취소·손상 보존·재시작 2건](evidence/native-rust/r08-chat-pane-width-stale-drag.md) · [업무 창 구분선 복원과 저장 경계](evidence/native-rust/nr-16-g014-workspace-split-reopen.md) · [최신 통합 소스의 폭 경합·재시작](evidence/native-rust/nr-26-8b7a97843-windows-integration.md) |
 | [R14](<features/16-architecture-and-validation.md#r14>) 기존 상태와 자격증명 호환 최종 검수 | [NR-18](#nr-18) · [NR-20](#nr-20) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [구형 업무 가져오기](evidence/native-rust/nr-18-legacy-profile-import.md) · [구형 반복 치환 정의 가져오기](evidence/native-rust/nr-18-r14-legacy-macros.md) |
-| [R09](<features/16-architecture-and-validation.md#r09>) 모델 연결과 제공자 adapter 경계 분리 | [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | — | [채팅별 모델 저장 및 전송 재확인](evidence/native-rust/nr-20-chat-model-settings.md) · [Windows 채팅 모델과 도구 승인](evidence/native-rust/nr-20-nr-21-win32-integration.md) |
+| [R09](<features/16-architecture-and-validation.md#r09>) 모델 연결과 제공자 adapter 경계 분리 | [NR-20](#nr-20) | ☑ 완료 | ◐ 부분 | — | [채팅별 모델 저장 및 전송 재확인](evidence/native-rust/nr-20-chat-model-settings.md) · [Windows 채팅 모델과 도구 승인](evidence/native-rust/nr-20-nr-21-win32-integration.md) · [네 제공자·호환 어댑터의 구현 완료 조건, 합성 복원·승인과 실계정 검증 범위](evidence/native-rust/nr20-r09-native-closure-map.md) |
 | [R10](<features/16-architecture-and-validation.md#r10>) Agent 실행과 context 조립 분리 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | — | [전송과 검토 수명 경계](evidence/native-rust/nr-21-r10-agent-context-boundary.md) · [현재 런타임 시험의 완료 조건과 공급자·영속 실행 기록 경계](evidence/native-rust/nr-21-r10-completion-audit-4a9c0fdbc.md) · [OpenAI 본문 재작성 전송의 기존 포트 연결, Windows 타입 3종](evidence/native-rust/nr-21-r10-openai-rewrite-injection.md) · [최신 통합 소스의 OpenAI 재작성 메뉴·루프백 공유 포트](evidence/native-rust/nr-26-8b7a97843-windows-integration.md) · [G086 전송 주입, 요청 순서·실패·수렴·단회 승인 Windows 8건](evidence/native-rust/nr-21-r10-g086-provider-injection.md) |
 | [R07](<features/16-architecture-and-validation.md#r07>) 자료와 검색 경계 분리 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-22-r07-reference-source.md) · [연결 자료 디스크 포트와 열린 미저장 개정의 양형식 대조](evidence/native-rust/nr-22-r07-open-reference-gap.md) |
 | [R11](<features/16-architecture-and-validation.md#r11>) 매크로와 업무 템플릿 경계 분리 | [NR-23](#nr-23) | ◐ 진행 | ◐ 부분 | — | [업무 정의와 매크로 v1 호환 검증](evidence/native-rust/nr-23-r11-native-v1-compat.md) |

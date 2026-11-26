@@ -67,3 +67,9 @@ N007 양형식 첫 실패는 window_agent_simple_row_wire_test.rs:648:73의 call
 같은 `optional-lib.exe`를 SHA-256으로 대조하고 `view_preferences::text_box_view::tests::textbox_paragraph_view_preserves_schema_one_and_rejects_mixed_contexts`를 폐기 프로필에서 정확 실행했다. 1건 통과했다. 로그 `build/nr26/batch19-n014-schema-bfb50fe28c3c4048a4a4c44b1cfdb768/exact.log`의 SHA-256은 `cc06e89efe04af888ee4167991b845eb83b74cca01d56a7743586128b339c88b`다.
 
 글상자 첫 문단 `fd488cdd1`, 왼쪽 빈 열 매크로 `8ecd361d8`, 혼합 응답 거절 시험 `a541f961e`, 시작 실패 복구 `d0db221fe`를 로컬 main에 반영했다. 이 변경들의 제품·시험 파일은 고정 검수 후보와 같다. 표 병합과 셀 단축키는 추가 검증 중이다.
+
+## N021 직접 셀 동일 실행 파일 재시도
+
+같은 19차 실행 파일과 새 폐기 프로필로 직접 셀 표적을 다시 실행했다. 창을 만든 뒤 `GetFocus()`에서 HWND 0을 반환해 종료 코드 101이 나왔다. 첫 프레임과 단축키 입력 전에 중단됐으므로 직접 셀 편집 동작은 미판정이다. 최초 실행과 이번 재시도를 모두 보존했다. 같은 파일의 18차 통과 기록과 대조해 드라이버 초기화 조건을 확인 중이다.
+
+`n021-direct-focus-retry`에서 명령 SHA-256은 `e49c08980eb694a1a785f2680da9927ad405bce4d5db7600506d2f33b11ee63a`, stdout은 `6fc6cb9c966ef8d57403f1e95ebd8e2b90d9a90facbaaed26b35d6cb9f2a5c32`, stderr는 `ed52d2ce377cc2ea3a06731743032c9051b2deb8846178f2a1e3f517cde576cc`다.

@@ -26,3 +26,41 @@ Windows GNU 릴리스 타입 명령은 cargo check --release --locked --offline 
 | 별도 N016 라이브러리 | view_preferences::footnote_view::tests::same_paragraph_endnotes_restore_only_the_saved_marker_and_page |
 
 실행 시 새 EXE의 --list에서 이름을 확정하고 합성 폐기 프로세스에 표적 하나씩 넣는다. 이 준비 기록의 타입·링크·실제 등록 및 표적 실행은 미실행이다.
+
+## N021 포커스 보완 후보 결과
+
+기존 준비 ref와 아카이브를 보존하고 별도 ref에서 72481773d, 43cd21bb47b2011ff51fd165805721339e140833을 순서대로 적용했다. 고정 후보 ef7693531731910d5d255ce138e050c45c54635e, 트리 1dbdff38692e05fdcdf37bc208b5992ae32bc8e7. 추가된 것은 N021 시험의 창 표시·활성화·첫 프레임 순서와 Windows import 및 근거 문서다. 잠금 파일, 엔진, 메뉴 선언은 기존 후보와 동일하다. 공식 257패치 ccf528d99a449241을 같은 준비 매니페스트와 Cargo 그래프로 사용했다.
+
+일반·격리 Windows GNU release cargo check 종료 0. 같은 잠긴 오프라인 프로필의 opt-level 0, debug 0, LTO 비활성, 링커 1스레드, 저우선순위로 단일 앱 시험 바이너리 빌드 및 --list 종료 0. 링크 시작 물리 3,124,285,440바이트, 커밋 31,649,284,096바이트, 경합 0개. 등록 842개 중 아래 8건을 독립 폐기 프로세스에서 --exact --include-ignored --test-threads=1로 각각 실행했다. 6건 통과, 2건 실패, 미등록·시간 초과 0이다.
+
+| 표적 | 결과 |
+| --- | --- |
+| native_openai_n007_append_title_binary | 통과 |
+| native_openai_n007_append_title_xml | 통과 |
+| native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats | 통과 |
+| n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats | 실패 101 |
+| n029_master_line_approval_structure_hwp | 통과 |
+| n029_master_line_approval_structure_hwpx | 통과 |
+| g111_tab_close_does_not_publish_zoom_after_a_workspace_switch | 통과 |
+| n032_regular_menu_reads_and_replans_without_document_edits | 실패 101 |
+
+N007은 19차의 페이지 텍스트 표식 비교 실패 이후 두 형식 모두 통과했다. N021 직접 셀은 window_g019_test.rs:537:37의 첫 프레임에서 HRESULT 0x80004005, "Direct2D did not draw the initial page."를 반환했다. 이번 순서에서 포커스 확인과 키 입력보다 앞선 단계여서 직접 셀 계약은 미확인이다. N032는 chat_model_win32_test.rs:182:5에서 승인 하니스의 observed=None, expected=Some("gpt-4.1-mini")로 실패했다. 로그만으로 어느 합성 케이스의 제품 경로에서 요청 창이 보이지 않았는지 확정하지 않았다. 업무 왕복 거절까지 미입증이다.
+
+같은 프로필의 독립 N016 라이브러리 view_preferences::footnote_view::tests::same_paragraph_endnotes_restore_only_the_saved_marker_and_page는 실제 1건 실행해 통과했다. 기존 49개와 원래 20차의 아카이브·영수증·실행기를 더한 56개 항목을 주 실행과 비GUI 실행 이후 모두 SHA-256으로 대조했다. 두 실행의 보존 기록이 기준과 일치했다.
+
+| build/nr26/batch20-focus 산출물 | SHA-256 |
+| --- | --- |
+| product.tar | 7dcec83f813b99b0df9cfca0d0535b45d4c9e6001e31c5e883bccaa90ee8347b |
+| isolated-app-tests.exe | 3266d3c9be604cf7abf94e7552d32705707ff1f82bd76d27dc696af8bf255d5e |
+| type-regular.log | 067e6cfaad6f4f81ca5fc392b7b55235df87279319f088a9a391c510fffcf14a |
+| type-isolated.log | 77f8266d3836c898dc78ef750333c08c1287364149f4be4988fcfdb5740d2bdb |
+| cargo-test.jsonl | fcb542c40a72260532fcbc74d0d37a871d3509e8a99bd6b88aa3859f9c63b760 |
+| hwnd-driver.log | 4a3d81ee0a56c7e2fa2cd1cb9a79c7bd14789be8485fa72f5af5a1bf9c2de1e4 |
+| test-list.log | 0ec0dcec28c871e759260bb8a3d8b7dc2310d7917e277b36e8c7b34eae623ecc |
+| N021 직접 셀 stderr | 04d1fb81f23da239fa8baca7ae7deff768a59b0e57547f2a77b0f018d0c4deb0 |
+| N032 stderr | 19ffb5c83059a590a718dcb36b90b03a9dd413296d3f727ca9005e95d581c223 |
+| optional-lib.exe | e44496b69f3b6e54f99d23e8fb16e4f7ec55a8b00152abf055f8e5082b0fe4d5 |
+| N016 실행 로그 | 3cf6c0256c10a20f978fe31d7c40903bb33d43f26eef5bdbdc80f0ae38952d49 |
+| preserved-before / after / after-optional.json | 56bfd97fad7535d7cfbf9725ba0613e3f58ba7b75e9168f57990a24f18e9f4ae |
+
+G039 새 머리말 연결, 정규 설치, 한글 2024, 외부 모델·실계정 및 물리 장치는 미실행이다.

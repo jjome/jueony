@@ -150,6 +150,7 @@ fn page_order_template(apply: &str) -> Vec<u32> {
 pub(crate) enum PrintDialogError {
     InvalidRequest,
     InvalidRange,
+    TooManyPages,
     InvalidSettings,
     Dialog(Error),
     OpenDevice,
@@ -160,6 +161,7 @@ impl fmt::Display for PrintDialogError {
         match self {
             Self::InvalidRequest => output.write_str("인쇄할 문서 쪽이나 소유 창이 없습니다."),
             Self::InvalidRange => output.write_str("문서에 있는 연속된 인쇄 쪽 범위를 선택하세요."),
+            Self::TooManyPages => write!(output, "한 작업에서 인쇄할 수 있는 범위는 최대 {MAX_PREVIEW_PAGES}쪽입니다."),
             Self::InvalidSettings => output.write_str("선택한 프린터의 인쇄 설정을 읽을 수 없습니다."),
             Self::Dialog(error) => write!(output, "인쇄 대화상자를 사용할 수 없습니다. {error}"),
             Self::OpenDevice => output.write_str("선택한 프린터를 열 수 없습니다."),
@@ -325,15 +327,21 @@ fn result_pages(
     if flags.contains(PD_SELECTION) || flags.contains(PD_CURRENTPAGE) {
         return Err(PrintDialogError::InvalidRange);
     }
-    if !flags.contains(PD_PAGENUMS) {
-        return Ok(Some(0..page_count));
+    let pages = if flags.contains(PD_PAGENUMS) {
+        let first = range.nFromPage;
+        let last = range.nToPage;
+        if range_count != 1 || first == 0 || first > last || last > page_count {
+            return Err(PrintDialogError::InvalidRange);
+        }
+        (first - 1)..last
+    } else {
+        0..page_count
+    };
+    // The app builds a contiguous source PDF before it applies print order.
+    if pages.len() > MAX_PREVIEW_PAGES {
+        return Err(PrintDialogError::TooManyPages);
     }
-    let first = range.nFromPage;
-    let last = range.nToPage;
-    if range_count != 1 || first == 0 || first > last || last > page_count {
-        return Err(PrintDialogError::InvalidRange);
-    }
-    Ok(Some((first - 1)..last))
+    Ok(Some(pages))
 }
 
 // The device offset field and the UTF-16 name through its terminator must be initialized.
@@ -507,6 +515,35 @@ mod tests {
 
     const GMEM_INVALID_HANDLE: u32 = 0x8000;
     const GMEM_LOCKCOUNT: u32 = 0x00ff;
+
+    #[test]
+    fn caps_approved_print_pages_before_pdf_generation() {
+        let all = PRINTDLGEX_FLAGS(0);
+        let max = MAX_PREVIEW_PAGES as u32;
+        let placeholder = PRINTPAGERANGE { nFromPage: 0, nToPage: 0 };
+        assert_eq!(result_pages(PD_RESULT_PRINT, all, 0, placeholder, max).unwrap(), Some(0..max));
+        for page_count in [max + 1, u32::MAX] {
+            assert!(matches!(
+                result_pages(PD_RESULT_PRINT, all, 0, placeholder, page_count),
+                Err(PrintDialogError::TooManyPages)
+            ));
+        }
+        let last = PRINTPAGERANGE { nFromPage: u32::MAX - max + 1, nToPage: u32::MAX };
+        assert_eq!(
+            result_pages(PD_RESULT_PRINT, PD_PAGENUMS, 1, last, u32::MAX).unwrap(),
+            Some((u32::MAX - max)..u32::MAX)
+        );
+        let whole = PRINTPAGERANGE { nFromPage: 1, nToPage: u32::MAX };
+        assert!(matches!(
+            result_pages(PD_RESULT_PRINT, PD_PAGENUMS, 1, whole, u32::MAX),
+            Err(PrintDialogError::TooManyPages)
+        ));
+        assert!(matches!(
+            result_pages(PD_RESULT_PRINT, PD_PAGENUMS, 1, whole, 1),
+            Err(PrintDialogError::InvalidRange)
+        ));
+        assert_eq!(result_pages(PD_RESULT_CANCEL, all, 0, placeholder, u32::MAX).unwrap(), None);
+    }
 
     #[test]
     fn dialog_prints_all_or_an_exact_contiguous_range() {

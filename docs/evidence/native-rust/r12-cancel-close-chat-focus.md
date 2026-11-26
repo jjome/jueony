@@ -11,3 +11,5 @@
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests --bin jueony-editor-native r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab -- --test-threads=1 --nocapture
 ```
+
+32차 `cf400506a`의 두 표적은 HWP 준비 중 `has_unsaved_changes()`에서 종료 101이었다. `WM_CLOSE` 전 실패다. `batch32-r12-owned/approved-hwnd`의 취소 stderr SHA-256은 `92ddfc2e531b62889ce0a7cd7565c914a2aa2b5806c5419810cb97c387aca6cb`, 저장 실패 stderr는 `81114bbc849707b74e19c069abf525b53735fa6d393bdebdd355745373e17180`이다. 후속은 일반 본문만 있는 합성 파일을 열고 `committed_unit`의 성공과 미저장 상태를 검증한 뒤 기존 실제 종료 경로를 실행한다. 준비 완료와 `WM_CLOSE` 반환을 따로 기록한다. 후속 타입·HWND 검증은 대기 중이다.

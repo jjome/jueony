@@ -3933,27 +3933,40 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
     let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
     WorkspaceStore::open(&workspaces).unwrap()
         .apply(WorkspaceCommand::CreateWorkspace { name: "종료 초점 검사" }).unwrap();
-    for (extension, bytes) in [
-        ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
-        ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let seeded = author.replace_text(jueony_editor_native::ReplaceText {
+        version: blank,
+        range: jueony_editor_native::TextRange {
+            paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
+            bytes: 0..0,
+        },
+        replacement: "close body",
+    }).unwrap();
+    for (extension, format) in [
+        ("hwp", jueony_editor_native::DocumentFormat::Hwp),
+        ("hwpx", jueony_editor_native::DocumentFormat::Hwpx),
     ] {
+        let bytes = author.encode_document(seeded, format).unwrap();
         let source = scratch.path().join(format!("parked.{extension}"));
-        std::fs::write(&source, bytes).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
         let window = Window::create().unwrap();
         let (hwnd, state) = (window.hwnd, &window.state);
         state.load_view_profile(profile.clone());
         state.enable_document_tabs(hwnd).unwrap();
         state.open_document_path(hwnd, source.clone());
         let original = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
+        assert_eq!(original, "close body", "{extension}: seed opened");
         unsafe {
             let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             let _ = SetActiveWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
-            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('가' as usize)), Some(LPARAM(1)));
         }
+        assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')), "{extension}: committed input");
         let dirty = state.active_document_tab().unwrap();
         let edit_version = state.preview.borrow().document_version();
-        assert!(state.preview.borrow().has_unsaved_changes(), "{extension}");
+        assert!(state.preview.borrow().has_unsaved_changes(), "{extension}: dirty before parking");
+        println!("R12 {extension} save={save}: dirty fixture ready");
         assert!(state.create_document_tab(hwnd, None));
         let initial = state.active_document_tab();
         unsafe {
@@ -3973,6 +3986,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             None
         };
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        println!("R12 {extension} save={save}: WM_CLOSE returned");
         assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         if save {
             assert_eq!(R12_LOCKED_CLOSE_DIALOGS.take(), 2, "{extension}: save approval and file error");

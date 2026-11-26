@@ -67,6 +67,50 @@ pub struct TableCellPage {
 }
 
 impl EngineDocument {
+    pub(crate) fn read_nested_table_caption(
+        &self, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<&str, crate::EditDocumentError> {
+        use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
+        if page >= self.core.page_count() || address.path.len() != 2 {
+            return Err(InvalidRange);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let [(outer_control, parent_cell, parent_paragraph), (inner_control, model_cell, _)] =
+            path.as_slice() else { return Err(InvalidRange); };
+        let ancestor = TableOwnerStep {
+            control: *outer_control, cell: *parent_cell, paragraph: *parent_paragraph,
+        };
+        let tree = self.core.build_page_render_tree(page).map_err(|_| InvalidRange)?;
+        let paper = page_rect(tree.root.bbox);
+        let mut cells = Vec::new();
+        self.collect_table_cells(&tree.root, page, false, None, Some(paper), &mut cells);
+        let matches_owner = |anchor, ancestors: &[TableOwnerStep], control| {
+            anchor == address.anchor && ancestors == [ancestor] && control == *inner_control
+        };
+        if cells.iter().filter(|cell| cell.model_cell == *model_cell
+            && matches_owner(cell.owner.anchor, &cell.owner.ancestors, cell.owner.control)).count() != 1
+        {
+            return Err(UnsupportedContent);
+        }
+        let mut captions = Vec::new();
+        collect_captions(self, &tree.root, paper, paper, false, &cells, &mut captions, false);
+        if captions.iter().filter(|caption| matches_owner(caption.anchor, &caption.ancestors, caption.control))
+            .count() != 1
+        {
+            return Err(UnsupportedContent);
+        }
+        let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
+        let Some(Control::Table(outer)) = host.controls.get(*outer_control) else { return Err(InvalidRange); };
+        let Some(Control::Table(inner)) = outer.cells[*parent_cell].paragraphs[*parent_paragraph]
+            .controls.get(*inner_control) else { return Err(InvalidRange); };
+        let caption = inner.caption.as_ref().ok_or(UnsupportedContent)?;
+        let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
+        if paragraph.text.contains(char::is_control) {
+            return Err(UnsupportedContent);
+        }
+        Ok(&paragraph.text)
+    }
+
     pub(crate) fn project_table_cells(&self, range: PageRange) -> Result<Vec<TableCellPage>, LayoutDocumentError> {
         let count = self.core.page_count();
         if range.0.start > range.0.end || range.0.end > count {
@@ -443,6 +487,7 @@ fn full_flat_grid(table: &Table, owner: &ProjectedTableOwner, cells: &[Projected
 fn collect_nested_right_captions(
     engine: &EngineDocument, node: &RenderNode, rendered: &::rhwp::renderer::render_tree::TableNode,
     paper: crate::Rect, clip: crate::Rect, cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+    overflow_only: bool,
 ) {
     let Some((table, owner)) = engine.resolve_table(rendered, None) else { return; };
     if !full_flat_grid(table, &owner, cells) { return; }
@@ -451,7 +496,7 @@ fn collect_nested_right_captions(
         let Some(viewport) = super::intersect_rects(paper, cell.bounds) else { continue; };
         let Some(visible) = super::intersect_rects(viewport, clip) else { continue; };
         for line in &parent.children {
-            if let Some(caption) = nested_caption(engine, line, parent, &owner, cell.model_cell, visible, viewport, cells) {
+            if let Some(caption) = nested_caption(engine, line, parent, &owner, cell.model_cell, visible, viewport, cells, overflow_only) {
                 captions.push(caption);
             }
         }
@@ -461,7 +506,7 @@ fn collect_nested_right_captions(
 fn nested_caption(
     engine: &EngineDocument, node: &RenderNode, parent: &RenderNode,
     parent_owner: &ProjectedTableOwner, model_cell: usize, visible: crate::Rect, viewport: crate::Rect,
-    cells: &[ProjectedTableCell],
+    cells: &[ProjectedTableCell], overflow_only: bool,
 ) -> Option<ProjectedRightCaption> {
     use ::rhwp::model::shape::CaptionDirection;
     use ::rhwp::renderer::render_tree::CaptionControlKind;
@@ -505,7 +550,8 @@ fn nested_caption(
         || bounds.width <= 0.0 || bounds.height <= 0.0
         || bounds.x < visible.x || bounds.x >= visible.x + visible.width || bounds.y < visible.y
         || bounds.y + bounds.height > visible.y + visible.height
-        || bounds.x + bounds.width <= right + 0.01
+        || (overflow_only && bounds.x + bounds.width <= right + 0.01)
+        || (!overflow_only && bounds.x + bounds.width > visible.x + visible.width + 0.01)
     { return None; }
     Some(ProjectedRightCaption { anchor: expected.anchor, ancestors: expected.ancestors, control: expected.control, bounds })
 }
@@ -513,6 +559,13 @@ fn nested_caption(
 fn collect_right_captions(
     engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, clip: crate::Rect, in_body: bool,
     cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+) {
+    collect_captions(engine, node, paper, clip, in_body, cells, captions, true);
+}
+
+fn collect_captions(
+    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, clip: crate::Rect, in_body: bool,
+    cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>, overflow_only: bool,
 ) {
     use ::rhwp::model::shape::CaptionDirection;
     use ::rhwp::renderer::render_tree::CaptionControlKind;
@@ -530,14 +583,14 @@ fn collect_right_captions(
         | RenderNodeType::TableCell(_) => return,
         RenderNodeType::Table(rendered) => {
             if in_body {
-                collect_nested_right_captions(engine, node, rendered, paper, clip, cells, captions);
+                collect_nested_right_captions(engine, node, rendered, paper, clip, cells, captions, overflow_only);
             }
             return;
         }
         _ => in_body,
     };
     if let RenderNodeType::TextLine(line) = &node.node_type {
-        if !in_body { return; }
+        if !overflow_only || !in_body { return; }
         let candidate = (|| {
             let tag = line.caption_owner?;
             if tag.control_kind != CaptionControlKind::Table || tag.caption_ordinal != 0 { return None; }
@@ -574,7 +627,7 @@ fn collect_right_captions(
         return;
     }
     for child in &node.children {
-        collect_right_captions(engine, child, paper, clip, in_body, cells, captions);
+        collect_captions(engine, child, paper, clip, in_body, cells, captions, overflow_only);
     }
 }
 
@@ -703,6 +756,34 @@ mod paper_boundary_tests {
                 let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
                 let page = document.project_table_cells(PageRange(0..1)).unwrap().remove(0);
                 assert_eq!(page.right_captions.len(), expected, "{format:?}/{spacing}: {:?}", page.right_captions);
+                let inner = page.cells.iter().find(|cell| cell.owner.ancestors.len() == 1).unwrap();
+                let parent = inner.owner.ancestors[0];
+                let outer = page.cells.iter().find(|cell| cell.owner.anchor == inner.owner.anchor
+                    && cell.owner.ancestors.is_empty() && cell.owner.control == parent.control
+                    && cell.model_cell == parent.cell).unwrap();
+                let address = crate::NestedCellAddress {
+                    anchor: inner.owner.anchor,
+                    path: vec![
+                        crate::CellPathStep { control: parent.control, row: outer.rows.start as u16,
+                            column: outer.columns.start as u16, paragraph: parent.paragraph },
+                        crate::CellPathStep { control: inner.owner.control, row: inner.rows.start as u16,
+                            column: inner.columns.start as u16, paragraph: 0 },
+                    ],
+                };
+                let before = document.encode(format).unwrap();
+                let read = document.read_nested_table_caption(0, &address);
+                if spacing == 0 {
+                    assert_eq!(read, Ok("Nested proof"), "{format:?}");
+                    let reopened = crate::open_document(&before).unwrap();
+                    assert_eq!(reopened.read_nested_table_caption(0, &address), read);
+                } else {
+                    assert!(read.is_err(), "{format:?}/{spacing}: {read:?}");
+                }
+                let mut wrong_parent = address.clone();
+                wrong_parent.path[0].column += 1;
+                assert!(document.read_nested_table_caption(0, &wrong_parent).is_err());
+                assert!(document.read_nested_table_caption(1, &address).is_err());
+                assert_eq!(document.encode(format).unwrap(), before);
                 if let [issue] = page.right_captions.as_slice() {
                     assert_eq!(issue.ancestors.len(), 1);
                     assert_eq!(issue.ancestors[0].cell, 0);

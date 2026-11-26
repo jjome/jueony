@@ -2354,6 +2354,14 @@ impl Document {
         self.inner.nested_cell_text(address)
     }
 
+    /// Reads a fully visible, plain right caption of the depth-one nested table
+    /// that owns the specified cell and is rendered on the specified page.
+    pub fn read_nested_table_caption(
+        &self, page: u32, address: &NestedCellAddress,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.read_nested_table_caption(page, address)
+    }
+
     pub fn delete_cell_word(
         &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
     ) -> Result<Option<usize>, EditDocumentError> {

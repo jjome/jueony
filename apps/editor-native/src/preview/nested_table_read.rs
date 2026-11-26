@@ -185,6 +185,13 @@ impl Preview {
         })
     }
 
+    pub(crate) fn read_nested_caption_target(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<&str, DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.read_nested_table_caption(target.version, target.page, &target.address)
+    }
+
     pub(crate) fn read_nested_table_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<&str, DocumentError> {

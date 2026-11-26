@@ -403,6 +403,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn read_nested_table_caption<'a>(
+        &self, _document: &'a Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn delete_cell_word(
         &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
         _bytes: Option<Range<usize>>, _join_next: bool,

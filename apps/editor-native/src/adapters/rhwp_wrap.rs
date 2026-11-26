@@ -1350,6 +1350,12 @@ impl DocumentEngine for RhwpWrap {
         document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
     }
 
+    fn read_nested_table_caption<'a>(
+        &self, document: &'a Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        document.read_nested_table_caption(page, &engine_nested_cell(address)).map_err(edit_error)
+    }
+
     fn delete_cell_word(
         &self, document: &mut Document, address: &crate::NestedCellAddress,
         bytes: Option<Range<usize>>, join_next: bool,

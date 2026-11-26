@@ -1889,6 +1889,13 @@ impl Jueony {
         self.host.nested_cell_text(version, address)
     }
 
+    /// Read the selected depth-one table’s plain caption on its visible page.
+    pub fn read_nested_table_caption(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.read_nested_table_caption(version, page, address)
+    }
+
     /// Find literal matches within editable leaf paragraphs in nested tables.
     pub fn find_nested_cell_text(
         &self, version: DocumentVersion, needle: &str,

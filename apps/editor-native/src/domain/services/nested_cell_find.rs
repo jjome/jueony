@@ -48,6 +48,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.nested_cell_text(&doc.document, address)
     }
 
+    pub(crate) fn read_nested_table_caption<'a>(
+        &self, doc: &'a EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.read_nested_table_caption(&doc.document, page, address)
+    }
+
     pub(crate) fn find_nested_cell_text(
         &self, doc: &EngineDocument<E>, needle: &str,
     ) -> Result<NestedCellTextMatches, DocumentError> {

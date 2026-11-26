@@ -1474,6 +1474,12 @@ impl Host {
         self.editing.nested_cell_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn read_nested_table_caption(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.editing.read_nested_table_caption(self.current_document(version)?, page, address)
+    }
+
     pub(crate) fn find_nested_cell_text(
         &self, version: DocumentVersion, needle: &str,
     ) -> Result<crate::NestedCellTextMatches, DocumentError> {

@@ -215,6 +215,103 @@ mod tests {
     }
 
     #[test]
+    fn g039_nested_cell_follows_its_paragraph_style_definition_in_both_formats() {
+        use ::rhwp::{model::{paragraph::CharShapeRef, raw_provenance::record_digest, style::Alignment}, wasm_api::HwpDocument};
+        use super::super::body_fonts::effective_shape_ids;
+
+        fn leaf<'a>(
+            document: &'a mut ::rhwp::model::document::Document, target: &NestedCellAddress, parent: usize, column: usize,
+        ) -> &'a mut Paragraph {
+            let host = &mut document.sections[target.anchor.section].paragraphs[target.anchor.paragraph];
+            let Control::Table(outer) = &mut host.controls[target.path[0].control] else { unreachable!() };
+            let Control::Table(inner) = &mut outer.cells[parent].paragraphs[0].controls[target.path[1].control] else {
+                unreachable!()
+            };
+            &mut inner.cells[column].paragraphs[0]
+        }
+
+        let mut fixture = sample();
+        let target = fixture.nested_cell_sources().find(|(_, text)| *text == "한📝한").unwrap().0;
+        assert_eq!(target.path.len(), 2);
+        let mut adjacent = target.clone();
+        adjacent.path[1].column = 1;
+        let mut protected = target.clone();
+        protected.path[0].column = 1;
+        let mut invalid = target.clone();
+        invalid.path[1].column = 99;
+        let source_style = resolve_leaf_model(&fixture.core, &target).unwrap().0.style_id;
+        let style = fixture.create_paragraph_style(source_style, "G039 중첩 상속").unwrap();
+        let neighbor = fixture.create_paragraph_style(style, "G039 중첩 이웃").unwrap();
+        let (old_para, old_char) = fixture.paragraph_style_shape_ids(style).unwrap();
+        let model = fixture.core.document_mut();
+        let direct = (0..model.doc_info.char_shapes.len() as u32).find(|&id| id != u32::from(old_char)).unwrap();
+        for (parent, column, id) in [(0, 0, style), (0, 1, neighbor), (1, 0, neighbor)] {
+            let paragraph = leaf(model, &target, parent, column);
+            paragraph.style_id = id;
+            paragraph.para_shape_id = old_para;
+            paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: u32::from(old_char) }];
+            if id == style {
+                paragraph.char_shapes.push(CharShapeRef { start_pos: paragraph.char_offsets[2], char_shape_id: direct });
+            }
+        }
+        model.sections[0].raw_stream = None;
+
+        let identity = |paragraph: &Paragraph| {
+            (paragraph.style_id, paragraph.para_shape_id, effective_shape_ids(paragraph).collect::<Vec<_>>(), paragraph.text.clone())
+        };
+        let read = |doc: &EngineDocument, address| identity(resolve_leaf_model(&doc.core, address).unwrap().0);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let original = fixture.encode(format).unwrap();
+            let mut source = EngineDocument::open(&original).unwrap();
+            assert_eq!(read(&source, &target), (style, old_para, vec![u32::from(old_char), u32::from(old_char), direct], "한📝한".into()));
+            let unchanged = read(&source, &adjacent);
+            let protected_identity = identity(leaf(source.core.document_mut(), &target, 1, 0));
+            let resources = &source.core.document().doc_info;
+            let size = resources.char_shapes[usize::from(old_char)].base_size + 100;
+            let direct_shape = record_digest(&resources.char_shapes[direct as usize]);
+            let neighbor_definition = record_digest(&resources.styles[usize::from(neighbor)]);
+            let source_bytes = source.encode(format).unwrap();
+            let mut engine = HwpDocument::new(&original).unwrap();
+            let export = |engine: &HwpDocument| match format {
+                DocumentFormat::Hwp => engine.export_hwp().unwrap(),
+                DocumentFormat::Hwpx => engine.export_hwpx().unwrap(),
+            };
+            let baseline = export(&engine);
+            let undo = engine.save_snapshot();
+            assert!(engine.update_style_shapes(u32::from(style), &format!(r#"{{"fontSize":{size}}}"#), r#"{"alignment":"center"}"#));
+            let changed = export(&engine);
+            engine.restore_snapshot(undo).unwrap();
+            assert_eq!(export(&engine), baseline);
+            let copy = EngineDocument::open(&changed).unwrap().encode(format).unwrap();
+            let mut reopened = EngineDocument::open(&copy).unwrap();
+            let (para, chars) = reopened.paragraph_style_shape_ids(style).unwrap();
+            let runs = vec![u32::from(chars), u32::from(chars), direct];
+            assert_eq!(read(&reopened, &target), (style, para, runs.clone(), "한📝한".into()), "{format:?}");
+            assert_eq!(read(&reopened, &adjacent), unchanged);
+            assert_eq!(identity(leaf(reopened.core.document_mut(), &target, 1, 0)), protected_identity);
+            let info = &reopened.core.document().doc_info;
+            assert_eq!(info.char_shapes[usize::from(chars)].base_size, size);
+            assert_eq!(info.para_shapes[usize::from(para)].alignment, Alignment::Center);
+            assert_eq!(record_digest(&info.char_shapes[direct as usize]), direct_shape);
+            assert_eq!(record_digest(&info.styles[usize::from(neighbor)]), neighbor_definition);
+
+            let before_edit = reopened.encode(format).unwrap();
+            let checkpoint = reopened.checkpoint().unwrap();
+            let range = |address: &NestedCellAddress| NestedCellRange { address: address.clone(), bytes: 3..7 };
+            assert_eq!(reopened.replace_nested_cell_ranges(&[range(&protected)], "😀"), Err(EditDocumentError::UnsupportedContent));
+            assert!(reopened.replace_nested_cell_ranges(&[range(&invalid)], "😀").is_err());
+            assert_eq!(reopened.encode(format).unwrap(), before_edit);
+            assert_eq!(reopened.replace_nested_cell_ranges(&[range(&target)], "😀"), Ok(1));
+            let edited = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(read(&edited, &target), (style, para, runs, "한😀한".into()));
+            assert_eq!(read(&edited, &adjacent), unchanged);
+            reopened.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(reopened.encode(format).unwrap(), before_edit);
+            assert_eq!(source.encode(format).unwrap(), source_bytes);
+        }
+    }
+
+    #[test]
     fn nested_clipboard_preflight_rejects_protected_parent_and_complex_weight_in_both_formats() {
         let mut document = sample();
         let address = document.nested_cell_sources().find(|(_, text)| *text == "한📝한").unwrap().0;

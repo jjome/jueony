@@ -233,3 +233,51 @@ fn page_fragments(
     }
     fragments
 }
+
+#[cfg(test)]
+#[test]
+fn g091_direct_rectangle_story_runs_match_owned_canvas_projection() {
+    use ::rhwp::model::shape::ShapeObject;
+
+    for bytes in [
+        include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice(),
+        include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice(),
+    ] {
+        let doc = EngineDocument::open(bytes).unwrap();
+        let page = doc.project_page(0, true).unwrap();
+        let [textbox] = page.text_boxes.as_slice() else { panic!("expected one visible Rectangle") };
+        assert!(textbox.restorable_selection);
+        let owner = textbox.owner;
+        let host = body_paragraph(&doc.core, owner.anchor).unwrap();
+        let Control::Shape(shape) = &host.controls[owner.control] else { panic!("expected shape") };
+        let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { panic!("expected Rectangle") };
+        let [paragraph] = rectangle.drawing.text_box.as_ref().unwrap().paragraphs.as_slice()
+            else { panic!("expected one story paragraph") };
+        let source = paragraph.text.as_str();
+        let root = doc.core.build_page_render_tree(0).unwrap().root;
+        let runs = |control| page_fragments(&root, 0, |run, body| {
+            let context = run.cell_context.as_ref()?;
+            let [entry] = context.path.as_slice() else { return None };
+            if body || !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
+                || run.section_index != Some(owner.anchor.section) || run.para_index != Some(0)
+                || entry.control_index != control || entry.cell_index != 0 || entry.cell_para_index != 0
+                || entry.text_direction != 0
+            {
+                return None;
+            }
+            body_run_span(run, source, 0..source.chars().count())
+        });
+        let fragments = runs(owner.control);
+        assert!(!fragments.is_empty());
+        let mut displayed = String::new();
+        for fragment in fragments {
+            let rendered = &page.text[fragment.run];
+            assert_eq!(fragment.bounds, rendered.bounds);
+            let utf16: Vec<_> = rendered.text.encode_utf16().collect();
+            let span = fragment.utf16.start as usize..fragment.utf16.end as usize;
+            displayed.push_str(&String::from_utf16(&utf16[span]).unwrap());
+        }
+        assert_eq!(displayed, source);
+        assert!(runs(owner.control + 1).is_empty());
+    }
+}

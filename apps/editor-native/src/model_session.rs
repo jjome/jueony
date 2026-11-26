@@ -24,8 +24,22 @@ pub(crate) struct ReadRangeReceipt {
     pub(crate) original: jueony_editor_native::DocumentVersion,
     pub(crate) applied: jueony_editor_native::DocumentVersion,
     pub(crate) range: jueony_editor_native::TextRange,
-    pub(crate) before: String,
-    pub(crate) after: String,
+    pub(crate) before: ReadRangeStamp,
+    pub(crate) after: ReadRangeStamp,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct ReadRangeStamp {
+    pub(crate) bytes: usize,
+    pub(crate) characters: usize,
+    pub(crate) sha256: [u8; 32],
+}
+
+impl ReadRangeStamp {
+    pub(crate) fn from_text(text: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        Self { bytes: text.len(), characters: text.chars().count(), sha256: Sha256::digest(text.as_bytes()).into() }
+    }
 }
 
 struct PendingRequest {

@@ -1449,7 +1449,7 @@ impl WindowState {
                         format!("AI 제안 적용 완료 · 구역 {} 문단 {} · 원본 UTF-8 {}..{} · {}→{}자 · 리비전 {}→{}",
                             receipt.range.paragraph.section + 1, receipt.range.paragraph.index + 1,
                             receipt.range.bytes.start, receipt.range.bytes.end,
-                            receipt.before.chars().count(), receipt.after.chars().count(),
+                            receipt.before.characters, receipt.after.characters,
                             receipt.original.revision, receipt.applied.revision)
                     });
                     self.set_notice(hwnd, notice.as_deref().unwrap_or("AI 제안을 본문에 적용했습니다."));

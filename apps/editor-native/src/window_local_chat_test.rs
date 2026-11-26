@@ -171,6 +171,7 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
         };
         use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
         use serde_json::{Value, json};
+        use sha2::{Digest, Sha256};
         use std::fs;
         const BEFORE: &str = "가🧩를 읽습니다.";
         const AFTER: &str = "가🧪를 읽습니다.";
@@ -324,6 +325,14 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                         assert!(!state.model_session.read_range_receipt.borrow().as_ref()
                             .is_some_and(|receipt| receipt.review_id == message.wParam.0));
                     }
+                    let range = jueony_editor_native::TextRange { paragraph, bytes: "가".len().."가🧩".len() };
+                    let before_stamp = (case == "stop-after").then(|| {
+                        let preview = state.preview.borrow();
+                        let before = preview.text_snapshot().unwrap().text;
+                        let selected = &before[range.bytes.clone()];
+                        assert_eq!(selected, "🧩");
+                        (selected.len(), selected.chars().count(), <[u8; 32]>::from(Sha256::digest(selected.as_bytes())))
+                    });
                     if queued { unsafe { let _ = DispatchMessageW(&message); } }
                     if matches!(case, "stop-before" | "stop-after") {
                         if case == "stop-after" {
@@ -346,9 +355,15 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                             assert_eq!(receipt.original, version);
                             assert_eq!(receipt.applied, state.preview.borrow().document_version());
                             assert_eq!(receipt.applied.revision, version.revision + 1);
-                            assert_eq!(receipt.range.paragraph, paragraph);
-                            assert_eq!(receipt.range.bytes, "가".len().."가🧩".len());
-                            assert_eq!((&*receipt.before, &*receipt.after), ("🧩", "🧪"));
+                            assert_eq!(receipt.range, range);
+                            let preview = state.preview.borrow();
+                            let after = preview.text_snapshot().unwrap().text;
+                            assert_eq!(after, AFTER);
+                            let selected = &after[range.bytes.clone()];
+                            assert_eq!(selected, "🧪");
+                            assert_eq!((receipt.before.bytes, receipt.before.characters, receipt.before.sha256), before_stamp.unwrap());
+                            assert_eq!(receipt.after.sha256, <[u8; 32]>::from(Sha256::digest(selected.as_bytes())));
+                            assert_eq!((receipt.after.bytes, receipt.after.characters), (selected.len(), selected.chars().count()));
                         } else {
                             assert!(receipt.is_none());
                         }

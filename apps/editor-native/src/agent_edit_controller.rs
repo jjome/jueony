@@ -4,7 +4,7 @@ use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, ReplacePrimaryCall, ReplacePrimaryTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
-use crate::model_session::{ModelSession, PendingDocumentEdit, ReadRangeReceipt};
+use crate::model_session::{ModelSession, PendingDocumentEdit, ReadRangeReceipt, ReadRangeStamp};
 use crate::preview::Preview;
 
 #[cfg(test)]
@@ -634,17 +634,17 @@ impl ModelSession {
                     Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
                 } else {
                     let approved = review.confirmed_read_range_edit().map(|edit| {
-                        (edit.range.clone(), edit.before.to_owned(), edit.after.to_owned())
+                        (edit.range.clone(), ReadRangeStamp::from_text(edit.before), ReadRangeStamp::from_text(edit.after))
                     });
                     preview.apply_agent_tool_review(review).map_err(|error| error.to_string()).map(|changed| {
-                        if let Some((range, before_text, replacement)) = approved.filter(|_| changed) {
+                        if let Some((range, before_stamp, replacement)) = approved.filter(|_| changed) {
                             let applied = preview.document_version();
-                            if let Some(applied_text) = preview.applied_read_range_text(&range, replacement.len())
-                                .filter(|text| *text == replacement.as_str())
+                            if let Some(applied_stamp) = preview.applied_read_range_text(&range, replacement.bytes)
+                                .map(ReadRangeStamp::from_text).filter(|actual| *actual == replacement)
                             {
                                 self.read_range_receipt.replace(Some(ReadRangeReceipt {
                                     review_id: id, original: before, applied, range,
-                                    before: before_text, after: applied_text.to_owned(),
+                                    before: before_stamp, after: applied_stamp,
                                 }));
                             }
                         }

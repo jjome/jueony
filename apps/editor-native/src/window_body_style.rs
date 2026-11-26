@@ -2566,6 +2566,104 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_header_style_order_hwp() {
+        on_test_desktop("G038HeaderOrderHwp", |desktop| exercise_g038_header_order(desktop, "hwp", DocumentFormat::Hwp));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_header_style_order_hwpx() {
+        on_test_desktop("G038HeaderOrderHwpx", |desktop| exercise_g038_header_order(desktop, "hwpx", DocumentFormat::Hwpx));
+    }
+
+    fn exercise_g038_header_order(desktop: usize, ext: &str, format: DocumentFormat) {
+        use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, profile_directory::MACRO_TEST_PROFILE, story_dialog::{STYLE_DOWN, STYLE_UP}};
+        use jueony_editor_native::HeaderFooterKind;
+        use windows::Win32::Foundation::HANDLE;
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        let dir = PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let source = dir.join(format!("header-order.{ext}"));
+        let bytes = std::fs::read(&source).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+
+        let mut reader = jueony_editor_native::open();
+        let original = reader.open_document(&bytes).unwrap();
+        let definitions = reader.paragraph_style_declarations(original).unwrap();
+        let header_style = definitions.iter().find(|(_, name)| name == "G039 직속 홀수").unwrap().0;
+        let body_style = definitions.iter().find(|(_, name)| name == "G038 본문 이웃").unwrap().0;
+        assert_eq!(body_style, header_style + 1);
+        let visible: Vec<_> = definitions.iter().filter(|(id, _)| *id != 0).collect();
+        let rows = |id| u8::try_from(visible.len() - visible.iter().position(|(value, _)| *value == id).unwrap()).unwrap();
+        let header = reader.direct_page_header_footer(original, 0, HeaderFooterKind::Header).unwrap().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let before_page = reader.page_layout(original, 0..1).unwrap();
+        let before_alignment = reader.header_footer_alignment(original, header).unwrap();
+        let verify = |bytes: &[u8], moved| {
+            let mut editor = jueony_editor_native::open();
+            let saved = editor.open_document(bytes).unwrap();
+            let (head, adjacent) = if moved { (body_style, header_style) } else { (header_style, body_style) };
+            let list = editor.paragraph_style_declarations(saved).unwrap();
+            assert!(list.contains(&(head, "G039 직속 홀수".to_owned())));
+            assert!(list.contains(&(adjacent, "G038 본문 이웃".to_owned())));
+            assert_eq!(editor.next_paragraph_style(saved, head), Ok(Some(adjacent)));
+            assert_eq!(editor.next_paragraph_style(saved, adjacent), Ok(Some(head)));
+            assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
+            assert_eq!(editor.paragraph(saved, body), Ok("본문"));
+            let (_, value) = editor.direct_odd_header_style_alignment(saved, header, head).unwrap();
+            assert_eq!(value, before_alignment);
+            assert_eq!(editor.header_footer_text(saved, header), Ok("합성 머리말"));
+            assert_eq!(editor.header_footer_bold(saved, header), Ok(true));
+            assert_eq!(editor.page_layout(saved, 0..1).unwrap(), before_page);
+        };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let choose = |button, id| {
+            STYLE_ORDER_BUTTON.set(button);
+            STYLE_ORDER_ROWS_FROM_END.set(rows(id));
+            drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                path: None, name: None, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+            }, 3);
+        };
+        let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
+        for (direction, button, id) in [("up", STYLE_UP, body_style), ("down", STYLE_DOWN, header_style)] {
+            let input = scratch.path().join(format!("input-{direction}.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let before = version();
+            choose(None, id);
+            assert_eq!(version(), before);
+            choose(Some(button), id);
+            assert!(!STYLE_ORDER_REJECTED.take(), "{direction}");
+            assert_eq!(version().revision, before.revision + 1);
+            check(true);
+            send_command(hwnd, MenuCommand::Undo);
+            check(false);
+            let undone = version();
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), undone);
+            send_command(hwnd, MenuCommand::Redo);
+            assert_eq!(version().revision, undone.revision + 1);
+            check(true);
+
+            let copy = scratch.path().join(format!("saved-{direction}.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            verify(&std::fs::read(copy).unwrap(), true);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    }
+
+    #[test]
     fn native_paragraph_style_rename_preserves_links_and_updates_export_name() {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use jueony_editor_native::{DocumentError, Jueony};

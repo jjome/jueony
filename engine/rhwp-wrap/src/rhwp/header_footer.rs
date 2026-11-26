@@ -1015,7 +1015,19 @@ mod tests {
         exercise_g038_header_order(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g038_header_order(format: DocumentFormat) {
+    #[test]
+    #[ignore = "requires an isolated G038 fixture directory"]
+    fn g038_export_header_order_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, _, _, _) = g038_header_order_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "header-order.hwp"), (DocumentFormat::Hwpx, "header-order.hwpx")] {
+            std::fs::File::create_new(directory.join(name)).unwrap()
+                .write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn g038_header_order_fixture() -> (Document, HeaderFooterAddress, u8, u8) {
         let (mut seed, header, style, _, _) = g039_direct_odd_header_fixture();
         let body_style = seed.create_paragraph_style(style, "G038 본문 이웃").unwrap();
         assert_eq!(body_style, style + 1);
@@ -1026,6 +1038,11 @@ mod tests {
         section.raw_stream = None;
         section.raw_provenance = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, header, style, body_style)
+    }
+
+    fn exercise_g038_header_order(format: DocumentFormat) {
+        let (seed, header, style, body_style) = g038_header_order_fixture();
         let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
         let original = doc.encode(format).unwrap();
         let original_page = doc.inner.layout(crate::PageRange(0..1)).unwrap();

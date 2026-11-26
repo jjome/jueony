@@ -827,10 +827,18 @@ mod tests {
     fn n023_narrow_dpi_releases_hidden_chat_splitter_capture() {
         window_tabs_test::on_worker_desktop("n023_narrow_dpi_releases_hidden_chat_splitter_capture", || {
             let scratch = tempfile::tempdir().unwrap();
-            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
             let workspace = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             WorkspaceStore::open(&workspace).unwrap()
                 .apply(WorkspaceCommand::CreateWorkspace { name: "합성 좁은 창".into() }).unwrap();
+            let active_chat = || {
+                WorkspaceSession::existing(workspace_session_fixture())
+                    .map(|session| session.and_then(|session| {
+                        session.active_chat().map(|(workspace, thread)| (workspace.id(), thread))
+                    }))
+            };
+            assert!(matches!(active_chat(), Ok(Some(_))), "chat menu has no active synthetic chat: {:?}", active_chat());
             let width_file = profile.ensure().unwrap().join(WIDTH_FILE);
             std::fs::write(&width_file, b"360\n").unwrap();
             let window = Window::create().unwrap();
@@ -839,11 +847,16 @@ mod tests {
             unsafe {
                 let _ = ShowWindow(owner, SW_SHOW);
                 let _ = SetActiveWindow(owner);
+                let _ = SetFocus(Some(owner));
             }
             resize(owner, 1100);
             unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::WorkspaceNavigationPane as usize)), None); }
             menu(owner);
-            let splitter = state.chat_pane.controls.get().unwrap().splitter;
+            let splitter = state.chat_pane.controls.get().unwrap_or_else(|| {
+                panic!("chat menu created no controls: chat={:?}, view={}, notice={:?}, viewport_px={:?}, dpi={}, prompt={}, composing={}",
+                    active_chat(), state.chat_pane.view.get().setting(), state.preview.borrow().notice(),
+                    client_size(owner).map(|size| size.width), dpi(owner), state.file_prompt.get(), state.tsf_is_composing());
+            }).splitter;
             let version = state.preview.borrow().document_version();
             for dpi in [96, 144, 192] {
                 TEST_WINDOW_DPI.set(Some((owner, dpi)));
@@ -878,6 +891,8 @@ mod tests {
                 assert_eq!(state.preview.borrow().document_version(), version);
             }
             TEST_WINDOW_DPI.take();
+            drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.take();
         });
     }
 

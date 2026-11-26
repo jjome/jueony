@@ -25,6 +25,7 @@ thread_local! {
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static BEFORE_FORM_SELECTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static BEFORE_SECTION_RECORD_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
@@ -63,6 +64,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     assert_eq!(selected.0, target as isize);
                 }
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+                if command == 622 && let Some(inject) = BEFORE_FORM_SELECTION.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize; String::from_utf16_lossy(&title[..len]) == "본문 한 줄 입력 기록" }
             {
@@ -282,10 +284,57 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
                 ("본문 반복 치환", IDOK.0 as usize),
             ]), Some((target.clone(), false)), false);
             assert_eq!(window.state.preview.borrow().notice(), Some("원본에 찾을 문구가 없습니다."));
-            assert_eq!(std::fs::read(wrong_source).unwrap(), wrong_baseline);
+            assert_eq!(std::fs::read(&wrong_source).unwrap(), wrong_baseline);
             assert!(!target.exists());
             window.state.open_document_path(window.hwnd, source.clone());
             let original_version = window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+            let hwnd = window.hwnd;
+            let other_path = wrong_source.clone();
+            let switch_source = move || {
+                let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+                assert!(state.create_document_tab(hwnd, Some(other_path)));
+            };
+            BEFORE_FORM_SELECTION.set(Some(Box::new(switch_source.clone())));
+            run_menu(&window, None, Some((target.clone(), false)));
+            assert_eq!(window.state.preview.borrow().notice(), Some("양식 원본 탭이나 문서가 변경되었습니다. 다시 선택하세요."));
+            assert!(!target.exists());
+            window.state.close_active_tab(window.hwnd);
+
+            let reviewed_steps = VecDeque::from([
+                ("저장된 반복 치환", 622),
+                ("본문 반복 치환", IDOK.0 as usize),
+                ("업무 양식 사본 확인", IDOK.0 as usize),
+            ]);
+            before_macro_review_response(switch_source);
+            run_macro_steps(&window, reviewed_steps.clone(), Some((target.clone(), false)), false);
+            assert_eq!(window.state.preview.borrow().notice(), Some("양식 원본 탭이나 문서가 변경되었습니다. 다시 선택하세요."));
+            assert!(!target.exists());
+            window.state.close_active_tab(window.hwnd);
+
+            let late_source = source.clone();
+            before_macro_review_response(move || {
+                let old = late_source.with_extension("moved");
+                std::fs::rename(&late_source, &old).unwrap();
+                std::fs::copy(old, late_source).unwrap();
+            });
+            run_macro_steps(&window, reviewed_steps.clone(), Some((target.clone(), false)), false);
+            assert_eq!(window.state.preview.borrow().notice(), Some("양식 원본이 변경되었습니다. 다시 여세요."));
+            assert!(!target.exists());
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("moved"), &source).unwrap();
+
+            let late_workspace = workspaces.clone();
+            before_macro_review_response(move || {
+                let mut store = WorkspaceStore::open(&late_workspace).unwrap();
+                store.apply(WorkspaceCommand::CreateWorkspace { name: if ext == "hwp" { "검토 중 선택한 합성 업무 A" } else { "검토 중 선택한 합성 업무 B" } }).unwrap();
+            });
+            run_macro_steps(&window, reviewed_steps, Some((target.clone(), false)), false);
+            assert_eq!(window.state.preview.borrow().notice(),
+                Some("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요."));
+            assert!(!target.exists());
+            store = WorkspaceStore::open(&workspaces).unwrap();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
             DRAFT_VALUES.set(Some(vec![0]));
             run_macro_steps(&window, VecDeque::from([
                 ("저장된 반복 치환", 622),

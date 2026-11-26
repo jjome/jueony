@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 70.3%** · 기능별 실행 작업 완료 173/246 · 부분 66
+**전체 구현 완료율 70.3%** · 기능별 실행 작업 완료 173/246 · 부분 67
 
-검증 83/246 · 부분 155 · Agent 70/121 · 부분 20
+검증 83/246 · 부분 156 · Agent 70/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -32,7 +32,7 @@
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
-| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 5/11 · 부분 4 | 4/11 · 부분 5 | 0/1 · 부분 1 | [NR-16](#nr-16) |
+| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 5/11 · 부분 5 | 4/11 · 부분 6 | 0/1 · 부분 1 | [NR-16](#nr-16) |
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 9 | 11/21 · 부분 10 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
@@ -570,7 +570,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G016](<features/12-ui-and-shortcuts.md#g016>) 문서 탭 순환과 활성 탭 소유 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 문서 탭과 독립 상태](../apps/editor-native/.dosa/document_tabs.md) |
 | [G017](<features/12-ui-and-shortcuts.md#g017>) 채팅 Enter 전송·Shift+Enter 줄바꿈 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g017-native-prompt-keys.md) |
 | [G018](<features/12-ui-and-shortcuts.md#g018>) 미지원 기능의 성공 표시 차단 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [Win32 표·쪽·보기 명령 거절](evidence/native-rust/g018-table-page-view-verdicts.md) · [양형식 캡션 취소·잘못된 값·원본 교체와 보호 알림](evidence/native-rust/nr-16-g018-nested-caption-verdict-5aa1b6dca.md) |
-| [N019](<features/12-ui-and-shortcuts.md#n019>) 한글의 모든 리본·빠른 메뉴·문맥 메뉴 비교 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N019](<features/12-ui-and-shortcuts.md#n019>) 한글의 모든 리본·빠른 메뉴·문맥 메뉴 비교 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [양형식 표 계산 메뉴의 본문·셀·업무 보호 조건](evidence/native-rust/nr-16-n019-calculation-menu.md) |
 | [N020](<features/12-ui-and-shortcuts.md#n020>) 한글 대화상자 활성화 오류 재현·해결 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N021](<features/12-ui-and-shortcuts.md#n021>) 본문/표/특수 영역 전체 단축키 매트릭스 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 선택·클립보드·두벌식](evidence/native-rust/nr-04-selection-clipboard-windows.md) · [쪽 번호 위·아래 가운데의 모델·렌더·재열기](evidence/native-rust/nr-16-n021-page-number-e90a43db.md) · [기존 Ctrl+N과 연속 키 충돌 재현](evidence/native-rust/nr-16-n021-page-number-win32-keys-e90a43db.md) · [쪽 번호 위치 1822 Win32와 양형식 재열기·Undo](evidence/native-rust/nr-16-n021-page-number-menu-5e64fbeb.md) · [셀 미주 Alt+V에 필요한 입력·선택 소유권 경계](evidence/native-rust/nr-16-n021-cell-endnote-save-as-a43f8bb4.md) |
 | [N023](<features/12-ui-and-shortcuts.md#n023>) 큰 DPI·배율·좁은 화면 전체 환경 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) · [시뮬레이션 고DPI·좁은 실제 HWND의 본문 캐럿과 탭 복원](evidence/native-rust/nr-16-n023-dpi-caret-eadc51a4.md) · [고DPI·좁은 실제 HWND의 문단 스타일 팝업 앵커·취소](evidence/native-rust/nr-16-n023-dpi-style-popup-b19a59da.md) |

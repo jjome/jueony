@@ -5,7 +5,7 @@ use jueony_editor_native::workspaces::{
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWLP_USERDATA, GetWindowLongPtrW, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MessageBoxW,
+    GWLP_USERDATA, GetWindowLongPtrW, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNOCANCEL, MessageBoxW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -145,7 +145,7 @@ fn confirm_record(hwnd: HWND, record: &ActivityRecord) -> bool {
     let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
     (unsafe {
         MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("실행 요약 저장"),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+            MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
     }) == IDYES
 }
 

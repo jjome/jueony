@@ -6,19 +6,80 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
-    candidate_menu_roundtrip::<false, false>();
+    candidate_menu_roundtrip::<false, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_delayed_document_identity() {
-    candidate_menu_roundtrip::<true, false>();
+    candidate_menu_roundtrip::<true, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_bounded_calls() {
-    candidate_menu_roundtrip::<false, true>();
+    candidate_menu_roundtrip::<false, true, false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_activity_save_dialog() {
+    candidate_menu_roundtrip::<false, true, true>();
+}
+
+enum ModalAction {
+    Escape,
+    DefaultReject,
+    Approve,
+    SwitchThenApprove(Box<dyn FnOnce() -> bool>),
+}
+
+struct ActivityModalProbe {
+    action: Option<ModalAction>,
+    seen: usize,
+    default_no: bool,
+    dispatched: bool,
+    timed_out: bool,
+    close_deadline: Option<Instant>,
+}
+
+thread_local! {
+    static ACTIVITY_MODAL: RefCell<Option<ActivityModalProbe>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn drive_activity_modal(owner: HWND, _: u32, _: usize, _: u32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GetWindowTextW, GW_OWNER, IDCANCEL, IDNO, IDYES, PostMessageW, WM_KEYDOWN, WM_USER,
+    };
+    let Some(dialog) = owned_popup(owner) else { return };
+    let mut title = [0; 64];
+    let count = unsafe { GetWindowTextW(dialog, &mut title) };
+    if count <= 0 || String::from_utf16_lossy(&title[..count as usize]) != "실행 요약 저장"
+        || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
+    {
+        return;
+    }
+    ACTIVITY_MODAL.with_borrow_mut(|slot| {
+        let Some(probe) = slot.as_mut() else { return };
+        if let Some(action) = probe.action.take() {
+            probe.seen += 1;
+            // DM_GETDEFID uses WM_USER, with DC_HASDEFID in the high word.
+            let default = unsafe { SendMessageW(dialog, WM_USER, None, None) }.0 as u32;
+            probe.default_no = (default >> 16, default & 0xffff) == (0x534b, IDNO.0 as u32);
+            probe.close_deadline = Some(Instant::now() + Duration::from_secs(2));
+            let (message, key, ready) = match action {
+                ModalAction::Escape => (WM_KEYDOWN, usize::from(VK_ESCAPE.0), true),
+                ModalAction::DefaultReject => (WM_KEYDOWN, usize::from(VK_RETURN.0), true),
+                ModalAction::Approve => (WM_COMMAND, IDYES.0 as usize, true),
+                ModalAction::SwitchThenApprove(switch) => (WM_COMMAND, IDYES.0 as usize, switch()),
+            };
+            probe.dispatched = unsafe { PostMessageW(Some(dialog), message, WPARAM(key), LPARAM(0)) }.is_ok() && ready;
+        } else if probe.close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            probe.timed_out = true;
+            unsafe { let _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0)); }
+        }
+    });
 }
 
 fn select_middle(state: &WindowState) {
@@ -29,7 +90,7 @@ fn select_middle(state: &WindowState) {
     for _ in 0..4 { preview.move_horizontal(Right, true); }
 }
 
-fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
+fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -74,11 +135,15 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
-                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "converge-apply", "converge-decline", "cancel-wire", "workspace-switch", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
-                (false, true, DocumentFormat::Hwp) => &["revision-race"],
-                (false, true, DocumentFormat::Hwpx) => &["tab-race"],
-                (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
+            let cases: &[&str] = if REAL_RECORD_MODAL {
+                &["decline", "converge-apply", "apply", "converge-decline"]
+            } else {
+                match (BOUNDED, IDENTITY_ONLY, format) {
+                    (true, _, _) => &["no-consent", "policy-denied", "duplicate", "converge-apply", "converge-decline", "cancel-wire", "workspace-switch", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
+                    (false, true, DocumentFormat::Hwp) => &["revision-race"],
+                    (false, true, DocumentFormat::Hwpx) => &["tab-race"],
+                    (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
+                }
             };
             let bytes = source.encode_document(original, format).unwrap();
             for &case in cases {
@@ -88,7 +153,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 });
                 let saved_before = count_activity();
                 let reviewed = std::rc::Rc::new(Cell::new(0));
-                if BOUNDED {
+                if BOUNDED && !REAL_RECORD_MODAL {
                     let reviewed = std::rc::Rc::clone(&reviewed);
                     let scope = activity_owner.as_ref().unwrap().clone();
                     TEST_RECORD_DECISION.replace(Some(Box::new(move |record, text| {
@@ -314,6 +379,29 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 CASE.set(case);
                 STEPS.set(0);
                 DISPLAYED.with_borrow_mut(Vec::clear);
+                let activity_timer = REAL_RECORD_MODAL.then(|| {
+                    assert!(TEST_RECORD_DECISION.with_borrow(Option::is_none));
+                    let action = match case {
+                        "decline" => ModalAction::Escape,
+                        "converge-apply" => ModalAction::DefaultReject,
+                        "apply" => ModalAction::Approve,
+                        "converge-decline" => {
+                            let (directory, workspace, _, other) = activity_owner.as_ref().unwrap().clone();
+                            ModalAction::SwitchThenApprove(Box::new(move || {
+                                let Ok(mut store) = WorkspaceStore::open(&directory) else { return false };
+                                store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).is_ok()
+                                    && store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).is_ok()
+                            }))
+                        }
+                        _ => unreachable!(),
+                    };
+                    ACTIVITY_MODAL.replace(Some(ActivityModalProbe {
+                        action: Some(action), seen: 0, default_no: false, dispatched: false, timed_out: false, close_deadline: None,
+                    }));
+                    let timer = unsafe { SetTimer(Some(owner), 140, 25, Some(drive_activity_modal)) };
+                    assert_ne!(timer, 0);
+                    timer
+                });
                 let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_candidates)) };
                 assert_ne!(timer, 0);
                 unsafe {
@@ -397,9 +485,25 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
                     let shown = matches!(case, "duplicate" | "converge-apply" | "converge-decline"
                         | "cancel-wire" | "failure" | "decline" | "apply");
-                    assert_eq!(reviewed.get(), usize::from(shown), "{ext}/{case}");
+                    if let Some(timer) = activity_timer {
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        let probe = ACTIVITY_MODAL.take().unwrap();
+                        assert_eq!(probe.seen, 1, "{ext}/{case}");
+                        assert!(probe.default_no && probe.dispatched && !probe.timed_out, "{ext}/{case}");
+                    } else {
+                        assert_eq!(reviewed.get(), usize::from(shown), "{ext}/{case}");
+                        let _ = TEST_RECORD_DECISION.take();
+                    }
                     assert_eq!(count_activity(), saved_before + usize::from(matches!(case, "cancel-wire" | "failure" | "apply")));
-                    let _ = TEST_RECORD_DECISION.take();
+                    if REAL_RECORD_MODAL && case == "apply" {
+                        let (directory, workspace, chat, _) = activity_owner.as_ref().unwrap();
+                        let reopened = WorkspaceStore::open(directory).unwrap();
+                        let records = reopened.state().thread(*workspace, *chat).unwrap().activity();
+                        let saved = &records[saved_before];
+                        assert_eq!(saved.end, ActivityEnd::Completed);
+                        assert_eq!(saved.edit, ActivityEditOutcome::Applied);
+                        assert_eq!(saved.calls.len(), rounds);
+                    }
                 }
                 if queued || case == "revision-race" { menu(owner, MenuCommand::Undo); }
                 assert_eq!(text(), "zABCDq");

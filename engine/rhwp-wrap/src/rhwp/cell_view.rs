@@ -301,32 +301,9 @@ mod tests {
 
     #[test]
     fn overlapping_root_table_cells_do_not_offer_a_field_selection() {
-        use std::io::{Cursor, Read, Write};
-        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/nr17-page-overlap.hwpx");
-        let mut input = zip::ZipArchive::new(Cursor::new(source)).unwrap();
-        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for i in 0..input.len() {
-            let mut entry = input.by_index(i).unwrap();
-            if entry.name() != "Contents/section0.xml" {
-                output.raw_copy_file(entry).unwrap();
-                continue;
-            }
-            let mut xml = String::new();
-            entry.read_to_string(&mut xml).unwrap();
-            let xml_tree = roxmltree::Document::parse(&xml).unwrap();
-            let spans: Vec<_> = xml_tree.descendants().filter(|node| node.has_tag_name("tbl")).take(2)
-                .flat_map(|table| table.descendants().filter(|node| node.has_tag_name("tc")))
-                .map(|cell| cell.descendants().find(|node| node.has_tag_name("run")).unwrap().range())
-                .collect();
-            for (i, span) in spans.into_iter().enumerate().rev() {
-                let id = i + 100;
-                xml.replace_range(span, &format!(r#"<hp:run charPrIDRef="0"><hp:ctrl><hp:fieldBegin id="{id}" type="CLICK_HERE" name="합성" editable="1" dirty="1"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">Clickhere:set:44:Direction:wstring:2:입력 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>가😀나라마바사</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{id}"/></hp:ctrl></hp:run>"#));
-            }
-            let xml = xml.replace(r#"vertOffset="70000""#, r#"vertOffset="24000""#);
-            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
-            output.write_all(xml.as_bytes()).unwrap();
-        }
-        let input = EngineDocument::open(&output.finish().unwrap().into_inner()).unwrap();
+        use sha2::{Digest, Sha256};
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx");
+        let input = EngineDocument::open(source).unwrap();
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let document = EngineDocument::open(&input.encode(format).unwrap()).unwrap();
             let before = document.encode(format).unwrap();
@@ -360,7 +337,9 @@ mod tests {
                 }
             }
             assert!(blocked && available, "{format:?}: overlap and isolated field hits must both occur");
-            assert_eq!(document.encode(format).unwrap(), before);
+            let after = document.encode(format).unwrap();
+            assert_eq!(Sha256::digest(&before), Sha256::digest(&after));
+            assert_eq!(after, before);
         }
     }
 

@@ -56,7 +56,7 @@ fn field_fixture(cell_value: &str, deep: bool) -> Vec<u8> {
     })
 }
 
-fn rewrite_section_xml(bytes: &[u8], rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
+pub(super) fn rewrite_section_xml(bytes: &[u8], rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
     let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
     let mut rewrite = Some(rewrite);

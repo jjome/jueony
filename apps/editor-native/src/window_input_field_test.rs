@@ -11,6 +11,7 @@ mod cell_input_field_test;
 thread_local! {
     static DRIVER: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
     static ORIGINAL: RefCell<Option<String>> = const { RefCell::new(None) };
+    static MOVE_BEFORE_CONFIRM: Cell<Option<TextPosition>> = const { Cell::new(None) };
 }
 
 const INPUT_RESTART_ROOT: &str = "JUEONY_N016_INPUT_SYNTHETIC_ROOT";
@@ -224,6 +225,111 @@ fn native_body_input_field_modal_roundtrips_both_formats() {
     });
 }
 
+#[test]
+fn b077_same_value_body_fields_keep_the_captured_menu_owner() {
+    window_tabs_test::on_worker_desktop("b077_same_value_body_fields_keep_the_captured_menu_owner", || {
+        use crate::find_dialog::FindDirection;
+        use jueony_editor_native::DocumentFormat;
+        let hwpx = cell_input_field_test::rewrite_section_xml(
+            include_bytes!("../tests/fixtures/win32-input-field.hwpx"),
+            |mut xml| {
+                let tree = roxmltree::Document::parse(&xml).unwrap();
+                let field = tree.descendants().find(|node| node.has_tag_name("fieldBegin")).unwrap();
+                let run = field.ancestors().find(|node| node.has_tag_name("run")).unwrap();
+                let paragraph = run.parent_element().unwrap();
+                let copy = xml[run.range()].replace("id=\"1\"", "id=\"2\"")
+                    .replace("beginIDRef=\"1\"", "beginIDRef=\"2\"")
+                    .replace("신청자", "검토자");
+                let peer = format!(r#"<hp:p id="1" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">{copy}</hp:p>"#);
+                xml.insert_str(paragraph.range().end, &peer);
+                xml
+            },
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let command = |menu: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None)
+        };
+        let mut author = jueony_editor_native::open();
+        let seeded = author.open_document(&hwpx).unwrap();
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let bytes = author.encode_document(seeded, format).unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let target = scratch.path().join(format!("saved.{extension}"));
+            std::fs::write(&source, &bytes).unwrap();
+            let mut verifier = jueony_editor_native::open();
+            let version = verifier.open_file(source.clone()).unwrap();
+            let [first, second] = verifier.body_fields(version).unwrap().try_into().unwrap();
+            assert_eq!(first.value, "기존");
+            assert_eq!(first.value, second.value);
+            assert_ne!(first.address, second.address);
+            assert_eq!(first.range.paragraph.index + 1, second.range.paragraph.index);
+            let at = |field: &jueony_editor_native::field_editing::BodyField| TextPosition {
+                paragraph: field.range.paragraph, byte: field.range.bytes.start,
+            };
+            state.open_document_path(hwnd, source.clone());
+            unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            let snapshot = || state.preview.borrow().text_snapshot().unwrap().version;
+            let original = snapshot();
+
+            // Searching a field value cannot authorize a value edit.
+            if state.preview.borrow_mut().find_body("기존", FindDirection::Forward).is_some() {
+                assert!(state.preview.borrow().input_field_at_caret().is_err());
+            }
+            command(MenuCommand::EditBodyInputField);
+            assert_eq!(snapshot(), original);
+            assert_eq!(state.preview.borrow().notice(), Some("편집할 하나의 본문 누름틀에 캐럿을 놓으세요."));
+
+            let apply = |destination| {
+                state.preview.borrow_mut().return_from_story(at(&second));
+                assert_eq!(state.preview.borrow().input_field_at_caret().unwrap().unwrap().1.address, second.address);
+                MOVE_BEFORE_CONFIRM.set(destination);
+                DRIVER.set(Some(("새🙂", true, Instant::now() + std::time::Duration::from_secs(4))));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(drive_modal)) }, 0);
+                command(MenuCommand::EditBodyInputField);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                assert!(DRIVER.take().is_none());
+                assert!(MOVE_BEFORE_CONFIRM.take().is_none());
+                assert_eq!(ORIGINAL.take().as_deref(), Some("기존"));
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+            };
+
+            apply(Some(at(&first)));
+            assert_eq!(snapshot(), original);
+            assert_eq!(state.preview.borrow().input_field_at_caret().unwrap().unwrap().1, first);
+            command(MenuCommand::Undo);
+            assert_eq!(snapshot(), original);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            apply(None);
+            assert_eq!(snapshot().revision, original.revision + 1);
+            state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
+            for undo in [false, true] {
+                if undo {
+                    command(MenuCommand::Undo);
+                    state.preview.borrow_mut().save_file().unwrap();
+                }
+                let saved = verifier.open_file(target.clone()).unwrap();
+                let [left, right] = verifier.body_fields(saved).unwrap().try_into().unwrap();
+                assert_eq!(left, first);
+                assert_eq!(right.address, second.address);
+                assert_eq!(right.name, second.name);
+                assert_eq!(right.value, if undo { "기존" } else { "새🙂" });
+                assert_eq!(verifier.paragraph(saved, first.range.paragraph), Ok("가😀기존나다"));
+                assert_eq!(verifier.paragraph(saved, second.range.paragraph),
+                    Ok(if undo { "가😀기존나다" } else { "가😀새🙂나다" }));
+            }
+            let undone = snapshot();
+            command(MenuCommand::Undo);
+            assert_eq!(snapshot(), undone);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+    });
+}
+
 unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some((value, accept, deadline)) = DRIVER.get() else { return };
     if Instant::now() >= deadline {
@@ -244,6 +350,11 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
         SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         for unit in value.encode_utf16() {
             SendMessageW(field, WM_CHAR, Some(WPARAM(unit.into())), None);
+        }
+        if let Some(destination) = MOVE_BEFORE_CONFIRM.take() {
+            if let Some(state) = (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() {
+                state.preview.borrow_mut().return_from_story(destination);
+            }
         }
         let button = if accept { IDOK } else { IDCANCEL };
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);

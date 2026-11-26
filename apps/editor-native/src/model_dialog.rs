@@ -11,13 +11,13 @@ use windows::{
             Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_RETURN, VK_SHIFT},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
+                BM_GETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
                 LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
                 DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
-                GetParent, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
-                WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_IME_ENDCOMPOSITION,
+                GetParent, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
+                WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_PAINT, WM_IME_ENDCOMPOSITION,
                 WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS,
                 WS_BORDER, WS_CAPTION, WS_CHILD,
                 WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -47,6 +47,13 @@ const LOCAL_PORT: u16 = 111;
 const PASSWORD_CONFIRMATION: u16 = 112;
 const COPY_PASSWORD: u16 = 113;
 pub(crate) const OPEN_PASSWORD: u16 = 114;
+pub(crate) const PROTECTED_PREVIEW_CHOICE: u16 = 115;
+pub(crate) const PROTECTED_PREVIEW_SURFACE: u16 = 116;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PROTECTED_PAGE_PAINTED: Cell<usize> = const { Cell::new(0) };
+}
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -80,12 +87,28 @@ impl fmt::Display for ModelDialogError {
 
 impl std::error::Error for ModelDialogError {}
 
-pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<Zeroizing<Vec<u8>>>, ModelDialogError> {
+pub(crate) struct ProtectedOpenInput {
+    pub(crate) password: Zeroizing<Vec<u8>>,
+    pub(crate) preview: bool,
+}
+
+pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenInput>, ModelDialogError> {
     let state = DialogState::new(Stage::OpenPassword);
-    if !run_dialog(owner, &state, "보호 문서 정보", 101, &OPEN_PASSWORD_CONTROLS)? {
+    if !run_dialog(owner, &state, "보호 문서 정보", 119, &OPEN_PASSWORD_CONTROLS)? {
         return Ok(None);
     }
     state.open_password.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
+}
+
+pub(crate) fn show_protected_first_page(
+    owner: HWND, page: &jueony_editor_native::ProtectedFirstPage,
+) -> Result<(), jueony_editor_native::FileError> {
+    let state = DialogState::new(Stage::ProtectedPage { page });
+    #[cfg(test)]
+    PROTECTED_PAGE_PAINTED.set(0);
+    run_dialog(owner, &state, "첫 쪽 텍스트 미리보기", 375, &PROTECTED_PAGE_CONTROLS)
+        .map_err(|_| jueony_editor_native::FileError::ReadFailed)?;
+    state.page_error.get().map_or(Ok(()), Err)
 }
 
 pub(crate) fn collect_copy_password(
@@ -585,6 +608,7 @@ enum Stage<'a> {
     Response { model: &'a str, text: &'a str },
     CopyPassword,
     OpenPassword,
+    ProtectedPage { page: &'a jueony_editor_native::ProtectedFirstPage },
 }
 
 struct DialogState<'a> {
@@ -595,7 +619,8 @@ struct DialogState<'a> {
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
-    open_password: RefCell<Option<Zeroizing<Vec<u8>>>>,
+    open_password: RefCell<Option<ProtectedOpenInput>>,
+    page_error: Cell<Option<jueony_editor_native::FileError>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -609,7 +634,7 @@ impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
         Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
-            open_password: RefCell::new(None) }
+            open_password: RefCell::new(None), page_error: Cell::new(None) }
     }
 }
 
@@ -647,7 +672,9 @@ unsafe extern "system" fn dialog_proc(
         // WM_INITDIALOG holds the pointer supplied by run_dialog for this modal invocation.
         let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
-        match initialize(window, state.stage).and_then(|()| install_prompt_keys(window, state)) {
+        match initialize(window, state.stage)
+            .and_then(|()| install_prompt_keys(window, state))
+            .and_then(|()| install_protected_page_paint(window, state)) {
             Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
             Err(error) => {
                 fail_dialog(window, state, error);
@@ -710,9 +737,16 @@ unsafe extern "system" fn dialog_proc(
             }
             state.comparison_target.set(Some(index));
         }
-        Stage::Response { .. } => return 0,
+        Stage::Response { .. } | Stage::ProtectedPage { .. } => return 0,
         Stage::OpenPassword => match read_document_password(window, OPEN_PASSWORD) {
-            Ok(password) => *state.open_password.borrow_mut() = Some(password),
+            Ok(password) => {
+                let Ok(choice) = (unsafe { GetDlgItem(Some(window), i32::from(PROTECTED_PREVIEW_CHOICE)) }) else {
+                    fail_dialog(window, state, ModelDialogError::TextUnavailable);
+                    return 1;
+                };
+                let preview = unsafe { SendMessageW(choice, BM_GETCHECK, None, None) }.0 == 1;
+                *state.open_password.borrow_mut() = Some(ProtectedOpenInput { password, preview });
+            }
             Err(error) => {
                 show_input_failure(window, state, error);
                 return 1;
@@ -728,6 +762,52 @@ unsafe extern "system" fn dialog_proc(
     }
     finish_dialog(window, ACTION as isize);
     1
+}
+
+fn install_protected_page_paint(window: HWND, state: &DialogState<'_>) -> Result<(), ModelDialogError> {
+    if !matches!(state.stage, Stage::ProtectedPage { .. }) {
+        return Ok(());
+    }
+    let surface = unsafe { GetDlgItem(Some(window), i32::from(PROTECTED_PREVIEW_SURFACE)) }.map_err(native_error)?;
+    if !unsafe { SetWindowSubclass(surface, Some(protected_page_proc), 1, state as *const _ as usize) }.as_bool() {
+        return Err(native_error(Error::from_thread()));
+    }
+    Ok(())
+}
+
+unsafe extern "system" fn protected_page_proc(
+    surface: HWND, message: u32, word: WPARAM, parameter: LPARAM, id: usize, data: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        let _ = unsafe { RemoveWindowSubclass(surface, Some(protected_page_proc), id) };
+        return unsafe { DefSubclassProc(surface, message, word, parameter) };
+    }
+    let result = unsafe { DefSubclassProc(surface, message, word, parameter) };
+    if message != WM_PAINT {
+        return result;
+    }
+    // The synchronous modal owns the state for the lifetime of the child surface.
+    let state = unsafe { &*(data as *const DialogState<'_>) };
+    let Stage::ProtectedPage { page } = state.stage else { return result };
+    if state.page_error.get().is_none() {
+        match page.paint(surface) {
+            Ok(painted) => {
+                #[cfg(test)]
+                PROTECTED_PAGE_PAINTED.set(painted);
+                #[cfg(not(test))]
+                let _ = painted;
+            }
+            Err(error) => {
+                #[cfg(test)]
+                PROTECTED_PAGE_PAINTED.set(0);
+                state.page_error.set(Some(error));
+                if let Ok(dialog) = unsafe { GetParent(surface) } {
+                    let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+            }
+        }
+    }
+    result
 }
 
 fn install_prompt_keys(window: HWND, state: &DialogState<'_>) -> Result<(), ModelDialogError> {
@@ -860,6 +940,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;
         }
         Stage::OpenPassword => limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1),
+        Stage::ProtectedPage { .. } => {}
         Stage::CopyPassword => {
             limit(window, COPY_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
             limit(window, PASSWORD_CONFIRMATION, MAX_COPY_PASSWORD_UNITS + 1);
@@ -1096,13 +1177,20 @@ const fn control(id: u16, class: u16, geometry: [u16; 4], style: u32, text: &'st
     Control { id, class, geometry, style, text }
 }
 
-const OPEN_PASSWORD_CONTROLS: [Control; 6] = [
-    control(CANCEL, BUTTON, [296, 77, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-    control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력하면 문서 형식과 페이지 수만 표시합니다."),
+const PROTECTED_PAGE_CONTROLS: [Control; 3] = [
+    control(CANCEL, BUTTON, [296, 348, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+    control(LABEL, STATIC, [12, 9, 354, 12], 0, "읽기 전용 · 첫 쪽의 가로 텍스트만 표시합니다."),
+    control(PROTECTED_PREVIEW_SURFACE, STATIC, [12, 25, 354, 315], WS_BORDER.0, ""),
+];
+
+const OPEN_PASSWORD_CONTROLS: [Control; 7] = [
+    control(CANCEL, BUTTON, [296, 95, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력해 보호 문서 정보를 확인합니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
     control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(INPUT_ERROR, STATIC, [12, 62, 354, 11], 0, ""),
-    control(ACTION, BUTTON, [218, 77, 70, 15], WS_TABSTOP.0, "확인"),
+    control(PROTECTED_PREVIEW_CHOICE, BUTTON, [12, 77, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "첫 쪽 텍스트 미리보기"),
+    control(ACTION, BUTTON, [218, 95, 70, 15], WS_TABSTOP.0, "확인"),
 ];
 
 const COPY_PASSWORD_CONTROLS: [Control; 7] = [

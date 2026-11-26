@@ -83,6 +83,11 @@ pub struct ProtectedFileOpen(FileBinding);
 impl ProtectedFileOpen {
     pub(crate) fn from_bound(source: FileBinding) -> Self { Self(source) }
 
+    /// Authenticates and projects the selected first page in one operation.
+    pub fn authenticate_first_page(self, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
+        project_protected_first_page(std::sync::Arc::new(self.0), password)
+    }
+
     /// Authenticates the same file selected before the password prompt.
     pub fn authenticate(self, password: &[u8]) -> Result<ProtectedFileReadSession, FileError> {
         let source = self.0;
@@ -96,7 +101,7 @@ impl ProtectedFileOpen {
 /// This session owns no editing document or plaintext body data.
 #[cfg(windows)]
 pub struct ProtectedFileReadSession {
-    source: FileBinding,
+    source: std::sync::Arc<FileBinding>,
     page_count: u32,
 }
 
@@ -120,7 +125,7 @@ impl ProtectedFileReadSession {
                 _ => FileError::Document(DocumentError::InvalidDocument),
             })?;
         let _verified = source.hold_verified_source()?;
-        Ok(Self { source, page_count })
+        Ok(Self { source: std::sync::Arc::new(source), page_count })
     }
 
     pub fn path(&self) -> &Path { self.source.path() }
@@ -128,20 +133,8 @@ impl ProtectedFileReadSession {
     pub fn format(&self) -> DocumentFormat { self.source.format() }
 
     /// Reauthenticates the exact source for a first-page screen preview.
-    pub fn preview_first_page(&self, password: &[u8]) -> Result<crate::ProtectedFirstPage<'_>, FileError> {
-        let bytes = self.source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let format = match self.format() {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let page = rhwp_wrap::password_protected_first_page(&bytes, format, password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
-        let _verified = self.source.hold_verified_source()?;
-        crate::ProtectedFirstPage::new(self, page)
-    }
-
-    pub(crate) fn hold_verified_source(&self) -> Result<std::fs::File, FileError> {
-        self.source.hold_verified_source()
+    pub fn preview_first_page(&self, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
+        project_protected_first_page(self.source.clone(), password)
     }
 
     /// Returns the authenticated metadata only while the original binding still matches.
@@ -149,6 +142,19 @@ impl ProtectedFileReadSession {
         let _verified = self.source.hold_verified_source()?;
         Ok(self.page_count)
     }
+}
+
+#[cfg(windows)]
+fn project_protected_first_page(source: std::sync::Arc<FileBinding>, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
+    let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+    let format = match source.format() {
+        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    };
+    let page = rhwp_wrap::password_protected_first_page(&bytes, format, password)
+        .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+    let _verified = source.hold_verified_source()?;
+    crate::ProtectedFirstPage::new(source, page)
 }
 
 pub(crate) struct FileBinding {

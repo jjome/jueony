@@ -1,20 +1,22 @@
 use super::*;
-use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD}};
+use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_SURFACE}};
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ES_PASSWORD, EnumChildWindows, EnumThreadWindows, GetClassNameW, GetDlgCtrlID, GetDlgItem,
+    BM_SETCHECK, ES_PASSWORD, EnumChildWindows, EnumThreadWindows, GetClassNameW, GetDlgCtrlID, GetDlgItem,
     GetWindow, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     GW_OWNER, GWL_STYLE, IDCANCEL, IDOK, IsWindowVisible, SetDlgItemTextW,
 };
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
-enum PasswordAction { Cancel, Wrong, Correct, Replace }
+enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview }
 
 enum Step {
     Password(PasswordAction),
+    Preview { replace: bool },
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -25,6 +27,8 @@ impl Step {
             Self::Password(PasswordAction::Wrong) => "password-wrong",
             Self::Password(PasswordAction::Correct) => "password-correct",
             Self::Password(PasswordAction::Replace) => "password-replace",
+            Self::Password(PasswordAction::Preview) => "password-preview",
+            Self::Preview { .. } => "preview-window",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
             Self::Message { .. } => "error-message",
@@ -115,6 +119,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     probe.observation.class = true;
     let title = match probe.step {
         Step::Password(_) => "보호 문서 정보",
+        Step::Preview { .. } => "첫 쪽 텍스트 미리보기",
         Step::Message { title, .. } => *title,
     };
     if control_text(dialog) != title { return true.into(); }
@@ -125,6 +130,16 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     match probe.step {
         Step::Password(_) => {
             if !probe.observation.password_edit { return true.into(); }
+            probe.observation.expected_content = true;
+        }
+        Step::Preview { .. } => {
+            let Ok(surface) = (unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_PREVIEW_SURFACE)) }) else {
+                return true.into();
+            };
+            if !has_class(surface, "Static") || PROTECTED_PAGE_PAINTED.get() == 0 {
+                return true.into();
+            }
+            probe.response_control = Some(surface);
             probe.observation.expected_content = true;
         }
         Step::Message { expected, button, .. } => {
@@ -202,8 +217,22 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     driver.valid &= unsafe {
                         SetDlgItemTextW(dialog, i32::from(OPEN_PASSWORD), PCWSTR(input.as_ptr())).is_ok()
                     };
+                    if matches!(action, PasswordAction::Preview) {
+                        if let Ok(choice) = unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_PREVIEW_CHOICE)) } {
+                            unsafe { SendMessageW(choice, BM_SETCHECK, Some(WPARAM(1)), None); }
+                        } else {
+                            driver.valid = false;
+                        }
+                    }
                     IDOK.0
                 }
+            }
+            Step::Preview { replace: false } => IDCANCEL.0,
+            Step::Preview { replace: true } => {
+                driver.valid &= driver.replacement.take().is_some_and(|(path, moved)| {
+                    fs::rename(&path, &moved).and_then(|()| fs::copy(moved, path)).is_ok()
+                });
+                0
             }
             Step::Message { button, .. } => *button,
         };
@@ -213,7 +242,17 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         Some((dialog, button, response_control, standard_message))
     });
     if let Some((dialog, button, response_control, standard_message)) = response {
-        let control = response_control.or_else(|| unsafe { GetDlgItem(Some(dialog), button) }.ok());
+        if button == 0 {
+            if let Some(surface) = response_control {
+                unsafe {
+                    let _ = InvalidateRect(Some(surface), None, true);
+                    let _ = UpdateWindow(surface);
+                }
+            }
+            return;
+        }
+        let control = response_control.filter(|_| standard_message)
+            .or_else(|| unsafe { GetDlgItem(Some(dialog), button) }.ok());
         unsafe {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button as usize)),
                 control.map(|control| LPARAM(control.0 as isize)));
@@ -249,16 +288,26 @@ fn open_menu(owner: HWND, path: PathBuf, steps: Vec<Step>, replacement: Option<(
 #[test]
 fn native_protected_open_menu_hwp() {
     on_worker_desktop("native_protected_open_menu_hwp", || exercise(DocumentFormat::Hwp, "hwp", "형식 HWP
-페이지 1쪽"));
+페이지 1쪽", false));
 }
 
 #[test]
 fn native_protected_open_menu_hwpx() {
     on_worker_desktop("native_protected_open_menu_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "형식 HWPX
-페이지 1쪽"));
+페이지 1쪽", false));
 }
 
-fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str) {
+#[test]
+fn native_protected_first_page_hwp() {
+    on_worker_desktop("native_protected_first_page_hwp", || exercise(DocumentFormat::Hwp, "hwp", "", true));
+}
+
+#[test]
+fn native_protected_first_page_hwpx() {
+    on_worker_desktop("native_protected_first_page_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "", true));
+}
+
+fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_only: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
     let protected = scratch.path().join(format!("protected.{extension}"));
@@ -268,7 +317,15 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
     let document = editor.create_document().unwrap();
     editor.save_new_file(document, source.clone()).unwrap();
     let password = Zeroizing::new([b'a'; 16]);
-    editor.export_password_protected_copy(document, protected.clone(), format, &*password, &*password).unwrap();
+    let with_text = editor.replace_text(jueony_editor_native::ReplaceText {
+        version: document,
+        range: jueony_editor_native::TextRange {
+            paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
+            bytes: 0..0,
+        },
+        replacement: "보호 미리보기",
+    }).unwrap();
+    editor.export_password_protected_copy(with_text, protected.clone(), format, &*password, &*password).unwrap();
     let original = fs::read(&source).unwrap();
     let cipher = fs::read(&protected).unwrap();
 
@@ -299,6 +356,23 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
         assert_eq!(restored_editor.paragraph(restored, jueony_editor_native::Paragraph { section: 0, index: 0 }).unwrap(), "한");
     };
 
+    if preview_only {
+        open_menu(hwnd, protected.clone(), vec![
+            Step::Password(PasswordAction::Preview), Step::Preview { replace: false },
+        ], None);
+        assert!(PROTECTED_PAGE_PAINTED.get() > 0);
+        assert_preserved();
+        open_menu(hwnd, protected.clone(), vec![
+            Step::Password(PasswordAction::Preview), Step::Preview { replace: true },
+            Step::Message { title: "Jueony", expected: "다른 프로그램에서 파일을 변경했습니다", button: IDOK.0 },
+        ], Some((protected.clone(), displaced.clone())));
+        assert_eq!(PROTECTED_PAGE_PAINTED.get(), 0);
+        assert_eq!(fs::read(displaced).unwrap(), cipher);
+        assert_preserved();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        return;
+    }
     open_menu(hwnd, protected.clone(), vec![Step::Password(PasswordAction::Cancel)], None);
     assert_preserved();
     open_menu(hwnd, protected.clone(), vec![

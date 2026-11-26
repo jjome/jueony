@@ -1,4 +1,5 @@
-use crate::{DocumentError, FileError, ProtectedFileReadSession};
+use crate::{DocumentError, FileError, file_storage::FileBinding};
+use std::sync::Arc;
 use windows::Win32::{
     Foundation::{COLORREF, HWND, RECT},
     Graphics::Gdi::{
@@ -16,15 +17,15 @@ const MAX_TEXT_BYTES: usize = 128 * 1024;
 
 /// First-page horizontal text projection for a dedicated screen preview window.
 /// The projection has no document version, text accessor, or export port.
-pub struct ProtectedFirstPage<'a> {
-    source: &'a ProtectedFileReadSession,
+pub struct ProtectedFirstPage {
+    source: Arc<FileBinding>,
     width: f64,
     height: f64,
     runs: Vec<rhwp_wrap::PageTextRun>,
 }
 
-impl<'a> ProtectedFirstPage<'a> {
-    pub(crate) fn new(source: &'a ProtectedFileReadSession, page: rhwp_wrap::Page) -> Result<Self, FileError> {
+impl ProtectedFirstPage {
+    pub(crate) fn new(source: Arc<FileBinding>, page: rhwp_wrap::Page) -> Result<Self, FileError> {
         let width = page.size.width;
         let height = page.size.height;
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
@@ -38,7 +39,7 @@ impl<'a> ProtectedFirstPage<'a> {
 
     /// Paint into a dedicated client window owned by the current UI thread.
     /// The original file is revalidated on every paint, including redraws.
-    pub fn paint(&self, window: HWND) -> Result<(), FileError> {
+    pub fn paint(&self, window: HWND) -> Result<usize, FileError> {
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
         let mut process = 0;
         let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
@@ -48,7 +49,7 @@ impl<'a> ProtectedFirstPage<'a> {
         let mut client = RECT::default();
         unsafe { GetClientRect(window, &mut client) }.map_err(|_| FileError::InvalidTarget)?;
         if client.right <= 0 || client.bottom <= 0 {
-            return Ok(());
+            return Ok(0);
         }
         let dc = unsafe { GetDC(Some(window)) };
         if dc.is_invalid() {
@@ -68,6 +69,7 @@ impl<'a> ProtectedFirstPage<'a> {
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, COLORREF(0));
             }
+            let mut painted = 0;
             for run in &self.runs {
                 if !run.bounds.x.is_finite() || !run.bounds.y.is_finite() || !run.font_size.is_finite() {
                     continue;
@@ -83,21 +85,23 @@ impl<'a> ProtectedFirstPage<'a> {
                 let previous = unsafe { SelectObject(dc, object) };
                 unsafe {
                     if !previous.is_invalid() {
-                        let _ = TextOutW(dc, (run.bounds.x * scale).round() as i32, (run.bounds.y * scale).round() as i32, &text);
+                        if TextOutW(dc, (run.bounds.x * scale).round() as i32, (run.bounds.y * scale).round() as i32, &text).as_bool() {
+                            painted += 1;
+                        }
                         SelectObject(dc, previous);
                     }
                     let _ = DeleteObject(object);
                 }
             }
             unsafe { let _ = RestoreDC(dc, saved); }
-            Ok(())
+            Ok(painted)
         })();
         unsafe { ReleaseDC(Some(window), dc) };
         result
     }
 }
 
-impl Drop for ProtectedFirstPage<'_> {
+impl Drop for ProtectedFirstPage {
     fn drop(&mut self) {
         use zeroize::Zeroize;
         for run in &mut self.runs {

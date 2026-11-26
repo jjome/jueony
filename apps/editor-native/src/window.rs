@@ -4729,13 +4729,28 @@ impl WindowState {
     }
 
     fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
-        let password = match crate::model_dialog::collect_open_password(hwnd) {
-            Ok(Some(password)) => password,
+        let input = match crate::model_dialog::collect_open_password(hwnd) {
+            Ok(Some(input)) => input,
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
         };
-        let session = selected.authenticate(password.as_slice());
-        drop(password);
+        if input.preview {
+            let page = selected.authenticate_first_page(input.password.as_slice());
+            drop(input);
+            match page {
+                Ok(page) => {
+                    if let Err(error) = crate::model_dialog::show_protected_first_page(hwnd, &page) {
+                        show_file_error(hwnd, file_error_message(error));
+                    }
+                }
+                Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
+                    show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
+                Err(error) => show_file_error(hwnd, file_error_message(error)),
+            }
+            return;
+        }
+        let session = selected.authenticate(input.password.as_slice());
+        drop(input);
         let session = match session {
             Ok(session) => session,
             Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>

@@ -512,6 +512,35 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn nested_style_alignment(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<(u16, jueony_editor_native::ParagraphAlignment, NestedCellAddress), DocumentError> {
+        if self.version != version { return Err(DocumentError::StaleVersion); }
+        let focus = self.active_cell_view().ok_or(DocumentError::Unsupported)?;
+        if focus.text_anchor.is_some() || focus.input_field.is_some() || focus.caret.is_none() {
+            return Err(DocumentError::Unsupported);
+        }
+        let (address, _) = nested_text_position(&focus.path, focus.location).ok_or(DocumentError::Unsupported)?;
+        let (shape, alignment) = self.editor.nested_leaf_style_alignment(version, &address, id)?;
+        Ok((shape, alignment, address))
+    }
+
+    pub(crate) fn set_nested_style_alignment(
+        &mut self, version: DocumentVersion, address: &NestedCellAddress, id: u8, shape: u16,
+        alignment: jueony_editor_native::ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        let (current_shape, _, current_address) = self.nested_style_alignment(version, id)?;
+        if shape != current_shape || *address != current_address { return Err(DocumentError::StaleVersion); }
+        let focus = self.active_cell_view().ok_or(DocumentError::StaleVersion)?;
+        let (path, location) = (focus.path.clone(), focus.location);
+        let next = self.editor.set_nested_leaf_style_alignment(version, address, id, shape, alignment)?;
+        if next == version { return Ok(false); }
+        self.refresh_formatted_body(next);
+        self.cell_view = None;
+        let _ = self.set_cell_view(path, location);
+        Ok(true)
+    }
+
     pub(crate) fn plain_body_style_alignment(
         &self, version: DocumentVersion, id: u8,
     ) -> Result<(u16, jueony_editor_native::ParagraphAlignment), DocumentError> {

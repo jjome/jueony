@@ -312,6 +312,19 @@ impl Jueony {
         self.host.move_paragraph_style(version, from, to)
     }
 
+    pub fn nested_leaf_style_alignment(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.host.nested_leaf_style_alignment(version, address, id)
+    }
+
+    pub fn set_nested_leaf_style_alignment(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, id: u8, shape: u16,
+        value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_nested_leaf_style_alignment(version, address, id, shape, value)
+    }
+
     pub fn plain_body_style_alignment(
         &self, version: DocumentVersion, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {

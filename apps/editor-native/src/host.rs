@@ -188,6 +188,20 @@ impl Host {
         self.editing.move_paragraph_style(doc, version, from, to)
     }
 
+    pub(crate) fn nested_leaf_style_alignment(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.editing.nested_leaf_style_alignment(self.current_document(version)?, address, id)
+    }
+
+    pub(crate) fn set_nested_leaf_style_alignment(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, id: u8, shape: u16,
+        value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_nested_leaf_style_alignment(document, version, address, id, shape, value)
+    }
+
     pub(crate) fn plain_body_style_alignment(
         &self, version: DocumentVersion, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {

@@ -119,6 +119,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn nested_leaf_style_alignment(
+        &self, document: &EngineDocument<E>, address: &crate::NestedCellAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.engine.nested_leaf_style_alignment(&document.document, address, id)
+    }
+
+    pub(crate) fn set_nested_leaf_style_alignment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress,
+        id: u8, shape: u16, value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_nested_leaf_style_alignment(document, address, id, shape, value)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn plain_body_style_alignment(
         &self, document: &EngineDocument<E>, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {

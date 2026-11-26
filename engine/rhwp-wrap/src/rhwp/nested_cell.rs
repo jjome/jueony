@@ -2,6 +2,88 @@ use super::*;
 use crate::{CellPathStep, NestedCellAddress, NestedCellRange};
 
 impl EngineDocument {
+    pub(crate) fn nested_leaf_style_alignment(
+        &self, address: &NestedCellAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
+        self.check_style_reference_resources()?;
+        let model = self.core.document();
+        let [section] = model.sections.as_slice() else { return Err(STYLE_UNSUPPORTED); };
+        let (target, _) = resolve_leaf_model(&self.core, address)?;
+        let style = model.doc_info.styles.get(usize::from(id)).ok_or(STYLE_UNSUPPORTED)?;
+        let shape = model.doc_info.para_shapes.get(usize::from(style.para_shape_id)).ok_or(STYLE_UNSUPPORTED)?;
+        if address.anchor.section != 0 || address.path.len() != 2 || id == 0
+            || model.header.encrypted || model.header.distribution || self.opened_format.is_none()
+            || self.core.page_count() != 1 || section.section_def.text_direction != 0
+            || !section.section_def.master_pages.is_empty() || !section.section_def.extra_child_records.is_empty()
+            || style.style_type != 0 || target.style_id != id || target.para_shape_id != style.para_shape_id
+            || target.text.is_empty() || target.line_segs.len() != 1 || target.line_segs[0].line_height <= 0
+            || !super::paragraph_alignment::raw_shape_can_rebuild(shape)
+        {
+            return Err(STYLE_UNSUPPORTED);
+        }
+        let mut counts = (0, 0);
+        for host in &section.paragraphs {
+            count_style_owners(host, 0, id, &target.text, &mut counts)?;
+        }
+        if counts != (1, 1) { return Err(STYLE_UNSUPPORTED); }
+        Ok((style.para_shape_id, super::paragraph_alignment::public_alignment(shape.alignment)))
+    }
+
+    pub(crate) fn set_nested_leaf_style_alignment(
+        &mut self, address: &NestedCellAddress, id: u8, expected_shape: u16,
+        alignment: crate::ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        use ::rhwp::model::{raw_provenance::section_model_digest, style::{Alignment, ParaShapeMods}};
+        use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
+        let failed = EditDocumentError::EditFailed;
+        let (shape, current) = self.nested_leaf_style_alignment(address, id)?;
+        if shape != expected_shape { return Err(STYLE_UNSUPPORTED); }
+        let requested = match alignment {
+            crate::ParagraphAlignment::Left => Alignment::Left,
+            crate::ParagraphAlignment::Center => Alignment::Center,
+            crate::ParagraphAlignment::Right => Alignment::Right,
+            _ => return Err(STYLE_UNSUPPORTED),
+        };
+        if alignment == current { return Ok(false); }
+        let format = self.opened_format.ok_or(STYLE_UNSUPPORTED)?;
+        let (target, native_path) = resolve_leaf_model(&self.core, address)?;
+        let original = self.core.document();
+        let section = &original.sections[0];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) { return Err(STYLE_UNSUPPORTED); }
+        let before = self.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+        let desired = ParaShapeMods { alignment: Some(requested), ..Default::default() }
+            .apply_to(&original.doc_info.para_shapes[usize::from(shape)]);
+        let mut plan = original.clone();
+        let replacement = super::paragraph_alignment::stage_alignment_shape(&mut plan.doc_info, id, format, desired)?;
+        let section = &mut plan.sections[0];
+        style_leaf_mut(&mut section.paragraphs[address.anchor.paragraph], &native_path)
+            .ok_or(STYLE_UNSUPPORTED)?.para_shape_id = replacement;
+        section.raw_stream = None;
+        let expected_section = section_model_digest(section);
+        let expected_resources = document_resource_state(&plan);
+        let preserved = |core: &DocumentCore| {
+            let model = core.document();
+            document_resource_state(model) == expected_resources
+                && model.sections.first().is_some_and(|section| section_model_digest(section) == expected_section)
+        };
+        let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+        staged.inner.core.set_document(plan);
+        let bytes = staged.encode(format).map_err(|_| failed)?;
+        let reopened = crate::open_document(&bytes).map_err(|_| failed)?;
+        for candidate in [&staged.inner, &reopened.inner] {
+            if !preserved(&candidate.core) || !same_layout_except_target_x(
+                &before, candidate.layout(crate::PageRange(0..1)).map_err(|_| failed)?, &target.text,
+            ) {
+                return Err(failed);
+            }
+        }
+        self.atomic_edit(|core| {
+            core.set_document(staged.inner.core.document().clone());
+            if !preserved(core) { return Err(failed); }
+            Ok(true)
+        })
+    }
+
     pub(crate) fn delete_cell_word(
         &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
     ) -> Result<Option<usize>, EditDocumentError> {
@@ -104,6 +186,60 @@ impl EngineDocument {
             Ok(changed)
         })
     }
+}
+
+const STYLE_UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
+
+fn count_style_owners(
+    host: &Paragraph, depth: u8, style: u8, text: &str, counts: &mut (usize, usize),
+) -> Result<(), EditDocumentError> {
+    if super::has_unmapped_paragraph_metadata(host) || !sources::supports_table_sources(host)
+        || host.ctrl_data_records.iter().any(Option::is_some)
+    {
+        return Err(STYLE_UNSUPPORTED);
+    }
+    counts.0 += usize::from(host.style_id == style);
+    counts.1 += usize::from(host.text == text);
+    for control in &host.controls {
+        match control {
+            Control::SectionDef(def) if depth == 0 && def.master_pages.is_empty()
+                && def.extra_child_records.is_empty() && def.raw_ctrl_extra.iter().all(|&byte| byte == 0) => {}
+            Control::ColumnDef(def) if depth == 0 && def.column_count == 1 => {}
+            Control::Table(table) if depth < 2 && table.caption.is_none() => {
+                // Count every cell, including those the editor cannot select.
+                for child in table.cells.iter().flat_map(|cell| &cell.paragraphs) {
+                    count_style_owners(child, depth + 1, style, text, counts)?;
+                }
+            }
+            _ => return Err(STYLE_UNSUPPORTED),
+        }
+    }
+    Ok(())
+}
+
+fn style_leaf_mut<'a>(
+    host: &'a mut Paragraph, path: &[(usize, usize, usize)],
+) -> Option<&'a mut Paragraph> {
+    let Some((&(control, cell, paragraph), tail)) = path.split_first() else { return Some(host); };
+    let Control::Table(table) = host.controls.get_mut(control)? else { return None; };
+    style_leaf_mut(table.cells.get_mut(cell)?.paragraphs.get_mut(paragraph)?, tail)
+}
+
+fn same_layout_except_target_x(before: &crate::PageLayout, mut after: crate::PageLayout, text: &str) -> bool {
+    let ([old], [new]) = (before.pages.as_slice(), after.pages.as_mut_slice()) else { return false; };
+    if old.text.len() != new.text.len() { return false; }
+    let mut moved = String::new();
+    let mut offset: Option<f64> = None;
+    for (before, after) in old.text.iter().zip(&mut new.text) {
+        let delta = after.bounds.x - before.bounds.x;
+        if !delta.is_finite() { return false; }
+        if delta.abs() > 0.05 {
+            if (delta - *offset.get_or_insert(delta)).abs() > 0.05 { return false; }
+            moved.push_str(&before.text);
+            after.bounds.x = before.bounds.x;
+        }
+    }
+    moved == text && *before == after
 }
 
 fn nested_sources(anchor: BodyParagraph, host: &Paragraph) -> Vec<(NestedCellAddress, &str)> {
@@ -212,6 +348,128 @@ mod tests {
         }
         core.set_cell_properties_native(0, 0, control, 1, r#"{"cellProtect":true}"#).unwrap();
         document
+    }
+
+    #[test]
+    fn g039_nested_style_staged_hwp() {
+        exercise_g039_nested_style_stage(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g039_nested_style_staged_hwpx() {
+        exercise_g039_nested_style_stage(DocumentFormat::Hwpx);
+    }
+
+    #[test]
+    #[ignore = "requires an isolated empty fixture directory"]
+    fn g039_export_nested_style_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
+        let (fixture, _, _, _) = nested_style_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "nested.hwp"), (DocumentFormat::Hwpx, "nested.hwpx")] {
+            std::fs::File::create_new(directory.join(name)).unwrap()
+                .write_all(&fixture.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn nested_style_fixture() -> (EngineDocument, NestedCellAddress, u8, u16) {
+        use ::rhwp::model::paragraph::{CharShapeRef, LineSeg};
+
+        let mut fixture = sample();
+        let target = fixture.nested_cell_sources().find(|(_, text)| *text == "한📝한").unwrap().0;
+        let (paragraph, path) = resolve_leaf_model(&fixture.core, &target).unwrap();
+        let base = paragraph.style_id;
+        let id = fixture.create_paragraph_style(base, "G039 중첩 상속").unwrap();
+        let (shape, inherited) = fixture.paragraph_style_shape_ids(id).unwrap();
+        let model = fixture.core.document_mut();
+        let direct = (0..model.doc_info.char_shapes.len() as u32).find(|&id| id != u32::from(inherited)).unwrap();
+        let section = &mut model.sections[target.anchor.section];
+        let paragraph = style_leaf_mut(&mut section.paragraphs[target.anchor.paragraph], &path).unwrap();
+        paragraph.style_id = id;
+        paragraph.para_shape_id = shape;
+        paragraph.char_shapes = vec![
+            CharShapeRef { start_pos: 0, char_shape_id: u32::from(inherited) },
+            CharShapeRef { start_pos: paragraph.char_offsets[2], char_shape_id: direct },
+        ];
+        paragraph.line_segs = vec![LineSeg {
+            line_height: 1000, text_height: 1000, baseline_distance: 850,
+            line_spacing: 600, segment_width: 9000, tag: 393216, ..LineSeg::default()
+        }];
+        section.raw_stream = None;
+
+        let fixture = EngineDocument::open(&fixture.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (fixture, target, id, shape)
+    }
+
+    fn exercise_g039_nested_style_stage(format: DocumentFormat) {
+        use ::rhwp::model::{raw_provenance::{record_digest, section_model_digest}, style::{Alignment, ParaShapeMods}};
+        use super::super::preservation::{document_resource_state, raw_section_can_rebuild};
+        let (fixture, target, id, shape) = nested_style_fixture();
+        let mut source = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+        let before = source.encode(format).unwrap();
+        let original = source.core.document();
+        let (owner, native_path) = resolve_leaf_model(&source.core, &target).unwrap();
+        assert_eq!((owner.style_id, owner.para_shape_id), (id, shape));
+        assert!(!owner.line_segs.is_empty());
+        assert!(source.plain_body_style_alignment(id).is_err());
+        let mut protected = target.clone();
+        protected.path[0].column = 1;
+        assert!(matches!(resolve_leaf_model(&source.core, &protected), Err(EditDocumentError::UnsupportedContent)));
+
+        let mut plan = original.clone();
+        let section = &original.sections[target.anchor.section];
+        assert!(raw_section_can_rebuild(section, &super::super::preservation::copy_section_model(section)),
+            "{format:?}: nested source body stream cannot be rebuilt exactly");
+        let shape_before = &original.doc_info.para_shapes[usize::from(shape)];
+        let alignment = if shape_before.alignment == Alignment::Center { Alignment::Left } else { Alignment::Center };
+        let desired = ParaShapeMods { alignment: Some(alignment), ..Default::default() }.apply_to(shape_before);
+        let replacement = super::super::paragraph_alignment::stage_alignment_shape(&mut plan.doc_info, id, format, desired).unwrap();
+        let section = &mut plan.sections[target.anchor.section];
+        style_leaf_mut(&mut section.paragraphs[target.anchor.paragraph], &native_path).unwrap().para_shape_id = replacement;
+        section.raw_stream = None;
+        let expected_section = section_model_digest(section);
+        let expected_resources = document_resource_state(&plan);
+        let mut staged = EngineDocument::create(NewDocument::default()).unwrap();
+        staged.core.set_document(plan);
+        let reopened = EngineDocument::open(&staged.encode(format).unwrap()).unwrap();
+        let actual = reopened.core.document();
+        let actual_owner = resolve_leaf_model(&reopened.core, &target).unwrap().0;
+        let mut expected_owner = owner.clone();
+        expected_owner.para_shape_id = replacement;
+        assert_eq!(record_digest(actual_owner), record_digest(&expected_owner), "{format:?}: target owner");
+        assert_eq!(section_model_digest(&actual.sections[target.anchor.section]), expected_section, "{format:?}: section");
+        assert!(document_resource_state(actual) == expected_resources, "{format:?}: resources");
+        let mut old_layout = source.layout(crate::PageRange(0..1)).unwrap();
+        let mut new_layout = reopened.layout(crate::PageRange(0..1)).unwrap();
+        assert_eq!(old_layout.total_pages, 1);
+        assert_eq!(new_layout.total_pages, 1);
+        let old_runs = &mut old_layout.pages[0].text;
+        let new_runs = &mut new_layout.pages[0].text;
+        assert_eq!(old_runs.len(), new_runs.len());
+        let mut moved = String::new();
+        for (old, new) in old_runs.iter().zip(new_runs.iter_mut()) {
+            if (new.bounds.x - old.bounds.x).abs() > 0.05 {
+                moved.push_str(&old.text);
+                new.bounds.x = old.bounds.x;
+            }
+        }
+        assert_eq!(moved, "한📝한", "{format:?}: exactly the target text must move");
+        assert_eq!(old_layout, new_layout, "{format:?}: other layout");
+        assert_eq!(source.encode(format).unwrap(), before, "{format:?}: origin");
+        let (_, old_alignment) = source.nested_leaf_style_alignment(&target, id).unwrap();
+        let requested = super::super::paragraph_alignment::public_alignment(alignment);
+        assert_ne!(requested, old_alignment);
+        assert_eq!(source.set_nested_leaf_style_alignment(&protected, id, shape, requested), Err(STYLE_UNSUPPORTED));
+        assert_eq!(source.set_nested_leaf_style_alignment(&target, id, u16::MAX, requested), Err(STYLE_UNSUPPORTED));
+        assert_eq!(source.encode(format).unwrap(), before);
+        let undo = source.checkpoint().unwrap();
+        assert_eq!(source.set_nested_leaf_style_alignment(&target, id, shape, requested), Ok(true));
+        let saved = EngineDocument::open(&source.encode(format).unwrap()).unwrap();
+        assert_eq!(saved.nested_leaf_style_alignment(&target, id), Ok((replacement, requested)));
+        assert_eq!(section_model_digest(&saved.core.document().sections[0]), expected_section);
+        assert!(document_resource_state(saved.core.document()) == expected_resources);
+        source.restore_checkpoint(&undo).unwrap();
+        assert_eq!(source.encode(format).unwrap(), before);
     }
 
     #[test]

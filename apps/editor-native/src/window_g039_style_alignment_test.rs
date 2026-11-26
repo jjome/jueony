@@ -339,3 +339,123 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, story: Fixt
     assert_eq!(std::fs::read(input).unwrap(), bytes);
     assert_eq!(std::fs::read(peer).unwrap(), bytes);
 }
+
+#[test]
+#[ignore = "requires generated nested fixtures and an isolated Win32 process"]
+fn g039_native_nested_style_alignment_hwp() {
+    on_test_desktop("G039NestedHwp", |desktop| exercise_nested(desktop, "hwp"));
+}
+
+#[test]
+#[ignore = "requires generated nested fixtures and an isolated Win32 process"]
+fn g039_native_nested_style_alignment_hwpx() {
+    on_test_desktop("G039NestedHwpx", |desktop| exercise_nested(desktop, "hwpx"));
+}
+
+fn exercise_nested(desktop: usize, extension: &str) {
+    use jueony_editor_native::{CellPathStep, NestedCellAddress, view_preferences::{
+        CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner,
+    }};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP};
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+    let fixtures = PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
+    let bytes = std::fs::read(fixtures.join(format!("nested.{extension}"))).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+    super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+    let input = scratch.path().join(format!("nested-input.{extension}"));
+    let peer = scratch.path().join(format!("nested-peer.{extension}"));
+    std::fs::write(&input, &bytes).unwrap();
+    std::fs::write(&peer, &bytes).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let original = editor.open_document(&bytes).unwrap();
+    let anchor = Paragraph { section: 0, index: 0 };
+    let root = editor.tables(original, anchor).unwrap()[0];
+    let cell = CellCoordinate { row: 0, column: 0 };
+    let table = CellTablePath::new(root, &[NestedTableOwner { cell, paragraph: 0, control: 0 }]).unwrap();
+    let location = CellViewLocation::Caret { cell, paragraph: 0, byte: 0 };
+    let outer = CellPathStep { control: root.control, row: 0, column: 0, paragraph: 0 };
+    let inner = CellPathStep { control: 0, ..outer };
+    let target = NestedCellAddress { anchor, path: vec![outer, inner] };
+    let mut neighbor = target.clone();
+    neighbor.path[1].column = 1;
+    let declarations = editor.paragraph_style_declarations(original).unwrap();
+    let editable: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).collect();
+    let row = editable.iter().position(|(_, name)| name == "G039 중첩 상속").unwrap();
+    let style = editable[row].0;
+    let (_, initial) = editor.nested_leaf_style_alignment(original, &target, style).unwrap();
+    assert_ne!(initial, ParagraphAlignment::Center);
+    let label = |value| format!("바깥 셀 1행 1열 · 중첩 셀 1행 1열 · G039 중첩 상속 (#{style}) · {}", super::style_alignment_label(value));
+
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let tab = state.active_document_tab().unwrap();
+    assert!(state.create_document_tab(hwnd, Some(peer.clone())));
+    let peer_tab = state.active_document_tab().unwrap();
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(tab));
+    let focus = || {
+        let caret = editor.cell_view_resolver(original).unwrap().caret(&table, location).unwrap();
+        let (width, height) = state.document_viewport(hwnd).unwrap();
+        let page = state.view.get().page(width, height, state.preview.borrow().sheet());
+        let scale = f64::from(crate::window::dpi(hwnd)) / 96.0;
+        let x = ((f64::from(page.left) + (caret.x + 1.0) * f64::from(page.zoom)) * scale).round() as u16;
+        let y = ((f64::from(page.top) + (caret.y + caret.height / 2.0) * f64::from(page.zoom)) * scale).round() as u16
+            + state.tab_height.get() as u16;
+        let at = LPARAM(((y as isize) << 16) | x as isize);
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, Some(at));
+        }
+        assert!(state.preview.borrow().cell_view_active());
+    };
+    let version = || state.preview.borrow().page_with_version().unwrap().0;
+    let run = |answer| review(hwnd, answer, editable.len() - row, &label(initial), &label(ParagraphAlignment::Center));
+    let format = if extension == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
+    let verify = |bytes: &[u8], alignment| {
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_document(bytes).unwrap();
+        assert_eq!(reopened.nested_leaf_style_alignment(saved, &target, style).unwrap().1, alignment);
+        assert_eq!(reopened.nested_cell_text(saved, &target), Ok("한📝한"));
+        assert_eq!(reopened.nested_cell_text(saved, &neighbor), Ok("한📝"));
+        let mut protected = target.clone();
+        protected.path[0].column = 1;
+        assert!(reopened.nested_leaf_style_alignment(saved, &protected, style).is_err());
+    };
+    let check = |alignment| verify(&state.preview.borrow().serialize_for_page_approval_test(format), alignment);
+    focus();
+    let before = version();
+    run(Answer::Cancel);
+    assert_eq!(version(), before);
+    run(Answer::SwitchTab);
+    assert_eq!(state.active_document_tab(), Some(peer_tab));
+    check(initial);
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(version(), before);
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(version(), before);
+    focus();
+    run(Answer::Approve);
+    assert_eq!(version().revision, before.revision + 1);
+    check(ParagraphAlignment::Center);
+    send_command(hwnd, MenuCommand::Undo);
+    check(initial);
+    let undone = version();
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(version(), undone);
+    send_command(hwnd, MenuCommand::Redo);
+    check(ParagraphAlignment::Center);
+    let save = scratch.path().join(format!("nested-saved.{extension}"));
+    crate::file_dialog::modal_test::FORM_SAVE_REQUEST.set(Some((save.clone(), false)));
+    send_command(hwnd, MenuCommand::SaveAs);
+    assert!(crate::file_dialog::modal_test::FORM_SAVE_REQUEST.take().is_none());
+    verify(&std::fs::read(save).unwrap(), ParagraphAlignment::Center);
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read(peer).unwrap(), bytes);
+}

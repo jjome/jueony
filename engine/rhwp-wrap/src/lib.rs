@@ -2589,6 +2589,20 @@ impl Document {
         self.inner.nested_cell_search_fragments(range)
     }
 
+    /// Reads the inherited paragraph style of one uniquely owned depth-one nested cell.
+    pub fn nested_leaf_style_alignment(
+        &self, address: &NestedCellAddress, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
+        self.inner.nested_leaf_style_alignment(address, id)
+    }
+
+    /// Stages and verifies an alignment-only change to the reviewed nested cell's style.
+    pub fn set_nested_leaf_style_alignment(
+        &mut self, address: &NestedCellAddress, id: u8, shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_nested_leaf_style_alignment(address, id, shape, alignment)
+    }
+
     pub fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
         self.inner.nested_cell_text(address)
     }

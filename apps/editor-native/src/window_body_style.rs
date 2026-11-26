@@ -322,6 +322,7 @@ impl WindowState {
             Body,
             Header(crate::preview::HeaderFooterSelection),
             Footnote(u32, jueony_editor_native::note_editing::FootnoteStyleAlignment),
+            Nested(jueony_editor_native::NestedCellAddress),
         }
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -351,9 +352,15 @@ impl WindowState {
                     Err(DocumentError::Unsupported) => match preview.header_style_alignment(version, id) {
                         Ok((shape, current, header)) => (shape, current, Owner::Header(header)),
                         Err(DocumentError::Unsupported) => {
-                            let (page, footnote) = preview.footnote_style_alignment(version, id)
-                                .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?;
-                            (footnote.shape, footnote.alignment, Owner::Footnote(page, footnote))
+                            match preview.footnote_style_alignment(version, id) {
+                                Ok((page, footnote)) => (footnote.shape, footnote.alignment, Owner::Footnote(page, footnote)),
+                                Err(DocumentError::Unsupported) => {
+                                    let (shape, current, address) = preview.nested_style_alignment(version, id)
+                                        .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?;
+                                    (shape, current, Owner::Nested(address))
+                                }
+                                Err(_) => return Err("이 문단 스타일의 정의를 변경할 수 없습니다."),
+                            }
                         }
                         Err(_) => return Err("이 문단 스타일의 정의를 변경할 수 없습니다."),
                     },
@@ -376,6 +383,10 @@ impl WindowState {
                 Owner::Body => String::new(),
                 Owner::Header(_) => "1구역 홀수 쪽 머리말 · ".to_owned(),
                 Owner::Footnote(page, note) => format!("{}쪽 본문 {}문단 각주 · ", page + 1, note.address.anchor.index + 1),
+                Owner::Nested(address) => {
+                    let [outer, leaf] = address.path.as_slice() else { return Err("중첩 셀의 위치를 확인할 수 없습니다."); };
+                    format!("바깥 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · ", outer.row + 1, outer.column + 1, leaf.row + 1, leaf.column + 1)
+                }
             };
             let label = |alignment| format!("{scope_label}{name} (#{id}) · {}", style_alignment_label(alignment));
             let approved = crate::model_dialog::confirm_style_alignment(hwnd, &label(current), &label(alignment))
@@ -398,6 +409,7 @@ impl WindowState {
                 Owner::Body => preview.set_plain_body_style_alignment(version, id, shape, alignment),
                 Owner::Header(header) => preview.set_header_style_alignment(version, header, id, shape, alignment),
                 Owner::Footnote(page, footnote) => preview.set_footnote_style_alignment(version, page, footnote, alignment),
+                Owner::Nested(address) => preview.set_nested_style_alignment(version, &address, id, shape, alignment),
             };
             match edited {
                 Ok(true) => preview.show_notice("문단 스타일 정의의 정렬을 변경했습니다."),

@@ -563,6 +563,20 @@ impl DocumentEngine for RhwpWrap {
         doc.move_paragraph_style(from, to).map_err(edit_error)
     }
 
+    fn nested_leaf_style_alignment(
+        &self, document: &Document, address: &crate::NestedCellAddress, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), DocumentError> {
+        document.nested_leaf_style_alignment(&engine_nested_cell(address), id)
+            .map(|(shape, value)| (shape, app_paragraph_alignment(value))).map_err(edit_error)
+    }
+
+    fn set_nested_leaf_style_alignment(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, id: u8, shape: u16, value: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        document.set_nested_leaf_style_alignment(&engine_nested_cell(address), id, shape, engine_paragraph_alignment(value))
+            .map_err(edit_error)
+    }
+
     fn plain_body_style_alignment(&self, document: &Document, id: u8) -> Result<(u16, ParagraphAlignment), DocumentError> {
         document.plain_body_style_alignment(id)
             .map(|(shape, alignment)| (shape, app_paragraph_alignment(alignment)))

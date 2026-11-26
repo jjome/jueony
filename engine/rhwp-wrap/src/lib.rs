@@ -2074,7 +2074,8 @@ impl Document {
     }
 
     /// Inserts a blank repeating heading before the first body row of a verified
-    /// one-page 4×2 table with two repeating headings and explicit row heights.
+    /// one-page table with explicit row heights: 4×2 with two repeating headings,
+    /// or 5×3 with three repeating headings.
     pub fn insert_last_repeated_title_row(
         &mut self, table: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {

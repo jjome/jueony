@@ -53,6 +53,9 @@ impl SimpleRowReview {
 
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, insertion: RowInsertion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
+        let heading_rows = if insertion.is_title() {
+            editor.table_pagination(version, cell.table).map_err(document_error)?.header_rows
+        } else { 0 };
         let row = match insertion {
             RowInsertion::BelowSelection => cell.row.checked_add(1).ok_or(AgentEditError::InvalidRange)?,
             RowInsertion::BeforeFirstRepeatedTableBodyRow | RowInsertion::InsideVerticalMerge => cell.row,
@@ -64,8 +67,8 @@ impl SimpleRowReview {
             }
             RowInsertion::AfterLastRepeatedTitleRow => {
                 let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
-                if page != 0 || cell.column >= 2 || cell.paragraph != 0 || !options.repeat_header
-                    || options.header_rows != 2 || cell.row != options.header_rows
+                if page != 0 || cell.column >= heading_rows || cell.paragraph != 0 || !options.repeat_header
+                    || !matches!(heading_rows, 2 | 3) || cell.row != heading_rows
                 {
                     return Err(AgentEditError::ProtectedRange);
                 }
@@ -95,7 +98,7 @@ impl SimpleRowReview {
             insertion.apply(copy, version, cell.table, row)
         }, |copy, version, path| {
             if insertion.is_title() {
-                if !copy.table_pagination(version, cell.table).is_ok_and(|option| option.repeat_header && option.header_rows == 3) {
+                if !copy.table_pagination(version, cell.table).is_ok_and(|option| option.repeat_header && option.header_rows == heading_rows + 1) {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 let layout = copy.page_layout(version, 0..1).map_err(document_error)?;
@@ -141,13 +144,13 @@ impl SimpleRowReview {
                 RowInsertion::BeforeFirstRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
                     let location = if insertion == RowInsertion::AfterLastRepeatedTitleRow { "마지막 제목과 첫 본문 사이에" } else { "맨 위에" };
                     let height = title_height.ok_or(AgentEditError::PreflightReadback)?;
-                    format!("{location} 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 3행\r\n기존 제목과 본문 보존 · 원본 파일 유지")
+                    format!("{location} 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 {}행\r\n기존 제목과 본문 보존 · 원본 파일 유지", heading_rows + 1)
                 }
             },
             changed: 1,
         };
         if insertion.is_title() {
-            review.before.push_str("\r\n반복 제목 2행 · 본문 2행");
+            review.before.push_str(&format!("\r\n반복 제목 {heading_rows}행 · 본문 2행"));
         }
         if let Some(height) = vertical {
             let (merged, added) = proposed_heights.ok_or(AgentEditError::PreflightReadback)?;

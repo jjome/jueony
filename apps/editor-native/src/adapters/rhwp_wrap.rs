@@ -839,8 +839,8 @@ impl DocumentEngine for RhwpWrap {
         table_row_dimensions(document.insert_first_repeated_title_row(engine_table(table)))
     }
 
-    fn insert_last_repeated_title_row(&self, document: &mut Document, table: TableAddress) -> Result<TableDimensions, DocumentError> {
-        table_row_dimensions(document.insert_last_repeated_title_row(engine_table(table)))
+    fn insert_last_repeated_title_row(&self, document: &mut Document, table: TableAddress) -> Result<(u16, TableDimensions), DocumentError> {
+        document.insert_last_repeated_title_row(engine_table(table)).map(|row| (row.inserted_row, TableDimensions { rows: row.rows, columns: row.columns })).map_err(table_structure_error)
     }
 
     fn insert_simple_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {

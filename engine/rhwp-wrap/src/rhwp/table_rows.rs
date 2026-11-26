@@ -697,19 +697,21 @@ impl EngineDocument {
     pub(crate) fn insert_last_repeated_title_row(
         &mut self, address: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_repeated_title_row(address, 2)
+        self.insert_repeated_title_row(address, self.table_pagination(address)?.header_rows)
     }
 
     fn insert_repeated_title_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        let headings = if index == 0 { 2 } else { index };
+        let supported = matches!((index, table.row_count, table.col_count), (0 | 2, 4, 2) | (3, 5, 3));
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
-            || (table.row_count, table.col_count) != (4, 2) || self.core.page_count() != 1
+            || !supported || self.core.page_count() != 1
             || self.core.document().sections.len() != 1
-            || !self.is_repeated_first_body_row(address, 2, table)
+            || !self.is_repeated_first_body_row(address, headings, table)
             || table.cells.iter().any(Cell::editable_in_form)
-            || table.cells.iter().enumerate().any(|(index, cell)| cell.is_header != (index < 4))
+            || table.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
             || table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height)
         {
             return Err(TableStructureError::UnsupportedContent);
@@ -766,7 +768,7 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = inserted_title.then(|| flat_title_bands(&self.core, address, 4, 2))
+        let title_layout = inserted_title.then(|| flat_title_bands(&self.core, address, old_table.row_count, columns))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
@@ -799,10 +801,10 @@ impl EngineDocument {
                 return Err(EditDocumentError::EditFailed);
             }
             if let Some((before, old_bands)) = &title_layout {
-                if table.cells.iter().enumerate().any(|(index, cell)| cell.is_header != (index < 6)) {
+                if table.cells.iter().any(|cell| cell.is_header != (cell.row < if index == 0 { 3 } else { index + 1 })) {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
-                let (after, new_bands) = flat_title_bands(core, address, 5, 2)?;
+                let (after, new_bands) = flat_title_bands(core, address, rows, columns)?;
                 let split = usize::from(index) * usize::from(columns);
                 let added = old_bands[split];
                 let same = |a: f64, b: f64| (a - b).abs() < 0.02;
@@ -812,11 +814,11 @@ impl EngineDocument {
                         !same(old.x, new.x) || !same(old.y, new.y)
                             || !same(old.width, new.width) || !same(old.height, new.height)
                     })
-                    || old_bands[split..split + 2].iter().zip(&new_bands[split..split + 2]).any(|(old, new)| {
+                    || old_bands[split..split + usize::from(columns)].iter().zip(&new_bands[split..split + usize::from(columns)]).any(|(old, new)| {
                         !same(old.x, new.x) || !same(old.y, new.y)
                             || !same(old.width, new.width) || !same(old.height, new.height)
                     })
-                    || old_bands[split..].iter().zip(&new_bands[split + 2..]).any(|(old, new)| {
+                    || old_bands[split..].iter().zip(&new_bands[split + usize::from(columns)..]).any(|(old, new)| {
                         !same(old.x, new.x) || !same(old.width, new.width) || !same(old.height, new.height)
                             || !same(old.y + added.height, new.y)
                     })
@@ -2111,6 +2113,60 @@ mod tests {
     #[test]
     fn trailing_title_insertion_round_trips_and_preserves_survivors() {
         title_insertion_round_trips(true);
+    }
+
+    #[test]
+    fn trailing_title_insertion_three_headings_and_columns() {
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        sample.core.create_table_native(0, 0, 0, 5, 3).unwrap();
+        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+        for index in 0..15 {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0,
+                &format!("셀{index}")).unwrap();
+        }
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        let heights = [2600, 2700, 2800, 2900, 3000];
+        table.common.height = heights.iter().sum();
+        if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+            raw.copy_from_slice(&table.common.height.to_le_bytes());
+        }
+        table.repeat_header = true;
+        table.page_break = TablePageBreak::RowBreak;
+        for cell in &mut table.cells {
+            cell.set_header(cell.row < 3);
+            cell.height = heights[usize::from(cell.row)];
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            assert_eq!(doc.insert_first_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(doc.insert_repeated_first_body_row(address, 3), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            let receipt = doc.insert_last_repeated_title_row(address).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (3, 6, 3));
+            let edited = doc.encode(format).unwrap();
+            let reopened = EngineDocument::open(&edited).unwrap();
+            assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 4);
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2600, 2700, 2800, 2900, 2900, 3000]);
+            for (index, cell) in table.cells.iter().enumerate() {
+                assert_eq!(cell.is_header, cell.row < 4);
+                let expected = if cell.row == 3 { String::new() } else {
+                    format!("셀{}", index - if cell.row > 3 { 3 } else { 0 })
+                };
+                assert_eq!(cell.paragraphs[0].text, expected);
+            }
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+            doc.core.set_cell_properties_native(0, 0, address.control, 2, r#"{"cellProtect":true}"#).unwrap();
+            let protected = doc.encode(format).unwrap();
+            assert_eq!(doc.insert_last_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), protected);
+        }
     }
 
     fn title_insertion_round_trips(trailing: bool) {

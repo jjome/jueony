@@ -1415,10 +1415,10 @@ impl<E: DocumentEngine> Editing<E> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, dimensions) = self.record_change(document, |engine, document| {
+        let (version, (inserted_row, dimensions)) = self.record_change(document, |engine, document| {
             engine.insert_last_repeated_title_row(document, table)
         })?;
-        Ok(TableRowReceipt { version, table, inserted_row: 2, dimensions })
+        Ok(TableRowReceipt { version, table, inserted_row, dimensions })
     }
 
     pub(crate) fn insert_simple_table_row_with_recording<P>(

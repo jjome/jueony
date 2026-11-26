@@ -833,7 +833,7 @@ pub(crate) trait DocumentEngine {
 
     fn insert_last_repeated_title_row(
         &self, _: &mut Self::Document, _: TableAddress,
-    ) -> Result<TableDimensions, DocumentError> {
+    ) -> Result<(u16, TableDimensions), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

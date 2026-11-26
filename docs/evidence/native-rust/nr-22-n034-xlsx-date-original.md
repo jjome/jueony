@@ -9,3 +9,14 @@
 ```powershell
 cargo test --locked --offline -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native excel_builtin_date_display_remains_bound_to_the_serial_cell -- --test-threads=1 --nocapture
 ```
+
+## 재사용 캐시의 Windows 실행
+
+Rust 1.93.1 Windows GNU와 공식 패치 256개 엔진 `2d33cc40da36477e`의 기존 배포 라이브러리 `libjueony_editor_native-06b64668fe29fb52.rlib`를 읽기 전용 재사용했다. 배포 영수증의 소스는 `035377f54c8a857992cfcb07060d5c0ed75fd1b6`이고 Cargo.lock 해시가 일치했다. 그 기준과 `4a9c0fdbc` 사이의 XLSX 판독기·일시 참조·업무 저장소·합성 fixture를 `git diff --exit-code`로 대조해 차이 없음을 확인했다.
+
+전체 앱 대신 기존 `excel_fixture.rs`와 `ExcelReference::attach_linked` → `cite_cell` → `bind_original` → `ExcelOriginal::open`을 사용하는 독립 시험을 `rustc --test --emit=metadata`로 타입 검사하고 소형 실행 파일만 링크했다. `build/nr22-n034-date-original/probe.exe --nocapture --test-threads=1`에서 1건 통과, 실패 0건. 두 날짜 체계 모두 B12의 원시 저장값 61과 A12의 날짜 표시를 대조하고, 원본 열기와 승인 소비가 성공한 뒤 동일 바이트의 별도 파일로 교체하자 기존 원본 열기가 거절됐다. 원본 및 대체본 바이트는 보존됐다.
+
+- 독립 하니스 `build/nr22-n034-date-original/probe.rs` SHA-256 `DA8DD34FCF06EC90EAFD255372F4305FECC04842BF9AF2C992419D87B1BB9A27`.
+- 실행 로그 `build/nr22-n034-date-original/test.log` SHA-256 `1C57F243A9E99C7A864E2DBDCDB30C397B97BC7899D34D5D988391CD5B72FC49`.
+
+앱 시험의 `Sources::search` 및 HWND를 포함한 전체 표적은 이번에 타입 검사하거나 실행하지 않았다. 위 실행은 추가 단언과 같은 공개 원본 포트의 근거다.

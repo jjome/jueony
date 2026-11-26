@@ -16,6 +16,7 @@ pub(crate) struct SubdivisionSelection {
     scope: Option<SubdivisionScope>,
     owner: SplitPrimaryTarget,
     caret: CellTextPosition,
+    format: DocumentFormat,
 }
 
 pub(crate) struct SubdivisionTarget {
@@ -36,6 +37,15 @@ impl SubdivisionTarget {
         }
         Self::capture_dimensions(editor, target, page, rows, columns, None)
     }
+
+    pub(crate) fn capture_hwp_1x2(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: SubdivisionScope,
+    ) -> Result<Self, AgentEditError> {
+        let selection = SubdivisionSelection::capture_in_format(editor, target, page, Some(scope), DocumentFormat::Hwp)?;
+        Ok(Self { selection, rows: 1, columns: 2 })
+    }
+
+    pub(crate) fn format(&self) -> DocumentFormat { self.selection.format }
 
     pub(crate) fn capture_thirds(
         editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
@@ -82,7 +92,7 @@ impl SubdivisionTarget {
 
     pub(crate) fn check_supported(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
         let cell = self.selection.caret.paragraph;
-        preflight_document(editor, version, DocumentFormat::Hwpx,
+        preflight_document(editor, version, self.format(),
             |copy, version| copy.subdivide_body_cell(version, cell, self.rows, self.columns).map_err(document_error),
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             |before, version, after, reopened| {
@@ -102,19 +112,26 @@ impl SubdivisionSelection {
     pub(crate) fn capture(
         editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: Option<SubdivisionScope>,
     ) -> Result<Self, AgentEditError> {
+        Self::capture_in_format(editor, target, page, scope, DocumentFormat::Hwpx)
+    }
+
+    fn capture_in_format(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
+        scope: Option<SubdivisionScope>, format: DocumentFormat,
+    ) -> Result<Self, AgentEditError> {
         let (version, caret) = target;
-        let owner = SplitPrimaryTarget::seal(editor, version, page, caret.paragraph, DocumentFormat::Hwpx)?;
+        let owner = SplitPrimaryTarget::seal(editor, version, page, caret.paragraph, format)?;
         if scope.is_some() {
             owner.verify_writable_source()?;
         }
-        Ok(Self { owner, caret, scope })
+        Ok(Self { owner, caret, scope, format })
     }
 
     fn verify(&self, editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32) -> Result<(), AgentEditError> {
         if target.1 != self.caret {
             return Err(AgentEditError::ChangedContext);
         }
-        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), DocumentFormat::Hwpx)?;
+        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), self.format)?;
         if self.scope.is_some() {
             self.owner.verify_writable_source()?;
         }
@@ -135,6 +152,7 @@ impl SubdivisionReview {
 }
 
 impl ApprovedSubdivision {
+    pub(crate) fn format(&self) -> DocumentFormat { self.0.format() }
     pub(crate) fn checked_dimensions(
         self, editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
     ) -> Result<(u16, u16), AgentEditError> {

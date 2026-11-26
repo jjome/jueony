@@ -3356,10 +3356,28 @@ impl Preview {
     }
 
     pub(crate) fn body_cell_subdivision_target(&self) -> Option<(DocumentVersion, CellTextPosition)> {
+        self.subdivision_target_in_format(DocumentFormat::Hwpx)
+    }
+
+    fn subdivision_target_in_format(&self, format: DocumentFormat) -> Option<(DocumentVersion, CellTextPosition)> {
         let focus = self.cell_focus?;
-        (self.preferred_format() == DocumentFormat::Hwpx && focus.anchor.is_none()
-            && focus.caret.paragraph.paragraph == 0)
+        (self.preferred_format() == format && focus.anchor.is_none() && focus.caret.paragraph.paragraph == 0)
             .then_some((self.version, focus.caret))
+    }
+
+    pub(crate) fn capture_hwp_subdivision(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope, preflight: bool,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = self.subdivision_target_in_format(DocumentFormat::Hwp).ok_or(AgentEditError::ProtectedRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        if self.file_path().is_none() {
+            return Err(AgentEditError::SourceUnavailable);
+        }
+        let sealed = crate::agent_review::SubdivisionTarget::capture_hwp_1x2(&self.editor, target, page, scope)?;
+        if preflight {
+            sealed.check_supported(&self.editor, self.version)?;
+        }
+        Ok(sealed)
     }
 
     pub(crate) fn capture_agent_subdivision(&self, rows: u16, columns: u16) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
@@ -3413,7 +3431,7 @@ impl Preview {
     pub(crate) fn verify_agent_subdivision_target(
         &self, sealed: &crate::agent_review::SubdivisionTarget,
     ) -> Result<(), AgentEditError> {
-        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let target = self.subdivision_target_in_format(sealed.format()).ok_or(AgentEditError::ChangedContext)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         sealed.verify(&self.editor, target, page)
     }
@@ -3421,22 +3439,34 @@ impl Preview {
     pub(crate) fn propose_agent_subdivision(
         &self, sealed: crate::agent_review::SubdivisionTarget, calls: Option<&[crate::agent_review::SubdivisionCall]>,
     ) -> Result<(crate::agent_review::SubdivisionReview, crate::agent_review::AgentReviewText), AgentEditError> {
-        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let target = self.subdivision_target_in_format(sealed.format()).ok_or(AgentEditError::ChangedContext)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         sealed.propose(&self.editor, target, page, calls)
     }
 
     pub(crate) fn apply_agent_subdivision(&mut self, approved: crate::agent_review::ApprovedSubdivision) -> Result<(), AgentEditError> {
-        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let target = self.subdivision_target_in_format(approved.format()).ok_or(AgentEditError::ChangedContext)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         let (rows, columns) = approved.checked_dimensions(&self.editor, target, page)?;
         self.subdivide_selected_body_cell(target, rows, columns).map_err(AgentEditError::Engine)
     }
 
+    pub(crate) fn apply_manual_hwp_subdivision(
+        &mut self, sealed: &crate::agent_review::SubdivisionTarget,
+    ) -> Result<(), AgentEditError> {
+        self.verify_agent_subdivision_target(sealed)?;
+        let target = self.subdivision_target_in_format(DocumentFormat::Hwp).ok_or(AgentEditError::ChangedContext)?;
+        self.subdivide_selected_body_cell(target, 1, 2).map_err(AgentEditError::Engine)
+    }
+
     pub(crate) fn subdivide_selected_body_cell(
         &mut self, target: (DocumentVersion, CellTextPosition), rows: u16, columns: u16,
     ) -> Result<(), DocumentError> {
-        if self.body_cell_subdivision_target() != Some(target) {
+        let format = self.preferred_format();
+        if format == DocumentFormat::Hwp && (rows, columns) != (1, 2) {
+            return Err(DocumentError::Unsupported);
+        }
+        if self.subdivision_target_in_format(format) != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.subdivide_body_cell(target.0, target.1.paragraph, rows, columns)?;

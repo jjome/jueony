@@ -112,6 +112,9 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
+        if self.preview.borrow().preferred_format() == jueony_editor_native::DocumentFormat::Hwp {
+            return self.run_hwp_cell_subdivision(hwnd);
+        }
         let target = self.preview.borrow().body_cell_subdivision_target();
         let Some(target) = target else {
             return self.set_notice(hwnd, "HWPX 본문의 비병합 셀에 캐럿을 놓으세요.");
@@ -136,6 +139,36 @@ impl WindowState {
             Ok(()) => preview.show_notice("선택한 셀을 나눴습니다."),
             Err(DocumentError::StaleVersion) => preview.show_notice("선택한 셀이 변경되었습니다."),
             Err(_) => preview.show_notice("선택한 표 또는 셀은 이 분할을 지원하지 않습니다."),
+        });
+    }
+
+    fn run_hwp_cell_subdivision(&self, hwnd: HWND) {
+        let Some(scope) = self.subdivision_thirds_scope() else {
+            return self.set_notice(hwnd, "편집 가능한 HWP 문서 탭에서 셀을 선택하세요.");
+        };
+        let sealed = self.preview.borrow().capture_hwp_subdivision(scope.clone(), false);
+        let Ok(sealed) = sealed else {
+            return self.set_notice(hwnd, "HWP 본문의 비병합 셀에 캐럿을 놓으세요.");
+        };
+        self.file_prompt.set(true);
+        let choice = crate::story_dialog::edit_single_line(hwnd, "셀 행·열 분할",
+            "이 HWP 셀은 1x2 분할을 선택할 수 있습니다.", "");
+        self.file_prompt.set(false);
+        unsafe { let _ = SetFocus(Some(hwnd)); }
+        let choice = match choice {
+            Ok(Some(choice)) => choice,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if parse_manual_subdivision(&choice) != Some((1, 2)) {
+            return self.set_notice(hwnd, "HWP에서는 1x2를 입력하세요.");
+        }
+        if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
+            return self.set_notice(hwnd, "선택한 셀 또는 업무가 변경되었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_manual_hwp_subdivision(&sealed) {
+            Ok(()) => preview.show_notice("선택한 셀을 나눴습니다."),
+            Err(error) => preview.show_notice(error.to_string()),
         });
     }
 

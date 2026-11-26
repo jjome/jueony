@@ -20,26 +20,40 @@ impl EngineDocument {
         let section = &document.sections[address.anchor.section];
         let table_count = section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
             .filter(|control| matches!(control, super::Control::Table(_))).count();
-        if self.opened_format != Some(DocumentFormat::Hwpx) || document.sections.len() != 1
+        let hwp = self.opened_format == Some(DocumentFormat::Hwp);
+        if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
+            || (hwp && (rows, columns) != (1, 2)) || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
-            || table_count != 1 || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+            || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
+            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
                 .any(|control| matches!(control, super::Control::ColumnDef(columns) if columns.column_count > 1))
             || !simple_table_anchor(&self.core, address) || !supports_simple_table(source)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
         {
             return Err(UnsupportedContent);
         }
+        let hwp_proof = if hwp {
+            Some(HwpSubdivisionProof::capture(&self.core, address, row, column)?)
+        } else {
+            None
+        };
         let index = source.cell_index_at(row, column).ok_or(InvalidRange)?;
         let cell = &source.cells[index];
         if (cell.row, cell.col) != (row, column) || cell.paragraphs.len() != 1
+            || (hwp && !cell.raw_list_extra.is_empty() && !(cell.raw_list_extra.len() == 13
+                && cell.raw_list_extra[..4] == cell.width.to_le_bytes()
+                && cell.raw_list_extra[4..].iter().all(|&byte| byte == 0)))
             || i64::from(cell.width / u32::from(columns)) < 200.max(i64::from(cell.padding.left) + i64::from(cell.padding.right) + 1)
-            || i64::from(cell.height / u32::from(rows)) < 200.max(i64::from(cell.padding.top) + i64::from(cell.padding.bottom) + 1)
+            // HWP 1×2 leaves the row track unchanged. Its stored minimum can exclude
+            // the text height, which is checked against the visible cell below.
+            || (!hwp && i64::from(cell.height / u32::from(rows))
+                < 200.max(i64::from(cell.padding.top) + i64::from(cell.padding.bottom) + 1))
         {
             return Err(UnsupportedContent);
         }
         let bounded_grid = matches!((rows, columns), (2, 3) | (3, 2 | 3));
-        let retained = (rows == 3 || bounded_grid).then_some((row, column, cell.paragraphs[0].text.as_str()));
-        let before_frame = subdivision_frame(&self.core, address, source, retained, bounded_grid)?;
+        let retained = (hwp || rows == 3 || bounded_grid).then_some((row, column, cell.paragraphs[0].text.as_str()));
+        let before_frame = subdivision_frame(&self.core, address, source, retained, hwp || bounded_grid)?;
         let before = source.clone();
         let mut expected = copy_section_model(section);
         take_table(&mut expected, address).ok_or(InvalidRange)?;
@@ -51,8 +65,8 @@ impl EngineDocument {
             let document = core.document();
             let after = body_table(core, address).ok_or(EditFailed)?;
             if document_resource_state(document) != resources || core.page_count() != 1
-                || subdivision_frame(core, address, after, retained, bounded_grid)? != before_frame
-                || !matches_division(&before, after, index, rows, columns)
+                || subdivision_frame(core, address, after, retained, hwp || bounded_grid)? != before_frame
+                || !matches_division(&before, after, index, rows, columns, hwp)
             {
                 return Err(UnsupportedContent);
             }
@@ -65,6 +79,9 @@ impl EngineDocument {
             }
             if section_model_digest(&expected) != section_model_digest(&actual) {
                 return Err(EditFailed);
+            }
+            if let Some(proof) = &hwp_proof {
+                proof.verify(core, address, row, column)?;
             }
             Ok(())
         })
@@ -123,7 +140,7 @@ fn subdivision_frame(
     Ok((unit(bounds.x), unit(bounds.y), unit(bounds.width), unit(bounds.height)))
 }
 
-fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, columns: u16) -> bool {
+fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, columns: u16, hwp: bool) -> bool {
     let source = &before.cells[index];
     if (after.row_count, after.col_count) != (before.row_count + rows - 1, before.col_count + columns - 1)
         || after.cells.len() != before.cells.len() + usize::from(rows * columns) - 1
@@ -151,6 +168,10 @@ fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, colu
             let Some(actual) = at(source.row + row, source.col + column) else { return false };
             let mut expected = if (row, column) == (0, 0) { source.clone() }
                 else { Cell::new_from_template(source.col + column, source.row + row, width, height, source) };
+            // HWP LIST_HEADER keeps a cached width in its standard zero-tailed extension.
+            if hwp && expected.raw_list_extra.get(..4) == Some(source.width.to_le_bytes().as_slice()) {
+                expected.raw_list_extra[..4].copy_from_slice(&width.to_le_bytes());
+            }
             (expected.width, expected.height) = (width, height);
             if expected.paragraphs.len() != actual.paragraphs.len() { return false; }
             for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
@@ -169,4 +190,133 @@ fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, colu
         .map(|row| expected.cells.iter().filter(|cell| cell.row == row).count() as i16).collect();
     expected.rebuild_grid();
     record_digest(&expected) == record_digest(after)
+}
+
+type RawRecord = (u16, u16, Vec<u8>);
+type VisibleBox = [i64; 4];
+
+#[derive(PartialEq, Eq, Default)]
+struct HwpSubdivisionLayout {
+    tables: Vec<VisibleBox>,
+    cells: Vec<(u16, u16, VisibleBox)>,
+    text: Vec<(String, VisibleBox, Option<u32>, Option<u16>)>,
+}
+
+struct HwpSubdivisionProof {
+    table_ordinal: usize,
+    untouched: Vec<RawRecord>,
+    caret: (u32, u32, u32),
+    layout: HwpSubdivisionLayout,
+}
+
+impl HwpSubdivisionProof {
+    fn capture(core: &DocumentCore, address: TableAddress, row: u16, column: u16) -> Result<Self, EditDocumentError> {
+        use super::Control;
+        use EditDocumentError::UnsupportedContent;
+        let section = &core.document().sections[address.anchor.section];
+        let mut tables = Vec::new();
+        for (paragraph, host) in section.paragraphs.iter().enumerate() {
+            for (control, model) in host.controls.iter().enumerate() {
+                if let Control::Table(table) = model {
+                    let owner = TableAddress { anchor: crate::BodyParagraph { paragraph, ..address.anchor }, control };
+                    if !supports_simple_table(table) || !simple_table_anchor(core, owner)
+                        || !complete_grid_on_one_page(core, owner, table.row_count, table.col_count,
+                            &table.cells.iter().map(|cell| (cell.row, cell.col)).collect::<Vec<_>>())?
+                    {
+                        return Err(UnsupportedContent);
+                    }
+                    tables.push(owner);
+                }
+            }
+        }
+        let table_ordinal = tables.iter().position(|&owner| owner == address).ok_or(UnsupportedContent)?;
+        Ok(Self {
+            table_ordinal,
+            untouched: hwp_records_outside_table(section, table_ordinal)?,
+            caret: hwp_caret(core),
+            layout: hwp_subdivision_layout(core, address, row, column, false)?,
+        })
+    }
+
+    fn verify(&self, core: &DocumentCore, address: TableAddress, row: u16, column: u16) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+        if !output.content_loss().is_empty() || hwp_caret(core) != self.caret
+            || hwp_subdivision_layout(core, address, row, column, true)? != self.layout
+        {
+            return Err(UnsupportedContent);
+        }
+        let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+        let section = &saved.core.document().sections[address.anchor.section];
+        if saved.opened_format != Some(DocumentFormat::Hwp) || saved.core.page_count() != 1
+            || hwp_caret(&saved.core) != self.caret
+            || hwp_records_outside_table(section, self.table_ordinal)? != self.untouched
+            || !raw_section_can_rebuild(section, &copy_section_model(section))
+            || section_model_digest(section) != section_model_digest(&core.document().sections[address.anchor.section])
+            || document_resource_state(saved.core.document()) != document_resource_state(core.document())
+        {
+            return Err(UnsupportedContent);
+        }
+        super::table_rows::verify_split_page(core, &saved)
+    }
+}
+
+fn hwp_caret(core: &DocumentCore) -> (u32, u32, u32) {
+    let p = &core.document().doc_properties;
+    (p.caret_list_id, p.caret_para_id, p.caret_char_pos)
+}
+
+fn hwp_records_outside_table(
+    section: &::rhwp::model::document::Section, ordinal: usize,
+) -> Result<Vec<RawRecord>, EditDocumentError> {
+    use ::rhwp::parser::{record::Record, tags::{HWPTAG_CTRL_HEADER, HWPTAG_TABLE}};
+    use EditDocumentError::UnsupportedContent;
+    let records = Record::read_all(section.raw_stream.as_deref().ok_or(UnsupportedContent)?)
+        .map_err(|_| UnsupportedContent)?;
+    let (table, record) = records.iter().enumerate().filter(|(_, record)| record.tag_id == HWPTAG_TABLE)
+        .nth(ordinal).ok_or(UnsupportedContent)?;
+    let start = (0..table).rev().find(|&i| records[i].level < record.level).ok_or(UnsupportedContent)?;
+    let header = &records[start];
+    if header.tag_id != HWPTAG_CTRL_HEADER {
+        return Err(UnsupportedContent);
+    }
+    let end = (table + 1..records.len()).find(|&i| records[i].level <= header.level).unwrap_or(records.len());
+    // Keep the control header itself as well as every record outside this table.
+    Ok(records.into_iter().enumerate().filter(|(i, _)| *i <= start || *i >= end)
+        .map(|(_, rec)| (rec.tag_id, rec.level, rec.data)).collect())
+}
+
+fn hwp_subdivision_layout(
+    core: &DocumentCore, address: TableAddress, row: u16, column: u16, divided: bool,
+) -> Result<HwpSubdivisionLayout, EditDocumentError> {
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+    fn visit(node: &RenderNode, address: TableAddress, row: u16, column: u16, divided: bool,
+        target: bool, out: &mut HwpSubdivisionLayout) {
+        if !node.visible || node.editor_only { return; }
+        let b = node.bbox;
+        let bounds = [b.x, b.y, b.width, b.height].map(|v| (v * 75.0).round() as i64);
+        let mut target = target;
+        match &node.node_type {
+            RenderNodeType::Table(table) => {
+                out.tables.push(bounds);
+                target = table.section_index == Some(address.anchor.section)
+                    && table.para_index == Some(address.anchor.paragraph) && table.control_index == Some(address.control);
+            }
+            RenderNodeType::TableCell(cell) if target => {
+                let before_column = cell.col - u16::from(divided && cell.col > column);
+                if (cell.row, before_column) != (row, column) {
+                    out.cells.push((cell.row, before_column, bounds));
+                }
+            }
+            RenderNodeType::TextRun(run) if !run.text.is_empty() => {
+                out.text.push((run.text.clone(), bounds, run.char_shape_id, run.para_shape_id));
+            }
+            _ => {}
+        }
+        for child in &node.children { visit(child, address, row, column, divided, target, out); }
+    }
+    let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
+    let mut result = HwpSubdivisionLayout::default();
+    visit(&tree.root, address, row, column, divided, false, &mut result);
+    Ok(result)
 }

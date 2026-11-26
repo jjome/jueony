@@ -55,3 +55,29 @@ fn saved_provider_initialization_keeps_other_slots_and_dispatches() {
     }
     assert_released();
 }
+
+#[test]
+#[ignore = "requires isolated Windows localhost"]
+fn compatible_local_rejects_tool_reply_without_sending_credentials() {
+    use super::openai_compatible::OpenAiCompatibleLoopback;
+
+    let _gate = NETWORK_TEST.lock().unwrap();
+    let (port, server) = mock(|request, mut stream| {
+        assert_eq!(request.line, "POST /v1/chat/completions HTTP/1.1");
+        assert!(request.authorization.is_none());
+        assert!(request.anthropic_key.is_none());
+        assert!(request.google_key.is_none());
+        assert!(!request.legacy_clova_auth);
+        assert_eq!(request.body, json!({"model":"synthetic-local", "stream":false,
+            "messages":[{"role":"user","content":"합성 확인"}]}));
+        reply(&mut stream, "200 OK", "", br#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"not accepted","tool_calls":[{}]}}]}"#).unwrap();
+    });
+    let selection = ModelSelection::openai_compatible_loopback("synthetic-local".into(), port.try_into().unwrap()).unwrap();
+    assert_eq!(selection.destination(), format!("http://127.0.0.1:{port}/v1/chat/completions"));
+    let approval = NetworkConsent::from_user_approval(&selection);
+    let request = GenerationRequest { selection: &selection, prompt: "합성 확인", consent: Some(&approval) };
+    let result = OpenAiCompatibleLoopback::generate(request, None, &Cancellation::default(), TIMEOUT);
+    server.join().unwrap();
+    assert_eq!(result.unwrap_err(), ModelFailure::InvalidResponse);
+    assert_released();
+}

@@ -325,6 +325,26 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn read_nested_top_caption_end_target(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<&str, DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.read_nested_top_caption_for_end_edit(target.version, target.page, &target.address)
+    }
+
+    pub(crate) fn apply_nested_top_caption_end(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+        source: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        if self.read_nested_top_caption_end_target(&target, workspace, thread)? != source {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.change_nested_top_caption_end(target.version, target.page, &target.address, source, replacement)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
     pub(crate) fn read_positioned_nested_caption_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
         direction: jueony_editor_native::NestedCaptionDirection,

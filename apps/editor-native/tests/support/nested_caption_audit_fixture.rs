@@ -5,7 +5,7 @@ pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
 }
 
 pub fn nested_side_caption(side: &str, gap: u32, split: bool) -> Vec<u8> {
-    nested_caption(side, gap, split, false, false)
+    nested_caption(side, gap, split, false, false, "Nested proof")
 }
 
 pub fn nested_centered_top_caption() -> Vec<u8> {
@@ -13,14 +13,18 @@ pub fn nested_centered_top_caption() -> Vec<u8> {
 }
 
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
-    nested_caption(side, 0, false, true, false)
+    nested_caption(side, 0, false, true, false, "Nested proof")
 }
 
 pub fn nested_caption_twins(side: &str) -> Vec<u8> {
-    nested_caption(side, 0, false, matches!(side, "TOP" | "BOTTOM"), true)
+    nested_caption(side, 0, false, matches!(side, "TOP" | "BOTTOM"), true, "Nested proof")
 }
 
-fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool) -> Vec<u8> {
+pub fn nested_top_emoji_caption() -> Vec<u8> {
+    nested_caption("TOP", 0, false, true, false, "Nested 🍎proof")
+}
+
+fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool, text: &str) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -50,7 +54,7 @@ fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool
         let outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let before = nested.first_element_child().unwrap().range().start;
-        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>Nested proof</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
+        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
         let mut edits = Vec::new();
         if twins {
             let row = outer.children().find(|node| node.tag_name().name() == "tr").unwrap();

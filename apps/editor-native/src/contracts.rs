@@ -419,6 +419,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn read_nested_top_caption_for_end_edit<'a>(
+        &self, _document: &'a Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn change_nested_top_caption_end(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+        _source: &str, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn read_positioned_nested_caption<'a>(
         &self, _document: &'a Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {

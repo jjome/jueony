@@ -47,6 +47,12 @@ pub enum NestedCaptionDirection {
     Right,
 }
 
+/// The narrow manual edit adds or removes one trailing ASCII letter.
+pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
+    let letter = |suffix: &str| matches!(suffix.as_bytes(), [letter] if letter.is_ascii_alphabetic());
+    replacement.strip_prefix(source).is_some_and(letter) || source.strip_prefix(replacement).is_some_and(letter)
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CellPathStep {
     pub control: usize,
@@ -2417,6 +2423,16 @@ impl Document {
         &self, page: u32, address: &NestedCellAddress, direction: NestedCaptionDirection,
     ) -> Result<&str, EditDocumentError> {
         self.inner.read_positioned_nested_caption(page, address, direction)
+    }
+
+    pub fn read_nested_top_caption_for_end_edit(&self, page: u32, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
+        self.inner.read_nested_top_caption_for_end_edit(page, address)
+    }
+
+    pub fn change_nested_top_caption_end(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.change_nested_top_caption_end(page, address, source, replacement)
     }
 
     pub fn delete_cell_word(

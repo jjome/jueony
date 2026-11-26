@@ -1929,6 +1929,19 @@ impl Jueony {
         self.host.replace_positioned_nested_caption(version, page, address, source, replacement, direction)
     }
 
+    pub fn read_nested_top_caption_for_end_edit(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.read_nested_top_caption_for_end_edit(version, page, address)
+    }
+
+    pub fn change_nested_top_caption_end(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_nested_top_caption_end(version, page, address, source, replacement)
+    }
+
     pub fn read_positioned_nested_caption(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
         direction: crate::NestedCaptionDirection,

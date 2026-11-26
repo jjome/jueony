@@ -94,6 +94,8 @@ pub use model::{
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
 pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
+pub use rhwp_wrap::is_nested_caption_end_change;
+
 pub use rhwp_wrap::{NestedCaptionDirection, NestedVerticalCaption};
 pub use rhwp_wrap::ParagraphOutline;
 pub use rhwp_wrap::{BasicNumbering, BasicNumberingPattern};

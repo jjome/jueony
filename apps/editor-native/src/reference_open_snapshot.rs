@@ -31,6 +31,15 @@ pub struct OpenReferenceSelection {
     citation: Citation,
 }
 
+/// Exactly two explicitly chosen, distinct file-bound editors in one request.
+pub struct OpenReferencePair {
+    active: OpenReferenceSnapshot,
+    parked: OpenReferenceSnapshot,
+    active_first: bool,
+}
+
+pub type OpenReferenceView<'a> = (u64, &'a Jueony, DocumentVersion);
+
 impl OpenReferenceSnapshot {
     /// The caller must use the active tab and its workspace stamp. A different
     /// path is inapplicable. An invalid matching source must never fall back.
@@ -129,14 +138,75 @@ impl OpenReferenceSelection {
         tab: u64, editor: &Jueony, version: DocumentVersion, model: &'a ModelSelection,
     ) -> io::Result<ReferenceTransferData<'a>> {
         let _hold = self.snapshot.verify(store, tab, editor, version)?;
-        let data = approval.into_data(&self.snapshot.index, Some(self.snapshot.workspace), model)
-            .map_err(io::Error::other)?;
-        let [approved] = data.entries() else { return Err(changed()) };
-        if approved.location != self.citation.location() || approved.bytes != self.citation.bytes() {
+        approved_citation(&self.snapshot, &self.citation, approval, model)
+    }
+}
+
+impl OpenReferencePair {
+    pub fn new(active: OpenReferenceSnapshot, parked: OpenReferenceSnapshot, active_first: bool) -> io::Result<Self> {
+        if active.profile != parked.profile || active.workspace != parked.workspace
+            || active.revision != parked.revision || active.folder != parked.folder
+            || active.tab == parked.tab || Arc::ptr_eq(&active.editor, &parked.editor)
+            || active.identity == parked.identity || active.canonical == parked.canonical
+        {
             return Err(changed());
         }
-        Ok(data)
+        Ok(Self { active, parked, active_first })
     }
+
+    pub fn tabs(&self) -> (u64, u64) {
+        (self.active.tab, self.parked.tab)
+    }
+
+    pub fn ordered_sources(&self) -> [(bool, &OpenReferenceSnapshot); 2] {
+        let active = (true, &self.active);
+        let parked = (false, &self.parked);
+        if self.active_first { [active, parked] } else { [parked, active] }
+    }
+
+    pub fn verify(
+        &self, store: &mut WorkspaceStore, active: OpenReferenceView<'_>, parked: OpenReferenceView<'_>,
+    ) -> io::Result<[LinkedDocumentHold; 2]> {
+        let first = self.active.verify(store, active.0, active.1, active.2)?;
+        let second = self.parked.verify(store, parked.0, parked.1, parked.2)?;
+        Ok([first, second])
+    }
+
+    fn source(&self, citation: &Citation) -> io::Result<&OpenReferenceSnapshot> {
+        if self.active.preview(citation).is_ok() { return Ok(&self.active); }
+        self.parked.preview(citation)?;
+        Ok(&self.parked)
+    }
+
+    pub fn preview(&self, citation: &Citation) -> io::Result<&str> {
+        self.source(citation)?.preview(citation)
+    }
+
+    pub fn review(&self, model: &ModelSelection, citation: &Citation) -> io::Result<ReferenceTransferReview> {
+        let source = self.source(citation)?;
+        ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(citation))
+            .map_err(io::Error::other)
+    }
+
+    pub fn consume_approval<'a>(
+        &'a self, citation: &Citation, approval: ApprovedReferenceTransfer, store: &mut WorkspaceStore,
+        active: OpenReferenceView<'_>, parked: OpenReferenceView<'_>, model: &'a ModelSelection,
+    ) -> io::Result<ReferenceTransferData<'a>> {
+        let _holds = self.verify(store, active, parked)?;
+        approved_citation(self.source(citation)?, citation, approval, model)
+    }
+}
+
+fn approved_citation<'a>(
+    snapshot: &'a OpenReferenceSnapshot, citation: &Citation,
+    approval: ApprovedReferenceTransfer, model: &'a ModelSelection,
+) -> io::Result<ReferenceTransferData<'a>> {
+    let data = approval.into_data(&snapshot.index, Some(snapshot.workspace), model).map_err(io::Error::other)?;
+    let [approved] = data.entries() else { return Err(changed()) };
+    if approved.location != citation.location() || approved.bytes != citation.bytes() {
+        return Err(changed());
+    }
+    Ok(data)
 }
 
 fn check_scope(store: &mut WorkspaceStore, profile: &std::path::Path, workspace: WorkspaceId, revision: u64) -> io::Result<()> {

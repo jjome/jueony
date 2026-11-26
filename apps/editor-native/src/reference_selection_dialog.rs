@@ -6,7 +6,7 @@ use jueony_editor_native::{
     pdf_reference::PopplerPdfExtractor,
     temporary_references::{ExcelCitation, ExcelOriginal, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError, MAX_MATCHES},
-    reference_open_snapshot::OpenReferenceSnapshot,
+    reference_open_snapshot::{OpenReferencePair, OpenReferenceSnapshot},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
@@ -136,7 +136,15 @@ type OpenSetVerify<'a> = dyn Fn(
 pub(crate) struct OpenTabAccess<'a> {
     pub(crate) capture: &'a OpenTabCapture<'a>,
     pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
+    pub(crate) capture_pair: &'a OpenPairCapture<'a>,
+    pub(crate) verify_pair: &'a OpenPairVerify<'a>,
 }
+
+type OpenPairCapture<'a> = dyn Fn(
+    &mut WorkspaceStore, WorkspaceId, u64, FolderId, [&FolderRelativePath; 2],
+) -> std::io::Result<Option<OpenReferencePair>> + 'a;
+type OpenPairVerify<'a> = dyn Fn(&mut WorkspaceStore, &OpenReferencePair)
+    -> std::io::Result<[jueony_editor_native::workspaces::LinkedDocumentHold; 2]> + 'a;
 
 pub(crate) fn select_workspace_citation_with_open_tab(
     owner: HWND,
@@ -194,6 +202,14 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         return linked_file::select(owner, store, workspace, revision, &browser.selected_registered.into_inner());
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
+    if let Some(access) = access
+        && let [first, second] = paths.as_slice()
+        && paths.iter().all(|path| path_format(path.as_path()).is_some())
+        && let Some(pair) = (access.capture_pair)(store, workspace, revision, folder, [first, second])
+            .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?
+    {
+        return select_dirty_pair(owner, store, pair, access.verify_pair);
+    }
     if let Some(access) = access
         && let [path] = paths.as_slice()
         && let Some(snapshot) = (access.capture)(store, workspace, revision, folder, path)
@@ -354,6 +370,45 @@ fn supported_mixed_selection<'a>(mut paths: impl Iterator<Item = &'a Path>) -> b
     paths.try_fold(0, |count, path| {
         (count < 64 && (path_format(path).is_some() || is_excel(path))).then_some(count + 1)
     }).is_some()
+}
+
+fn select_dirty_pair(
+    owner: HWND, store: &mut WorkspaceStore, pair: OpenReferencePair, verify: &OpenPairVerify<'_>,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Windows, WrongFormat};
+    let store = RefCell::new(store);
+    let find = |query: &str, _| {
+        let _holds = verify(&mut store.borrow_mut(), &pair).map_err(|error| error.to_string())?;
+        let mut rows = Vec::new();
+        let mut more = false;
+        for (active, source) in pair.ordered_sources() {
+            let matches = source.find(query).map_err(|error| error.to_string())?;
+            more |= matches.has_more;
+            let label = if active { "활성 열린 문서" } else { "비활성 열린 문서" };
+            rows.extend(matches.citations.into_iter().map(|citation| (
+                format!("{label} · {} · {}", display_path(source.relative_path().as_path()), citation_location(&citation)),
+                SearchCitation::Native(citation),
+            )));
+        }
+        more |= rows.len() > MAX_MATCHES;
+        rows.truncate(MAX_MATCHES);
+        Ok((rows, more, 0))
+    };
+    let preview = |hit: &SearchCitation| {
+        let SearchCitation::Native(citation) = hit else { return Err(WrongFormat.to_string()) };
+        let _holds = verify(&mut store.borrow_mut(), &pair).map_err(|error| error.to_string())?;
+        pair.preview(citation).map(str::to_owned).map_err(|error| error.to_string())
+    };
+    match search_citation(owner, 2, false, false, Some(&find), &preview, None, None)? {
+        Some(SearchCitation::Native(citation)) => {
+            let _holds = verify(&mut store.borrow_mut(), &pair)
+                .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?;
+            pair.preview(&citation).map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?;
+            Ok(Some(SelectedReference::OpenPair { pair, citation }))
+        }
+        Some(SearchCitation::Office(_)) => Err(WrongFormat),
+        None => Ok(None),
+    }
 }
 
 fn select_open_set(

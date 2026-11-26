@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use jueony_editor_native::reference_open_snapshot::{OpenReferencePair, OpenReferenceView};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -1729,11 +1730,68 @@ impl WindowState {
             self.verify_open_reference_set(store, snapshot, workspace, folder, closed)
         };
         let dirty = self.preview.borrow().dirty_version() == Some(version);
+        let capture_pair = |store: &mut WorkspaceStore, workspace, revision, folder, paths: [&_; 2]| {
+            if !dirty { return Ok(None); }
+            let tabs = self.tabs.borrow();
+            let Some(tabs) = tabs.as_ref() else { return Ok(None) };
+            let session = &tabs.session;
+            let mut dirty_parked = session.entries().iter().filter_map(|entry| {
+                let parked = session.parked_preview(entry.id)?;
+                Some((entry.id, parked, parked.dirty_version()?, parked.file_path()?))
+            });
+            let Some((parked_tab, parked, parked_version, parked_path)) = dirty_parked.next() else { return Ok(None) };
+            if dirty_parked.next().is_some() { return Ok(None); }
+            let (opened, parked_selection, active_first) = if let Some(active) = capture(store, workspace, revision, folder, paths[0])? {
+                (active, paths[1], true)
+            } else if let Some(active) = capture(store, workspace, revision, folder, paths[1])? {
+                (active, paths[0], false)
+            } else {
+                return Ok(None);
+            };
+            if !self.reference_tab_is_owned(parked_tab, parked, store, workspace) {
+                return Err(std::io::Error::other("비활성 참고 탭의 업무 또는 문서가 바뀌었습니다."));
+            }
+            let parked = jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
+                store, workspace, revision, folder, parked_selection, parked_tab.get(),
+                parked.reference_editor(), parked_version, parked_path,
+            )?;
+            parked.map(|parked| OpenReferencePair::new(opened, parked, active_first)).transpose()
+        };
+        let verify_pair = |store: &mut WorkspaceStore, pair: &OpenReferencePair| {
+            self.with_dirty_reference_pair(pair, |active, parked| pair.verify(store, active, parked))
+        };
         let access = crate::reference_selection_dialog::OpenTabAccess {
             capture: &capture,
             verify_set: dirty.then_some(&verify),
+            capture_pair: &capture_pair,
+            verify_pair: &verify_pair,
         };
         open_reference_source_with_tab(hwnd, Some(&access))
+    }
+
+    fn with_dirty_reference_pair<T>(
+        &self, pair: &OpenReferencePair,
+        action: impl FnOnce(OpenReferenceView<'_>, OpenReferenceView<'_>) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let changed = || std::io::Error::other("선택한 열린 참고 탭이 닫혔거나 문서가 바뀌었습니다.");
+        let (active_tab, parked_tab) = pair.tabs();
+        if self.active_document_tab().map(|tab| tab.get()) != Some(active_tab) { return Err(changed()); }
+        let active = self.preview.borrow();
+        let tabs = self.tabs.borrow();
+        let session = &tabs.as_ref().ok_or_else(changed)?.session;
+        let parked_id = crate::document_tabs::DocumentTabId::new(parked_tab).ok_or_else(changed)?;
+        let parked = session.parked_preview(parked_id).ok_or_else(changed)?;
+        if session.entries().iter().any(|entry| entry.id != parked_id
+            && session.parked_preview(entry.id).is_some_and(|other| {
+                other.file_path().is_some() && other.dirty_version().is_some()
+            }))
+        {
+            return Err(changed());
+        }
+        action(
+            (active_tab, active.reference_editor(), active.dirty_version().ok_or_else(changed)?),
+            (parked_tab, parked.reference_editor(), parked.dirty_version().ok_or_else(changed)?),
+        )
     }
 
     fn verify_open_reference_set(
@@ -1797,6 +1855,18 @@ impl WindowState {
     fn approve_reference_request(
         &self, hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
     ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
+        if let SelectedReference::OpenPair { pair, citation } = source {
+            if !matches!(model.provider(), ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_)) {
+                return Err("열린 문서 인용을 지원하는 모델을 선택하세요.".into());
+            }
+            self.with_dirty_reference_pair(pair, |active, parked| pair.verify(store, active, parked))?;
+            let review = pair.review(model, citation)?;
+            let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(self.with_dirty_reference_pair(pair, |active, parked| {
+                pair.consume_approval(citation, approved, store, active, parked, model)
+                    .map(ModelReferenceData::from_approved)
+            })?));
+        }
         if let SelectedReference::ClosedWithOpenTab { source, opened } = source {
             use crate::reference_approval::{WorkspaceCitationOrigin, check_reference_source, review_native};
             let WorkspaceCitationOrigin::Folder(folder, path) = &source.origin else {
@@ -2022,7 +2092,7 @@ impl WindowState {
         } else {
             None
         };
-        let mut chat = if matches!(source.as_ref(), Some((_, SelectedReference::OpenTab(_) | SelectedReference::ClosedWithOpenTab { .. }))) {
+        let mut chat = if matches!(source.as_ref(), Some((_, SelectedReference::OpenTab(_) | SelectedReference::OpenPair { .. } | SelectedReference::ClosedWithOpenTab { .. }))) {
             reference_chat
         } else {
             match WorkspaceSession::model_context(workspace_session_fixture()) {
@@ -7939,7 +8009,7 @@ fn approve_reference_request(
     use crate::reference_approval::{review_native, review_temporary};
 
     match source {
-        SelectedReference::OpenTab(_) | SelectedReference::ClosedWithOpenTab { .. } => Err("열린 문서 인용의 탭을 확인할 수 없습니다.".into()),
+        SelectedReference::OpenTab(_) | SelectedReference::OpenPair { .. } | SelectedReference::ClosedWithOpenTab { .. } => Err("열린 문서 인용의 탭을 확인할 수 없습니다.".into()),
         SelectedReference::Native(source) => review_native(store, source, model, |review| {
             confirm_reference_transfer(hwnd, review)
         }),

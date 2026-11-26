@@ -69,6 +69,7 @@ pub fn drive_refresh_and_cancel<T>(
     REFRESH.set(Some((Box::new(replace), refreshed_query)));
     let result = drive_reference(owner, scenario, || false, invoke);
     REFRESH.take();
+    REFRESH_PENDING.set(false);
     result
 }
 
@@ -134,6 +135,7 @@ thread_local! {
     static FILE_INPUT: Cell<Option<Box<dyn FnOnce(HWND)>>> = const { Cell::new(None) };
     static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
+    static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
     static REFRESH: Cell<Option<(Box<dyn FnOnce() -> bool>, &'static str)>> = const { Cell::new(None) };
 }
 
@@ -169,6 +171,14 @@ fn row_text(list: HWND, index: usize) -> Option<String> {
 fn put_query(dialog: HWND, value: &str) -> bool {
     let query: Vec<_> = value.encode_utf16().chain([0]).collect();
     unsafe { SetDlgItemTextW(dialog, 107, PCWSTR(query.as_ptr())) }.is_ok()
+}
+
+fn arm_search_poll(dialog: HWND) -> bool {
+    if unsafe { SetTimer(Some(dialog), SEARCH_POLL, 25, Some(poll_search)) } == 0 {
+        return false;
+    }
+    SEARCH_DEADLINE.set(Some(Instant::now() + Duration::from_secs(5)));
+    true
 }
 
 unsafe extern "system" fn poll_search(dialog: HWND, _: u32, timer: usize, _: u32) {
@@ -216,11 +226,7 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             }
             command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
             if BACKGROUND_SEARCH.get() {
-                if unsafe { SetTimer(Some(dialog), SEARCH_POLL, 25, Some(poll_search)) } == 0 {
-                    return false;
-                }
-                SEARCH_DEADLINE.set(Some(Instant::now() + Duration::from_secs(5)));
-                return true;
+                return arm_search_poll(dialog);
             }
         }
         let matches = control(dialog, 109);
@@ -287,16 +293,30 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
             return true;
         }
+        if REFRESH_PENDING.replace(false) {
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, IDCANCEL.0, 0);
+            return true;
+        }
         if let Some((replace, refreshed_query)) = REFRESH.take() {
             use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
             if !replace() {
+                eprintln!("source replacement failed after the initial result was published");
                 return false;
             }
             command(dialog, IDOK.0, 0);
             if !text(control(dialog, 110)).is_empty()
                 || unsafe { IsWindowEnabled(control(dialog, IDOK.0)) }.as_bool()
                 || !put_query(dialog, refreshed_query) {
+                eprintln!("late citation was not cleared or the refreshed query could not be set");
                 return false;
+            }
+            if BACKGROUND_SEARCH.get() {
+                DRIVE.with_borrow_mut(|driver| driver.as_mut().unwrap().0.needle = refreshed_query);
+                REFRESH_PENDING.set(true);
+                println!("stale selection rejected, waiting for {refreshed_query} search");
+                command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
+                return arm_search_poll(dialog);
             }
             command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
             if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != 1

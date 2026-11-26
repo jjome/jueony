@@ -281,11 +281,16 @@ fn native_linked_reference_refresh_dispatch() {
             insufficient_status: None, needle: "ORIGINAL", label: "sample.hwpx",
             location: "1구역 본문 1번째 문단", excluded: &[],
         };
-        let (_, visited) = pdf_driver::drive_refresh_and_cancel(owner, scenario,
-            move || std::fs::write(path, replacement).is_ok(), "REPLACED",
-            || menu(owner, MenuCommand::ModelWithReference));
+        let (source_path, expected_bytes) = (path.clone(), replacement.clone());
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::drive_refresh_and_cancel(owner, scenario,
+                move || std::fs::write(path, replacement).is_ok(), "REPLACED",
+                || menu(owner, MenuCommand::ModelWithReference))
+        });
         assert_eq!(visited, 2);
         assert!(!window.state.model_session.has_request());
+        assert!(!window.state.model_session.has_review());
+        assert_eq!(std::fs::read(source_path).unwrap(), expected_bytes);
         assert!(observed.try_recv().is_err());
         FIXTURE.take();
         println!("Win32 linked source: stale selection refused, new excerpt displayed, cancellation dispatched nothing");

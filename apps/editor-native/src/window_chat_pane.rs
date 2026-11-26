@@ -314,6 +314,14 @@ impl WindowState {
                     }
                 }
             } else {
+                // Width suppression can hide a splitter that still owns mouse capture.
+                if let Some(drag) = self.chat_pane.drag.take() {
+                    self.chat_pane.drag_width_snapshot.take();
+                    self.chat_pane.width.set(drag.saved);
+                }
+                if unsafe { GetCapture() } == controls.splitter {
+                    let _ = unsafe { ReleaseCapture() };
+                }
                 self.return_focus_from_chat(owner, controls);
                 for window in [controls.splitter, controls.transcript] {
                     unsafe { let _ = ShowWindow(window, SW_HIDE); }
@@ -813,6 +821,64 @@ mod tests {
             SendMessageW(owner, WM_DPICHANGED, Some(WPARAM(dpi | (dpi << 16))),
                 Some(LPARAM(&suggested as *const RECT as isize)));
         }
+    }
+
+    #[test]
+    fn n023_narrow_dpi_releases_hidden_chat_splitter_capture() {
+        window_tabs_test::on_worker_desktop("n023_narrow_dpi_releases_hidden_chat_splitter_capture", || {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let workspace = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            WorkspaceStore::open(&workspace).unwrap()
+                .apply(WorkspaceCommand::CreateWorkspace { name: "합성 좁은 창".into() }).unwrap();
+            let width_file = profile.ensure().unwrap().join(WIDTH_FILE);
+            std::fs::write(&width_file, b"360\n").unwrap();
+            let window = Window::create().unwrap();
+            let (owner, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile);
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetActiveWindow(owner);
+            }
+            resize(owner, 1100);
+            unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::WorkspaceNavigationPane as usize)), None); }
+            menu(owner);
+            let splitter = state.chat_pane.controls.get().unwrap().splitter;
+            let version = state.preview.borrow().document_version();
+            for dpi in [96, 144, 192] {
+                TEST_WINDOW_DPI.set(Some((owner, dpi)));
+                resize(owner, 1100);
+                send_current_dpi(owner);
+                assert!(state.document_client_left(owner) > 0);
+                assert!(unsafe { IsWindowVisible(splitter) }.as_bool());
+                key(owner, VK_F6.0);
+                assert_eq!(unsafe { GetFocus() }, splitter);
+                let send = |message, x: i16| unsafe {
+                    SendMessageW(splitter, message, Some(WPARAM(1)), Some(LPARAM(x as u16 as isize)));
+                };
+                send(WM_LBUTTONDOWN, 12);
+                assert_eq!(unsafe { GetCapture() }, splitter);
+                send(WM_MOUSEMOVE, 12 - scale(40, dpi) as i16);
+                assert!(state.chat_pane.width.get() > 360);
+                resize(owner, 700);
+                assert!(state.document_client_left(owner) > 0);
+                assert!(!unsafe { IsWindowVisible(splitter) }.as_bool());
+                assert_ne!(unsafe { GetCapture() }, splitter);
+                assert_eq!(unsafe { GetFocus() }, owner);
+                assert!(state.chat_pane.drag.get().is_none());
+                send(WM_LBUTTONUP, 12);
+                assert_eq!(std::fs::read(&width_file).unwrap(), b"360\n");
+                resize(owner, 1100);
+                assert!(unsafe { IsWindowVisible(splitter) }.as_bool());
+                assert_eq!(state.chat_pane.width.get(), 360);
+                key(owner, VK_F6.0);
+                assert_eq!(unsafe { GetFocus() }, splitter);
+                key(splitter, VK_ESCAPE.0);
+                assert_eq!(unsafe { GetFocus() }, owner);
+                assert_eq!(state.preview.borrow().document_version(), version);
+            }
+            TEST_WINDOW_DPI.take();
+        });
     }
 
     #[test]

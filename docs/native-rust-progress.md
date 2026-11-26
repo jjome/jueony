@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 70.7%** · 기능별 실행 작업 완료 174/246 · 부분 67
+**전체 구현 완료율 71.1%** · 기능별 실행 작업 완료 175/246 · 부분 66
 
-검증 84/246 · 부분 156 · Agent 70/121 · 부분 20
+검증 85/246 · 부분 155 · Agent 70/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 9 | 11/21 · 부분 10 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 5/25 · 부분 20 | 4/25 · 부분 20 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 6/25 · 부분 19 | 5/25 · 부분 19 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -642,7 +642,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [최신 격리 데스크톱 생성 거절](evidence/native-rust/nr-17-n044-06b76286-sharing-crash.md) · [이전 양형식 공유 잠금·강제 종료·재열기](evidence/native-rust/nr-17-n044-sharing-denial-crash.md) · [복구 후보 순서](evidence/native-rust/nr-17-n044-recovery-order.md) |
 | [R05](<features/16-architecture-and-validation.md#r05>) 파일 저장과 복구 유스케이스 분리 | [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R06](<features/16-architecture-and-validation.md#r06>) 업무와 채팅 모델 및 저장 Port 분리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [업무 채팅 동시 저장의 버전 경계](evidence/native-rust/r06-stale-workspace-chat-save.md) |
-| [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [두 프로세스의 보기 저장과 오류](evidence/native-rust/r08-view-settings-boundary.md) · [시작·문서·채팅 보기의 소유 및 오래된 창 표시 설정 게시 경계](evidence/native-rust/r08-view-settings-concurrency-audit.md) · [두 격리 창의 채팅 표시·집중 보기 CAS와 기존 형식·손상 보존](evidence/native-rust/r08-chat-pane-view-conflict.md) · [실제 Win32 분리 막대의 지연된 폭 저장 충돌 재현](evidence/native-rust/r08-chat-pane-width-stale-drag.md) |
+| [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ☑ 완료 | ☑ 완료 | — | [두 프로세스의 보기 저장과 오류](evidence/native-rust/r08-view-settings-boundary.md) · [시작·문서·채팅 보기의 소유 및 오래된 창 표시 설정 게시 경계](evidence/native-rust/r08-view-settings-concurrency-audit.md) · [두 격리 창의 채팅 표시·집중 보기 CAS와 기존 형식·손상 보존](evidence/native-rust/r08-chat-pane-view-conflict.md) · [실제 Win32 분리 막대의 지연된 폭 저장 충돌 재현](evidence/native-rust/r08-chat-pane-width-stale-drag.md) · [Win32 패널 폭 동시 저장·취소·손상 보존·재시작 2건](evidence/native-rust/r08-chat-pane-width-stale-drag.md) · [업무 창 구분선 복원과 저장 경계](evidence/native-rust/nr-16-g014-workspace-split-reopen.md) |
 | [R14](<features/16-architecture-and-validation.md#r14>) 기존 상태와 자격증명 호환 최종 검수 | [NR-18](#nr-18) · [NR-20](#nr-20) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [구형 업무 가져오기](evidence/native-rust/nr-18-legacy-profile-import.md) · [구형 반복 치환 정의 가져오기](evidence/native-rust/nr-18-r14-legacy-macros.md) |
 | [R09](<features/16-architecture-and-validation.md#r09>) 모델 연결과 제공자 adapter 경계 분리 | [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | — | [채팅별 모델 저장 및 전송 재확인](evidence/native-rust/nr-20-chat-model-settings.md) · [Windows 채팅 모델과 도구 승인](evidence/native-rust/nr-20-nr-21-win32-integration.md) |
 | [R10](<features/16-architecture-and-validation.md#r10>) Agent 실행과 context 조립 분리 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | — | [전송과 검토 수명 경계](evidence/native-rust/nr-21-r10-agent-context-boundary.md) |

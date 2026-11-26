@@ -1771,6 +1771,14 @@ impl Host {
         self.editing.section_columns(self.current_document(version)?, section)
     }
 
+    pub(crate) fn set_section_columns_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_columns_with_recording(doc, version, section, count, gap, publish)
+    }
+
     pub(crate) fn set_section_columns(
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

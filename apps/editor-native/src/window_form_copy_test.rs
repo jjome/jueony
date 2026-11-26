@@ -56,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -3090,5 +3090,127 @@ fn section_line_numbers_macro_records_replays_and_rolls_back() {
         run(false, None, None);
         assert_eq!(revision(), initial);
         set_macro_test_input(None);
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn fixed_columns_macro_replays_both_directions_and_formats() {
+    use jueony_editor_native::{PageLength, TextPosition, macro_replay::DocumentMacro};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    on_test_desktop("FixedColumnsMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&records).unwrap();
+        let window = Window::create().unwrap();
+        let current = || window.state.preview.borrow().body_insertion().unwrap();
+        let columns = || window.state.preview.borrow().section_columns_at(current()).unwrap();
+        let undo = || window.state.preview.borrow_mut().restore_history(false);
+        let run = |record, approval| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 1511 } else { 1514 })]);
+            if let Some(approve) = approval {
+                steps.push_back(("구역 단 전환 기록 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let mut editor = jueony_editor_native::open();
+        let empty = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let second = Paragraph { section: 1, index: 0 };
+        let text = "일반 본문 조판 ".repeat(30);
+        let body = editor.replace_text(ReplaceText {
+            version: empty, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &format!("{text}다음 구역"),
+        }).unwrap();
+        let seed = editor.insert_section_break(body, TextPosition { paragraph: first, byte: text.len() }).unwrap().version;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for from_two in [false, true] {
+                let workspace_name = format!("{extension}-{from_two}");
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &workspace_name }).unwrap() else { panic!("workspace") };
+                let name = "a-columns";
+                store.save(workspace, name, "old", "new").unwrap();
+                let mut legacy = DocumentMacro::default();
+                legacy.add_replacement("old", "new").unwrap();
+                store.insert_recording(workspace, "z-legacy", &legacy).unwrap();
+                let record_path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+                let previous = std::fs::read(&record_path).unwrap();
+                let seed_bytes = editor.encode_document(seed, format).unwrap();
+                let input_version = editor.open_document(&seed_bytes).unwrap();
+                let input_version = if from_two {
+                    editor.set_section_columns(input_version, 0, 2, PageLength(1200)).unwrap()
+                } else { input_version };
+                let source = scratch.path().join(format!("source-{from_two}.{extension}"));
+                let original_bytes = editor.encode_document(input_version, format).unwrap();
+                std::fs::write(&source, &original_bytes).unwrap();
+                let original = editor.open_document(&original_bytes).unwrap();
+                let old_layout = editor.page_layout(original, 0..2).unwrap();
+                assert_eq!(old_layout.total_pages, 2);
+                let preserved_paper = editor.section_page_setup(original, 0).unwrap();
+                window.state.open_document_path(window.hwnd, source.clone());
+                let started = current();
+                let original_columns = columns();
+                let desired = if from_two { (1, PageLength(0)) } else { (2, PageLength(1200)) };
+
+                run(true, Some(false));
+                assert_eq!(current(), started);
+                REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+                run(true, Some(true));
+                assert_eq!(current(), started);
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(source.with_extension("original"), &source).unwrap();
+
+                let profile = profiles.clone();
+                BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                    WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                })));
+                run(true, Some(true));
+                assert_eq!(current(), started);
+                workspaces = WorkspaceStore::open(&profiles).unwrap();
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+                let gate = records.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+                let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+                run(true, Some(true));
+                drop(blocker);
+                assert_eq!(current(), started);
+                assert_eq!(std::fs::read(&record_path).unwrap(), previous);
+                undo();
+                assert_eq!(current(), started);
+
+                run(true, Some(true));
+                assert_eq!(current().0.revision, started.0.revision + 1);
+                assert_eq!(columns(), desired);
+                assert_eq!(store.load_recording(workspace, "z-legacy").unwrap(), Some(legacy));
+                let published = std::fs::read(&record_path).unwrap();
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 23);
+                let saved = scratch.path().join(format!("saved-{from_two}.{extension}"));
+                window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                let reopened = editor.open_file(saved).unwrap();
+                assert_eq!(editor.section_columns(reopened, 0), Ok(desired));
+                assert_eq!(editor.section_page_setup(reopened, 0), Ok(preserved_paper));
+                assert_eq!(editor.paragraph(reopened, first), Ok(text.as_str()));
+                assert_eq!(editor.paragraph(reopened, second), Ok("다음 구역"));
+                let layout = editor.page_layout(reopened, 0..2).unwrap();
+                assert_eq!(layout.total_pages, 2);
+                assert_eq!(layout.pages[1], old_layout.pages[1]);
+                assert_ne!(layout.pages[0].text, old_layout.pages[0].text);
+                undo();
+                assert_eq!(columns(), original_columns);
+                let undone = current();
+                undo();
+                assert_eq!(current(), undone);
+                run(false, Some(true));
+                assert_eq!(columns(), desired);
+                assert_eq!(std::fs::read(&record_path).unwrap(), published);
+                assert_eq!(std::fs::read(&source).unwrap(), original_bytes);
+            }
+        }
     });
 }

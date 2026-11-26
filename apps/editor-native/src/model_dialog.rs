@@ -238,6 +238,15 @@ pub(crate) fn confirm_section_line_numbers_macro(
     confirm_text_change(owner, "구역 줄 번호 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_fixed_columns_macro(
+    owner: HWND, section: usize, [before, after]: [(u8, jueony_editor_native::PageLength); 2],
+) -> Result<bool, ModelDialogError> {
+    let describe = |(count, gap): (u8, jueony_editor_native::PageLength)| {
+        format!("구역 {} · 동일 너비 {count}단\n간격 {} HWPUNIT", section + 1, gap.0)
+    };
+    confirm_text_change(owner, "구역 단 전환 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_section_tabs_macro(
     owner: HWND, section: usize, before: jueony_editor_native::PageLength, after: jueony_editor_native::PageLength,
 ) -> Result<bool, ModelDialogError> {

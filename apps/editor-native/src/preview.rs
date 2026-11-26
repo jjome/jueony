@@ -852,6 +852,39 @@ impl Preview {
         }
     }
 
+    pub(crate) fn preview_fixed_columns_macro(
+        &self, at: (DocumentVersion, TextPosition), saved: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionColumnsProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(at) {
+            return Err(ReplayError::ChangedSectionColumns);
+        }
+        let section = at.1.paragraph.section;
+        let format = self.preferred_format();
+        match saved {
+            Some(recipe) => recipe.preview_recorded_section_columns(&self.editor, at.0, section, format),
+            None => jueony_editor_native::macro_replay::SectionColumnsProposal::preview(&self.editor, at.0, section, format),
+        }
+    }
+
+    pub(crate) fn apply_fixed_columns_macro<P>(
+        &mut self, at: (DocumentVersion, TextPosition), approved: jueony_editor_native::macro_replay::ApprovedSectionColumns,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
+        if self.body_insertion().ok() != Some(at) || approved.section() != at.1.paragraph.section {
+            return Err(ReplayError::ChangedSectionColumns);
+        }
+        let updated = match publish {
+            Some(publish) => match approved.record(&mut self.editor, at.0, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, at.0)?,
+        };
+        self.cancel_pending_input();
+        self.refresh_formatted_body(updated);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn section_columns_at(
         &self, target: (DocumentVersion, TextPosition),
     ) -> Result<(u8, PageLength), DocumentError> {

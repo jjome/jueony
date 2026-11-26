@@ -2193,6 +2193,13 @@ impl Jueony {
     }
 
     /// Sets equal-width columns in one undoable edit.
+    pub(crate) fn set_section_columns_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_columns_with_recording(version, section, count, gap, publish)
+    }
+
     pub fn set_section_columns(
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

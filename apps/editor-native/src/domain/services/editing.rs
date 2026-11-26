@@ -2123,6 +2123,13 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_columns(&document.document, section)
     }
 
+    pub(crate) fn set_section_columns_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, count: u8, gap: PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| engine.set_section_columns(doc, section, count, gap), publish)
+    }
+
     pub(crate) fn set_section_columns(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

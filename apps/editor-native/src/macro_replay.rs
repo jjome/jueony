@@ -535,7 +535,7 @@ impl ApprovedParagraphStyle {
 }
 
 impl CellParagraphChange {
-    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+    fn request(&self, editor: &Jueony, version: DocumentVersion) -> Result<ReplaceCellText<'_>, ReplayError> {
         let anchor = editor.paragraph(version, self.target.table.anchor)
             .map_err(|error| ReplayError::Recipe(document_error(error)))?;
         let cell = editor.cell_paragraph(version, self.target)
@@ -547,11 +547,15 @@ impl CellParagraphChange {
         if cell_geometry(editor, version, self.target)? != geometry {
             return Err(ReplayError::ChangedCellGeometry);
         }
-        editor.replace_cell_text(ReplaceCellText {
+        Ok(ReplaceCellText {
             version,
             range: CellTextRange { paragraph: self.target, bytes: 0..self.before.len() },
             replacement: &self.after,
-        }).map(|receipt| receipt.version).map_err(|error| ReplayError::Recipe(document_error(error)))
+        })
+    }
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let request = self.request(editor, version)?;
+        editor.replace_cell_text(request).map(|receipt| receipt.version).map_err(document_error).map_err(ReplayError::Recipe)
     }
 }
 
@@ -591,6 +595,19 @@ impl CellParagraphProposal {
 pub struct ApprovedCellParagraph(CellParagraphProposal);
 
 impl ApprovedCellParagraph {
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion,
+        publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::ReplaceCellParagraph(self.0.change)] };
+        let [Command::ReplaceCellParagraph(change)] = recipe.commands.as_slice() else { unreachable!() };
+        let request = change.request(editor, version)?;
+        editor.replace_cell_text_with_recording(request, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+
     pub fn target(&self) -> CellParagraph {
         self.0.change.target
     }

@@ -4650,6 +4650,23 @@ impl Preview {
         recording.preview_recorded_cell(&self.editor, self.version, target)
     }
 
+    pub(crate) fn record_cell_macro<P>(
+        &mut self, approved: ApprovedCellParagraph, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<(), P>, ReplayError> {
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret;
+        if caret.paragraph != approved.target() {
+            return Err(ReplayError::ChangedCellText);
+        }
+        match approved.record(&mut self.editor, self.version, publish)? {
+            Ok(version) => {
+                self.cancel_pending_input();
+                self.publish_cell_caret(version, CellTextPosition { byte: 0, ..caret });
+                Ok(Ok(()))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
     pub(crate) fn apply_cell_macro(
         &mut self, approved: ApprovedCellParagraph,
     ) -> Result<DocumentMacro, ReplayError> {

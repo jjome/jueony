@@ -694,6 +694,17 @@ fn native_cell_recording_replays_in_both_formats_and_rejects_complex_cell() {
             window.state.open_document_path(window.hwnd, source.clone());
             click(false);
             let before = version();
+            let lock = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let blocker = std::os::windows::fs::OpenOptionsExt::share_mode(
+                std::fs::OpenOptions::new().write(true).create(true).truncate(false), 0,
+            ).open(lock).unwrap();
+            run(&[record_action, input, review(true)]);
+            drop(blocker);
+            assert_eq!(version(), before);
+            assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, "원본");
+            assert!(macros.load_recording(workspace, name).unwrap().is_none());
+            undo();
+            assert_eq!(version(), before);
             run(&[record_action, input, review(true)]);
             assert_eq!(version().revision, before.revision + 1);
             let saved_record = macros.load_recording(workspace, name).unwrap().unwrap();

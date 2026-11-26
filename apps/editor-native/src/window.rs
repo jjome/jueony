@@ -6019,6 +6019,9 @@ impl WindowState {
                 }
                 MacroLibraryAction::RunCell(index) => {
                     let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
+                    let expected = store.load_recording(workspace, definition.name())?;
+                    let tab = self.active_document_tab();
                     let input = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?;
                     let Some(input) = input else { return Ok(None) };
                     let proposal = self.preview.borrow().preview_cell_macro(&input.recipe, &input.variables)
@@ -6032,14 +6035,21 @@ impl WindowState {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
-                    let recording = self.preview.borrow_mut().apply_cell_macro(proposal.approve())
-                        .map_err(|_| "승인한 셀 변경을 적용하지 못했습니다.")?;
+                    if tab != self.active_document_tab() || !self.tsf.try_borrow().is_ok_and(|slot|
+                        slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready()))
+                        || window_tabs::document_protection(&self.tab_protection_store(), self.preview.borrow().file_path())
+                            != document_tab_session::TabProtection::Unprotected
+                    {
+                        return Ok(Some("문서 탭, 보호 또는 입력 상태가 바뀌어 적용하지 않았습니다."));
+                    }
+                    let result = self.preview.borrow_mut().record_cell_macro(proposal.approve(), |recording| {
+                        store.save_reviewed_recording(definition, expected.as_ref(), recording)
+                    }).map_err(|_| "승인한 셀 변경을 적용하지 못했습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록 저장 실패로 셀 변경을 되돌렸습니다."));
+                    }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    if store.save_recording(workspace, definition.name(), &recording).is_err() {
-                        return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
-                    }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
                 }
                 MacroLibraryAction::RunRecordedCell(index) => {

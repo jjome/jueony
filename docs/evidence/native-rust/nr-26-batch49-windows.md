@@ -34,3 +34,5 @@ Windows GNU `cargo check --release --locked --offline --jobs 1 --all-targets`는
 | N029 최초 실패 stderr | `674EE74B24648553EC8EB170CFFB2582142D2E8CBEE077AC066431355FF114C3` |
 
 48차 원시 결과와 e2b459cd ZIP을 포함한 보존 경로 3,435개 및 시료 24개의 전후 지문이 일치했다. ZIP SHA-256은 `E2C3394946669C297B74DFFFE7BD8F989A5EBF830FA12371AD15229D8ACC3703`. G113 신규 제품, G038 신규 중첩 증명, 50차 후보, 운영 설치, 실제 계정, 한글 2024 및 물리 장치는 이번 실행 범위 밖이다.
+
+감독 검수에서 위 지문의 동일한 `optional-docx-table-copy.exe`를 작업공간의 분리된 임시 폴더에서 `--test-threads=1`로 실행했다. 별표나 이름 필터 없이 DOCX 파일 시험 8개 전체를 실행해 모두 통과했다. 실행에는 2.81초가 걸렸다.

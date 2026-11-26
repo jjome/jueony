@@ -459,6 +459,84 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
     }
 }
 
+#[test]
+fn n021_endnote_end_and_shift_home_edit_in_both_formats() {
+    window_tabs_test::on_worker_desktop("n021_endnote_end_and_shift_home_edit_in_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        for (ext, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-body-endnote.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-body-endnote.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("original.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            for _ in "가😀나".chars() {
+                window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            let tab = state.active_document_tab();
+            let (version, address, original) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap();
+            let source = editor.open_document(bytes).unwrap();
+            let anchors = editor.body_notes(source, address.anchor).unwrap();
+            let sibling = anchors.iter().copied().find(|&other| other != address).unwrap();
+            let sibling_text = editor.body_note_text(source, sibling).unwrap().to_owned();
+            let body = editor.paragraph(source, address.anchor).unwrap().to_owned();
+            let position = editor.body_note_return_position(source, address).unwrap();
+            let end = original.encode_utf16().count();
+            let split = original.find('😀').unwrap() + '😀'.len_utf8();
+            let prefix_units = original[..split].encode_utf16().count();
+            assert!(prefix_units < end);
+            let first = original.chars().next().unwrap();
+            let expected = format!("{first}새{}", &original[split..]);
+            for (start, shift_home, input, accept, changed, selection) in [
+                (0, false, None, true, false, (end, end)),
+                (prefix_units, true, None, false, false, (prefix_units, 0)),
+                (prefix_units, true, Some((None, '새')), true, false, (prefix_units, 0)),
+                (prefix_units, true, Some((Some(first), '새')), true, true, (prefix_units, 0)),
+            ] {
+                NOTE_KEY_TRIAL.set(Some((shift_home, input)));
+                NOTE_HOME_FOCUSED.set(false);
+                assert_eq!(exercise_story_modal_selection(&window, MenuCommand::EditEndnote, Some((start, start)), accept), selection);
+                assert!(NOTE_HOME_FOCUSED.get());
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                assert_eq!(state.active_document_tab(), tab);
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
+                assert_eq!((snapshot.caret, snapshot.anchor), (position.byte, None));
+                let (current, owner, text) = preview.body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap();
+                assert_eq!(current.revision, version.revision + u64::from(changed));
+                assert_eq!(owner, address);
+                assert_eq!(text, if changed { &expected } else { &original }.as_str());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+            let output = scratch.path().join(format!("edited.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.body_note_text(saved, address).unwrap(), expected);
+            assert_eq!(editor.body_note_text(saved, sibling).unwrap(), sibling_text);
+            assert_eq!(editor.paragraph(saved, address.anchor).unwrap(), body);
+            assert_eq!(editor.body_note_return_position(saved, address).unwrap(), position);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            let (undone, owner, text) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap();
+            assert_eq!((owner, text), (address, original));
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, undone);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            println!("{ext}: End ACP {end}; Shift+Home {prefix_units} → 0; WM_CHAR, same-format reopen and one Undo");
+        }
+    });
+}
+
 const FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G032_SYNTHETIC_ROOT";
 const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view_restart_probe";
 
@@ -466,6 +544,7 @@ thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static TRACKED_REPLACEMENT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static NOTE_KEY_TRIAL: Cell<Option<(bool, Option<(Option<char>, char)>)>> = const { Cell::new(None) };
     static NOTE_HOME: Cell<bool> = const { Cell::new(false) };
     static NOTE_HOME_FOCUSED: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_OBSERVED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
@@ -510,6 +589,23 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
         NOTE_HOME_FOCUSED.set(unsafe { GetFocus() } == field);
         unsafe { SendMessageW(field, WM_KEYDOWN, Some(WPARAM(VK_HOME.0.into())), Some(LPARAM(1))); }
     }
+    let key_trial = NOTE_KEY_TRIAL.take();
+    if let Some((shift_home, _)) = key_trial {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_END, VK_HOME, VK_SHIFT};
+        NOTE_HOME_FOCUSED.set(unsafe { GetFocus() } == field);
+        let mut saved = [0; 256];
+        if unsafe { GetKeyboardState(&mut saved) }.is_ok() {
+            let mut modifiers = saved;
+            modifiers[VK_SHIFT.0 as usize] = if shift_home { 0x80 } else { 0 };
+            if unsafe { SetKeyboardState(&modifiers) }.is_ok() {
+                let key = if shift_home { VK_HOME } else { VK_END };
+                unsafe {
+                    SendMessageW(field, WM_KEYDOWN, Some(WPARAM(key.0.into())), Some(LPARAM(1)));
+                    let _ = SetKeyboardState(&saved);
+                }
+            }
+        }
+    }
     let mut start = 0u32;
     let mut end = 0u32;
     unsafe {
@@ -521,6 +617,12 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     let has_caret = unsafe { GetCaretPos(&mut caret) }.is_ok();
     let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
     NOTE_RANGE_OBSERVED.set(Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) }));
+    if let Some((true, Some((prefix, replacement)))) = key_trial {
+        use windows::Win32::UI::WindowsAndMessaging::WM_CHAR;
+        for character in prefix.into_iter().chain([replacement]) {
+            unsafe { SendMessageW(field, WM_CHAR, Some(WPARAM(character as usize)), Some(LPARAM(1))); }
+        }
+    }
     let decision = if STORY_SELECTION_APPLY.replace(false) { IDOK } else { IDCANCEL };
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(decision.0 as usize)), None); }
 }

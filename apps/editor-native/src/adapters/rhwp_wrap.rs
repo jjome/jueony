@@ -2402,6 +2402,13 @@ impl DocumentEngine for RhwpWrap {
         document.font_declarations(language).map_err(edit_error)
     }
 
+    fn add_verified_ttf_to_body_fonts(
+        &self, document: &mut Document, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.add_verified_ttf_to_body_fonts(range, names, confirmed_ttf).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn set_body_font_ids(&self, document: &mut Document, range: TextRange, font_ids: [u16; 7]) -> Result<bool, DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
         document.set_body_font_ids(range, font_ids).map(|result| result.changed).map_err(edit_error)

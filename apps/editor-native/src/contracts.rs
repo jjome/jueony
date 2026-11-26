@@ -1314,6 +1314,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn add_verified_ttf_to_body_fonts(
+        &self, _: &mut Self::Document, _: TextRange, _: [&str; 7], _: [bool; 7],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_body_font_ids(
         &self,
         _: &mut Self::Document,

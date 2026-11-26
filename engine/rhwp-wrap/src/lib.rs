@@ -2895,6 +2895,13 @@ impl Document {
         self.inner.is_plain_ttf_font(language, id)
     }
 
+    /// Apply confirmed representative fonts when one language lacks a plain TTF face.
+    pub fn add_verified_ttf_to_body_fonts(
+        &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.add_verified_ttf_to_body_fonts(range, names, confirmed_ttf)
+    }
+
     /// Apply existing font references without changing other character properties.
     pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_font_ids(range, font_ids)

@@ -109,11 +109,29 @@ impl Preview {
     }
 
     pub(crate) fn apply_representative_fonts(
-        &mut self, captured: BodyFontMenu, fonts: &RepresentativeFonts,
+        &mut self, captured: BodyFontMenu,
+        snapshot: &jueony_editor_native::view_preferences::representative_fonts::RepresentativeFontSnapshot,
     ) -> Result<(), DocumentError> {
         self.validate_font_selection(&captured)?;
-        let ids = fonts.resolve(|language| self.editor.font_declarations(self.version, language))?;
-        let version = self.editor.set_body_font_ids(captured.version, captured.range, ids)?;
+        let fonts = snapshot.value();
+        let version = match fonts.resolve(|language| self.editor.font_declarations(self.version, language)) {
+            Ok(ids) => {
+                if let Some(confirmed) = snapshot.confirmed_ttf() {
+                    for (slot, id) in ids.iter().copied().enumerate() {
+                        if confirmed[slot] && !self.editor.is_plain_ttf_font(self.version, slot, id)? {
+                            return Err(DocumentError::Unsupported);
+                        }
+                    }
+                }
+                self.editor.set_body_font_ids(captured.version, captured.range, ids)?
+            }
+            Err(DocumentError::Unsupported) if self.preferred_format() == jueony_editor_native::DocumentFormat::Hwpx => {
+                let confirmed = snapshot.confirmed_ttf().ok_or(DocumentError::Unsupported)?;
+                let names = std::array::from_fn(|slot| fonts.0[slot].as_str());
+                self.editor.add_verified_ttf_to_body_fonts(captured.version, captured.range, names, *confirmed)?
+            }
+            Err(error) => return Err(error),
+        };
         if self.version != version {
             self.refresh_formatted_body(version);
         }

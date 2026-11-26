@@ -2759,6 +2759,22 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.font_declarations(&document.document, language)
     }
 
+    pub(crate) fn add_verified_ttf_to_body_fonts(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange,
+        names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.add_verified_ttf_to_body_fonts(document, range, names, confirmed_ttf)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_body_font_ids(
         &self,
         document: &mut EngineDocument<E>,

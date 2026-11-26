@@ -1966,6 +1966,13 @@ impl Host {
         self.editing.font_declarations(self.current_document(version)?, language)
     }
 
+    pub(crate) fn add_verified_ttf_to_body_fonts(
+        &mut self, version: DocumentVersion, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_verified_ttf_to_body_fonts(doc, version, range, names, confirmed_ttf)
+    }
+
     pub(crate) fn set_body_font_ids(
         &mut self,
         version: DocumentVersion,

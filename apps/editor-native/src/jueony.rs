@@ -2348,6 +2348,12 @@ impl Jueony {
     }
 
     /// Applies seven existing document-local font IDs to a UTF-8 body range.
+    pub fn add_verified_ttf_to_body_fonts(
+        &mut self, version: DocumentVersion, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.add_verified_ttf_to_body_fonts(version, range, names, confirmed_ttf)
+    }
+
     pub fn set_body_font_ids(
         &mut self,
         version: DocumentVersion,

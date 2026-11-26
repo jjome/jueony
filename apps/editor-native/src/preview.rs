@@ -1246,6 +1246,18 @@ impl Preview {
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
+    pub(crate) fn selected_two_paragraph_text_box(&self) -> Option<(SelectedCaptionEdit, String)> {
+        let capture = self.selected_text_box_for_edit().ok()?;
+        if capture.paragraph != 1 || !self.saved_text_box_view_matches(&capture) {
+            return None;
+        }
+        let first = self.editor.body_object_text(
+            self.version, capture.owner, BodyObjectStory::TextBox, 0,
+        ).ok()?;
+        let displayed = format!("{first}\r\n{}", capture.original);
+        Some((capture, displayed))
+    }
+
     fn page_has_unique_restorable_text_box(&self, owner: BodyObjectAddress) -> bool {
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|text_box| text_box.owner == owner);

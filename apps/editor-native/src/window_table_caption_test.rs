@@ -1982,6 +1982,58 @@ fn n014_reverse_selection_in_the_saved_second_text_box_paragraph() {
     });
 }
 
+fn two_paragraph_modal(window: &Window, input: Option<(usize, usize)>, accept: bool) -> Option<(usize, usize)> {
+    drive_two_paragraph_modal(window, input, accept, None)
+}
+
+fn drive_two_paragraph_modal(
+    window: &Window, input: Option<(usize, usize)>, accept: bool, before_confirm: Option<fn(HWND)>,
+) -> Option<(usize, usize)> {
+    use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GW_OWNER, ES_READONLY, ES_MULTILINE};
+    thread_local! {
+        static INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static CONFIRM: Cell<bool> = const { Cell::new(false) };
+        static BEFORE_CONFIRM: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
+        static OBSERVED: Cell<Option<Option<(usize, usize)>>> = const { Cell::new(None) };
+    }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return }
+        let Ok(edit) = (unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT) }) else { return };
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        let style = unsafe { GetWindowLongPtrW(edit, GWL_STYLE) };
+        if style & (ES_READONLY | ES_MULTILINE) as isize != (ES_READONLY | ES_MULTILINE) as isize {
+            let cancel = windows::Win32::UI::WindowsAndMessaging::IDCANCEL;
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(cancel.0 as usize)), None); }
+            return;
+        }
+        unsafe { let _ = SetFocus(Some(edit)); }
+        if let Some((anchor, focus)) = INPUT.take() {
+            if anchor > focus {
+                crate::story_dialog::restore_reverse_directed_selection(edit, anchor, focus);
+            } else {
+                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))); }
+            }
+        }
+        let (mut start, mut end) = (0u32, 0u32);
+        unsafe {
+            SendMessageW(edit, EM_GETSEL, Some(WPARAM((&raw mut start) as usize)), Some(LPARAM((&raw mut end) as isize)));
+        }
+        OBSERVED.set(Some(crate::story_dialog::two_paragraph_direction(edit, start as usize, end as usize)));
+        if let Some(change) = BEFORE_CONFIRM.take() { change(owner); }
+        let decision = if CONFIRM.get() { IDOK } else { windows::Win32::UI::WindowsAndMessaging::IDCANCEL };
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(decision.0 as usize)), None); }
+    }
+    INPUT.set(input);
+    CONFIRM.set(accept);
+    BEFORE_CONFIRM.set(before_confirm);
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), 0x386, 50, Some(drive)) }, 0);
+    command(window.hwnd, MenuCommand::ViewTextBoxParagraphs);
+    unsafe { let _ = KillTimer(Some(window.hwnd), 0x386); }
+    OBSERVED.take().expect("read-only text-box dialog did not open")
+}
+
 fn exercise_saved_second_text_box_paragraph(
     text: &str, utf16: (usize, usize), bytes_range: (usize, usize),
 ) {
@@ -2039,6 +2091,16 @@ fn exercise_saved_second_text_box_paragraph(
         assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 1), Ok(text));
         let current = window.state.preview.borrow().page_with_version().unwrap().0;
         let saved_range = |window: &Window| window.state.open_text_box_view(owner, text).unwrap().range;
+        let joined = format!("가😀다\r\n{text}");
+        let saved_two = |window: &Window| window.state.open_text_box_selection(true, owner, &joined).unwrap().range;
+        if !text.is_empty() {
+            assert_eq!(two_paragraph_modal(&window, Some((7, 7)), false), Some((7, 7)));
+            assert_eq!(saved_two(&window), None);
+            assert_eq!(two_paragraph_modal(&window, Some((1, 7)), false), Some((1, 7)));
+            assert_eq!(saved_two(&window), None);
+            assert_eq!(two_paragraph_modal(&window, Some((1, 7)), true), Some((1, 7)));
+            assert_eq!(saved_two(&window), Some((3, 15)));
+        }
         assert_eq!(saved_range(&window), None);
         assert_eq!(textbox_p_range(&window, Some(utf16), false), utf16);
         assert_eq!(saved_range(&window), None);
@@ -2056,18 +2118,50 @@ fn exercise_saved_second_text_box_paragraph(
                 .find(|item| item.owner != owner).copied().unwrap();
             select_text_box_item(&window, sibling);
             assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            assert!(window.state.preview.borrow().selected_two_paragraph_text_box().is_none());
+            assert_eq!(window.state.open_text_box_selection(true, sibling.owner, &joined).unwrap().range, None);
         }
         assert_eq!(select(&window), owner);
-        assert_eq!(saved_range(&window), Some(bytes_range));
-        assert_eq!(textbox_p_range(&window, None, false), utf16);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        drop(window);
+        if !text.is_empty() {
+            assert_eq!(two_paragraph_modal(&window, None, false), Some((1, 7)));
+            assert_eq!(two_paragraph_modal(&window, Some((7, 1)), true), Some((7, 1)));
+            assert_eq!(saved_two(&window), Some((15, 3)));
+            drop(window);
+            let reverse = open(&path);
+            assert_eq!(select(&reverse), owner);
+            assert_eq!(two_paragraph_modal(&reverse, None, false), Some((7, 1)));
+            assert_eq!(textbox_p_range(&reverse, None, false), utf16);
+            let original_tab = reverse.state.active_document_tab();
+            let other_path = root.path().join(format!("tab-other.{ext}"));
+            std::fs::write(&other_path, &bytes).unwrap();
+            assert!(reverse.state.create_document_tab(reverse.hwnd, Some(other_path)));
+            reverse.state.cycle_document_tab(reverse.hwnd, true);
+            assert_eq!(reverse.state.active_document_tab(), original_tab);
+            assert_eq!(select(&reverse), owner);
+            let change_tab = |hwnd| {
+                let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref().unwrap() };
+                state.change_tab_during_test_prompt(hwnd);
+            };
+            assert_eq!(drive_two_paragraph_modal(&reverse, Some((1, 7)), true, Some(change_tab)), Some((1, 7)));
+            assert_ne!(reverse.state.active_document_tab(), original_tab);
+            assert_eq!(saved_two(&reverse), None);
+            reverse.state.cycle_document_tab(reverse.hwnd, true);
+            assert_eq!(reverse.state.active_document_tab(), original_tab);
+            assert_eq!(saved_two(&reverse), Some((15, 3)));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        } else {
+            assert_eq!(saved_range(&window), Some(bytes_range));
+            assert_eq!(textbox_p_range(&window, None, false), utf16);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            drop(window);
+        }
 
         let other = root.path().join(format!("different-document.{ext}"));
         std::fs::write(&other, &bytes).unwrap();
         let window = open(&other);
         assert_eq!(select(&window), owner);
         assert_eq!(saved_range(&window), None);
+        assert_eq!(saved_two(&window), None);
         drop(window);
 
         let version = editor.open_document(&bytes).unwrap();
@@ -2079,6 +2173,7 @@ fn exercise_saved_second_text_box_paragraph(
         let window = open(&path);
         assert_eq!(select(&window), owner);
         assert_eq!(saved_range(&window), None);
+        assert_eq!(saved_two(&window), None);
         assert_eq!(textbox_p_range(&window, None, false), (0, 0));
         assert_eq!(textbox_p_range(&window, Some(utf16), true), utf16);
         assert_eq!(saved_range(&window), Some(bytes_range));

@@ -947,6 +947,7 @@ impl WindowState {
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
             MenuCommand::EditTextBox => self.run_file_command(hwnd, FileCommand::EditTextBox),
+            MenuCommand::ViewTextBoxParagraphs => self.view_text_box_paragraphs(hwnd),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),

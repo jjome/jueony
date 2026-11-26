@@ -52,11 +52,15 @@ struct Saved {
 
 impl ViewPreferencesStore {
     pub fn load_text_box_view(&self) -> Result<TextBoxViewSnapshot, ViewPreferencesError> {
+        self.load_text_box_selection(false)
+    }
+
+    pub fn load_text_box_selection(&self, two_paragraphs: bool) -> Result<TextBoxViewSnapshot, ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension("text-box.json");
+        let target = self.text_box_selection_path(two_paragraphs);
         let bytes = snapshot_bytes(&target, MAX_BYTES)?;
         let selection = bytes.as_deref().map(|bytes| {
             let invalid = |_| ViewPreferencesError::CorruptSnapshot;
@@ -76,11 +80,17 @@ impl ViewPreferencesStore {
     pub fn save_text_box_view(
         &self, expected: &TextBoxViewSnapshot, selection: TextBoxView,
     ) -> Result<(), ViewPreferencesError> {
+        self.save_text_box_selection(false, expected, selection)
+    }
+
+    pub fn save_text_box_selection(
+        &self, two_paragraphs: bool, expected: &TextBoxViewSnapshot, selection: TextBoxView,
+    ) -> Result<(), ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension("text-box.json");
+        let target = self.text_box_selection_path(two_paragraphs);
         if expected.target != target || selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
@@ -104,6 +114,10 @@ impl ViewPreferencesStore {
             stage.persist_noclobber(target)
         }.map_err(|error| error.error)?;
         Ok(())
+    }
+
+    fn text_box_selection_path(&self, two_paragraphs: bool) -> PathBuf {
+        self.target.with_extension(if two_paragraphs { "text-box-two-paragraphs.json" } else { "text-box.json" })
     }
 }
 

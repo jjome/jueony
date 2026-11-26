@@ -63,10 +63,14 @@ impl WindowState {
     }
 
     pub(super) fn open_text_box_view(&self, owner: BodyObjectAddress, text: &str) -> Option<OpenTextBoxView> {
+        self.open_text_box_selection(false, owner, text)
+    }
+
+    pub(super) fn open_text_box_selection(&self, two_paragraphs: bool, owner: BodyObjectAddress, text: &str) -> Option<OpenTextBoxView> {
         let binding = self.document_view.borrow();
         let binding = binding.as_ref()?;
         let fingerprint = binding.story_fingerprint(&self.preview.borrow())?;
-        let snapshot = binding.store.load_text_box_view().ok()?;
+        let snapshot = binding.store.load_text_box_selection(two_paragraphs).ok()?;
         let range = snapshot.selection.and_then(|saved| saved.restore(fingerprint, owner, text));
         Some(OpenTextBoxView { fingerprint, snapshot, range })
     }
@@ -74,13 +78,52 @@ impl WindowState {
     pub(super) fn persist_text_box_view(
         &self, opened: OpenTextBoxView, owner: BodyObjectAddress, text: &str, range: (usize, usize),
     ) {
+        self.persist_text_box_selection(false, opened, owner, text, range);
+    }
+
+    pub(super) fn persist_text_box_selection(
+        &self, two_paragraphs: bool, opened: OpenTextBoxView, owner: BodyObjectAddress, text: &str, range: (usize, usize),
+    ) {
         let binding = self.document_view.borrow();
         let Some(binding) = binding.as_ref() else { return };
         if binding.story_fingerprint(&self.preview.borrow()) != Some(opened.fingerprint) {
             return;
         }
         let Some(selection) = TextBoxView::capture(opened.fingerprint, owner, text, range) else { return };
-        let _ = binding.store.save_text_box_view(&opened.snapshot, selection);
+        let _ = binding.store.save_text_box_selection(two_paragraphs, &opened.snapshot, selection);
+    }
+
+    pub(super) fn view_text_box_paragraphs(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((capture, text)) = self.preview.borrow().selected_two_paragraph_text_box() else {
+            return self.set_notice(hwnd, "평문 두 문단이 있는 본문 글상자를 선택하세요.");
+        };
+        let tab = self.active_document_tab();
+        let owner = self.preview.borrow().story_view_owner();
+        let opened = self.open_text_box_selection(true, capture.owner(), &text);
+        let initial = opened.as_ref().and_then(|value| value.range);
+        self.file_prompt.set(true);
+        let result = crate::story_dialog::view_two_text_box_paragraphs(hwnd, &text, initial);
+        self.file_prompt.set(false);
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let preview = self.preview.borrow();
+        let address = capture.owner();
+        if tab != self.active_document_tab() || !Arc::ptr_eq(&owner, &preview.story_view_owner())
+            || !preview.selected_two_paragraph_text_box()
+                .is_some_and(|(current, displayed)| current == capture && displayed == text)
+        {
+            return;
+        }
+        drop(preview);
+        if let Some(opened) = opened {
+            self.persist_text_box_selection(true, opened, address, &text, range);
+        }
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

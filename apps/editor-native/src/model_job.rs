@@ -1,7 +1,7 @@
 use jueony_editor_native::model_runtime::{
     AnthropicMessages, ApiKey, Cancellation, ChatModelApproval, ChatModelSettings, GeminiGenerateContent,
     GenerationOutcome, GenerationRequest, HyperClovaChatCompletions, ModelFailure, ModelReferenceData,
-    ModelSelection, NetworkConsent, OpenAiCompatibleLoopback, OpenAiResponses, ProviderId, ProviderPort,
+    ModelSelection, NetworkConsent, OpenAiCompatibleLoopback, OpenAiResponses, OpenAiUsage, ProviderId, ProviderPort,
     institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request}, model_credentials::CredentialStore,
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
@@ -471,16 +471,12 @@ impl ModelJob {
         })
     }
 
-    pub(crate) fn spawn_openai_body_candidates(
-        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
-        rounds: Option<usize>,
-        tab: Option<u64>,
+    pub(crate) fn spawn_body_candidates_with(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+        rounds: Option<usize>, tab: Option<u64>,
+        mut generate: impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
+            -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
         let (dispatch, pending) = mpsc::channel();
         let invalidated = Arc::new(Mutex::new(false));
         let summary = Arc::new(Mutex::new(CandidateRunSummary {
@@ -491,14 +487,14 @@ impl ModelJob {
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             if let Some(rounds) = rounds {
-                let result = collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch, &worker_summary);
+                let result = collect_body_candidates(&mut generate, request, cancellation, rounds, dispatch, &worker_summary);
                 let stale = worker_invalidated.lock().map_or(true, |value| *value);
                 if let Ok(mut summary) = worker_summary.lock() {
                     summary.end = Some(if stale { CandidateEnd::Stale } else { CandidateEnd::from_result(&result) });
                 }
                 return result;
             }
-            let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
+            let (response, _) = generate(request, cancellation, REQUEST_TIMEOUT)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
                 .map_err(|_| ModelFailure::InvalidResponse)?;
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
@@ -772,7 +768,9 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
 }
 
 fn collect_body_candidates(
-    provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
+    generate: &mut impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
+        -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure>,
+    request: GenerationRequest<'_>,
     cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
     summary: &Mutex<CandidateRunSummary>,
 ) -> ModelResult {
@@ -796,9 +794,9 @@ fn collect_body_candidates(
             return Ok(ModelOutput::StaleBodyCandidates);
         }
         if let Ok(mut summary) = summary.lock() { summary.calls.push(None); }
-        let (response, usage) = provider.generate_with_usage(
+        let (response, usage) = generate(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
-            key, cancellation, remaining.min(REQUEST_TIMEOUT),
+            cancellation, remaining.min(REQUEST_TIMEOUT),
         )?;
         if let Ok(mut summary) = summary.lock() { summary.calls[round] = Some(usage); }
         let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
@@ -830,6 +828,57 @@ fn wait_for_candidate_dispatch(
             Ok(allowed) => return Ok(allowed),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ModelFailure::Cancelled),
+        }
+    }
+}
+
+#[test]
+fn bounded_candidate_transport_keeps_order_and_stops_on_failure_or_convergence() {
+    let model = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
+    let consent = NetworkConsent::from_user_approval(&model);
+    for (responses, expected_calls) in [
+        ([Ok("first"), Ok("second"), Ok("third")], 3),
+        ([Ok("first"), Err(ModelFailure::InvalidResponse), Ok("third")], 2),
+        ([Ok("first"), Ok("first"), Ok("third")], 2),
+    ] {
+        let (dispatch, pending) = mpsc::channel::<SyncSender<Option<NextCandidateRequest>>>();
+        let grant = thread::spawn(move || {
+            for _ in 1..expected_calls {
+                pending.recv_timeout(Duration::from_secs(2)).unwrap()
+                    .send(Some(NextCandidateRequest(Arc::new(Mutex::new(false))))).unwrap();
+            }
+        });
+        let request = GenerationRequest { selection: &model, prompt: "approved", consent: Some(&consent) };
+        let summary = Mutex::new(CandidateRunSummary { limit: 3, calls: Vec::new(), end: None, review: None });
+        let mut calls = 0;
+        let result = collect_body_candidates(&mut |request, cancellation, timeout| {
+            assert_eq!(request.selection, &model);
+            assert_eq!(request.prompt, "approved");
+            assert!(std::ptr::eq(request.consent.unwrap(), &consent));
+            assert!(!cancellation.is_cancelled());
+            assert!(timeout > Duration::ZERO && timeout <= REQUEST_TIMEOUT);
+            let response = responses[calls];
+            calls += 1;
+            response.map(|text| (GenerationOutcome { selection: model.clone(),
+                text: serde_json::to_string(text).unwrap() }, OpenAiUsage::Missing))
+        }, request, &Cancellation::default(), 3, dispatch, &summary);
+        grant.join().unwrap();
+        assert_eq!(calls, expected_calls);
+        let observed = summary.into_inner().unwrap().calls;
+        match responses[1] {
+            Err(error) => {
+                assert_eq!(result.err(), Some(error));
+                assert_eq!(observed, [Some(OpenAiUsage::Missing), None]);
+            }
+            Ok("first") => {
+                assert!(matches!(result, Ok(ModelOutput::ConvergedBodyCandidate(text)) if text == "first"));
+                assert_eq!(observed, [Some(OpenAiUsage::Missing); 2]);
+            }
+            Ok(_) => {
+                assert!(matches!(result, Ok(ModelOutput::OpenAiBodyCandidates(values))
+                    if values == ["first", "second", "third"]));
+                assert_eq!(observed, [Some(OpenAiUsage::Missing); 3]);
+            }
         }
     }
 }

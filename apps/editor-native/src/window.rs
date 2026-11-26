@@ -2796,7 +2796,7 @@ impl WindowState {
             }
             let job = match openai_edit {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
-                None if candidates => ModelJob::spawn_openai_body_candidates(
+                None if candidates => spawn_window_body_candidates(
                     selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
                 ),
                 None if reading => ModelJob::spawn_openai_read_suggestion(
@@ -7340,6 +7340,22 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
         return Ok(None);
     }
     load_saved_key(provider)
+}
+
+fn spawn_window_body_candidates(
+    selection: ModelSelection, prompt: String,
+    consent: jueony_editor_native::model_runtime::NetworkConsent, key: Arc<ApiKey>,
+    rounds: Option<usize>, tab: Option<u64>,
+) -> std::io::Result<ModelJob> {
+    use jueony_editor_native::model_runtime::OpenAiResponses;
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    let provider = OpenAiResponses::loopback(take_openai_edit_test_port()
+        .ok_or_else(|| std::io::Error::other("missing OpenAI candidate loopback port"))?);
+    #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+    let provider = OpenAiResponses::new();
+    ModelJob::spawn_body_candidates_with(selection, prompt, consent, rounds, tab,
+        move |request, cancellation, timeout| provider.generate_with_usage(request, &key, cancellation, timeout))
 }
 
 fn spawn_window_model(

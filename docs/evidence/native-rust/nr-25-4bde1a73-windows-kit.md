@@ -10,6 +10,8 @@
 
 저장소 루트에서 build/nr25/release-4bde1a73의 build.ps1과 check-and-zip.ps1을 새 출력으로 복사한 후 순서대로 실행한다. 같은 경로에 로그와 prepared-engine.json이 있다.
 
+로컬 main 작업공간의 `build/nr25/release-4bde1a73`에는 검수 ZIP, `package.json`, `native-build.json`을 복사했다. 세 파일의 복사 전후 SHA-256과 ZIP 19개 항목을 다시 대조했다. 빌드 스크립트와 원시 로그는 위 전용 작업트리에 있다.
+
 | 산출물 | 바이트 | SHA-256 |
 | --- | ---: | --- |
 | `kit/Install-NativeEditorPortable.ps1` | 5558 | cdfd6bda7a9e9c61859f3efd13f8fd525847c06572280061f608c1d3cde68050 |

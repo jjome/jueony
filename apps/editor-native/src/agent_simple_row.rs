@@ -8,6 +8,7 @@ pub(crate) enum RowInsertion {
     BelowSelection,
     BeforeFirstRepeatedTableBodyRow,
     InsideVerticalMerge,
+    BeforeFirstRepeatedTitleRow,
 }
 
 impl RowInsertion {
@@ -19,6 +20,7 @@ impl RowInsertion {
             Self::BelowSelection => editor.insert_simple_table_row(version, table, row),
             Self::BeforeFirstRepeatedTableBodyRow => editor.insert_repeated_first_body_row(version, table, row),
             Self::InsideVerticalMerge => editor.insert_table_row(version, table, row),
+            Self::BeforeFirstRepeatedTitleRow => editor.insert_first_repeated_title_row(version, table),
         };
         result.map(|receipt| receipt.version).map_err(document_error)
     }
@@ -35,11 +37,21 @@ impl SimpleRowReview {
         self.insertion == RowInsertion::InsideVerticalMerge
     }
 
+    pub(crate) fn inserts_repeated_title(&self) -> bool {
+        self.insertion == RowInsertion::BeforeFirstRepeatedTitleRow
+    }
+
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, insertion: RowInsertion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let row = match insertion {
             RowInsertion::BelowSelection => cell.row.checked_add(1).ok_or(AgentEditError::InvalidRange)?,
             RowInsertion::BeforeFirstRepeatedTableBodyRow | RowInsertion::InsideVerticalMerge => cell.row,
+            RowInsertion::BeforeFirstRepeatedTitleRow => {
+                if page != 0 || cell.row != 0 || cell.column >= 2 || cell.paragraph != 0 {
+                    return Err(AgentEditError::ProtectedRange);
+                }
+                0
+            }
         };
         let vertical = if insertion == RowInsertion::InsideVerticalMerge {
             let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
@@ -59,9 +71,20 @@ impl SimpleRowReview {
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
         let mut proposed_heights = None;
+        let mut title_height = None;
         preflight_document(editor, version, format, |copy, version| {
             insertion.apply(copy, version, cell.table, row)
         }, |copy, version, path| {
+            if insertion == RowInsertion::BeforeFirstRepeatedTitleRow {
+                if !copy.table_pagination(version, cell.table).is_ok_and(|option| option.repeat_header && option.header_rows == 3) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let layout = copy.page_layout(version, 0..1).map_err(document_error)?;
+                let [shown] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
+                let height = shown.table_cells.iter().find(|part| (part.table, part.row, part.column) == (cell.table, 0, 0))
+                    .ok_or(AgentEditError::PreflightReadback)?.bounds.height;
+                title_height = Some((height * 75.0).round() as u32);
+            }
             if vertical.is_some() {
                 let layout = copy.page_layout(version, 0..1).map_err(document_error)?;
                 let [shown] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
@@ -80,16 +103,32 @@ impl SimpleRowReview {
                     (added.bounds.height * 75.0).round() as u32));
             }
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-        }, verify_copy)?;
+        }, |before, version, after, reopened| {
+            verify_copy(before, version, after, reopened)?;
+            if insertion == RowInsertion::BeforeFirstRepeatedTitleRow
+                && before.table_pagination(version, cell.table).map_err(document_error)?
+                    != after.table_pagination(reopened, cell.table).map_err(document_error)?
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(())
+        })?;
         let mut review = AgentReviewText {
             before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
             after: match insertion {
                 RowInsertion::BelowSelection => format!("선택 행 바로 아래에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
                 RowInsertion::BeforeFirstRepeatedTableBodyRow => format!("반복 제목을 유지하고 첫 본문 행 앞에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
                 RowInsertion::InsideVerticalMerge => "두 행 사이에 빈 행을 삽입하고 왼쪽 병합을 한 행 늘림".into(),
+                RowInsertion::BeforeFirstRepeatedTitleRow => {
+                    let height = title_height.ok_or(AgentEditError::PreflightReadback)?;
+                    format!("맨 위에 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 3행\r\n기존 제목과 본문 보존 · 원본 파일 유지")
+                }
             },
             changed: 1,
         };
+        if insertion == RowInsertion::BeforeFirstRepeatedTitleRow {
+            review.before.push_str("\r\n반복 제목 2행 · 본문 2행");
+        }
         if let Some(height) = vertical {
             let (merged, added) = proposed_heights.ok_or(AgentEditError::PreflightReadback)?;
             review.before.push_str(&format!("\r\n왼쪽 열 1–2행 병합 · {height} HWPUNIT"));

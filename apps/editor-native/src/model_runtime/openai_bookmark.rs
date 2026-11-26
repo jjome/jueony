@@ -335,6 +335,17 @@ impl OpenAiResponses {
     pub const REPEATED_BODY_ROW_DELETE_PROMPT: &'static str = "반복 제목 표에서 로컬로 지정한 첫 본문 행 삭제를 제안하세요.";
 
     pub const VERTICAL_MERGE_ROW_PROMPT: &'static str = "로컬에서 지정한 세로 병합 경계에 빈 행 삽입을 제안하세요.";
+    pub const FIRST_REPEATED_TITLE_ROW_PROMPT: &'static str = "로컬에서 지정한 반복 제목 표의 맨 위에 빈 제목 행 삽입을 제안하세요.";
+
+    pub fn generate_first_repeated_title_row(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::FIRST_REPEATED_TITLE_ROW_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "insert_first_repeated_title_row",
+            "Propose inserting the locally selected first empty repeated heading row at slot 0.")
+    }
 
     pub fn generate_vertical_merge_row(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,

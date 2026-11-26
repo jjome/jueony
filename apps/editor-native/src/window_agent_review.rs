@@ -347,8 +347,10 @@ impl WindowState {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         let vertical = prepared.review.inserts_inside_vertical_merge();
+        let title = prepared.review.inserts_repeated_title();
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_agent_simple_row(prepared) {
+                Ok(_) if title => preview.show_notice("반복 제목 맨 위에 빈 제목 행을 추가했습니다."),
                 Ok(_) if vertical => preview.show_notice("세로 병합을 유지하며 선택 행 위에 빈 행을 추가했습니다."),
                 Ok(_) => preview.show_notice("선택 행 아래에 빈 행을 추가했습니다."),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),

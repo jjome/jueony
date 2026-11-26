@@ -1496,6 +1496,12 @@ impl Jueony {
         self.host.insert_repeated_first_body_row(version, table, row)
     }
 
+    pub fn insert_first_repeated_title_row(
+        &mut self, version: DocumentVersion, table: TableAddress,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        self.host.insert_first_repeated_title_row(version, table)
+    }
+
     pub(crate) fn insert_simple_table_row_with_recording<P>(
         &mut self, version: DocumentVersion, table: TableAddress, row: u16,
         publish: impl FnOnce() -> Result<(), P>,

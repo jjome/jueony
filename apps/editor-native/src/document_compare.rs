@@ -150,12 +150,24 @@ pub struct ComparedCell {
 pub enum FlatTableComparison {
     Unavailable,
     TextBudgetExceeded(ComparisonSide),
-    Matched { table: TableAddress, changes: Vec<ComparedCell>, row_heights: Vec<ComparedRowHeight> },
+    Matched {
+        table: TableAddress,
+        changes: Vec<ComparedCell>,
+        row_heights: Vec<ComparedRowHeight>,
+        column_widths: Vec<ComparedColumnWidth>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ComparedRowHeight {
     pub row: u16,
+    pub before: crate::PageLength,
+    pub after: crate::PageLength,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComparedColumnWidth {
+    pub column: u16,
     pub before: crate::PageLength,
     pub after: crate::PageLength,
 }
@@ -445,7 +457,7 @@ fn compare_flat_table(
         return Ok(Unavailable);
     }
     let table = crate::adapters::app_table(left.address);
-    let compare_heights = left.dimensions == (2, 2) && left.cells.len() == 4
+    let compare_sizes = left.dimensions == (2, 2) && left.cells.len() == 4
         && left.cells.iter().all(|cell| cell.span == (1, 1));
     let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];
     let mut changes = Vec::new();
@@ -467,22 +479,42 @@ fn compare_flat_table(
             });
         }
     }
-    let row_heights = if compare_heights {
-        let height = |editor: &Jueony, version, row| {
-            let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
-            let (_, first) = editor.table_cell_size(version, cell).ok()?;
-            let (_, second) = editor.table_cell_size(version, CellParagraph { column: 1, ..cell }).ok()?;
-            (first == second && first.0 != 0).then_some(first)
+    let mut row_heights = Vec::new();
+    let mut column_widths = Vec::new();
+    if compare_sizes {
+        let read_sizes = |editor: &Jueony, version| {
+            [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(row, column)| {
+                editor.table_cell_size(version, CellParagraph { table, row, column, paragraph: 0 }).ok()
+            })
         };
-        (0..2).filter_map(|row| {
-            let before = height(before_editor, before.version, row)?;
-            let after = height(after_editor, after.version, row)?;
-            (before != after).then_some(ComparedRowHeight { row, before, after })
-        }).collect()
-    } else {
-        Vec::new()
-    };
-    Ok(Matched { table, changes, row_heights })
+        let before_sizes = read_sizes(before_editor, before.version);
+        let after_sizes = read_sizes(after_editor, after.version);
+        let common = |first: crate::PageLength, second| (first == second && first.0 != 0).then_some(first);
+        type GridSizes = [Option<(crate::PageLength, crate::PageLength)>; 4];
+        let height = |sizes: &GridSizes, row: usize| {
+            let (_, first) = sizes[row * 2]?;
+            let (_, second) = sizes[row * 2 + 1]?;
+            common(first, second)
+        };
+        let width = |sizes: &GridSizes, column: usize| {
+            let (first, _) = sizes[column]?;
+            let (second, _) = sizes[column + 2]?;
+            common(first, second)
+        };
+        for index in 0..2 {
+            if let (Some(before), Some(after)) = (height(&before_sizes, index), height(&after_sizes, index))
+                && before != after
+            {
+                row_heights.push(ComparedRowHeight { row: index as u16, before, after });
+            }
+            if let (Some(before), Some(after)) = (width(&before_sizes, index), width(&after_sizes, index))
+                && before != after
+            {
+                column_widths.push(ComparedColumnWidth { column: index as u16, before, after });
+            }
+        }
+    }
+    Ok(Matched { table, changes, row_heights, column_widths })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

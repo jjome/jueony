@@ -283,20 +283,78 @@ fn representative(
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }
-    let mut has_row_height = false;
-    if let Some(FlatTableComparison::Matched { table, row_heights, .. }) = report.flat_table() {
+    let mut has_table_size_change = false;
+    if let Some(FlatTableComparison::Matched { table, row_heights, column_widths, .. }) = report.flat_table() {
         for row in row_heights {
             let _ = writeln!(text, "\n표 행 높이 변경 · {} · {}행\n기준 {:.3} mm · 비교 {:.3} mm",
                 paragraph(table.anchor), row.row + 1,
                 f64::from(row.before.0) * 25.4 / 7200.0, f64::from(row.after.0) * 25.4 / 7200.0);
-            has_row_height = true;
         }
+        for column in column_widths {
+            let _ = writeln!(text, "\n표 열 너비 변경 · {} · {}열\n기준 {:.3} mm · 비교 {:.3} mm",
+                paragraph(table.anchor), column.column + 1,
+                f64::from(column.before.0) * 25.4 / 7200.0, f64::from(column.after.0) * 25.4 / 7200.0);
+        }
+        has_table_size_change = !row_heights.is_empty() || !column_widths.is_empty();
     }
-    if !has_row_height && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+    if !has_table_size_change && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
     }
     if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {
         let _ = writeln!(text, "평면 표 비교 범위 밖의 셀은 요약에서 생략됩니다.");
     }
     (text.replace('\n', "\r\n"), targets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
+        document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn width_only_change_appears_in_comparison_and_named_summary() {
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut table_version = seed.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 },
+            2, 2, PageLength(24000)).unwrap().version;
+        let table = seed.tables(table_version, paragraph).unwrap()[0];
+        for (column, replacement) in [(0, "한😀"), (1, "이웃")] {
+            table_version = seed.replace_cell_text(ReplaceCellText {
+                version: table_version,
+                range: CellTextRange { paragraph: CellParagraph { table, row: 0, column, paragraph: 0 }, bytes: 0..0 },
+                replacement,
+            }).unwrap().version;
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let original = seed.encode_document(table_version, format).unwrap();
+            let mut before = open();
+            let mut after = open();
+            let baseline = before.open_document(&original).unwrap();
+            let draft = after.open_document(&original).unwrap();
+            let table = after.tables(draft, paragraph).unwrap()[0];
+            let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let (old_width, height) = after.table_cell_size(draft, cell).unwrap();
+            let new_width = PageLength(old_width.0 + 500);
+            let changed = after.set_table_cell_size(draft, cell, (new_width, height)).unwrap();
+            let bytes = after.encode_document(changed, format).unwrap();
+            let saved = after.open_document(&bytes).unwrap();
+            let report = compare_documents_with_flat_table(&before, baseline, &after, saved).unwrap();
+            let Some(FlatTableComparison::Matched { changes, row_heights, column_widths, .. }) = report.flat_table()
+                else { panic!("{format:?}: expected a matched table") };
+            assert!(changes.is_empty() && row_heights.is_empty());
+            assert_eq!(column_widths, &[ComparedColumnWidth { column: 0, before: old_width, after: new_width }]);
+            let (left, right) = crate::comparison_text::comparison_text(&report);
+            for (text, width) in [(left, old_width), (right, new_width)] {
+                assert!(text.contains(&format!("1열 · 저장 너비 {:.3} mm", f64::from(width.0) * 25.4 / 7200.0)));
+                assert!(!text.contains("2열 · 저장 너비"));
+            }
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            let (summary, targets) = representative(&report, ["결재 제출본", "비교본"], false);
+            assert!(summary.contains("기준 저장본 · 결재 제출본") && summary.contains("표 열 너비 변경 · 1구역 1문단 · 1열"));
+            assert!(!summary.contains("표시할 변경이 없습니다."));
+            assert_eq!(targets, [None; 2]);
+        }
+    }
 }

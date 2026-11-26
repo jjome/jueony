@@ -137,7 +137,7 @@ fn append_format_rows(
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
-    let FlatTableComparison::Matched { table, changes, row_heights } = comparison else {
+    let FlatTableComparison::Matched { table, changes, row_heights, column_widths } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
             _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
@@ -190,6 +190,13 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
                 format!("{}행 · 저장 높이 {:.3} mm\n", row.row + 1, f64::from(height.0) * 25.4 / 7200.0)
             };
             (line(row.before), line(row.after))
+        }));
+    append_format_rows(before, after, "\n\n표 열 너비 변경\n", "\n이후 너비 변경은 표시 한도를 넘었습니다.",
+        column_widths.iter().map(|column| {
+            let line = |width: jueony_editor_native::PageLength| {
+                format!("{}열 · 저장 너비 {:.3} mm\n", column.column + 1, f64::from(width.0) * 25.4 / 7200.0)
+            };
+            (line(column.before), line(column.after))
         }));
 }
 

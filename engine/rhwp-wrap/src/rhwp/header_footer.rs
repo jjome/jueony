@@ -1033,8 +1033,11 @@ mod tests {
         assert_eq!(body_style, style + 1);
         seed.set_next_paragraph_style(style, body_style).unwrap();
         seed.set_next_paragraph_style(body_style, style).unwrap();
+        seed.inner.core.split_paragraph_native(0, 0, 2, None).unwrap();
+        seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         let section = &mut seed.inner.core.document_mut().sections[0];
         section.paragraphs[0].style_id = body_style;
+        section.paragraphs[1].style_id = body_style;
         section.raw_stream = None;
         section.raw_provenance = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
@@ -1050,6 +1053,8 @@ mod tests {
         expected_header.style_id = body_style;
         let mut expected_body = doc.inner.core.document().sections[0].paragraphs[0].clone();
         expected_body.style_id = style;
+        let independent = BodyParagraph { section: 0, paragraph: 1 };
+        assert_eq!(doc.body_paragraph_style(independent), Ok(body_style));
         let Control::Header(owner) = &mut expected_body.controls[header.control] else { unreachable!() };
         owner.paragraphs[0] = expected_header.clone();
         for (from, to) in [(style, body_style), (body_style, style)] {
@@ -1063,6 +1068,8 @@ mod tests {
             assert_eq!(saved.next_paragraph_style(style), Ok(Some(body_style)));
             assert_eq!(record_digest(plain_paragraph(&saved.inner.core, header).unwrap()), record_digest(&expected_header));
             assert_eq!(record_digest(&saved.inner.core.document().sections[0].paragraphs[0]), record_digest(&expected_body));
+            assert_eq!(saved.body_paragraph_style(independent), Ok(style));
+            assert_eq!(saved.paragraph_text(independent), Ok("독립 본문"));
             assert_eq!(saved.inner.layout(crate::PageRange(0..1)).unwrap(), original_page);
             doc.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(doc.encode(format).unwrap(), original);

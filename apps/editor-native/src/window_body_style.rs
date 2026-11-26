@@ -2604,7 +2604,9 @@ mod tests {
         let visible: Vec<_> = definitions.iter().filter(|(id, _)| *id != 0).collect();
         let rows = |id| u8::try_from(visible.len() - visible.iter().position(|(value, _)| *value == id).unwrap()).unwrap();
         let header = reader.direct_page_header_footer(original, 0, HeaderFooterKind::Header).unwrap().unwrap();
-        let body = Paragraph { section: 0, index: 0 };
+        let host = Paragraph { section: 0, index: 0 };
+        let body = Paragraph { index: 1, ..host };
+        assert_eq!(reader.paragraph_style(original, body), Ok(body_style));
         let before_page = reader.page_layout(original, 0..1).unwrap();
         let before_alignment = reader.header_footer_alignment(original, header).unwrap();
         let verify = |bytes: &[u8], moved| {
@@ -2617,7 +2619,8 @@ mod tests {
             assert_eq!(editor.next_paragraph_style(saved, head), Ok(Some(adjacent)));
             assert_eq!(editor.next_paragraph_style(saved, adjacent), Ok(Some(head)));
             assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
-            assert_eq!(editor.paragraph(saved, body), Ok("본문"));
+            assert_eq!(editor.paragraph(saved, body), Ok("독립 본문"));
+            assert_eq!(editor.paragraph(saved, host), Ok("본문"));
             let (_, value) = editor.direct_odd_header_style_alignment(saved, header, head).unwrap();
             assert_eq!(value, before_alignment);
             assert_eq!(editor.header_footer_text(saved, header), Ok("합성 머리말"));

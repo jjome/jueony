@@ -29,7 +29,8 @@ pub(crate) struct NestedWordReview {
 
 pub(crate) struct ApprovedNestedWord(NestedWordReview);
 
-pub(crate) struct NestedTopCaptionTarget {
+pub(crate) struct NestedVerticalCaptionTarget {
+    direction: jueony_editor_native::NestedVerticalCaption,
     scope: NextStyleScope,
     owner: Arc<()>,
     version: DocumentVersion,
@@ -41,20 +42,26 @@ pub(crate) struct NestedTopCaptionTarget {
     source: String,
 }
 
-pub(crate) struct NestedTopCaptionReview {
-    target: NestedTopCaptionTarget,
+pub(crate) struct NestedVerticalCaptionReview {
+    target: NestedVerticalCaptionTarget,
     replacement: String,
 }
 
-impl NestedTopCaptionTarget {
+impl NestedVerticalCaptionTarget {
     pub(crate) fn source(&self) -> &str { &self.source }
 }
 
-impl NestedTopCaptionReview {
+impl NestedVerticalCaptionReview {
+    pub(crate) fn direction(&self) -> jueony_editor_native::NestedVerticalCaption { self.target.direction }
+
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let target = &self.target;
         let [parent, cell] = target.address.path.as_slice() else { unreachable!("sealed depth-one path") };
-        let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열",
+        let side = match target.direction {
+            jueony_editor_native::NestedVerticalCaption::Top => "위쪽",
+            jueony_editor_native::NestedVerticalCaption::Bottom => "아래쪽",
+        };
+        let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
             target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
         AgentReviewText { before: format!("{owner}\n{}", target.source),
@@ -109,47 +116,49 @@ impl Preview {
         assert_eq!(self.editor.check_document_edit_policy(self.version), Err(DocumentError::ProtectedDocument));
     }
 
-    pub(crate) fn capture_agent_nested_top_caption(&self, scope: NextStyleScope) -> Result<NestedTopCaptionTarget, AgentEditError> {
+    pub(crate) fn capture_agent_nested_vertical_caption(
+        &self, scope: NextStyleScope, direction: jueony_editor_native::NestedVerticalCaption,
+    ) -> Result<NestedVerticalCaptionTarget, AgentEditError> {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
         let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location).ok_or(AgentEditError::ChangedContext)?;
-        let source = self.editor.read_nested_table_caption(self.version, page, &address).map_err(document_error)?;
+        let source = self.editor.read_nested_vertical_caption(self.version, page, &address, direction).map_err(document_error)?;
         if source.chars().take(257).count() > 256 { return Err(AgentEditError::ProtectedRange); }
         self.editor.check_document_edit_policy(self.version).map_err(document_error)?;
         verify_bound_source(&self.editor, self.version)?;
-        Ok(NestedTopCaptionTarget {
-            scope, owner: self.editor.review_identity(), version: self.version, page, address, byte,
+        Ok(NestedVerticalCaptionTarget {
+            direction, scope, owner: self.editor.review_identity(), version: self.version, page, address, byte,
             file: self.view_source().map_err(|_| AgentEditError::SourceUnavailable)?,
             layout: self.editor.page_layout(self.version, page..page + 1).map_err(document_error)?,
             source: source.to_owned(),
         })
     }
 
-    pub(crate) fn prepare_agent_nested_top_caption(
-        &self, scope: NextStyleScope, target: NestedTopCaptionTarget, replacement: String,
-    ) -> Result<NestedTopCaptionReview, AgentEditError> {
+    pub(crate) fn prepare_agent_nested_vertical_caption(
+        &self, scope: NextStyleScope, target: NestedVerticalCaptionTarget, replacement: String,
+    ) -> Result<NestedVerticalCaptionReview, AgentEditError> {
         if replacement == target.source || replacement.trim() != replacement
             || replacement.chars().any(char::is_control)
             || !replacement.chars().map(char::len_utf16).eq(target.source.chars().map(char::len_utf16))
         {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let review = NestedTopCaptionReview { target, replacement };
-        self.check_agent_nested_top_caption(scope, &review)?;
+        let review = NestedVerticalCaptionReview { target, replacement };
+        self.check_agent_nested_vertical_caption(scope, &review)?;
         let target = &review.target;
         let bytes = self.editor.encode_document(target.version, self.preferred_format())
             .map_err(|_| AgentEditError::PreflightSave)?;
         let mut copy = jueony_editor_native::open();
         let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        copy.replace_nested_top_caption(version, target.page, &target.address, &target.source, &review.replacement)
+        copy.replace_nested_vertical_caption(version, target.page, &target.address, &target.source, &review.replacement, target.direction)
             .map_err(document_error)?;
         Ok(review)
     }
 
-    pub(crate) fn check_agent_nested_top_caption(&self, scope: NextStyleScope, review: &NestedTopCaptionReview)
+    pub(crate) fn check_agent_nested_vertical_caption(&self, scope: NextStyleScope, review: &NestedVerticalCaptionReview)
         -> Result<(), AgentEditError>
     {
         let expected = &review.target;
@@ -158,7 +167,7 @@ impl Preview {
         {
             return Err(AgentEditError::ChangedContext);
         }
-        let current = self.capture_agent_nested_top_caption(scope)?;
+        let current = self.capture_agent_nested_vertical_caption(scope, expected.direction)?;
         if current.page != expected.page || current.address != expected.address || current.byte != expected.byte
             || current.source != expected.source || current.layout != expected.layout || current.file != expected.file
         {
@@ -167,13 +176,13 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn apply_agent_nested_top_caption(&mut self, scope: NextStyleScope, review: NestedTopCaptionReview)
+    pub(crate) fn apply_agent_nested_vertical_caption(&mut self, scope: NextStyleScope, review: NestedVerticalCaptionReview)
         -> Result<bool, AgentEditError>
     {
-        self.check_agent_nested_top_caption(scope, &review)?;
+        self.check_agent_nested_vertical_caption(scope, &review)?;
         let target = review.target;
-        let version = self.editor.replace_nested_top_caption(target.version, target.page, &target.address,
-            &target.source, &review.replacement).map_err(document_error)?;
+        let version = self.editor.replace_nested_vertical_caption(target.version, target.page, &target.address,
+            &target.source, &review.replacement, target.direction).map_err(document_error)?;
         self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: target.address.anchor, byte: 0 } }));
         Ok(version != target.version)
     }

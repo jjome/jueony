@@ -549,6 +549,15 @@ impl OpenAiResponses {
     }
 
     pub const NESTED_TOP_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요.";
+    pub const NESTED_BOTTOM_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 변경을 제안하세요.";
+
+    pub fn generate_nested_bottom_caption(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::NESTED_BOTTOM_CAPTION_PROMPT { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "replace_nested_bottom_caption",
+            "Propose the locally configured nested table lower caption replacement at slot 0.")
+    }
 
     pub fn generate_nested_top_caption(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,

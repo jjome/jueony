@@ -197,14 +197,14 @@ impl ModelSession {
         })
     }
 
-    pub(crate) fn prepare_nested_top_caption(
+    pub(crate) fn prepare_nested_vertical_caption(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
-        review: crate::preview::nested_table_read::NestedTopCaptionReview,
+        review: crate::preview::nested_table_read::NestedVerticalCaptionReview,
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
-            preview.check_agent_nested_top_caption(scope, &review).map_err(|error| error.to_string())?;
+            preview.check_agent_nested_vertical_caption(scope, &review).map_err(|error| error.to_string())?;
             let comparison = review.comparison();
-            Ok((PendingDocumentEdit::NestedTopCaption(review), comparison))
+            Ok((PendingDocumentEdit::NestedVerticalCaption(review), comparison))
         })
     }
 
@@ -704,8 +704,8 @@ impl ModelSession {
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionTabs(target) => preview.apply_agent_section_tabs(tab, target)
                 .map_err(|error| error.to_string()),
-            PendingDocumentEdit::NestedTopCaption(review) => next_style_scope().and_then(|scope| {
-                preview.apply_agent_nested_top_caption(scope, review).map_err(|error| error.to_string())
+            PendingDocumentEdit::NestedVerticalCaption(review) => next_style_scope().and_then(|scope| {
+                preview.apply_agent_nested_vertical_caption(scope, review).map_err(|error| error.to_string())
             }),
             PendingDocumentEdit::TableRowSplit(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_table_row_split(scope, review).map_err(|error| error.to_string())

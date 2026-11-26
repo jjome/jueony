@@ -8,12 +8,17 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowTextW, IDO
 #[path = "../tests/support/nested_caption_audit_fixture.rs"]
 mod fixture;
 
+thread_local! {
+    static INPUT_SHOWN: Cell<bool> = const { Cell::new(false) };
+}
+
 unsafe extern "system" fn enter_caption(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(dialog) = owned_popup(owner) else { return };
     let mut title = [0u16; 80];
     let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
-    if String::from_utf16_lossy(&title[..len]) != "AI 중첩 표 위쪽 캡션" { return; }
+    if !matches!(String::from_utf16_lossy(&title[..len]).as_str(), "AI 중첩 표 위쪽 캡션" | "AI 중첩 표 아래쪽 캡션") { return; }
     let Ok(input) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
+    INPUT_SHOWN.set(true);
     unsafe {
         SetWindowTextW(input, w!("Nested porof")).unwrap();
         let _ = KillTimer(Some(owner), timer);
@@ -52,7 +57,7 @@ fn native_openai_n006_nested_top_caption() {
             provider, model: MODEL.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
         assert_eq!(MenuCommand::ModelNestedTopCaption as u32, 1832);
-        let invoke = || menu(owner, MenuCommand::ModelNestedTopCaption);
+        assert_eq!(MenuCommand::ModelNestedBottomCaption as u32, 1835);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let click = |fraction: f64| {
             let (width, height) = state.document_viewport(owner).unwrap();
@@ -71,116 +76,156 @@ fn native_openai_n006_nested_top_caption() {
             }
         };
         let mut reader = jueony_editor_native::open();
-        let seed = reader.open_document(&fixture::nested_centered_top_caption()).unwrap();
-        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let input = reader.encode_document(seed, format).unwrap();
-            for case in ["deny-send", "injected", "duplicate", "decline", "range", "font", "tab", "workspace", "source", "policy", "locked", "tsf", "apply"] {
-                let filename = format!("private-caption-{case}.{extension}");
-                let path = scratch.path().join(&filename);
-                std::fs::write(&path, &input).unwrap();
-                assert!(state.create_document_tab(owner, Some(path.clone())));
-                click(0.2);
-                let before = stamp();
-                assert_ne!(unsafe { SetTimer(Some(owner), 1832, 20, Some(enter_caption)) }, 0);
-                if case == "deny-send" {
-                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-                    listener.set_nonblocking(true).unwrap();
-                    let port = listener.local_addr().unwrap().port();
+        for (side, label, command, wrong, tool_name, prompt) in [
+            ("TOP", "위쪽", MenuCommand::ModelNestedTopCaption, MenuCommand::ModelNestedBottomCaption,
+                "replace_nested_top_caption", "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요."),
+            ("BOTTOM", "아래쪽", MenuCommand::ModelNestedBottomCaption, MenuCommand::ModelNestedTopCaption,
+                "replace_nested_bottom_caption", "로컬에서 선택한 중첩 표의 아래쪽 캡션 변경을 제안하세요."),
+        ] {
+            let invoke = || menu(owner, command);
+            let seed = reader.open_document(&fixture::nested_centered_vertical_caption(side)).unwrap();
+            for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let input = reader.encode_document(seed, format).unwrap();
+                for case in ["wrong-direction", "deny-send", "wrong-tool", "injected", "duplicate", "decline", "range", "font", "tab", "workspace", "source", "policy", "locked", "tsf", "apply"] {
+                    let twins = side == "BOTTOM" && case == "apply";
+                    let twin_input;
+                    let input = if twins {
+                        let version = reader.open_document(&fixture::nested_centered_bottom_caption_twins()).unwrap();
+                        twin_input = reader.encode_document(version, format).unwrap();
+                        twin_input.as_slice()
+                    } else { input.as_slice() };
+                    let filename = format!("private-caption-{side}-{case}.{extension}");
+                    let path = scratch.path().join(&filename);
+                    std::fs::write(&path, input).unwrap();
+                    assert!(state.create_document_tab(owner, Some(path.clone())));
+                    click(0.2);
+                    let before = stamp();
+                    INPUT_SHOWN.set(false);
+                    assert_ne!(unsafe { SetTimer(Some(owner), 1832, 20, Some(enter_caption)) }, 0);
+                    if case == "wrong-direction" {
+                        menu(owner, wrong);
+                        let _ = unsafe { KillTimer(Some(owner), 1832) };
+                        assert!(!state.model_session.has_request());
+                        assert!(!state.model_session.has_review());
+                        assert!(!INPUT_SHOWN.get());
+                        assert_eq!(stamp(), before);
+                        assert_eq!(std::fs::read(&path).unwrap(), input);
+                        println!("{side}/{extension}/{case}: verified");
+                        continue;
+                    }
+                    if case == "deny-send" {
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(port));
+                        decline_network_review(owner, provider, MODEL, || {
+                            invoke();
+                            println!("{extension}/{case} notice: {:?}", state.preview.borrow().notice());
+                        });
+                        assert_eq!(OPENAI_WIRE.take(), Some(port));
+                        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                        assert!(INPUT_SHOWN.get());
+                        assert_eq!(stamp(), before);
+                        continue;
+                    }
+                    let args = if case == "injected" { json!({"slot":0,"replacement":"forged"}) } else { json!({"slot":0}) };
+                    let reply_tool = if case == "wrong-tool" {
+                        if side == "TOP" { "replace_nested_bottom_caption" } else { "replace_nested_top_caption" }
+                    } else { tool_name };
+                    let tool = json!({"type":"function_call","status":"completed","call_id":"call_caption",
+                        "name":reply_tool,"arguments":args.to_string()});
+                    let output = if case == "duplicate" { vec![tool.clone(), tool] } else { vec![tool] };
+                    let (port, wire, server) = openai_server(json!({"status":"completed","output":output}).to_string().into_bytes(), false);
                     OPENAI_WIRE.set(Some(port));
-                    decline_network_review(owner, provider, MODEL, || {
-                        invoke();
-                        println!("{extension}/{case} notice: {:?}", state.preview.borrow().notice());
-                    });
-                    assert_eq!(OPENAI_WIRE.take(), Some(port));
-                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
-                    assert_eq!(stamp(), before);
-                    continue;
-                }
-                let args = if case == "injected" { json!({"slot":0,"replacement":"forged"}) } else { json!({"slot":0}) };
-                let tool = json!({"type":"function_call","status":"completed","call_id":"call_caption",
-                    "name":"replace_nested_top_caption","arguments":args.to_string()});
-                let output = if case == "duplicate" { vec![tool.clone(), tool] } else { vec![tool] };
-                let (port, wire, server) = openai_server(json!({"status":"completed","output":output}).to_string().into_bytes(), false);
-                OPENAI_WIRE.set(Some(port));
-                with_review_driver(owner, provider, Some(MODEL), None, None, invoke);
-                let payload = wire.recv_timeout(Duration::from_secs(3)).unwrap();
-                let request: Value = serde_json::from_slice(&payload).unwrap();
-                assert_eq!(request["input"], "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요.");
-                assert_eq!(request["parallel_tool_calls"], false);
-                assert_eq!(request["tools"][0]["name"], "replace_nested_top_caption");
-                assert_eq!(request["tools"][0]["parameters"], json!({
-                    "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
-                    "required":["slot"],"additionalProperties":false,
-                }));
-                let wire = request.to_string();
-                for local in ["Nested proof", "Nested porof", &filename, "왼쪽", "부모 셀", "캡션 업무"] {
-                    assert!(!wire.contains(local), "{local} was sent");
-                }
-                server.join().unwrap();
-                wait_for_worker(state);
-                let worker = state.model_session.test_worker().unwrap().id;
-                let invalid = matches!(case, "injected" | "duplicate");
-                if !invalid {
-                    REVIEW_ACTION.set(Some((case != "decline", Instant::now() + Duration::from_secs(5))));
-                    assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
-                }
-                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), 127); }
-                if invalid {
-                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
-                } else {
-                    assert!(REVIEW_ACTION.take().is_none(), "{extension}/{case}: {:?}", state.preview.borrow().notice());
-                    let [_, old, new] = OBSERVED.take().unwrap();
-                    assert!(old.contains("Nested proof") && new.contains("Nested porof"));
-                }
-                assert_eq!(stamp(), before, "approval is separate from the model response");
-                let mut message = MSG::default();
-                let pending = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(pending, !invalid && case != "decline");
-                match case {
-                    "range" => click(0.8),
-                    "font" => state.preview.borrow_mut().change_agent_caption_test_font().unwrap(),
-                    "tab" => state.change_tab_during_test_prompt(owner),
-                    "source" => std::fs::write(&path, b"external replacement").unwrap(),
-                    "locked" => state.file_prompt.set(true),
-                    "policy" => state.preview.borrow_mut().deny_agent_caption_test_edit(path.clone()),
-                    "workspace" => {
+                    with_review_driver(owner, provider, Some(MODEL), None, None, invoke);
+                    assert!(INPUT_SHOWN.get());
+                    let payload = wire.recv_timeout(Duration::from_secs(3)).unwrap();
+                    let request: Value = serde_json::from_slice(&payload).unwrap();
+                    assert_eq!(request["input"], prompt);
+                    assert_eq!(request["parallel_tool_calls"], false);
+                    assert_eq!(request["tools"][0]["name"], tool_name);
+                    assert_eq!(request["tools"][0]["parameters"], json!({
+                        "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
+                        "required":["slot"],"additionalProperties":false,
+                    }));
+                    let wire = request.to_string();
+                    for local in ["Nested proof", "Nested porof", &filename, "왼쪽", "부모 셀", "캡션 업무"] {
+                        assert!(!wire.contains(local), "{local} was sent");
+                    }
+                    server.join().unwrap();
+                    wait_for_worker(state);
+                    let worker = state.model_session.test_worker().unwrap().id;
+                    let invalid = matches!(case, "wrong-tool" | "injected" | "duplicate");
+                    if !invalid {
+                        REVIEW_ACTION.set(Some((case != "decline", Instant::now() + Duration::from_secs(5))));
+                        assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+                    }
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), 127); }
+                    if invalid {
+                        assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+                    } else {
+                        assert!(REVIEW_ACTION.take().is_none(), "{extension}/{case}: {:?}", state.preview.borrow().notice());
+                        let [_, old, new] = OBSERVED.take().unwrap();
+                        assert!(old.contains("Nested proof") && new.contains("Nested porof"));
+                        assert!(old.contains(label) && new.contains(label));
+                    }
+                    assert_eq!(stamp(), before, "approval is separate from the model response");
+                    let mut message = MSG::default();
+                    let pending = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                    assert_eq!(pending, !invalid && case != "decline");
+                    match case {
+                        "range" => click(0.8),
+                        "font" => state.preview.borrow_mut().change_agent_caption_test_font().unwrap(),
+                        "tab" => state.change_tab_during_test_prompt(owner),
+                        "source" => std::fs::write(&path, b"external replacement").unwrap(),
+                        "locked" => state.file_prompt.set(true),
+                        "policy" => state.preview.borrow_mut().deny_agent_caption_test_edit(path.clone()),
+                        "workspace" => {
+                            workspaces.refresh().unwrap();
+                            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                        }
+                        _ => (),
+                    }
+                    let dispatch_from = stamp();
+                    if pending {
+                        let tsf = (case == "tsf").then(|| state.tsf.borrow_mut());
+                        unsafe { DispatchMessageW(&message); }
+                        drop(tsf);
+                    }
+                    if case == "locked" { state.file_prompt.set(false); }
+                    if case == "workspace" {
                         workspaces.refresh().unwrap();
-                        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
                     }
-                    _ => (),
-                }
-                let dispatch_from = stamp();
-                if pending {
-                    let tsf = (case == "tsf").then(|| state.tsf.borrow_mut());
-                    unsafe { DispatchMessageW(&message); }
-                    drop(tsf);
-                }
-                if case == "locked" { state.file_prompt.set(false); }
-                if case == "workspace" {
-                    workspaces.refresh().unwrap();
-                    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
-                }
-                if case == "apply" {
-                    assert_eq!(stamp().revision, before.revision + 1);
-                    unsafe { DispatchMessageW(&message); }
-                    assert_eq!(stamp().revision, before.revision + 1, "approval was already consumed");
-                    for (step, command, expected) in [
-                        ("edit", None, "Nested porof"),
-                        ("undo", Some(MenuCommand::Undo), "Nested proof"),
-                        ("redo", Some(MenuCommand::Redo), "Nested porof"),
-                    ] {
-                        if let Some(command) = command { menu(owner, command); }
-                        let output = scratch.path().join(format!("{step}.{extension}"));
-                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                        let reopened = reader.open_file(output).unwrap();
-                        assert!(reader.page_layout(reopened, 0..1).unwrap().pages[0].text.iter().any(|run| run.text == expected));
+                    if case == "apply" {
+                        assert_eq!(stamp().revision, before.revision + 1);
+                        unsafe { DispatchMessageW(&message); }
+                        assert_eq!(stamp().revision, before.revision + 1, "approval was already consumed");
+                        for (step, command, expected) in [
+                            ("edit", None, "Nested porof"),
+                            ("undo", Some(MenuCommand::Undo), "Nested proof"),
+                            ("redo", Some(MenuCommand::Redo), "Nested porof"),
+                        ] {
+                            if let Some(command) = command { menu(owner, command); }
+                            let output = scratch.path().join(format!("{side}-{step}.{extension}"));
+                            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let reopened = reader.open_file(output).unwrap();
+                            let layout = reader.page_layout(reopened, 0..1).unwrap();
+                            let text = &layout.pages[0].text;
+                            assert!(text.iter().any(|run| run.text == expected));
+                            if twins {
+                                let old = text.iter().filter(|run| run.text == "Nested proof").count();
+                                let new = text.iter().filter(|run| run.text == "Nested porof").count();
+                                assert_eq!((old, new), if step == "undo" { (2, 0) } else { (1, 1) });
+                            }
+                        }
+                    } else {
+                        assert_eq!(stamp(), dispatch_from, "{extension}/{case}");
                     }
-                } else {
-                    assert_eq!(stamp(), dispatch_from, "{extension}/{case}");
+                    let original = if case == "source" { b"external replacement".as_slice() } else { input };
+                    assert_eq!(std::fs::read(path).unwrap(), original);
+                    println!("{side}/{extension}/{case}: verified");
                 }
-                let original = if case == "source" { b"external replacement".as_slice() } else { input.as_slice() };
-                assert_eq!(std::fs::read(path).unwrap(), original);
-                println!("{extension}/{case}: verified");
             }
         }
         FIXTURE.take();

@@ -34,7 +34,10 @@ mod preview {
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum SectionColumnsReview {}
     pub(crate) mod nested_table_read {
-        pub(crate) enum NestedTopCaptionReview {}
+        pub(crate) enum NestedVerticalCaptionReview {}
+        impl NestedVerticalCaptionReview {
+            pub(crate) fn direction(&self) -> jueony_editor_native::NestedVerticalCaption { match *self {} }
+        }
     }
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}

@@ -5,7 +5,7 @@ pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
 }
 
 pub fn nested_side_caption(side: &str, gap: u32, split: bool) -> Vec<u8> {
-    nested_caption(side, gap, split, false)
+    nested_caption(side, gap, split, false, false)
 }
 
 pub fn nested_centered_top_caption() -> Vec<u8> {
@@ -13,10 +13,14 @@ pub fn nested_centered_top_caption() -> Vec<u8> {
 }
 
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
-    nested_caption(side, 0, false, true)
+    nested_caption(side, 0, false, true, false)
 }
 
-fn nested_caption(side: &str, gap: u32, split: bool, centered: bool) -> Vec<u8> {
+pub fn nested_centered_bottom_caption_twins() -> Vec<u8> {
+    nested_caption("BOTTOM", 0, false, true, true)
+}
+
+fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -47,7 +51,23 @@ fn nested_caption(side: &str, gap: u32, split: bool, centered: bool) -> Vec<u8> 
         let nested = tables.next().unwrap();
         let before = nested.first_element_child().unwrap().range().start;
         let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>Nested proof</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
-        let mut edits = vec![(before..before, caption)];
+        let mut edits = Vec::new();
+        if twins {
+            let row = outer.children().find(|node| node.tag_name().name() == "tr").unwrap();
+            let mut cells = row.children().filter(|node| node.tag_name().name() == "tc");
+            let paragraph = |cell: roxmltree::Node<'_, '_>| {
+                cell.children().find(|node| node.tag_name().name() == "subList").unwrap()
+                    .children().find(|node| node.tag_name().name() == "p").unwrap().range()
+            };
+            let owner = cells.next().unwrap();
+            assert!(nested.ancestors().any(|node| node == owner));
+            let source = nested.ancestors().find(|node| node.tag_name().name() == "p").unwrap().range();
+            let target = paragraph(cells.next().unwrap());
+            let mut sibling = xml[source.clone()].to_owned();
+            sibling.insert_str(before - source.start, &caption);
+            edits.push((target, sibling));
+        }
+        edits.push((before..before, caption));
         if split {
             edits.push((outer.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()));
             for size in outer.children().filter(|node| node.tag_name().name() == "sz")

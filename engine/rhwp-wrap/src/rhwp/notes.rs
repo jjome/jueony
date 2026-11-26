@@ -61,18 +61,33 @@ impl EngineDocument {
     }
 
     pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
-        if self.body_notes(address.anchor)?.as_slice() != [address] {
+        let owner = body(&self.core, address.anchor)?;
+        let notes = self.body_notes(address.anchor)?;
+        let simple_note = |note| note_paragraph(&self.core, note).is_ok_and(|paragraph| {
+            !has_unmapped_annotations(paragraph)
+                && !paragraph.text.chars().any(char::is_control)
+                && paragraph.controls.iter().all(|control| matches!(control, Control::AutoNumber(_)))
+        });
+        let supported = match notes.as_slice() {
+            [only] => *only == address && simple_note(address),
+            [first, second] => {
+                let only_two_note_controls = owner.controls.iter()
+                    .filter(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_))).count() == 2;
+                let text_length = owner.text.chars().count();
+                let distinct_markers = note_marker_scalar(owner, first.control)
+                    .zip(note_marker_scalar(owner, second.control))
+                    .is_some_and(|(a, b)| a != b && a <= text_length && b <= text_length);
+                (*first == address || *second == address)
+                    && [first, second].into_iter().all(|note| note.kind == BodyNoteKind::Endnote
+                        && note.paragraph == 0 && simple_note(*note))
+                    && only_two_note_controls && distinct_markers
+            }
+            _ => false,
+        };
+        if !supported || !supports_body_caret(owner) {
             return Err(BodyNoteError::UnsupportedContent);
         }
-        let paragraph = note_paragraph(&self.core, address)?;
-        if !supports_body_caret(body(&self.core, address.anchor)?)
-            || has_unmapped_annotations(paragraph)
-            || paragraph.text.chars().any(char::is_control)
-            || !paragraph.controls.iter().all(|control| matches!(control, Control::AutoNumber(_)))
-        {
-            return Err(BodyNoteError::UnsupportedContent);
-        }
-        Ok(&paragraph.text)
+        self.body_note_text(address)
     }
 
     pub(crate) fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {

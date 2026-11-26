@@ -82,6 +82,16 @@ impl BodyNoteView {
         }
         (Self::capture_note(fingerprint, editor, version, address, range)? == self).then_some(range)
     }
+
+    /// Restore only when the original marker is on the currently displayed page.
+    pub fn restore_note_on_page(
+        self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony,
+        version: crate::DocumentVersion, address: BodyNoteAddress, page: u32,
+    ) -> Option<(usize, usize)> {
+        let range = self.restore_note(fingerprint, editor, version, address)?;
+        let marker = editor.body_note_return_position(version, address).ok()?;
+        (editor.caret_rect(version, marker).ok()?.page_index == page).then_some(range)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -339,6 +349,66 @@ mod tests {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     }
+    #[test]
+    fn same_paragraph_endnotes_restore_only_the_saved_marker_and_page() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "같은 문단 미주" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut writer = crate::open();
+        let paragraph = crate::Paragraph { section: 0, index: 0 };
+        let blank = writer.create_document().unwrap();
+        let body = "가😀나 다😀라";
+        let mut version = writer.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: body,
+        }).unwrap();
+        let markers = ["가😀".len(), "가😀나 다😀".len()];
+        for byte in markers {
+            let note = writer.add_body_note(version, TextPosition { paragraph, byte }, BodyNoteKind::Endnote).unwrap();
+            let end = writer.body_note_text(note.version, note.address).unwrap().len();
+            version = writer.replace_body_note_text(ReplaceBodyNoteText {
+                version: note.version, address: note.address, bytes: end..end, replacement: "미😀끝",
+            }).unwrap().version;
+        }
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let path = root.path().join(format!("same-paragraph.{extension}"));
+            let bytes = writer.encode_document(version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+            let mut reader = crate::open();
+            let reopened = reader.open_file(path.clone()).unwrap();
+            let [first, second] = reader.body_notes(reopened, paragraph).unwrap().try_into().unwrap();
+            let text = reader.body_note_text(reopened, second).unwrap();
+            assert_eq!(text, reader.body_note_text(reopened, first).unwrap());
+            let emoji = text.find('😀').unwrap();
+            let reverse = (emoji + '😀'.len_utf8(), 0);
+            assert!(BodyNoteView::capture_note(fingerprint, &reader, reopened, first, reverse).is_some());
+            assert!(BodyNoteView::capture_note(fingerprint, &reader, reopened, second, (emoji + 1, 0)).is_none());
+            let positions = [first, second].map(|address| reader.body_note_return_position(reopened, address).unwrap());
+            assert_eq!(positions.map(|position| position.byte), markers);
+            let page = reader.caret_rect(reopened, positions[1]).unwrap().page_index;
+            assert_eq!(reader.caret_rect(reopened, positions[0]).unwrap().page_index, page);
+
+            let snapshot = store.load_body_note_view(BodyNoteKind::Endnote).unwrap();
+            let selection = BodyNoteView::capture_note(fingerprint, &reader, reopened, second, reverse).unwrap();
+            store.save_body_note_view(BodyNoteKind::Endnote, &snapshot, selection).unwrap();
+            let saved = store.load_body_note_view(BodyNoteKind::Endnote).unwrap();
+            let encoded: serde_json::Value = serde_json::from_slice(saved.bytes.as_ref().unwrap()).unwrap();
+            assert_eq!(encoded["schema"], 1);
+            assert!(encoded["selection"].get("page").is_none());
+            let saved = saved.value().unwrap();
+            assert_eq!(saved.restore_note_on_page(fingerprint, &reader, reopened, second, page), Some(reverse));
+            assert_eq!(saved.restore_note_on_page(fingerprint, &reader, reopened, first, page), None);
+            assert_eq!(saved.restore_note_on_page(fingerprint, &reader, reopened, second, page + 1), None);
+            let changed_source = store.cell_document_fingerprint(b"changed source").unwrap();
+            assert_eq!(saved.restore_note_on_page(changed_source, &reader, reopened, second, page), None);
+            assert_eq!(reader.paragraph(reopened, paragraph).unwrap(), body);
+            assert_eq!(reader.undo(reopened), Err(crate::DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
     #[test]
     fn footnote_view_rejects_other_scope_revision_and_composite_notes_in_both_formats() {
         let root = tempfile::tempdir().unwrap();

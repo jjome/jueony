@@ -1645,7 +1645,11 @@ impl Preview {
         fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
         version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
     ) -> Option<(usize, usize)> {
-        stored.restore_note(fingerprint, &self.editor, version, address)
+        if address.kind == jueony_editor_native::note_editing::BodyNoteKind::Endnote {
+            stored.restore_note_on_page(fingerprint, &self.editor, version, address, self.page()?.index)
+        } else {
+            stored.restore_note(fingerprint, &self.editor, version, address)
+        }
     }
 
     pub(crate) fn body_note_for_edit(

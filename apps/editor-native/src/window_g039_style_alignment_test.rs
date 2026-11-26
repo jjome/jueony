@@ -1,4 +1,4 @@
-use std::{cell::Cell, path::PathBuf};
+use std::{cell::{Cell, RefCell}, path::PathBuf};
 
 use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment};
 use windows::{
@@ -7,9 +7,9 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{VK_RETURN, VK_UP},
             WindowsAndMessaging::{
-                FindWindowExW, GetDlgItemTextW, GetWindow, GetWindowLongPtrW, GWLP_USERDATA,
+                FindWindowExW, GetDlgItem, GetDlgItemTextW, GetWindow, GetWindowLongPtrW, GWLP_USERDATA,
                 GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK, KillTimer, PostMessageW, SW_SHOWNOACTIVATE,
-                SendMessageW, SetTimer, ShowWindow, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
+                SendMessageW, SetTimer, ShowWindow, WM_CANCELMODE, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
             },
         },
     },
@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Answer { Cancel, Approve, SwitchTab, ChangeRevision }
 
 #[derive(Clone, Copy)]
@@ -33,12 +33,13 @@ struct Driver {
     answer: Answer,
     phase: u8,
     ticks: u8,
-    comparison: bool,
+    rows_from_end: usize,
     changed_target: bool,
 }
 
 thread_local! {
     static DRIVER: Cell<Option<Driver>> = const { Cell::new(None) };
+    static COMPARISON: RefCell<Option<(Option<String>, Option<String>)>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
@@ -59,8 +60,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         if DECLARATION_POPUP_ANCHOR.take().is_some_and(|(window, _, _)| window == owner) {
             test.phase += 1;
             DRIVER.set(Some(test));
-            for key in std::iter::repeat_n(VK_UP, usize::from(test.phase)).chain([VK_RETURN]) {
-                let _ = unsafe { PostMessageW(Some(owner), WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1)) };
+            if test.phase == 1 {
+                for key in std::iter::repeat_n(VK_UP, test.rows_from_end).chain([VK_RETURN]) {
+                    let _ = unsafe { PostMessageW(Some(owner), WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1)) };
+                }
+            } else {
+                // The declaration popup assigns the center row the &2 mnemonic.
+                let _ = unsafe { PostMessageW(Some(owner), WM_CHAR, WPARAM(usize::from(b'2')), LPARAM(1)) };
             }
         } else {
             DRIVER.set(Some(test));
@@ -71,42 +77,46 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     let dialog = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 정의 정렬 변경 확인")) }.ok();
     let Some(dialog) = dialog.filter(|dialog| unsafe { GetWindow(*dialog, GW_OWNER) }.ok() == Some(owner)) else { return };
     let text = |id| {
+        unsafe { GetDlgItem(Some(dialog), id) }.ok()?;
         let mut buf = [0; 128];
         let len = unsafe { GetDlgItemTextW(dialog, id, &mut buf) } as usize;
-        String::from_utf16_lossy(&buf[..len])
+        Some(String::from_utf16_lossy(&buf[..len]))
     };
-    let before = text(108);
-    let after = text(109);
-    test.comparison = before.starts_with("검증 스타일 (#")
-        && after.starts_with("검증 스타일 (#")
-        && after.ends_with("가운데") && before != after;
+    // AgentEdit's EDIT_BEFORE and EDIT_AFTER controls, shared by this confirmation.
+    COMPARISON.replace(Some((text(108), text(109))));
     let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
-    if let Some(state) = state {
-        test.changed_target = match test.answer {
-            Answer::SwitchTab => {
-                let previous = state.active_document_tab();
-                state.change_tab_during_test_prompt(owner);
-                state.active_document_tab() != previous
-            }
-            Answer::ChangeRevision => state.preview.borrow_mut().insert_character('x'),
-            _ => true,
-        };
-    }
+    test.changed_target = state.is_some_and(|state| match test.answer {
+        Answer::SwitchTab => {
+            let previous = state.active_document_tab();
+            state.change_tab_during_test_prompt(owner);
+            state.active_document_tab() != previous
+        }
+        Answer::ChangeRevision => {
+            let mut preview = state.preview.borrow_mut();
+            let previous = preview.page_with_version().map(|(version, _)| version);
+            preview.insert_character('x') && preview.page_with_version().map(|(version, _)| version) != previous
+        }
+        _ => true,
+    });
     test.phase = 3;
     DRIVER.set(Some(test));
     let button = if matches!(test.answer, Answer::Cancel) { IDCANCEL } else { IDOK };
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
 }
 
-fn review(hwnd: HWND, answer: Answer) {
+fn review(hwnd: HWND, answer: Answer, rows_from_end: usize, before: &str, after: &str) {
     DECLARATION_POPUP_ANCHOR.take();
-    DRIVER.set(Some(Driver { answer, phase: 0, ticks: 0, comparison: false, changed_target: false }));
+    COMPARISON.take();
+    DRIVER.set(Some(Driver { answer, phase: 0, ticks: 0, rows_from_end, changed_target: false }));
     assert_ne!(unsafe { SetTimer(Some(hwnd), 873, 100, Some(drive)) }, 0);
     send_command(hwnd, MenuCommand::ParagraphStyleAlignment);
     let _ = unsafe { KillTimer(Some(hwnd), 873) };
     let result = DRIVER.take().unwrap();
-    assert_eq!(result.phase, 3, "expected two owned popups and an owned approval");
-    assert!(result.comparison && result.changed_target);
+    assert_eq!(result.phase, 3, "{answer:?}: expected two owned popups and an owned approval");
+    let (actual_before, actual_after) = COMPARISON.take().unwrap();
+    assert_eq!(actual_before.as_deref(), Some(before), "{answer:?}: before control 108 / selected style");
+    assert_eq!(actual_after.as_deref(), Some(after), "{answer:?}: after control 109 / selected alignment");
+    assert!(result.changed_target, "{answer:?}: target mutation hook did not reach the expected state");
 }
 
 #[test]
@@ -137,12 +147,17 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
     let mut reader = jueony_editor_native::open();
     let original = reader.open_document(&bytes).unwrap();
     let declarations = reader.paragraph_style_declarations(original).unwrap();
-    let style = declarations.iter().find(|(_, name)| name == "검증 스타일").unwrap().0;
+    let editable: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).collect();
+    let selected = editable.iter().position(|(_, name)| name == "검증 스타일").unwrap();
+    let style = editable[selected].0;
+    let rows_from_end = editable.len() - selected;
     let first = Paragraph { section: 0, index: 0 };
     let second = Paragraph { index: 1, ..first };
     let third = Paragraph { index: 2, ..first };
     let initial = reader.paragraph_alignment(original, first).unwrap();
     assert_ne!(initial, ParagraphAlignment::Center);
+    let expected_before = format!("검증 스타일 (#{style}) · {}", super::style_alignment_label(initial));
+    let expected_after = format!("검증 스타일 (#{style}) · 가운데");
 
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
@@ -174,10 +189,11 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
         assert_eq!(editor.paragraph_alignment(saved, third), Ok(initial));
     };
 
+    let run = |answer| review(hwnd, answer, rows_from_end, &expected_before, &expected_after);
     let before = version();
-    review(hwnd, Answer::Cancel);
+    run(Answer::Cancel);
     assert_eq!(version(), before);
-    review(hwnd, Answer::SwitchTab);
+    run(Answer::SwitchTab);
     assert_eq!(state.active_document_tab(), Some(peer_tab));
     verify("peer-after-stale", initial, "첫째");
     state.cycle_document_tab(hwnd, false);
@@ -185,13 +201,13 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
     send_command(hwnd, MenuCommand::Undo);
     assert_eq!(version(), before);
 
-    review(hwnd, Answer::ChangeRevision);
+    run(Answer::ChangeRevision);
     assert_eq!(version().revision, before.revision + 1);
     verify("late-typing-only", initial, "x첫째");
     send_command(hwnd, MenuCommand::Undo);
     verify("undo-late-typing", initial, "첫째");
     let before_apply = version();
-    review(hwnd, Answer::Approve);
+    run(Answer::Approve);
     assert_eq!(version().revision, before_apply.revision + 1);
     verify("applied", ParagraphAlignment::Center, "첫째");
     send_command(hwnd, MenuCommand::Undo);

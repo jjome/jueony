@@ -514,3 +514,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "body_fonts_hwp_proof.rs"]
+mod hwp_proof;

@@ -6,6 +6,7 @@ mod cell_view;
 mod body_paste;
 mod cell_find;
 mod cell_search_geometry;
+pub use cell_search_geometry::ReadBodySectionSpan;
 mod nested_cell;
 mod body_fonts;
 mod character_style;

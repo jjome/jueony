@@ -2,7 +2,95 @@ use super::*;
 use crate::{CellSearchFragment, DocumentSourceLocation, NestedCellRange};
 use ::rhwp::renderer::render_tree::TextRunNode;
 
+/// A validated, read-only span borrowing the exact document used for text and geometry.
+pub struct ReadBodySectionSpan<'a> {
+    document: &'a EngineDocument,
+    first: BodyParagraph,
+    sections: Vec<Vec<BodySlice<'a>>>,
+}
+
+struct BodySlice<'a> {
+    source: &'a str,
+    prefix: &'a str,
+    selected: &'a str,
+}
+
+impl ReadBodySectionSpan<'_> {
+    /// Returns source text in document order. Paragraph and section boundaries
+    /// each contribute one CRLF, including boundaries around empty sections.
+    pub fn plain_text(&self) -> String {
+        let mut text = String::new();
+        for (section, paragraphs) in self.sections.iter().enumerate() {
+            if section != 0 {
+                text.push_str("\r\n");
+            }
+            for (index, slice) in paragraphs.iter().enumerate() {
+                if index != 0 {
+                    text.push_str("\r\n");
+                }
+                text.push_str(slice.selected);
+            }
+        }
+        text
+    }
+
+    /// Projects only matching visible body runs on the requested page.
+    pub fn fragments(&self, page: u32) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        let tree = self.document.core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        Ok(page_fragments(&tree.root, page, |run, body| {
+            if !body || run.cell_context.is_some() {
+                return None;
+            }
+            let section = run.section_index?.checked_sub(self.first.section)?;
+            let first_paragraph = if section == 0 { self.first.paragraph } else { 0 };
+            let paragraph = run.para_index?.checked_sub(first_paragraph)?;
+            let slice = self.sections.get(section)?.get(paragraph)?;
+            body_run_span(run, slice.source, slice.scalar_range())
+        }))
+    }
+}
+
+impl BodySlice<'_> {
+    fn scalar_range(&self) -> Range<usize> {
+        let offset = self.prefix.chars().count();
+        offset..offset + self.selected.chars().count()
+    }
+}
+
 impl EngineDocument {
+    pub(crate) fn read_body_section_span(
+        &self, start: TextPosition, end: TextPosition,
+    ) -> Result<ReadBodySectionSpan<'_>, EditDocumentError> {
+        let first = start.paragraph;
+        let last = end.paragraph;
+        if first.section >= last.section {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let source = self.core.document().sections.get(first.section..=last.section)
+            .ok_or(EditDocumentError::InvalidRange)?;
+        let mut sections = Vec::with_capacity(source.len());
+        for (offset, section) in source.iter().enumerate() {
+            if section.section_def.text_direction != 0 {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let section_index = first.section + offset;
+            let from = if section_index == first.section { first.paragraph } else { 0 };
+            let to = if section_index == last.section {
+                last.paragraph.checked_add(1).ok_or(EditDocumentError::InvalidRange)?
+            } else {
+                section.paragraphs.len()
+            };
+            if (section_index == first.section && from >= to) || to > section.paragraphs.len() {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            let paragraphs = (from..to).map(|index| {
+                self.checked_body_slice(BodyParagraph { section: section_index, paragraph: index }, start, end)
+            }).collect::<Result<Vec<_>, _>>()?;
+            sections.push(paragraphs);
+        }
+        Ok(ReadBodySectionSpan { document: self, first, sections })
+    }
+
     pub(crate) fn cell_search_fragments(&self, range: &CellTextRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         let cell = resolve_cell_paragraph(&self.core, range.paragraph)?;
         let target = range.paragraph;
@@ -43,9 +131,8 @@ impl EngineDocument {
         let first = start.paragraph;
         let mut paragraphs = Vec::new();
         for slice in self.body_span_slices(start, end)? {
-            let (source, prefix, selected) = slice?;
-            let offset = prefix.chars().count();
-            paragraphs.push((source, offset..offset + selected.chars().count()));
+            let slice = slice?;
+            paragraphs.push((slice.source, slice.scalar_range()));
         }
         let tree = self.core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
         Ok(page_fragments(&tree.root, page, |run, body| {
@@ -54,9 +141,7 @@ impl EngineDocument {
             }
             let index = run.para_index?.checked_sub(first.paragraph)?;
             let (source, span) = paragraphs.get(index)?;
-            let offset = run.char_start?;
-            let count = run.text.chars().count();
-            source.chars().skip(offset).take(count).eq(run.text.chars()).then(|| span.clone())
+            body_run_span(run, source, span.clone())
         }))
     }
 
@@ -65,38 +150,49 @@ impl EngineDocument {
     ) -> Result<String, EditDocumentError> {
         let mut text = String::new();
         for (index, slice) in self.body_span_slices(start, end)?.enumerate() {
-            let (_, _, selected) = slice?;
             if index != 0 {
                 text.push_str("\r\n");
             }
-            text.push_str(selected);
+            text.push_str(slice?.selected);
         }
         Ok(text)
     }
 
     fn body_span_slices(
         &self, start: TextPosition, end: TextPosition,
-    ) -> Result<impl Iterator<Item = Result<(&str, &str, &str), EditDocumentError>>, EditDocumentError> {
+    ) -> Result<impl Iterator<Item = Result<BodySlice<'_>, EditDocumentError>>, EditDocumentError> {
         let first = start.paragraph;
         let last = end.paragraph;
         if first.section != last.section || first.paragraph >= last.paragraph {
             return Err(EditDocumentError::InvalidRange);
         }
         Ok((first.paragraph..=last.paragraph).map(move |index| {
-            let paragraph = editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
-            if has_unmapped_annotations(paragraph)
-                || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
-            {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            let source = paragraph.text.as_str();
-            let from = if index == first.paragraph { start.byte } else { 0 };
-            let to = if index == last.paragraph { end.byte } else { source.len() };
-            let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
-            let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
-            Ok((source, prefix, selected))
+            self.checked_body_slice(BodyParagraph { paragraph: index, ..first }, start, end)
         }))
     }
+
+    fn checked_body_slice(
+        &self, address: BodyParagraph, start: TextPosition, end: TextPosition,
+    ) -> Result<BodySlice<'_>, EditDocumentError> {
+        let paragraph = editable_paragraph(&self.core, address)?;
+        if has_unmapped_annotations(paragraph)
+            || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let source = paragraph.text.as_str();
+        let from = if address == start.paragraph { start.byte } else { 0 };
+        let to = if address == end.paragraph { end.byte } else { source.len() };
+        let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
+        let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
+        Ok(BodySlice { source, prefix, selected })
+    }
+}
+
+fn body_run_span(run: &TextRunNode, source: &str, span: Range<usize>) -> Option<Range<usize>> {
+    let offset = run.char_start?;
+    let count = run.text.chars().count();
+    source.chars().skip(offset).take(count).eq(run.text.chars()).then_some(span)
 }
 
 fn page_fragments(

@@ -18,6 +18,7 @@ pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 mod rhwp;
+pub use rhwp::ReadBodySectionSpan;
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
@@ -2454,6 +2455,13 @@ impl Document {
     /// Reads the exact plain source of a same-section body selection, with CRLF between paragraphs.
     pub fn body_span_plain_text(&self, start: TextPosition, end: TextPosition) -> Result<String, EditDocumentError> {
         self.inner.body_span_plain_text(start, end)
+    }
+
+    /// Validates ordered endpoints in different sections for read-only body text and highlighting.
+    pub fn read_body_section_span(
+        &self, start: TextPosition, end: TextPosition,
+    ) -> Result<ReadBodySectionSpan<'_>, EditDocumentError> {
+        self.inner.read_body_section_span(start, end)
     }
 
     pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {

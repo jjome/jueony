@@ -52,17 +52,33 @@ impl SimpleRowReview {
             {
                 return Err(AgentEditError::ProtectedRange);
             }
-            let lower = shown.table_cells.iter().find(|item| (item.table, item.row, item.column) == (cell.table, 1, 1))
-                .ok_or(AgentEditError::ProtectedRange)?;
-            Some(((merged.bounds.height * 75.0).round() as u32, (lower.bounds.height * 75.0).round() as u32))
+            Some((merged.bounds.height * 75.0).round() as u32)
         } else {
             None
         };
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
+        let mut proposed_heights = None;
         preflight_document(editor, version, format, |copy, version| {
             insertion.apply(copy, version, cell.table, row)
         }, |copy, version, path| {
+            if vertical.is_some() {
+                let layout = copy.page_layout(version, 0..1).map_err(document_error)?;
+                let [shown] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
+                let [merged] = shown.merged_cells.as_slice() else { return Err(AgentEditError::PreflightReadback) };
+                if layout.total_pages != 1 || shown.tables.len() != 1
+                    || (merged.table, merged.row, merged.column) != (cell.table, 0, 0)
+                    || shown.table_cells.len() != 3
+                    || !(0..3).all(|row| shown.table_cells.iter()
+                        .any(|part| (part.table, part.row, part.column) == (cell.table, row, 1)))
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let added = shown.table_cells.iter()
+                    .find(|part| part.row == row).ok_or(AgentEditError::PreflightReadback)?;
+                proposed_heights = Some(((merged.bounds.height * 75.0).round() as u32,
+                    (added.bounds.height * 75.0).round() as u32));
+            }
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, verify_copy)?;
         let mut review = AgentReviewText {
@@ -74,9 +90,10 @@ impl SimpleRowReview {
             },
             changed: 1,
         };
-        if let Some((height, added)) = vertical {
+        if let Some(height) = vertical {
+            let (merged, added) = proposed_heights.ok_or(AgentEditError::PreflightReadback)?;
             review.before.push_str(&format!("\r\n왼쪽 열 1–2행 병합 · {height} HWPUNIT"));
-            review.after.push_str(&format!("\r\n왼쪽 열 1–3행 병합 · {} HWPUNIT · 추가 행 {added} HWPUNIT", u64::from(height) + u64::from(added)));
+            review.after.push_str(&format!("\r\n왼쪽 열 1–3행 병합 · {merged} HWPUNIT · 추가 행 {added} HWPUNIT"));
         }
         Ok((Self { owner, row, insertion }, review))
     }

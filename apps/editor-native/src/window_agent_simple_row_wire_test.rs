@@ -341,6 +341,7 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
         }
         drop(lock);
+        let mut displayed_heights = None;
         if skipped_review {
             assert_eq!(stamp(), active);
         } else {
@@ -356,6 +357,9 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
                 "1–3행 병합 · 7600 HWPUNIT · 추가 행 2800 HWPUNIT"
             } else if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
             assert!(proposed.contains(expected));
+            if vertical {
+                displayed_heights = Some((old, proposed));
+            }
         }
         if case == "apply" && vertical {
             assert_eq!(stamp().revision, before.revision + 1);
@@ -371,6 +375,14 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             assert_eq!(layout.total_pages, 1);
             assert_eq!(page.table_cells.iter().map(|part| units(part.bounds.height)).collect::<Vec<_>>(), [2000, 2800, 2800]);
             assert_eq!(units(page.merged_cells[0].bounds.height), 7600);
+            let (before_text, after_text) = displayed_heights.unwrap();
+            let original_height = units(old.merged_cells[0].bounds.height);
+            let merged_height = units(page.merged_cells[0].bounds.height);
+            let added_height = units(page.table_cells.iter()
+                .find(|part| (part.row, part.column) == (1, 1)).unwrap().bounds.height);
+            assert!(before_text.contains(&format!("1–2행 병합 · {original_height} HWPUNIT")));
+            assert!(after_text.contains(&format!("1–3행 병합 · {merged_height} HWPUNIT · 추가 행 {added_height} HWPUNIT")));
+            println!("{ext}: review matched reopened heights {original_height} → {merged_height}, added {added_height}");
             assert_eq!((page.tables[0].x, page.tables[0].y, page.tables[0].width), (old.tables[0].x, old.tables[0].y, old.tables[0].width));
             let lower = jueony_editor_native::CellParagraph { table: page.table_cells[0].table, row: 2, column: 1, paragraph: 0 };
             assert_eq!(editor.cell_paragraph(saved, lower), editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, ..lower }));

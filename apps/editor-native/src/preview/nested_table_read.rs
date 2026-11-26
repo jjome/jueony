@@ -185,6 +185,19 @@ impl Preview {
         })
     }
 
+    pub(crate) fn apply_nested_top_caption(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+        source: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        if self.read_nested_caption_target(&target, workspace, thread)? != source {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.replace_nested_top_caption(target.version, target.page, &target.address, source, replacement)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
     pub(crate) fn read_nested_caption_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<&str, DocumentError> {

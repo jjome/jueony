@@ -1896,6 +1896,13 @@ impl Jueony {
         self.host.read_nested_table_caption(version, page, address)
     }
 
+    pub fn replace_nested_top_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_nested_top_caption(version, page, address, source, replacement)
+    }
+
     /// Find literal matches within editable leaf paragraphs in nested tables.
     pub fn find_nested_cell_text(
         &self, version: DocumentVersion, needle: &str,

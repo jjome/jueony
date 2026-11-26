@@ -2362,6 +2362,13 @@ impl Document {
         self.inner.read_nested_table_caption(page, address)
     }
 
+    /// Replaces a proven centered upper caption while preserving its page projection.
+    pub fn replace_nested_top_caption(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_nested_top_caption(page, address, source, replacement)
+    }
+
     pub fn delete_cell_word(
         &mut self, address: &NestedCellAddress, bytes: Option<Range<usize>>, join_next: bool,
     ) -> Result<Option<usize>, EditDocumentError> {

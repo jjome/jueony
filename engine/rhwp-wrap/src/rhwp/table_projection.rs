@@ -67,6 +67,105 @@ pub struct TableCellPage {
 }
 
 impl EngineDocument {
+    pub(crate) fn replace_nested_top_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        use super::preservation::{character_shapes, copy_section_model, document_resource_state,
+            other_section_state, raw_section_can_rebuild};
+        use ::rhwp::model::{raw_provenance::section_model_digest, shape::CaptionDirection, style::Alignment};
+
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        if page != 0 || self.core.page_count() != 1 || source.is_empty()
+            || replacement.trim() != replacement || replacement.chars().any(char::is_control)
+            || !source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16))
+            || self.read_nested_table_caption(page, address)? != source
+        {
+            return Err(InvalidRange);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
+        let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
+        let before = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, source)?;
+        let document = self.core.document();
+        let section = &document.sections[address.anchor.section];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let neighbors = other_section_state(document, address.anchor.section);
+        let resources = document_resource_state(document);
+        let mut updated = document.clone();
+        let section = &mut updated.sections[address.anchor.section];
+        let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[ancestor.control]
+            else { return Err(UnsupportedContent); };
+        let Control::Table(inner_table) = &mut outer.cells[ancestor.cell].paragraphs[ancestor.paragraph].controls[*inner]
+            else { return Err(UnsupportedContent); };
+        let caption = inner_table.caption.as_mut().ok_or(UnsupportedContent)?;
+        let [paragraph] = caption.paragraphs.as_mut_slice() else { return Err(UnsupportedContent); };
+        let shapes = character_shapes(paragraph).ok_or(UnsupportedContent)?;
+        if caption.direction != CaptionDirection::Top || paragraph.line_segs.len() != 1
+            || super::has_unmapped_annotations(paragraph)
+            || shapes.first().is_none_or(|first| shapes.iter().any(|shape| shape != first))
+            || document.doc_info.para_shapes.get(paragraph.para_shape_id as usize)
+                .is_none_or(|shape| shape.alignment != Alignment::Center)
+        {
+            return Err(UnsupportedContent);
+        }
+        if source == replacement { return Ok(false); }
+        paragraph.text = replacement.to_owned();
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let expected = section_model_digest(section);
+
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(updated);
+        let result = (|| {
+            let verify = |doc: &Self| {
+                if doc.read_nested_table_caption(0, address)? != replacement
+                    || doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, replacement)? != before
+                    || section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected
+                {
+                    return Err(EditFailed);
+                }
+                Ok(())
+            };
+            verify(self)?;
+            let live = self.core.document();
+            if other_section_state(live, address.anchor.section) != neighbors || document_resource_state(live) != resources {
+                return Err(EditFailed);
+            }
+            let reopened = Self::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
+            verify(&reopened)?;
+            Ok(true)
+        })();
+        if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        result
+    }
+
+    fn nested_caption_edit_layout(
+        &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str,
+    ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, UnsupportedContent};
+        let mut layout = self.layout(PageRange(0..1)).map_err(|_| EditFailed)?;
+        if layout.total_pages != 1 { return Err(UnsupportedContent); }
+        let page = self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?.remove(0);
+        let tree = self.core.build_page_render_tree(0).map_err(|_| EditFailed)?;
+        let paper = page_rect(tree.root.bbox);
+        let mut captions = Vec::new();
+        collect_captions(self, &tree.root, paper, paper, false, &page.cells, &mut captions, false);
+        let mut matches = captions.into_iter().filter(|caption|
+            caption.anchor == anchor && caption.ancestors == [ancestor] && caption.control == control);
+        let caption = matches.next().ok_or(UnsupportedContent)?;
+        if matches.next().is_some() { return Err(UnsupportedContent); }
+        let mut runs = layout.pages[0].text.iter_mut().filter(|run| run.bounds == caption.bounds && run.text == text);
+        runs.next().ok_or(UnsupportedContent)?.text.clear();
+        if runs.next().is_some() { return Err(UnsupportedContent); }
+        Ok((layout, page, caption))
+    }
+
     pub(crate) fn read_nested_table_caption(
         &self, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<&str, crate::EditDocumentError> {
@@ -723,6 +822,134 @@ mod paper_boundary_tests {
             assert!(change_text_box_run_control(&mut wrong_control));
             assert!(project_right_text_boxes(&document.inner, &wrong_control).is_empty());
             println!("{format:?}: header/footer, duplicate owner and mismatched control excluded");
+        }
+    }
+
+    #[test]
+    fn nested_caption_public_edit_probe() {
+        use ::rhwp::model::{raw_provenance::record_digest, style::Alignment};
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx");
+        let stories = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
+        let stories = crate::open_document(stories).unwrap();
+        let mut caption = stories.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|p| &p.controls).find_map(|c| match c {
+                Control::Table(t) => t.caption.clone(),
+                _ => None,
+            }).unwrap();
+        caption.direction = CaptionDirection::Top;
+        caption.spacing = 0;
+        caption.paragraphs.remove(0);
+        let paragraph = &mut caption.paragraphs[0];
+        paragraph.delete_text_at(0, paragraph.text.chars().count());
+        paragraph.insert_text_at(0, "Nested proof");
+        paragraph.line_segs[0].vertical_pos = 0;
+        let mut seed = crate::open_document(source).unwrap();
+        let model = seed.inner.core.document_mut();
+        model.doc_info.para_shapes[paragraph.para_shape_id as usize].alignment = Alignment::Center;
+        let (host, outer) = model.sections[0].paragraphs.iter_mut().enumerate().find_map(|(host, p)|
+            p.controls.iter_mut().position(|c| matches!(c, Control::Table(_))).map(|control| (host, control))).unwrap();
+        let Control::Table(table) = &mut model.sections[0].paragraphs[host].controls[outer] else { unreachable!() };
+        let (parent, inner) = table.cells[0].paragraphs.iter_mut().enumerate().find_map(|(parent, p)|
+            p.controls.iter_mut().position(|c| matches!(c, Control::Table(_))).map(|control| (parent, control))).unwrap();
+        let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+        table.caption = Some(caption);
+        let path = [(outer, 0, parent), (inner, super::super::objects::TABLE_CAPTION_CELL, 0)];
+        fn caption_at<'a>(doc: &'a crate::Document, host: usize, path: &[(usize, usize, usize); 2]) -> &'a Paragraph {
+            let [(outer, cell, parent), (inner, _, _)] = *path;
+            let Control::Table(table) = &doc.inner.core.document().sections[0].paragraphs[host].controls[outer] else { unreachable!() };
+            let Control::Table(table) = &table.cells[cell].paragraphs[parent].controls[inner] else { unreachable!() };
+            &table.caption.as_ref().unwrap().paragraphs[0]
+        }
+        fn projection(doc: &crate::Document) -> (Vec<ProjectedTableCell>, Vec<ProjectedRightCaption>) {
+            let page = doc.project_table_cells(PageRange(0..1)).unwrap().remove(0);
+            let tree = doc.inner.core.build_page_render_tree(0).unwrap();
+            let paper = page_rect(tree.root.bbox);
+            let mut captions = Vec::new();
+            collect_captions(&doc.inner, &tree.root, paper, paper, false, &page.cells, &mut captions, false);
+            (page.cells, captions)
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let input = seed.encode(format).unwrap();
+            let mut doc = crate::open_document(&input).unwrap();
+            let before = projection(&doc);
+            assert_eq!(before.1.len(), 1, "{format:?}: original caption must be fully visible");
+            let original = caption_at(&doc, host, &path).clone();
+            let mut expected = original.clone();
+            expected.text = "Nested porof".into();
+            let checkpoint = doc.inner.checkpoint().unwrap();
+            doc.inner.core.delete_text_in_cell_by_path(0, host, &path, 8, 2).unwrap();
+            doc.inner.core.insert_text_in_cell_by_path(0, host, &path, 8, "or").unwrap();
+            let actual = caption_at(&doc, host, &path);
+            assert_eq!(actual.text, expected.text);
+            let after = projection(&doc);
+            let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+            let reopened_projection = projection(&reopened);
+            println!("{format:?}: model={}, cells={}, caption {:?} -> {:?} -> {:?}, reopened model={}",
+                record_digest(&expected) == record_digest(actual), before.0 == after.0,
+                before.1.first().map(|c| c.bounds), after.1.first().map(|c| c.bounds),
+                reopened_projection.1.first().map(|c| c.bounds),
+                record_digest(&expected) == record_digest(caption_at(&reopened, host, &path)));
+            doc.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(record_digest(caption_at(&doc, host, &path)), record_digest(&original));
+            let control = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+            println!("{format:?}: native restore layout={}, control reopen layout={}",
+                before == projection(&doc), before == projection(&control));
+
+            let mut model = doc.inner.core.document().clone();
+            let section = &mut model.sections[0];
+            let rebuildable = super::super::preservation::raw_section_can_rebuild(
+                section, &super::super::preservation::copy_section_model(section));
+            section.raw_stream = None;
+            section.raw_provenance = None;
+            let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+            let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+            table.caption.as_mut().unwrap().paragraphs[0] = expected.clone();
+            doc.inner.core.set_document(model);
+            let edited = projection(&doc);
+            let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+            println!("{format:?}: typed model rebuildable={rebuildable}, live unchanged={}, reopened unchanged={}, reopened model={}",
+                before == edited, before == projection(&reopened),
+                record_digest(&expected) == record_digest(caption_at(&reopened, host, &path)));
+            doc.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(record_digest(caption_at(&doc, host, &path)), record_digest(&original));
+            println!("{format:?}: typed restore layout={}", before == projection(&doc));
+
+            let owner = &before.1[0];
+            let outer_cell = before.0.iter().find(|cell| cell.owner.ancestors.is_empty()
+                && cell.owner.control == outer && cell.model_cell == 0).unwrap();
+            let inner_cell = before.0.iter().find(|cell| cell.owner.anchor == owner.anchor
+                && cell.owner.ancestors == owner.ancestors && cell.owner.control == inner).unwrap();
+            let address = crate::NestedCellAddress {
+                anchor: owner.anchor,
+                path: vec![
+                    crate::CellPathStep { control: outer, row: outer_cell.rows.start as u16,
+                        column: outer_cell.columns.start as u16, paragraph: parent },
+                    crate::CellPathStep { control: inner, row: inner_cell.rows.start as u16,
+                        column: inner_cell.columns.start as u16, paragraph: 0 },
+                ],
+            };
+            assert!(doc.replace_nested_top_caption(0, &address, "stale", &expected.text).is_err());
+            assert!(doc.replace_nested_top_caption(0, &address, &original.text, "short").is_err());
+            assert!(doc.replace_nested_top_caption(0, &address, &original.text, "Nested qroof").is_err());
+            assert_eq!(projection(&doc), before);
+            assert_eq!(doc.replace_nested_top_caption(0, &address, &original.text, &expected.text), Ok(true), "{format:?}");
+            let redo = doc.inner.checkpoint().unwrap();
+            assert_eq!(doc.read_nested_table_caption(0, &address), Ok(expected.text.as_str()));
+            doc.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.read_nested_table_caption(0, &address), Ok(original.text.as_str()));
+            doc.inner.restore_checkpoint(&redo).unwrap();
+            assert_eq!(doc.read_nested_table_caption(0, &address), Ok(expected.text.as_str()));
+
+            let mut protected = crate::open_document(&input).unwrap();
+            let section = &mut protected.inner.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+            table.common.locked = true;
+            section.raw_stream = None;
+            section.raw_provenance = None;
+            let mut protected = crate::open_document(&protected.encode(format).unwrap()).unwrap();
+            assert_eq!(protected.replace_nested_top_caption(0, &address, &original.text, &expected.text),
+                Err(crate::EditDocumentError::UnsupportedContent));
+            assert_eq!(caption_at(&protected, host, &path).text, original.text);
         }
     }
 

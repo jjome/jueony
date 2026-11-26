@@ -5,12 +5,32 @@ pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
 }
 
 pub fn nested_side_caption(side: &str, gap: u32, split: bool) -> Vec<u8> {
+    nested_caption(side, gap, split, false)
+}
+
+pub fn nested_centered_top_caption() -> Vec<u8> {
+    nested_caption("TOP", 0, false, true)
+}
+
+fn nested_caption(side: &str, gap: u32, split: bool, centered: bool) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
         let mut entry = input.by_index(index).unwrap();
         output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
             .compression_method(entry.compression())).unwrap();
+        if centered && entry.name() == "Contents/header.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let shape = tree.descendants().find(|node| node.tag_name().name() == "paraPr"
+                && node.attribute("id") == Some("0")).unwrap();
+            let align = shape.children().find(|node| node.tag_name().name() == "align").unwrap();
+            let horizontal = align.attribute_node("horizontal").unwrap().range_value();
+            xml.replace_range(horizontal, "CENTER");
+            output.write_all(xml.as_bytes()).unwrap();
+            continue;
+        }
         if entry.name() != "Contents/section0.xml" {
             std::io::copy(&mut entry, &mut output).unwrap();
             continue;

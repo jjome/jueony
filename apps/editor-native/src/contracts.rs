@@ -409,6 +409,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn replace_nested_top_caption(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+        _source: &str, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn delete_cell_word(
         &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
         _bytes: Option<Range<usize>>, _join_next: bool,

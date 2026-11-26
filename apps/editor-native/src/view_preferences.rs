@@ -434,6 +434,54 @@ const NEW_DOCUMENT_DEFAULTS: &str = "new-document-defaults.json";
 
 const CHAT_PANE_VIEW: &str = "chat-pane-view-v1.txt";
 
+const CHAT_PANE_WIDTH: &str = "chat-pane-width-v1.txt";
+
+#[derive(Default)]
+pub struct ChatPaneWidthSnapshot(Option<Vec<u8>>);
+
+impl ViewPreferencesStore {
+    pub fn load_chat_pane_width_snapshot(&self) -> Result<ChatPaneWidthSnapshot, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let bytes = snapshot_bytes(&self.directory.join(CHAT_PANE_WIDTH), MAX_BYTES)?;
+        if bytes.as_deref().is_some_and(|bytes| {
+            std::str::from_utf8(bytes).ok().and_then(|value| value.trim().parse::<i32>().ok()).is_none()
+        }) {
+            return Err(ViewPreferencesError::CorruptSnapshot);
+        }
+        Ok(ChatPaneWidthSnapshot(bytes))
+    }
+
+    pub fn save_chat_pane_width(
+        &self, width: i32, expected: Option<&ChatPaneWidthSnapshot>,
+    ) -> Result<(), ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let _lock = lock_writers(&self.directory.join("chat-pane-width-v1.lock"))?;
+        let target = self.directory.join(CHAT_PANE_WIDTH);
+        let observed = snapshot_bytes(&target, MAX_BYTES)?;
+        if expected.is_some_and(|snapshot| snapshot.0 != observed) {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let mut stage = NamedTempFile::new_in(&self.directory)?;
+        writeln!(stage, "{width}")?;
+        stage.as_file().sync_all()?;
+        if snapshot_bytes(&target, MAX_BYTES)? != observed {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        if observed.is_some() {
+            stage.persist(target)
+        } else {
+            stage.persist_noclobber(target)
+        }.map_err(|error| ViewPreferencesError::Publish(error.error))?;
+        Ok(())
+    }
+}
+
 /// Exact persisted bytes (or observed absence) for the profile's pane view.
 #[derive(Default)]
 pub struct ChatPaneViewSnapshot(Option<Vec<u8>>);

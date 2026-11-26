@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::io::Write;
 
 use windows::{
@@ -27,7 +28,7 @@ use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
 use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
-use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ViewPreferencesError};
+use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ChatPaneWidthSnapshot, ViewPreferencesError};
 use super::window_history_summary::HistorySummaryPane;
 
 #[path = "window_work_tree.rs"]
@@ -95,6 +96,7 @@ pub(super) struct ChatPane {
     reference_pane: RefCell<Option<ReferencePane>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
+    drag_width_snapshot: RefCell<Option<ChatPaneWidthSnapshot>>,
     view: Cell<PaneView>,
     saved_view: RefCell<Option<ChatPaneViewSnapshot>>,
 }
@@ -106,7 +108,7 @@ impl Default for ChatPane {
             controls: Cell::new(None), workspace_button: Cell::new(None), history_button: Cell::new(None),
             width: Cell::new(DEFAULT_WIDTH),
             work_tree: RefCell::new(None), reference_pane: RefCell::new(None),
-            drag: Cell::new(None), view: Cell::default(), saved_view: RefCell::default(),
+            drag: Cell::new(None), drag_width_snapshot: RefCell::default(), view: Cell::default(), saved_view: RefCell::default(),
         }
     }
 }
@@ -449,9 +451,23 @@ impl WindowState {
         self.layout_chat_pane(owner);
     }
 
-    fn save_chat_width(&self, owner: HWND) {
-        if self.write_chat_setting(WIDTH_FILE, &self.chat_pane.width.get().to_string()).is_err() {
-            self.set_notice(owner, "채팅 영역 너비를 저장할 수 없습니다.");
+    fn chat_width_snapshot(&self) -> Option<ChatPaneWidthSnapshot> {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Some(ChatPaneWidthSnapshot::default()) };
+        let Some(directory) = profile.existing().ok()? else { return Some(ChatPaneWidthSnapshot::default()) };
+        ViewPreferencesStore::open(&directory).ok()?.load_chat_pane_width_snapshot().ok()
+    }
+
+    fn save_chat_width(&self, owner: HWND, expected: Option<&ChatPaneWidthSnapshot>) {
+        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let profile = self.view_profile.borrow();
+            let Some(profile) = profile.as_ref() else { return Ok(()) };
+            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+            store.save_chat_pane_width(self.chat_pane.width.get(), expected)?;
+            Ok(())
+        };
+        if let Err(error) = save() {
+            self.set_notice(owner, format!("채팅 영역 너비는 현재 창에만 적용했습니다. {error}"));
         }
     }
 
@@ -484,20 +500,15 @@ impl WindowState {
         std::fs::read_to_string(path).ok()
     }
 
-    fn write_chat_setting(&self, file: &str, value: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let Some(profile) = self.view_profile.borrow().clone() else { return Ok(()) };
-        let dir = profile.ensure()?;
-        let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
-        writeln!(temporary, "{value}")?;
-        temporary.as_file().sync_all()?;
-        temporary.persist(dir.join(file))?;
-        Ok(())
-    }
-
     fn finish_chat_drag(&self, owner: HWND, commit: bool) {
         let Some(drag) = self.chat_pane.drag.take() else { return };
+        let snapshot = self.chat_pane.drag_width_snapshot.take();
         if commit {
-            self.save_chat_width(owner);
+            if let Some(snapshot) = snapshot {
+                self.save_chat_width(owner, Some(&snapshot));
+            } else {
+                self.set_notice(owner, "채팅 영역 너비는 현재 창에만 적용했습니다. 저장된 너비를 확인할 수 없습니다.");
+            }
         } else {
             self.change_chat_width(owner, drag.saved);
         }
@@ -629,6 +640,7 @@ fn splitter_message(
             if let (Some(limit), Some(start)) = (limits(), screen_x()) {
                 let _ = unsafe { SetFocus(Some(child)) };
                 let saved = pane.width.get();
+                pane.drag_width_snapshot.replace(state.chat_width_snapshot());
                 pane.drag.set(Some(Drag { start, width: saved.min(limit), saved }));
                 unsafe { SetCapture(child); }
             }
@@ -657,7 +669,7 @@ fn splitter_message(
         }
         WM_LBUTTONDBLCLK => {
             state.change_chat_width(owner, DEFAULT_WIDTH);
-            state.save_chat_width(owner);
+            state.save_chat_width(owner, None);
             true
         }
         WM_KEYDOWN => {
@@ -679,7 +691,7 @@ fn splitter_message(
                 _ => return false,
             };
             state.change_chat_width(owner, width);
-            state.save_chat_width(owner);
+            state.save_chat_width(owner, None);
             true
         }
         WM_CHAR => true,
@@ -804,7 +816,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "R08 known stale drag reproduction; run explicitly on a synthetic profile"]
     fn native_chat_pane_width_stale_drag_reproduction() {
         window_tabs_test::on_test_desktop("R08StaleDrag", |desktop| {
             use windows::Win32::Foundation::HANDLE;
@@ -850,6 +861,20 @@ mod tests {
             assert!(local > 360);
             println!("R08 HWND: peer width 310, delayed local release {local}, durable width {}", saved.trim());
             assert_eq!(saved, "310\n", "a stale mouse capture replaced a newer durable width");
+            assert!(state.preview.borrow().notice().unwrap_or_default().contains("현재 창에만"));
+
+            send(WM_LBUTTONDOWN, 12);
+            send(WM_MOUSEMOVE, 12 - scale(20, dpi(owner)) as i16);
+            key(splitter, VK_ESCAPE.0);
+            assert_eq!(state.chat_pane.width.get(), local);
+            assert_eq!(std::fs::read(&path).unwrap(), b"310\n");
+
+            std::fs::write(&path, b"damaged\xff").unwrap();
+            send(WM_LBUTTONDOWN, 12);
+            send(WM_LBUTTONUP, 12);
+            assert_eq!(std::fs::read(&path).unwrap(), b"damaged\xff");
+            key(splitter, VK_RETURN.0);
+            assert_eq!(std::fs::read(&path).unwrap(), b"360\n");
         });
     }
 

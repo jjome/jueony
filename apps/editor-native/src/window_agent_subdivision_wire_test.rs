@@ -547,6 +547,21 @@ fn native_openai_n005_hwp_5x5() {
     window_tabs_test::on_worker_desktop("native_openai_n005_hwp_5x5", || run_hwp_subdivision(5, 5));
 }
 
+fn same_hwpunit_within_one_ulp(left: f64, right: f64) -> bool {
+    left.is_finite() && right.is_finite()
+        && (left == right || left.to_bits().abs_diff(right.to_bits()) == 1)
+        && (left * 75.0).round() == (right * 75.0).round()
+}
+
+#[test]
+fn hwp_subdivision_height_comparison_rejects_visible_changes() {
+    let before = 230.42666666666668;
+    assert!(same_hwpunit_within_one_ulp(before, 230.42666666666665));
+    assert!(!same_hwpunit_within_one_ulp(before, before + 1.0 / 75.0));
+    assert!(!same_hwpunit_within_one_ulp(before, f64::from_bits(before.to_bits() + 2)));
+    assert!(!same_hwpunit_within_one_ulp(f64::INFINITY, f64::INFINITY));
+}
+
 fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
@@ -772,7 +787,22 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
             let after = editor.open_file(saved).unwrap();
             let layout = editor.page_layout(after, 0..1).unwrap();
             assert_eq!(layout.total_pages, 1);
-            assert_eq!(layout.pages[0].tables, old_layout.pages[0].tables);
+            let (actual_tables, original_tables) = (&layout.pages[0].tables, &old_layout.pages[0].tables);
+            if (rows, columns) == (5, 5) {
+                assert_eq!(actual_tables.len(), original_tables.len());
+                for (index, (actual, original)) in actual_tables.iter().zip(original_tables).enumerate() {
+                    assert_eq!((actual.x, actual.y, actual.width), (original.x, original.y, original.width));
+                    // The target frame height can be summed in a different order after subdivision.
+                    if index == 0 {
+                        assert!(same_hwpunit_within_one_ulp(actual.height, original.height),
+                            "HWP 5x5 target table heights differ: {} vs {}", actual.height, original.height);
+                    } else {
+                        assert_eq!(actual.height, original.height);
+                    }
+                }
+            } else {
+                assert_eq!(actual_tables, original_tables);
+            }
             assert_eq!(editor.cell_paragraph(after, target), Ok("한😀"));
             let old_cell = old_layout.pages[0].table_cells.iter()
                 .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, 0)).unwrap();

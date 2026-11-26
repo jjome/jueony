@@ -2259,9 +2259,7 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::MonthFill(target)) = &openai_edit {
-            if self.month_fill_workspace().as_ref() != Some(&target.workspace)
-                || self.preview.borrow().check_agent_month_fill(self.active_document_tab().map(|tab| tab.get()), target).is_err()
-            {
+            if !self.month_fill_target_is_current(target) {
                 return self.set_notice(hwnd, "확인한 업무, 표 선택 또는 원본이 바뀌어 전송하지 않았습니다.");
             }
         }
@@ -2551,6 +2549,11 @@ impl WindowState {
         if draft.is_some_and(|context| self.body_draft_context() != Some(context)) {
             return self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 새 본문 초안을 요청하지 않았습니다.");
         }
+        if let Some(OpenAiEditRequest::MonthFill(target)) = &openai_edit {
+            if !self.month_fill_target_is_current(target) {
+                return self.set_notice(hwnd, "확인한 업무, 표 선택 또는 원본이 바뀌어 전송하지 않았습니다.");
+            }
+        }
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
@@ -2770,11 +2773,12 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiMonthFill(target))) => {
                 if self.month_fill_workspace().as_ref() != Some(&target.workspace) {
-                    return self.set_notice(hwnd, "확인한 업무나 표 편집 상태가 바뀌었습니다.");
+                    self.set_notice(hwnd, "확인한 업무나 표 편집 상태가 바뀌었습니다.");
+                } else {
+                    let tab = self.active_document_tab().map(|tab| tab.get());
+                    let staged = self.model_session.prepare_month_fill(&self.preview.borrow(), tab, target);
+                    self.confirm_staged_agent_review(hwnd, staged);
                 }
-                let tab = self.active_document_tab().map(|tab| tab.get());
-                let staged = self.model_session.prepare_month_fill(&self.preview.borrow(), tab, target);
-                self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiSectionTabs(target))) => {
                 let tab = self.active_document_tab().map(|tab| tab.get());

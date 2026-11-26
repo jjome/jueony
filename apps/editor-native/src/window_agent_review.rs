@@ -48,6 +48,10 @@ impl WindowState {
         Some(RepeatedRowWorkspace::from_store(store.ok()?.as_ref()))
     }
 
+    pub(super) fn month_fill_target_is_current(&self, target: &crate::preview::month_fill_agent::MonthFillTarget) -> bool {
+        self.month_fill_workspace().as_ref() == Some(&target.workspace)
+            && self.preview.borrow().check_agent_month_fill(self.active_document_tab().map(|tab| tab.get()), target).is_ok()
+    }
     pub(super) fn review_local_paragraph_tabs(&self, hwnd: HWND) {
         use super::window_paragraph_tabs::{format_tabs, parse_tabs};
 

@@ -35,6 +35,9 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
         let WorkspaceChange::WorkspaceCreated(other_workspace) =
             store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무".into() }).unwrap()
         else { panic!("second workspace was not created") };
+        let thread = store.state().workspace(original_workspace).unwrap().active_thread();
+        store.set_chat_model(original_workspace, thread, store.state().revision(),
+            Some(ModelSelection::openai(MODEL.into()).unwrap())).unwrap();
         let switch = |workspace| WorkspaceStore::open(dir.path()).unwrap()
             .apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         let (fallback, _) = mpsc::channel();
@@ -148,6 +151,7 @@ fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+                assert!(!state.file_prompt.get(), "{ext}/{scenario}: response must leave the window usable");
                 let rejected_reply = matches!(scenario, "forged" | "duplicate" | "result-workspace");
                 assert_eq!(REVIEW_ACTION.take().is_some(), rejected_reply);
                 if !rejected_reply {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use windows::Win32::{
     Foundation::{COLORREF, HWND, RECT},
     Graphics::Gdi::{
-        CLIP_DEFAULT_PRECIS, CreateFontW, DEFAULT_CHARSET, DEFAULT_QUALITY, DeleteObject, FillRect,
+        CLIP_DEFAULT_PRECIS, CreateFontW, DEFAULT_CHARSET, DEFAULT_QUALITY, DeleteObject, FillRect, FW_BOLD, FW_NORMAL,
         GetDC, GetStockObject, HBRUSH, HGDIOBJ, IntersectClipRect, OUT_DEFAULT_PRECIS, ReleaseDC,
         RestoreDC, SaveDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, WHITE_BRUSH,
     },
@@ -79,8 +79,12 @@ impl ProtectedFirstPage {
                 }
                 let height = -(run.font_size * scale).round().clamp(1.0, 512.0) as i32;
                 let text = Zeroizing::new(run.text.encode_utf16().collect::<Vec<_>>());
+                let weight = match run.font_weight {
+                    rhwp_wrap::FontWeight::Regular => FW_NORMAL,
+                    rhwp_wrap::FontWeight::Bold => FW_BOLD,
+                };
                 let font = unsafe {
-                    CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET,
+                    CreateFontW(height, 0, 0, 0, weight.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, 0, PCWSTR::null())
                 };
                 let object = HGDIOBJ(font.0);

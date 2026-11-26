@@ -466,6 +466,8 @@ thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static TRACKED_REPLACEMENT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static NOTE_HOME: Cell<bool> = const { Cell::new(false) };
+    static NOTE_HOME_FOCUSED: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_OBSERVED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
@@ -502,6 +504,11 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
                 SendMessageW(field, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize)));
             }
         }
+    }
+    if NOTE_HOME.take() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_HOME;
+        NOTE_HOME_FOCUSED.set(unsafe { GetFocus() } == field);
+        unsafe { SendMessageW(field, WM_KEYDOWN, Some(WPARAM(VK_HOME.0.into())), Some(LPARAM(1))); }
     }
     let mut start = 0u32;
     let mut end = 0u32;
@@ -610,6 +617,25 @@ fn footnote_view_win32_preserves_directed_selection_and_caret_after_restart() {
             }
             footnote_view_enter(&window);
             let before = state.preview.borrow().text_snapshot().unwrap().version;
+            let active = state.active_document_tab();
+            for confirm in [false, true] {
+                assert_eq!(exercise_story_modal_selection(&window, MenuCommand::EditFootnote, Some((5, 5)), true), (5, 5));
+                NOTE_HOME.set(true);
+                NOTE_HOME_FOCUSED.set(false);
+                assert_eq!(
+                    exercise_story_modal_selection(&window, MenuCommand::EditFootnote, Some((5, 5)), confirm),
+                    (0, 0),
+                );
+                assert!(NOTE_HOME_FOCUSED.get());
+                assert_eq!(unsafe { GetFocus() }, window.hwnd);
+                assert_eq!(state.active_document_tab(), active);
+                let after = state.preview.borrow().text_snapshot()
+                    .map(|snapshot| (snapshot.version, snapshot.caret, snapshot.anchor)).unwrap();
+                assert_eq!(after, (before, marker.byte, None));
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert_eq!(exercise_note_selection(&window, None), (0, 0));
+            }
+            println!("{extension}: footnote EDIT Home moved ACP 5 to 0; cancel/confirm preserved the body and original");
             assert_eq!(exercise_note_selection(&window, Some(range)), range);
             let preview = state.preview.borrow();
             let after = preview.text_snapshot().unwrap();

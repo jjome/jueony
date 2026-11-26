@@ -386,6 +386,12 @@ impl Jueony {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
+    pub fn set_adjacent_paragraph_geometries(
+        &mut self, version: DocumentVersion, first: Paragraph, geometries: [ParagraphGeometry; 2],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_adjacent_paragraph_geometries(version, first, geometries)
+    }
+
     pub fn new_basic_bullet_characters(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {
         self.host.new_basic_bullet_characters(version, paragraph)
     }

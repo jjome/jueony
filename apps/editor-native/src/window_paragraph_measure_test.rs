@@ -166,8 +166,40 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             }
             assert!(state.preview.borrow().has_body_span());
             let spanned = version();
-            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert!(chord(hwnd, VK_F6.0, false, false, false, true));
             assert_eq!(version(), spanned);
+
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..4 {
+                state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, true);
+            }
+            state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, false);
+            state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, false);
+            for _ in 0..3 {
+                state.preview.borrow_mut().move_horizontal(super::super::Direction::Left, true);
+            }
+            assert!(state.preview.borrow().has_body_span());
+            let span_before = version();
+            let assert_pair = |name, delta| {
+                let path = scratch.path().join(format!("pair-{name}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let mut readback = open();
+                let saved = readback.open_file(path).unwrap();
+                for (paragraph, mut expected) in [(BODY, initial), (NEXT, neighbor)] {
+                    expected.margin_left += delta;
+                    expected.margin_right += delta;
+                    assert_eq!(readback.paragraph_geometry(saved, paragraph), Ok(expected));
+                }
+                assert_eq!(readback.paragraph(saved, BODY), Ok(TEXT));
+                assert_eq!(readback.paragraph(saved, NEXT), Ok("옆 원문"));
+            };
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert_eq!(version().revision, span_before.revision + 1);
+            assert!(state.preview.borrow().has_body_span());
+            assert_pair("applied", 200);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_pair("undo", 0);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
 
             state.open_document_path(hwnd, input);
             let before_commit = version();

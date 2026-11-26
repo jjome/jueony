@@ -3799,6 +3799,36 @@ impl Preview {
             }
             Ok(())
         };
+        if self.has_body_span() && left != 0 && left == right && indent == 0
+            && self.cell_focus.is_none() && !self.cell_view_active()
+        {
+            let result = (|| {
+                let span = self.selection.span(self.caret).map_err(|_| DocumentError::InvalidRange)?
+                    .ok_or(DocumentError::InvalidRange)?;
+                let first = span.start.paragraph;
+                let second = span.end.paragraph;
+                if first.section != second.section || first.index.checked_add(1) != Some(second.index)
+                    || span.end.byte == 0
+                {
+                    return Err(DocumentError::InvalidRange);
+                }
+                self.editor.body_span_plain_text(self.version, span.start, span.end)?;
+                let measure = |paragraph| -> Result<_, DocumentError> {
+                    let mut geometry = self.editor.paragraph_geometry(self.version, paragraph)?;
+                    adjust(&mut geometry.margin_left, left, 0)?;
+                    adjust(&mut geometry.margin_right, right, 0)?;
+                    Ok(geometry)
+                };
+                let geometries = [measure(first)?, measure(second)?];
+                self.editor.set_adjacent_paragraph_geometries(self.version, first, geometries)
+            })();
+            match result {
+                Ok(version) if version != self.version => self.refresh_formatted_body(version),
+                Ok(_) => self.show_notice("현재 문단의 위치가 조절 한계에 있습니다."),
+                Err(_) => self.show_notice("선택한 문단의 여백을 함께 바꿀 수 없습니다."),
+            }
+            return;
+        }
         self.apply_body_paragraph_measure(
             |geometry| {
                 adjust(&mut geometry.margin_left, left, 0)?;

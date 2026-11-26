@@ -290,6 +290,18 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn set_adjacent_paragraph_geometries(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        first: Paragraph, geometries: [ParagraphGeometry; 2],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let second = Paragraph { index: first.index.checked_add(1).ok_or(DocumentError::InvalidRange)?, ..first };
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            let first_changed = engine.set_paragraph_geometry(doc, first, geometries[0])?;
+            let second_changed = engine.set_paragraph_geometry(doc, second, geometries[1])?;
+            Ok(first_changed || second_changed)
+        }, || Ok::<(), DocumentError>(()))?
+    }
+
     pub(crate) fn basic_numbering_is_supported(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> bool {
         self.engine.basic_numbering_is_supported(&document.document, paragraph)
     }

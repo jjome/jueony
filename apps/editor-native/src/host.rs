@@ -256,6 +256,13 @@ impl Host {
         self.editing.new_basic_bullet_characters(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn set_adjacent_paragraph_geometries(
+        &mut self, version: DocumentVersion, first: Paragraph, geometries: [ParagraphGeometry; 2],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_adjacent_paragraph_geometries(doc, version, first, geometries)
+    }
+
     pub(crate) fn create_basic_bullet(
         &mut self, version: DocumentVersion, paragraph: Paragraph, character: char,
     ) -> Result<(DocumentVersion, u16), DocumentError> {

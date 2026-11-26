@@ -118,7 +118,7 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
     use jueony_editor_native::{
         CellTextPosition,
         view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, StoredCellSelection,
-            ViewPreferencesError, ViewPreferencesStore},
+            ViewPreferencesError, ViewPreferencesStore, input_field_view::CellInputFieldView},
         workspaces::WorkspaceStore,
     };
     let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
@@ -149,13 +149,27 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
         let cell = CellCoordinate { row: 0, column: 1 };
         let block = CellViewLocation::Block { anchor: cell, focus: cell };
         let table_path = CellTablePath::new(table, &[]).unwrap();
+        let field_view = store.load_cell_input_field_view().unwrap();
+        let reverse = ("가😀".len(), 0);
         let snapshot = store.load().unwrap();
         if publish {
             let selection = StoredCellSelection::capture(fingerprint, table_path, block, &resolver).unwrap();
             let view = snapshot.value().unwrap_or(jueony_editor_native::view_preferences::ViewPreferences::FitPage);
             store.save_document_cell_state(&snapshot, view, None, selection).unwrap();
+            let selection = CellInputFieldView::capture(fingerprint, &field, reverse).unwrap();
+            store.save_cell_input_field_view(&field_view, selection).unwrap();
             continue;
         }
+
+        let saved_field = field_view.value().unwrap();
+        assert_eq!(saved_field.restore(fingerprint, &field), Some(reverse));
+        let neighbor_field = editor.cell_input_field(version, CellInputFieldAddress {
+            paragraph: CellParagraph { column: 0, ..paragraph }, control: 0, field_id: 10,
+        }).unwrap();
+        assert_eq!(neighbor_field.value, field.value);
+        assert_eq!(neighbor_field.bytes, field.bytes);
+        assert_eq!(saved_field.restore(fingerprint, &neighbor_field), None);
+        assert!(CellInputFieldView::capture(fingerprint, &field, (4, 0)).is_none());
 
         let saved = snapshot.cell_selection().unwrap();
         assert_eq!(saved.restore(fingerprint, &resolver).unwrap(), (&table_path, block));
@@ -165,10 +179,14 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
             ViewPreferencesStore::open_document(&views, workspace, &other_path).unwrap(),
         ] {
             let swapped = scope.cell_document_fingerprint(&bytes).unwrap();
+            assert_eq!(saved_field.restore(swapped, &field), None);
             assert!(matches!(saved.restore(swapped, &resolver), Err(ViewPreferencesError::DocumentChanged)));
         }
         let changed = store.cell_document_fingerprint(&[]).unwrap();
+        assert_eq!(saved_field.restore(changed, &field), None);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
         assert!(matches!(saved.restore(changed, &resolver), Err(ViewPreferencesError::DocumentChanged)));
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
     }
 }
 

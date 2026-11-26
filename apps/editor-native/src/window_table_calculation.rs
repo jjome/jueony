@@ -11,9 +11,23 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
         }
         self.cancel_text_drag(hwnd);
-        let target = self.preview.borrow().formula_fill_target();
+        let tab = self.active_document_tab();
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에는 수식 채우기를 적용할 수 없습니다.");
+        }
+        let (target, source) = {
+            let preview = self.preview.borrow();
+            let target = preview.formula_fill_target();
+            let source = preview.view_source();
+            (target, source)
+        };
         let Some(target) = target else {
             return self.set_notice(hwnd, "같은 행이나 열의 셀 블록을 선택하세요.");
+        };
+        let source = match source {
+            Ok(source) => Some(source),
+            Err(jueony_editor_native::FileError::NoFileBinding) => None,
+            Err(_) => return self.set_notice(hwnd, CALCULATION_STALE),
         };
         let approval = dialog::approve_formula_fill(hwnd, &|template| {
             self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
@@ -32,7 +46,18 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
+        if self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, CALCULATION_STALE);
+        }
         self.run_edit_key(hwnd, |preview| {
+            let unchanged = match preview.view_source() {
+                Ok(current) => source.as_ref() == Some(&current),
+                Err(jueony_editor_native::FileError::NoFileBinding) => source.is_none(),
+                Err(_) => false,
+            };
+            if !unchanged {
+                return preview.show_notice(CALCULATION_STALE);
+            }
             match preview.apply_formula_fill(target, &approval.formula, &approval.value) {
                 Ok(()) => preview.show_notice("수식 채우기를 적용했습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
@@ -473,7 +498,33 @@ mod tests {
                     let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);
                 }
-                assert_eq!(std::fs::read(input).unwrap(), original);
+                assert_eq!(std::fs::read(&input).unwrap(), original);
+                for change in [SourceChange::Lock(input.clone()), SourceChange::Replace(input.clone())] {
+                    let locked = matches!(&change, SourceChange::Lock(_));
+                    state.preview.borrow_mut().open_file(input.clone()).unwrap();
+                    click_table_cell(&window, 0, 1, false);
+                    shortcut(state, owner, VK_F5.0, false, false);
+                    shortcut(state, owner, VK_DOWN.0, false, false);
+                    assert!(state.preview.borrow().formula_fill_target().is_some());
+                    let before = revision();
+                    SOURCE_CHANGE.replace(Some(change));
+                    DRIVER.replace(Some(Driver {
+                        preview: &state.preview, mode: Mode::FormulaApply, cancel: false,
+                        attempts: 0, observed: false,
+                    }));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 222, 25, Some(drive)) }, 0);
+                    command(MenuCommand::FillTableFormulas);
+                    let _ = unsafe { KillTimer(Some(owner), 222) };
+                    assert!(DRIVER.take().is_some_and(|driver| driver.observed));
+                    assert!(SOURCE_CHANGE.take().is_none());
+                    assert_eq!(SOURCE_LOCK.take().is_some(), locked);
+                    assert_eq!(state.preview.borrow().notice(), Some(CALCULATION_STALE));
+                    assert_eq!(revision(), before);
+                    assert!(!has_result());
+                    command(MenuCommand::Undo);
+                    assert_eq!(revision(), before);
+                    assert_eq!(std::fs::read(&input).unwrap(), original);
+                }
             }
         });
     }

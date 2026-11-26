@@ -1301,13 +1301,27 @@ pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
 
 /// Reopens password-protected HWPX bytes for verification without producing an editable document.
 pub fn verify_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<(), OpenDocumentError> {
-    rhwp::verify_password_protected_hwpx(bytes, password)
+    verify_password_protected_copy(bytes, DocumentFormat::Hwpx, password)
+}
+
+/// Verifies a protected copy without exposing an editable document.
+pub fn verify_password_protected_copy(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<(), OpenDocumentError> {
+    rhwp::verify_password_protected_copy(bytes, format, password)
 }
 
 impl Document {
     /// Encodes a separate password-protected HWPX copy. The caller owns publication.
     pub fn encode_password_protected_hwpx(&self, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {
-        self.inner.encode_password_protected_hwpx(password)
+        self.encode_password_protected_copy(DocumentFormat::Hwpx, password)
+    }
+
+    /// Encodes a password-protected copy and verifies that it can be reopened.
+    pub fn encode_password_protected_copy(
+        &self, format: DocumentFormat, password: &[u8],
+    ) -> Result<Vec<u8>, EncodeDocumentError> {
+        self.inner.encode_password_protected_copy(format, password)
     }
 
     pub fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {

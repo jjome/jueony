@@ -1052,18 +1052,22 @@ impl EngineDocument {
         Ok(document.into_bytes())
     }
 
-    pub(super) fn encode_password_protected_hwpx(&self, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {
-        self.check_encode_format(DocumentFormat::Hwpx)?;
+    pub(super) fn encode_password_protected_copy(
+        &self, format: DocumentFormat, password: &[u8],
+    ) -> Result<Vec<u8>, EncodeDocumentError> {
+        self.check_encode_format(format)?;
         if password.is_empty() {
             return Err(EncodeDocumentError::SerializationFailed);
         }
-        let document = self.core.export_hwpx_native_with_password_and_report(password)
-            .map_err(|_| EncodeDocumentError::SerializationFailed)?;
+        let document = match format {
+            DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_password_and_report(password),
+            DocumentFormat::Hwpx => self.core.export_hwpx_native_with_password_and_report(password),
+        }.map_err(|_| EncodeDocumentError::SerializationFailed)?;
         if !document.content_loss().is_empty() {
             return Err(EncodeDocumentError::ContentLoss);
         }
         let bytes = document.into_bytes();
-        verify_password_protected_hwpx(&bytes, password)
+        verify_password_protected_copy(&bytes, format, password)
             .map_err(|_| EncodeDocumentError::SerializationFailed)?;
         Ok(bytes)
     }
@@ -1089,12 +1093,17 @@ impl EngineDocument {
     }
 }
 
-pub(super) fn verify_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<(), OpenDocumentError> {
-    reopen_password_protected_hwpx(bytes, password).map(|_| ())
+pub(super) fn verify_password_protected_copy(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<(), OpenDocumentError> {
+    reopen_password_protected_copy(bytes, format, password).map(|_| ())
 }
 
-fn reopen_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<DocumentCore, OpenDocumentError> {
-    if !matches!(detect_format(bytes), FileFormat::Hwpx) {
+fn reopen_password_protected_copy(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<DocumentCore, OpenDocumentError> {
+    if !matches!((format, detect_format(bytes)),
+        (DocumentFormat::Hwp, FileFormat::Hwp) | (DocumentFormat::Hwpx, FileFormat::Hwpx)) {
         return Err(OpenDocumentError::UnsupportedFormat);
     }
     if password.is_empty() {
@@ -1109,7 +1118,7 @@ fn reopen_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<Docum
 
 #[cfg(test)]
 #[test]
-fn password_protected_hwpx_copy_reopens_with_its_structure_intact() {
+fn password_protected_copies_reopen_with_their_structure_intact() {
     let password = [b'a'; 16];
     let mut document = crate::new_document(NewDocument::A4Portrait).unwrap();
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -1131,12 +1140,28 @@ fn password_protected_hwpx_copy_reopens_with_its_structure_intact() {
     assert!(crate::verify_password_protected_hwpx(&copy, &[]).is_err());
     assert!(crate::verify_password_protected_hwpx(&copy, &[b'b'; 16]).is_err());
     crate::verify_password_protected_hwpx(&copy, &password).unwrap();
-    let reopened = reopen_password_protected_hwpx(&copy, &password).unwrap();
+    let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwpx, &password).unwrap();
     assert_eq!(body_paragraph(&reopened, paragraph).unwrap().text, text);
     let owner = body_paragraph(&reopened, table.anchor).unwrap();
     let Control::Table(grid) = &owner.controls[table.control] else { panic!("missing table") };
     assert_eq!((grid.row_count, grid.col_count, grid.cells.len()), (2, 3, 6));
     assert_eq!(document.paragraph_text(paragraph).unwrap(), text);
+
+    let plain_hwp = document.encode(DocumentFormat::Hwp).unwrap();
+    let hwp = crate::open_document(&plain_hwp).unwrap();
+    assert!(crate::verify_password_protected_copy(&plain_hwp, DocumentFormat::Hwp, &password).is_err());
+    assert!(hwp.encode_password_protected_copy(DocumentFormat::Hwp, &[]).is_err());
+    let copy = hwp.encode_password_protected_copy(DocumentFormat::Hwp, &password).unwrap();
+    assert!(matches!(crate::open_document(&copy), Err(OpenDocumentError::ProtectedDocument)));
+    assert!(crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &[]).is_err());
+    assert!(crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &[b'b'; 16]).is_err());
+    assert!(crate::verify_password_protected_hwpx(&copy, &password).is_err());
+    crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
+    let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
+    assert_eq!(body_paragraph(&reopened, paragraph).unwrap().text, text);
+    let owner = body_paragraph(&reopened, table.anchor).unwrap();
+    let Control::Table(grid) = &owner.controls[table.control] else { panic!("missing HWP table") };
+    assert_eq!((grid.row_count, grid.col_count, grid.cells.len()), (2, 3, 6));
 }
 
 fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {

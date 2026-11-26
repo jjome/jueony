@@ -2643,7 +2643,16 @@ impl Jueony {
     pub fn export_password_protected_hwpx_copy(
         &self, version: DocumentVersion, path: PathBuf, password: &[u8], confirmation: &[u8],
     ) -> Result<SaveReceipt, crate::PasswordCopyError> {
-        self.host.export_password_protected_hwpx_copy(version, path, password, confirmation)
+        self.export_password_protected_copy(version, path, DocumentFormat::Hwpx, password, confirmation)
+    }
+
+    /// Publishes a separate protected copy in the exact format of the current file binding.
+    #[cfg(windows)]
+    pub fn export_password_protected_copy(
+        &self, version: DocumentVersion, path: PathBuf, format: DocumentFormat,
+        password: &[u8], confirmation: &[u8],
+    ) -> Result<SaveReceipt, crate::PasswordCopyError> {
+        self.host.export_password_protected_copy(version, path, format, password, confirmation)
     }
 
     pub fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {

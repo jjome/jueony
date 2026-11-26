@@ -5419,7 +5419,7 @@ impl Preview {
     pub(crate) fn write_password_copy(
         &self, target: PathBuf, password: &[u8], confirmation: &[u8],
     ) -> Result<(), FileError> {
-        self.editor.export_password_protected_hwpx_copy(self.version, target, password, confirmation)
+        self.editor.export_password_protected_copy(self.version, target, self.preferred_format(), password, confirmation)
             .map(|_| ())
             .map_err(|error| match error {
                 jueony_editor_native::PasswordCopyError::File(error) => error,

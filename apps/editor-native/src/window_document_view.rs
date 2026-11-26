@@ -56,6 +56,7 @@ pub(super) struct PasswordCopyCapture {
     tab_generation: u64,
     owner: Arc<()>,
     version: DocumentVersion,
+    format: DocumentFormat,
     source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
     composition: Option<u64>,
 }
@@ -77,14 +78,12 @@ impl WindowState {
             return Err(FileError::ExternalChange);
         }
         let preview = self.preview.borrow();
-        if preview.preferred_format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
         Ok(PasswordCopyCapture {
             tab: self.active_document_tab(),
             tab_generation: self.manual_model_tab_epoch.get(),
             owner: preview.story_view_owner(),
             version: preview.document_version(),
+            format: preview.preferred_format(),
             source: preview.view_source()?,
             composition: tsf.as_ref().map(|tsf| tsf.composition_generation()),
         })
@@ -95,6 +94,7 @@ impl WindowState {
             && before.tab_generation == current.tab_generation
             && Arc::ptr_eq(&before.owner, &current.owner)
             && before.version == current.version
+            && before.format == current.format
             && before.source == current.source
             && before.composition == current.composition)
     }
@@ -103,7 +103,7 @@ impl WindowState {
         let before = match self.capture_password_copy() {
             Ok(before) => before,
             Err(FileError::NoFileBinding | FileError::FormatMismatch) => {
-                return show_file_error(hwnd, "암호 사본을 만들려면 저장된 HWPX 문서를 여세요.");
+                return show_file_error(hwnd, "암호 사본을 만들려면 저장된 HWP 또는 HWPX 문서를 여세요.");
             }
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
@@ -116,7 +116,7 @@ impl WindowState {
         if !self.password_copy_capture_is_current(&before) {
             return show_file_error(hwnd, changed);
         }
-        let target = match file_dialog::save_password_hwpx_copy(hwnd) {
+        let target = match file_dialog::save_password_copy(hwnd, before.format) {
             Ok(Some(target)) => target,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
@@ -127,7 +127,7 @@ impl WindowState {
         let result = self.document_file_session().publish_password_copy(&target, password.as_slice(), confirmation.as_slice());
         drop((password, confirmation));
         match result {
-            Ok(()) => self.set_notice(hwnd, "별도 HWPX 암호 사본을 저장했습니다."),
+            Ok(()) => self.set_notice(hwnd, "별도 암호 사본을 저장했습니다."),
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
     }

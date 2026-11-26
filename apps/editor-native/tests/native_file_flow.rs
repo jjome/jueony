@@ -6,12 +6,35 @@ const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 #[cfg(windows)]
 #[test]
 fn password_copy_preserves_bound_source_and_undo() {
-    use jueony_editor_native::PasswordCopyError;
+    password_copy("hwpx");
+}
+
+#[cfg(windows)]
+#[test]
+fn password_copy_preserves_bound_hwp_source_and_undo() {
+    password_copy("hwp");
+}
+
+#[cfg(windows)]
+fn password_copy(extension: &str) {
+    use jueony_editor_native::{DocumentFormat, PasswordCopyError};
+
+    let (format, wire_format) = if extension == "hwp" {
+        (DocumentFormat::Hwp, rhwp_wrap::DocumentFormat::Hwp)
+    } else {
+        (DocumentFormat::Hwpx, rhwp_wrap::DocumentFormat::Hwpx)
+    };
+    let save = |editor: &jueony_editor_native::Jueony, version, path, password: &[u8], confirmation: &[u8]| {
+        match format {
+            DocumentFormat::Hwp => editor.export_password_protected_copy(version, path, format, password, confirmation),
+            DocumentFormat::Hwpx => editor.export_password_protected_hwpx_copy(version, path, password, confirmation),
+        }
+    };
 
     let directory = tempfile::tempdir().unwrap();
-    let source = directory.path().join("source.hwpx");
-    let copy = directory.path().join("copy.hwpx");
-    let unused = directory.path().join("unused.hwpx");
+    let source = directory.path().join(format!("source.{extension}"));
+    let copy = directory.path().join(format!("copy.{extension}"));
+    let unused = directory.path().join(format!("unused.{extension}"));
     let password = zeroize::Zeroizing::new([b'a'; 16]);
     let mut editor = open();
     let blank = editor.create_document().unwrap();
@@ -23,23 +46,28 @@ fn password_copy_preserves_bound_source_and_undo() {
         replacement: "암호 사본 𐐷",
     }).unwrap();
 
-    assert_eq!(editor.export_password_protected_hwpx_copy(edited, unused.clone(), &*password, &[]),
+    assert_eq!(save(&editor, edited, unused.clone(), &*password, &[]),
         Err(PasswordCopyError::InvalidConfirmation));
     assert!(!unused.exists());
-    let receipt = editor.export_password_protected_hwpx_copy(edited, copy.clone(), &*password, &*password).unwrap();
+    let other = if extension == "hwp" { "hwpx" } else { "hwp" };
+    let wrong_path = directory.path().join(format!("wrong.{other}"));
+    assert_eq!(save(&editor, edited, wrong_path.clone(), &*password, &*password),
+        Err(PasswordCopyError::File(FileError::FormatMismatch)));
+    assert!(!wrong_path.exists());
+    let receipt = save(&editor, edited, copy.clone(), &*password, &*password).unwrap();
     assert_eq!(receipt.version, edited);
     assert_eq!(receipt.path, copy);
     let protected = fs::read(&copy).unwrap();
-    rhwp_wrap::verify_password_protected_hwpx(&protected, &*password).unwrap();
+    rhwp_wrap::verify_password_protected_copy(&protected, wire_format, &*password).unwrap();
     assert_eq!(editor.open_file(copy.clone()), Err(FileError::Document(DocumentError::ProtectedDocument)));
-    assert_eq!(editor.export_password_protected_hwpx_copy(edited, copy.clone(), &*password, &*password),
+    assert_eq!(save(&editor, edited, copy.clone(), &*password, &*password),
         Err(PasswordCopyError::File(FileError::TargetExists)));
     assert_eq!(fs::read(&copy).unwrap(), protected);
     assert_eq!(fs::read(&source).unwrap(), original);
     assert_eq!(editor.paragraph(edited, BODY).unwrap(), "암호 사본 𐐷");
 
     fs::write(&source, b"external replacement").unwrap();
-    assert_eq!(editor.export_password_protected_hwpx_copy(edited, unused.clone(), &*password, &*password),
+    assert_eq!(save(&editor, edited, unused.clone(), &*password, &*password),
         Err(PasswordCopyError::File(FileError::ExternalChange)));
     assert!(!unused.exists());
     assert_eq!(fs::read(&source).unwrap(), b"external replacement");

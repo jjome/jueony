@@ -273,10 +273,13 @@ pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, 
     show_new_document_dialog(&dialog, owner)
 }
 
-pub(crate) fn save_password_hwpx_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];
-    let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("암호 사본 저장"))?;
+    let (filter, extension) = match format {
+        DocumentFormat::Hwp => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") }, w!("hwp")),
+        DocumentFormat::Hwpx => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }, w!("hwpx")),
+    };
+    let dialog = configured_output_dialog(&[filter], 1, extension, w!("암호 사본 저장"))?;
     show_new_document_dialog(&dialog, owner)
 }
 

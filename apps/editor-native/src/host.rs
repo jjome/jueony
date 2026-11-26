@@ -2161,8 +2161,9 @@ impl Host {
     }
 
     #[cfg(windows)]
-    pub(crate) fn export_password_protected_hwpx_copy(
-        &self, version: DocumentVersion, path: PathBuf, password: &[u8], confirmation: &[u8],
+    pub(crate) fn export_password_protected_copy(
+        &self, version: DocumentVersion, path: PathBuf, format: DocumentFormat,
+        password: &[u8], confirmation: &[u8],
     ) -> Result<SaveReceipt, crate::PasswordCopyError> {
         use crate::PasswordCopyError;
         use rhwp_wrap::EncodeDocumentError;
@@ -2172,11 +2173,15 @@ impl Host {
         }
         let document = self.current_document(version).map_err(FileError::Document)?;
         let source = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
-        if source.format() != DocumentFormat::Hwpx || crate::file_storage::path_format(&path) != Some(DocumentFormat::Hwpx) {
+        if source.format() != format || crate::file_storage::path_format(&path) != Some(format) {
             return Err(FileError::FormatMismatch.into());
         }
         let mut target = FileBinding::new_target(path)?;
-        let bytes = document.engine_document().encode_password_protected_hwpx(password)
+        let engine_format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let bytes = document.engine_document().encode_password_protected_copy(engine_format, password)
             .map_err(|error| FileError::Document(match error {
                 EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
                 EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,

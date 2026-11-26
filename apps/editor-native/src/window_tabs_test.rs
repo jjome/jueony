@@ -3978,14 +3978,34 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
         assert_ne!(chat_focus, hwnd);
         assert!(!chat_focus.0.is_null());
         let lock = if save {
+            r12_close_trace(format_args!("{extension}: acquiring source lock"));
             let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap();
+            r12_close_trace(format_args!("{extension}: source locked"));
             answer_locked_close_confirmation(hwnd);
             Some(lock)
         } else {
             cancel_next_confirmation(hwnd);
             None
         };
-        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        if save {
+            let (finished, waiting) = std::sync::mpsc::channel();
+            let watchdog = std::thread::spawn(move || {
+                if matches!(waiting.recv_timeout(std::time::Duration::from_secs(15)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout))
+                {
+                    r12_close_trace(format_args!("{extension}: WM_CLOSE timed out after 15 seconds"));
+                    // The isolated runner executes this scenario in a dedicated child.
+                    std::process::exit(124);
+                }
+            });
+            r12_close_trace(format_args!("{extension}: sending WM_CLOSE"));
+            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+            let _ = finished.send(());
+            watchdog.join().unwrap();
+            r12_close_trace(format_args!("{extension}: WM_CLOSE returned"));
+        } else {
+            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        }
         println!("R12 {extension} save={save}: WM_CLOSE returned");
         assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         if save {
@@ -4014,21 +4034,34 @@ thread_local! {
     static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
 }
 
+fn r12_close_trace(message: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    // Write directly to the inherited stderr so the worker's harness cannot
+    // buffer these stages until completion.
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "R12 locked close: {message}");
+    let _ = stderr.flush();
+}
+
 fn answer_locked_close_confirmation(owner: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES, PostMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IDOK, IDYES, PostMessageW};
     unsafe extern "system" fn answer(owner: HWND, _: u32, id: usize, _: u32) {
-        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
-        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
         let step = R12_LOCKED_CLOSE_DIALOGS.get();
-        // A timer can run again before the confirmation processes its posted reply.
-        let button = match step {
-            0 if unsafe { GetDlgItem(Some(dialog), IDYES.0) }.is_ok() => IDYES,
-            1 if unsafe { GetDlgItem(Some(dialog), IDOK.0) }.is_ok() => IDOK,
-            _ => return,
-        };
-        if unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0)) }.is_ok() {
-            R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
-            if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
+        let button = if step == 0 { IDYES } else { IDOK };
+        let mut previous = None;
+        while let Ok(dialog) = unsafe { FindWindowExW(None, previous, w!("#32770"), w!("Jueony")) } {
+            previous = Some(dialog);
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
+                || unsafe { GetDlgItem(Some(dialog), button.0) }.is_err()
+            {
+                continue;
+            }
+            r12_close_trace(format_args!("observed owned {} dialog", if step == 0 { "save confirmation" } else { "save error" }));
+            if unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0)) }.is_ok() {
+                R12_LOCKED_CLOSE_DIALOGS.set(step + 1);
+                if step == 1 { unsafe { let _ = KillTimer(Some(owner), id); } }
+            }
+            break;
         }
     }
     R12_LOCKED_CLOSE_DIALOGS.set(0);

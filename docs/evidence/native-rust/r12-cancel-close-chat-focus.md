@@ -13,3 +13,6 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 ```
 
 32차 `cf400506a`의 두 표적은 HWP 준비 중 `has_unsaved_changes()`에서 종료 101이었다. `WM_CLOSE` 전 실패다. `batch32-r12-owned/approved-hwnd`의 취소 stderr SHA-256은 `92ddfc2e531b62889ce0a7cd7565c914a2aa2b5806c5419810cb97c387aca6cb`, 저장 실패 stderr는 `81114bbc849707b74e19c069abf525b53735fa6d393bdebdd355745373e17180`이다. 후속은 일반 본문만 있는 합성 파일을 열고 `committed_unit`의 성공과 미저장 상태를 검증한 뒤 기존 실제 종료 경로를 실행한다. 준비 완료와 `WM_CLOSE` 반환을 따로 기록한다. 후속 타입·HWND 검증은 대기 중이다.
+33차 `095eefb46`의 취소 표적은 HWP/HWPX 모두 통과했다. 잠긴 저장 실패 표적은 90초 TIMEOUT이며 실행기의 부모 stdout/stderr에 내용이 없었다. 제품 소스에서 일반 저장 확인과 파일 저장 오류는 모두 편집기 HWND를 소유자로 쓰고 `Jueony` 제목의 메시지 상자를 연다. 타임아웃 로그만으로는 어떤 상자가 멈췄는지, 제품 결함인지 판정할 수 없다.
+
+후속 드라이버는 기존 취소 드라이버와 같은 최상위 대화상자 검색 경로를 사용하고, 정확한 소유 HWND와 단계에 필요한 버튼을 확인한다. 잠금 획득, `WM_CLOSE` 진입·반환, 두 모달의 발견을 상속 stderr에 버퍼 없이 남긴다. `WM_CLOSE`가 15초 내 끝나지 않으면 격리 자식만 종료 코드 124로 종료한다. 파일 잠금과 포커스·원본 단언은 유지했다. 후속 소스의 실행 검증은 대기 중이다.

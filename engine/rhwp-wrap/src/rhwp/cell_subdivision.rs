@@ -16,7 +16,7 @@ impl EngineDocument {
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
-        let expanded_grid = rows == 4 || columns == 4;
+        let expanded_grid = rows >= 4 || columns >= 4;
         let hwpx_expanded_grid = !hwp && expanded_grid;
         if !supports_body_cell_subdivision_dimensions(rows, columns) {
             return Err(UnsupportedContent);
@@ -487,10 +487,12 @@ mod tests {
     }
 
     #[test]
-    fn five_track_probe_preserves_both_formats_under_existing_proofs() {
+    fn five_to_eight_tracks_preserve_both_formats_under_existing_proofs() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            for (rows, columns) in [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (5, 1), (5, 2), (5, 3), (5, 4)] {
-                println!("five-track probe {format:?} {rows}x{columns}");
+            for (rows, columns) in (1..=8).flat_map(|rows| (1..=8).map(move |columns| (rows, columns)))
+                .filter(|&(rows, columns)| rows >= 5 || columns >= 5)
+            {
+                println!("extended grid {format:?} {rows}x{columns}");
                 subdivision_keeps_neighbor_cells_and_round_trips(rows, columns, format);
             }
             for (width, height) in [(24002, 12000), (24000, 12001), (12000, 12000)] {
@@ -500,6 +502,26 @@ mod tests {
                 assert_eq!(doc.subdivide_body_cell(address, 0, 0, 5, 5),
                     Err(EditDocumentError::UnsupportedContent), "{format:?}, {width}x{height}");
                 assert_eq!(doc.encode(format).unwrap(), bytes);
+                assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
+            }
+        }
+    }
+
+    #[test]
+    fn subdivision_rejects_over_budget_and_outside_axes_without_changes() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 };
+            // 10×14 fits the source budget, but 8×1 at (0,0) would yield 17×14 = 238 positions.
+            let address = seed.insert_table_with_width(at, 10, 14, PageLength(35000)).unwrap().table;
+            let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let layout = doc.layout(PageRange(0..1)).unwrap();
+            let table = body_table(&doc.inner.core, address).unwrap();
+            assert_eq!((table.row_count, table.col_count), (10, 14));
+            for (rows, columns) in [(8, 1), (9, 1), (1, 9), (0, 2), (1, 1)] {
+                assert_eq!(doc.subdivide_body_cell(address, 0, 0, rows, columns), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(doc.encode(format).unwrap(), before);
                 assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
             }
         }
@@ -614,9 +636,11 @@ mod tests {
     }
 
     fn subdivision_keeps_neighbor_cells_and_round_trips(rows: u16, columns: u16, format: DocumentFormat) {
-        let expanded = rows == 4 || columns == 4;
-        let height = if expanded { 12000 } else { 9000 };
-        let width = if expanded { 19200 } else if columns >= 2 { 18000 } else { 17001 };
+        let extended = rows >= 5 || columns >= 5;
+        let expanded = rows >= 4 || columns >= 4;
+        let height = if extended { 3000 * u32::from(rows).max(4) } else if expanded { 12000 } else { 9000 };
+        let width = if extended { (5000 * u32::from(columns)).max(18000) }
+            else if expanded { 19200 } else if columns >= 2 { 18000 } else { 17001 };
         let (mut doc, address) = subdivision_seed(width, height, format);
         let before = doc.encode(format).unwrap();
         let original = doc.layout(PageRange(0..1)).unwrap();
@@ -698,9 +722,15 @@ mod tests {
             }
         }
         assert_eq!(saved.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+        let redo = extended.then(|| doc.checkpoint().unwrap());
         doc.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(doc.encode(format).unwrap(), before);
         assert_eq!(doc.layout(PageRange(0..1)).unwrap(), original);
+        if let Some(redo) = redo {
+            doc.restore_checkpoint(&redo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), after);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), saved.layout(PageRange(0..1)).unwrap());
+        }
     }
 
     fn first_difference<'a>(

@@ -96,14 +96,31 @@ fn native_openai_n007_prepend_title_xml() {
     });
 }
 
+#[test]
+fn native_openai_n007_last_title_both_formats() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_last_title_both_formats", || {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            run_row_menu_case_with_title(Some(format), true, false, false, true);
+        }
+    });
+}
+
 fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool) {
+    run_row_menu_case_with_title(repeated_format, deleting, vertical, first_title, false);
+}
+
+fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, last_title: bool) {
     let repeated = repeated_format.is_some();
+    let title_delete = deleting && (first_title || last_title);
     let reverse = vertical && deleting;
     use jueony_editor_native::{TablePageBreak, TablePagination};
     let prepend_title = first_title && !deleting;
     let (command, tool, prompt, selected_row) = if prepend_title {
         (MenuCommand::ModelInsertFirstRepeatedTitleRow, "insert_first_repeated_title_row",
          "로컬에서 지정한 반복 제목 표의 맨 위에 빈 제목 행 삽입을 제안하세요.", 0)
+    } else if last_title {
+        (MenuCommand::ModelDeleteEmptyLastTitleRow, "delete_empty_last_title_row",
+         "로컬에서 지정한 반복 제목 표의 마지막 빈 제목 행 삭제를 제안하세요.", 1)
     } else if first_title {
         (MenuCommand::ModelDeleteEmptyFirstTitleRow, "delete_empty_first_title_row",
          "로컬에서 지정한 반복 제목 표의 첫 빈 제목 행 삭제를 제안하세요.", 0)
@@ -175,7 +192,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             }
         }
         for (row, column, text) in [(0, 0, "한😀"), (1, 1, "제목 둘"), (2, 0, "본문 첫 행"), (3, 0, "본문 끝")] {
-            if first_title && deleting && row == 0 { continue; }
+            if title_delete && row == selected_row { continue; }
             version = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
                 version,
                 range: jueony_editor_native::CellTextRange {
@@ -247,11 +264,14 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
         cases.extend(["occupied", "height-mismatch", "workspace-late"].map(|case| (case, format, ext)));
         cases.extend([("tsf", format, ext), ("post-tsf", format, ext)]);
     }
-    if first_title && deleting {
+    if title_delete {
         let format = repeated_format.unwrap();
         let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
         assert_eq!(cases.pop(), Some(("tsf", format, ext)));
         cases.push(("occupied", format, ext));
+        if last_title {
+            cases.extend(["revision", "first-body"].map(|case| (case, format, ext)));
+        }
         cases.push(("tsf", format, ext));
     }
     for (case, format, ext) in cases {
@@ -268,6 +288,8 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             let layout = probe.page_layout(version, 0..1).unwrap();
             if prepend_title {
                 assert!(probe.insert_first_repeated_title_row(version, table).is_err());
+            } else if last_title {
+                assert!(probe.delete_empty_last_title_row(version, table, selected_row).is_err());
             } else if first_title {
                 assert!(probe.delete_empty_first_title_row(version, table, 0).is_err());
             } else if reverse {
@@ -283,8 +305,8 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             assert!(probe.undo(version).is_err());
             assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
             encoded
-        } else if (reverse || first_title) && case == "occupied" {
-            let source = if first_title {
+        } else if (reverse || title_delete) && case == "occupied" {
+            let source = if title_delete {
                 let bytes = editor.encode_document(parsed, format).unwrap();
                 editor.open_document(&bytes).unwrap()
             } else { editor.open_document(&reverse_seed).unwrap() };
@@ -331,8 +353,8 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
         std::fs::write(&path, &original).unwrap();
         assert!(state.create_document_tab(owner, Some(path.clone())));
         if vertical && !reverse && case == "later-body" { continue; }
-        let row = match case { "wrong-boundary" if vertical => 0, "wrong-boundary" => 1,
-            "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
+        let row = match case { "wrong-boundary" if vertical || last_title => 0, "wrong-boundary" => 1,
+            "first-body" => 2, "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
         window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         let invoke = || menu(owner, command);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
@@ -343,7 +365,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             readonly.set_readonly(true);
             std::fs::set_permissions(&path, readonly).unwrap();
         };
-        if matches!(case, "readonly" | "wrong-boundary" | "later-body" | "occupied" | "height-mismatch") || grid_protected {
+        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch") || grid_protected {
             if case == "readonly" {
                 set_readonly();
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
@@ -363,7 +385,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
                 let workspace = state.repeated_row_workspace().unwrap();
                 use crate::agent_review::agent_empty_row_delete::RowDeletion;
                 let prepared = state.preview.borrow().prepare_agent_empty_row_delete(state.active_document_tab(), Some(workspace),
-                    if first_title { RowDeletion::FirstTitle } else if reverse { RowDeletion::VerticalMerge } else { RowDeletion::RepeatedBody });
+                    if last_title { RowDeletion::LastTitle } else if first_title { RowDeletion::FirstTitle } else if reverse { RowDeletion::VerticalMerge } else { RowDeletion::RepeatedBody });
                 assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
             } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
@@ -459,7 +481,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             let wire = sent.to_string();
             assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
         }
-        if prepend_title {
+        if prepend_title || last_title {
             let wire = sent.to_string();
             assert!(!wire.contains(&name) && !wire.contains("제목 둘") && !wire.contains("본문 첫 행")
                 && !wire.contains("한😀") && !wire.contains("2600"));
@@ -493,7 +515,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             assert!(state.tsf_is_composing());
             let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
             assert!(!state.tsf_is_composing());
-            if reverse {
+            if reverse || last_title {
                 // The composition guard defers WM_TIMER before consuming the finished
                 // worker. The harness must deliver the next timer after composition.
                 assert!(state.model_session.test_worker().unwrap().finished);
@@ -505,7 +527,8 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
                 unsafe { let _ = KillTimer(Some(owner), 127); }
                 assert!(REVIEW_ACTION.take().is_none());
                 let [title, _, _] = OBSERVED.take().unwrap();
-                assert_eq!(title, "AI 세로 병합 표 가운데 빈 행 삭제 확인");
+                assert_eq!(title, if last_title { "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인" }
+                    else { "AI 세로 병합 표 가운데 빈 행 삭제 확인" });
                 assert!(!state.model_session.has_request() && !state.model_session.has_review() && !state.file_prompt.get());
                 assert_eq!(stamp(), before);
                 println!("{ext}/tsf: deferred timer delivered, review declined, and pending state cleared");
@@ -517,11 +540,12 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             assert_eq!(stamp(), active);
         } else {
             let [title, old, proposed] = OBSERVED.take().unwrap();
-            assert_eq!(title, if first_title && deleting { "AI 반복 제목 표 첫 빈 제목 행 삭제 확인" }
+            assert_eq!(title, if last_title { "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인" }
+                else if first_title && deleting { "AI 반복 제목 표 첫 빈 제목 행 삭제 확인" }
                 else if reverse { "AI 세로 병합 표 가운데 빈 행 삭제 확인" }
                 else if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
             assert!(old.contains(&format!("{case}.{ext}")));
-            if deleting && !reverse && !first_title {
+            if deleting && !reverse && !title_delete {
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
@@ -529,6 +553,9 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
                 assert!(old.contains("반복 제목 2행 · 본문 2행"));
                 assert!(proposed.contains("기존 제목과 본문 보존 · 원본 파일 유지"));
                 "맨 위에 빈 제목 행 삽입 · 2600 HWPUNIT · 반복 제목 3행"
+            } else if last_title {
+                assert!(old.contains("마지막 제목 행: 빈 셀 · 반복 제목 2행"));
+                "마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 1행"
             } else if first_title {
                 assert!(old.contains("첫 제목 행 1·2열: 빈 셀 · 반복 제목 2행"));
                 "기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 1행"
@@ -544,7 +571,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
                 displayed_heights = Some((old, proposed));
             }
         }
-        if case == "apply" && first_title {
+        if case == "apply" && (first_title || last_title) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(initial, 0..1).unwrap();
@@ -572,9 +599,24 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             for row in 0..if prepend_title { 4 } else { 3 } {
                 for column in 0..2 {
                     let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
-                    let (before_row, after_row) = if prepend_title { (row, row + 1) } else { (row + 1, row) };
+                    let (before_row, after_row) = if prepend_title { (row, row + 1) } else if last_title && row == 0 { (0, 0) } else { (row + 1, row) };
                     assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: after_row, ..cell }),
                         editor.cell_paragraph(initial, jueony_editor_native::CellParagraph { row: before_row, ..cell }));
+                }
+            }
+            if last_title {
+                let old = &baseline.pages[0];
+                let new = &layout.pages[0];
+                let removed = old.table_cells.iter().find(|cell| (cell.row, cell.column) == (1, 0)).unwrap();
+                assert_eq!((old.tables[0].x, old.tables[0].y, old.tables[0].width),
+                    (new.tables[0].x, new.tables[0].y, new.tables[0].width));
+                assert!((old.tables[0].height - new.tables[0].height - removed.bounds.height).abs() < 0.01);
+                for cell in &layout.pages[0].table_cells {
+                    let original_row = if cell.row == 0 { 0 } else { cell.row + 1 };
+                    let previous = baseline.pages[0].table_cells.iter()
+                        .find(|prior| (prior.row, prior.column) == (original_row, cell.column)).unwrap();
+                    assert!((cell.bounds.height - previous.bounds.height).abs() < 0.01);
+                    assert!((cell.bounds.width - previous.bounds.width).abs() < 0.01);
                 }
             }
             assert_eq!(&layout.pages[0], state.preview.borrow().page().unwrap());
@@ -717,7 +759,7 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
             assert_eq!(stamp(), undone);
         } else {
             assert_eq!(stamp(), active);
-            if vertical && matches!(case, "stale" | "tab") {
+            if (vertical || last_title) && matches!(case, "stale" | "tab") {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
                 assert!(!state.preview.borrow().has_unsaved_changes());

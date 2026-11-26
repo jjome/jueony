@@ -5522,6 +5522,55 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "배경을 바꾸고 업무에 기록했습니다." } else { "구역 배경 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecordSectionLineNumbers(index) | MacroLibraryAction::RunSectionLineNumbers(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordSectionLineNumbers(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
+                    let captured = self.preview.borrow().current_section_line_numbers()
+                        .map_err(|_| "현재 구역의 줄 번호을 읽을 수 없습니다.")?;
+                    let request = if record {
+                        let settings = captured.2;
+                        let value = format!("{}, {}, {}, {}, {}", u8::from(settings.enabled), settings.restart as u8,
+                            settings.start, settings.interval, settings.distance);
+                        let Some(input) = crate::story_dialog::edit_single_line(hwnd, "본문 줄 번호 (HWPX)",
+                            "표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 주기, 거리(HWPUNIT)", &value)? else { return Ok(None) };
+                        let settings = window_line_numbers::parse_settings(&input).ok_or("지원되는 줄 번호 설정을 입력하세요.")?;
+                        if settings == captured.2 {
+                            return Ok(Some("구역 줄 번호를 유지했습니다."));
+                        }
+                        Ok(settings)
+                    } else {
+                        Err(saved.as_ref().ok_or("이 정의에 저장된 구역 줄 번호 기록이 없습니다.")?)
+                    };
+                    let proposal = self.preview.borrow().preview_section_line_numbers_macro(captured, request)
+                        .map_err(|_| "현재 구역 및 기존 줄 번호을 확인하세요.")?;
+                    let (before, after) = (captured.2, proposal.settings());
+                    if !crate::model_dialog::confirm_section_line_numbers_macro(hwnd, captured.1, before, after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.save_reviewed_recording(definition, saved.as_ref(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_section_line_numbers_macro(captured, proposal.approve(), publish)
+                        .map_err(|_| "승인한 줄 번호을 적용하지 못했습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 줄 번호 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "줄 번호을 바꾸고 업무에 기록했습니다." } else { "줄 번호 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordSectionTabs(index) | MacroLibraryAction::RunSectionTabs(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

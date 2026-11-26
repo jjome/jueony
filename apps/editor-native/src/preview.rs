@@ -662,6 +662,40 @@ impl Preview {
             .map_err(|_| "현재 구역에 줄 번호를 적용하지 못했습니다.".to_owned())
     }
 
+    pub(crate) fn preview_section_line_numbers_macro(
+        &self, captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), request: Result<jueony_editor_native::SectionLineNumbers, &DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionLineNumbersProposal, ReplayError> {
+        if self.current_section_line_numbers().ok() != Some(captured) {
+            return Err(ReplayError::ChangedSectionLineNumbers);
+        }
+        match request {
+            Ok(settings) => jueony_editor_native::macro_replay::SectionLineNumbersProposal::preview(&self.editor, captured.0, captured.1, settings),
+            Err(recipe) => recipe.preview_recorded_section_line_numbers(&self.editor, captured.0, captured.1),
+        }
+    }
+
+    pub(crate) fn apply_section_line_numbers_macro<P>(
+        &mut self, captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),
+        approved: jueony_editor_native::macro_replay::ApprovedSectionLineNumbers,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
+        if self.current_section_line_numbers().ok() != Some(captured) || approved.section() != captured.1 {
+            return Err(ReplayError::ChangedSectionLineNumbers);
+        }
+        let updated = match publish {
+            Some(publish) => match approved.record(&mut self.editor, captured.0, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, captured.0)?,
+        };
+        if updated != captured.0 {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(Ok(()))
+    }
+
     pub(crate) fn apply_section_line_numbers(
         &mut self,
         captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),

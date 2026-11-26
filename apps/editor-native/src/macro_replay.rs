@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[path = "section_line_numbers_recording.rs"]
+mod section_line_numbers_recording;
+pub use section_line_numbers_recording::{ApprovedSectionLineNumbers, SectionLineNumbersProposal};
+use section_line_numbers_recording::SectionLineNumbersChange;
 #[path = "section_tabs_recording.rs"]
 mod section_tabs_recording;
 pub use section_tabs_recording::{ApprovedSectionTabs, SectionTabsProposal};
@@ -43,6 +47,7 @@ pub enum ReplayError {
     ChangedSectionBackground,
     ChangedMasterPosition,
     ChangedSectionTabs,
+    ChangedSectionLineNumbers,
     ChangedAlignmentTarget,
     ChangedParagraphStyle,
     InvalidTableSize,
@@ -78,6 +83,7 @@ enum Command {
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
     SetSectionTabs(SectionTabsChange),
+    SetSectionLineNumbers(SectionLineNumbersChange),
     SetSectionBackground(SectionBackgroundChange),
     SetMasterPosition(MasterPositionChange),
     CenterParagraph(CenterParagraphRecipe),
@@ -1253,6 +1259,7 @@ impl DocumentMacro {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
             Command::SetSectionTabs(_) => 21,
+            Command::SetSectionLineNumbers(_) => 22,
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
@@ -1356,6 +1363,7 @@ impl DocumentMacro {
                         .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
+                Command::SetSectionLineNumbers(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionTabs(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
@@ -1436,6 +1444,7 @@ impl DocumentMacro {
                         .map_err(ReplayError::Recipe)?.version
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
+                Command::SetSectionLineNumbers(_) => return Err(ReplayError::ChangedSectionLineNumbers),
                 Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,

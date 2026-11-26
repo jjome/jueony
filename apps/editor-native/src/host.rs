@@ -1722,6 +1722,14 @@ impl Host {
         self.editing.set_page_number_placement(document, version, anchor, previous, position)
     }
 
+    pub(crate) fn set_section_line_numbers_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_line_numbers_with_recording(doc, version, section, settings, publish)
+    }
+
     pub(crate) fn set_section_line_numbers(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {

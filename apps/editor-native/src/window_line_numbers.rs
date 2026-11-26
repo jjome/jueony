@@ -59,7 +59,7 @@ impl WindowState {
     }
 }
 
-fn parse_settings(input: &str) -> Option<SectionLineNumbers> {
+pub(super) fn parse_settings(input: &str) -> Option<SectionLineNumbers> {
     let mut values = input.split(',').map(str::trim);
     let enabled = match values.next()? { "0" => false, "1" => true, _ => return None };
     let restart = match values.next()? {

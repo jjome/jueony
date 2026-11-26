@@ -2131,7 +2131,6 @@ impl Jueony {
         self.host.section_default_tab_spacing(version, section)
     }
 
-    /// Changes HWPX line numbering in one undoable edit.
     #[cfg(windows)]
     pub fn page_number_placement(&self, version: DocumentVersion)
         -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
@@ -2146,6 +2145,14 @@ impl Jueony {
         self.host.set_page_number_placement(version, anchor, previous, position)
     }
 
+    pub(crate) fn set_section_line_numbers_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_line_numbers_with_recording(version, section, settings, publish)
+    }
+
+    /// Changes HWPX line numbering in one undoable edit.
     pub fn set_section_line_numbers(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {

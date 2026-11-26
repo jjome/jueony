@@ -781,12 +781,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
     }
 
-    pub(crate) fn page_hide_target(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+    pub(crate) fn page_hide_target(&self, doc: &EngineDocument<E>, page: u32) -> Result<E::PageHideTarget, DocumentError> {
         self.engine.page_hide_target(&doc.document, page)
     }
 
     pub(crate) fn set_page_hide_flags(&self, doc: &mut EngineDocument<E>, page: u32,
-        target: &rhwp_wrap::PageHideTarget, flags: crate::PageHideFlags) -> Result<DocumentVersion, DocumentError> {
+        target: &E::PageHideTarget, flags: crate::PageHideFlags) -> Result<DocumentVersion, DocumentError> {
         self.record_optional_change(doc, |engine, doc| {
             engine.set_page_hide_flags(doc, page, target, flags).map(|changed| ((), changed))
         }).map(|(version, ())| version)
@@ -2803,6 +2803,7 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
         type Checkpoint = String;
+        type PageHideTarget = ();
 
         fn cell_caret_rect(&self, _: &String, _: CellTextPosition) -> Result<PageCaretRect, DocumentError> {
             Err(DocumentError::Unsupported)
@@ -2965,11 +2966,11 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
-        fn page_hide_target(&self, _: &String, _: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+        fn page_hide_target(&self, _: &String, _: u32) -> Result<Self::PageHideTarget, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 
-        fn set_page_hide_flags(&self, _: &mut String, _: u32, _: &rhwp_wrap::PageHideTarget,
+        fn set_page_hide_flags(&self, _: &mut String, _: u32, _: &Self::PageHideTarget,
             _: crate::PageHideFlags) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }

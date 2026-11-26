@@ -41,6 +41,17 @@ pub struct PageNumberPlacement {
 
 use std::ops::Range;
 
+/// Independent visibility flags for decorations on one physical page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageHideFlags {
+    pub header: bool,
+    pub footer: bool,
+    pub master_page: bool,
+    pub border: bool,
+    pub fill: bool,
+    pub page_number: bool,
+}
+
 /// A character style applies to text in one body paragraph or one nested-cell paragraph.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CharacterStyleSelection {

@@ -85,7 +85,7 @@ pub use host::{PreparedFileOpen, PreparedPlainFile};
 #[cfg(windows)]
 #[doc(hidden)]
 pub use file_storage::pdf_file::write_new_pdf;
-pub use rhwp_wrap::PageHideFlags;
+pub use model::PageHideFlags;
 #[cfg(windows)]
 pub use jueony::{final_two_line_approval, user_style_shortcuts};
 pub use jueony::{BodyPagePaperPastePreview, PageHidePreview, SectionBreakPreview, SectionBreakSettings, SectionMergePreview, PngBodyPageAppendPreview, PngBodyPageTransferPreview};

@@ -46,17 +46,14 @@ pub struct PageHidePreview {
     owner: Arc<()>,
     version: DocumentVersion,
     page: u32,
-    target: rhwp_wrap::PageHideTarget,
+    target: crate::adapters::PageHideTarget,
     source: Option<(PathBuf, crate::view_preferences::DocumentContentFingerprint)>,
 }
 
 impl PageHidePreview {
     pub fn page(&self) -> u32 { self.page }
     pub fn flags(&self) -> crate::PageHideFlags { self.target.flags() }
-    pub fn paragraph(&self) -> Paragraph {
-        let paragraph = self.target.paragraph();
-        Paragraph { section: paragraph.section, index: paragraph.paragraph }
-    }
+    pub fn paragraph(&self) -> Paragraph { self.target.paragraph() }
 }
 
 #[derive(Debug)]

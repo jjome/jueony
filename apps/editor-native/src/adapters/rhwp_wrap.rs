@@ -19,6 +19,20 @@ use std::ops::Range;
 
 pub(crate) struct RhwpWrap;
 
+#[derive(Debug)]
+pub(crate) struct PageHideTarget(rhwp_wrap::PageHideTarget);
+
+impl PageHideTarget {
+    pub(crate) fn flags(&self) -> crate::PageHideFlags {
+        let rhwp_wrap::PageHideFlags { header, footer, master_page, border, fill, page_number } = self.0.flags();
+        crate::PageHideFlags { header, footer, master_page, border, fill, page_number }
+    }
+
+    pub(crate) fn paragraph(&self) -> Paragraph {
+        app_paragraph(self.0.paragraph())
+    }
+}
+
 #[cfg(windows)]
 impl RhwpWrap {
     pub(crate) fn inline_png_view_stamp(
@@ -529,6 +543,7 @@ fn read_positionable_master(document: &Document, section: usize) -> Result<rhwp_
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+    type PageHideTarget = PageHideTarget;
 
     fn paragraph_tabs(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         let tabs = document.body_paragraph_tabs(body_paragraph(paragraph)).map_err(edit_error)?;
@@ -837,13 +852,15 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
-    fn page_hide_target(&self, doc: &Document, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
-        doc.page_hide_target(page).map_err(edit_error)
+    fn page_hide_target(&self, doc: &Document, page: u32) -> Result<PageHideTarget, DocumentError> {
+        doc.page_hide_target(page).map(PageHideTarget).map_err(edit_error)
     }
 
-    fn set_page_hide_flags(&self, doc: &mut Document, page: u32, target: &rhwp_wrap::PageHideTarget,
+    fn set_page_hide_flags(&self, doc: &mut Document, page: u32, target: &PageHideTarget,
         flags: crate::PageHideFlags) -> Result<bool, DocumentError> {
-        doc.set_page_hide_flags(page, target, flags).map_err(edit_error)
+        let crate::PageHideFlags { header, footer, master_page, border, fill, page_number } = flags;
+        let flags = rhwp_wrap::PageHideFlags { header, footer, master_page, border, fill, page_number };
+        doc.set_page_hide_flags(page, &target.0, flags).map_err(edit_error)
     }
 
     fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {

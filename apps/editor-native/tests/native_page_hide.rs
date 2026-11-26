@@ -1,16 +1,16 @@
-use jueony_editor_native::{DocumentError, DocumentFormat, PageHideFlags, open};
-use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
+use jueony_editor_native::{DocumentError, DocumentFormat, PageHideFlags, Paragraph, ReplaceText, TextPosition, TextRange, open};
 
 #[test]
 fn page_hide_is_bound_to_the_current_page_and_revision() {
-    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
-    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
-    fixture.apply(DocumentEdit::ReplaceText {
-        range: TextRange { paragraph, bytes: 0..0 }, replacement: "onetwothree",
+    let mut fixture = open();
+    let blank = fixture.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let typed = fixture.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "onetwothree",
     }).unwrap();
-    fixture.insert_page_break(TextPosition { paragraph, byte: 3 }).unwrap();
-    fixture.insert_page_break(TextPosition { paragraph: BodyParagraph { paragraph: 1, ..paragraph }, byte: 3 }).unwrap();
-    let original = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+    let split = fixture.insert_page_break(typed, TextPosition { paragraph, byte: 3 }).unwrap();
+    let split = fixture.insert_page_break(split.version, TextPosition { paragraph: Paragraph { index: 1, ..paragraph }, byte: 3 }).unwrap();
+    let original = fixture.encode_document(split.version, DocumentFormat::Hwpx).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("source.hwpx");
     std::fs::write(&source, &original).unwrap();
@@ -26,6 +26,7 @@ fn page_hide_is_bound_to_the_current_page_and_revision() {
     let before = preview.flags();
     assert_eq!(before, PageHideFlags::default());
     assert_eq!(preview.page(), 1);
+    assert_eq!(preview.paragraph(), Paragraph { section: 0, index: 1 });
     let flags = PageHideFlags { header: true, footer: true, master_page: true,
         border: true, fill: true, page_number: true };
     assert_eq!(app.set_page_hide_flags(base, 2, capture(&app), flags), Err(DocumentError::InvalidRange));

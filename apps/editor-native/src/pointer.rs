@@ -7,6 +7,27 @@ pub struct ClientPoint {
 }
 
 impl ClientPoint {
+    /// Project a page point into the visible body, in document-client pixels.
+    pub fn visible_page_point(
+        (width, height): (u32, u32), dpi: u32, view: View, sheet: Sheet, (x, y): (f64, f64),
+    ) -> Option<Self> {
+        if dpi == 0 || !x.is_finite() || !y.is_finite()
+            || x < 0.0 || y < 0.0 || x >= f64::from(sheet.width) || y >= f64::from(sheet.height)
+        {
+            return None;
+        }
+        let scale = dpi as f32 / 96.0;
+        let height_dip = height as f32 / scale;
+        let page = view.page(width as f32 / scale, height_dip, sheet);
+        let x = ((page.left + x as f32 * page.zoom) * scale).round();
+        let y = ((page.top + y as f32 * page.zoom) * scale).round();
+        let bottom = height.saturating_sub((STATUS_HEIGHT * scale).ceil() as u32);
+        if !(0.0..width as f32).contains(&x) || !(0.0..bottom as f32).contains(&y) {
+            return None;
+        }
+        Some(Self { x: x as i32, y: y as i32 })
+    }
+
     pub fn from_mouse_parameter(parameter: isize) -> Self {
         Self {
             x: i32::from(parameter as u16 as i16),

@@ -87,4 +87,26 @@ mod tests {
         assert_eq!(workspace_layout(1100, 96, true, right, true).document, 0..1100);
         assert_eq!(workspace_layout(1100, 96, true, right, false).document, wide.document);
     }
+
+    #[test]
+    fn projects_visible_page_points_inside_the_split_document_body() {
+        use crate::{page::{Sheet, View}, pointer::ClientPoint};
+
+        for dpi in [96, 144, 192] {
+            for width_dip in [788, 549, 360] {
+                let layout = workspace_layout(scale(width_dip, dpi), dpi, true, Some(200), false);
+                let size = (layout.document.len() as u32, scale(330, dpi) as u32);
+                let mut view = View::fit();
+                view.actual_size();
+                view.change_zoom(1.0, size.0 as f32 * 96.0 / dpi as f32, 330.0, Sheet::A4);
+                let source = (120.0, 140.0);
+                let point = ClientPoint::visible_page_point(size, dpi, view, Sheet::A4, source).unwrap();
+                assert!(layout.document.contains(&(layout.document.start + point.x)));
+                let roundtrip = point.on_page(size, dpi, view, Sheet::A4).unwrap();
+                assert!((roundtrip.0 - source.0).abs() < 1.0 && (roundtrip.1 - source.1).abs() < 1.0);
+                assert!(ClientPoint::visible_page_point(size, dpi, view, Sheet::A4, (700.0, 900.0)).is_none());
+                assert!(ClientPoint::visible_page_point((size.0, 1), dpi, view, Sheet::A4, source).is_none());
+            }
+        }
+    }
 }

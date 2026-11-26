@@ -5,11 +5,35 @@ use jueony_editor_native::view_preferences::{
 };
 
 use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
-use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect}};
-
 use super::{HWND, MenuCommand, POINT, WindowState};
 
 impl WindowState {
+    fn body_font_popup_anchor(&self, hwnd: HWND) -> Option<POINT> {
+        use crate::pointer::ClientPoint;
+
+        let size = self.document_client_size(hwnd)?;
+        let dpi = super::dpi(hwnd);
+        let viewport = super::viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd))?;
+        let tabs = self.tab_height.get();
+        let top = viewport.top.checked_add(i32::try_from(tabs).ok()?)?;
+        if top >= viewport.bottom {
+            return None;
+        }
+        let preview = self.preview.borrow();
+        let caret = preview.text_snapshot().ok()
+            .and_then(|selection| preview.displayed_caret_at(selection.caret, true).ok())
+            .filter(|caret| preview.page().is_some_and(|page| page.index == caret.page_index));
+        let point = caret.and_then(|caret| ClientPoint::visible_page_point(
+            (size.width, size.height.checked_sub(tabs)?), dpi, self.view.get(),
+            preview.sheet(), (caret.x, caret.y),
+        ));
+        Some(match point {
+            Some(point) => POINT { x: viewport.left + point.x, y: top + point.y },
+            None => POINT { x: viewport.left + (viewport.right - viewport.left) / 2,
+                y: top + (viewport.bottom - top) / 2 },
+        })
+    }
+
     pub(super) fn choose_body_font(&self, hwnd: HWND, command: MenuCommand) {
         let Some(language) = command.font_language() else { return };
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -20,14 +44,9 @@ impl WindowState {
             return self.set_notice(hwnd, "글꼴을 바꿀 한 문단의 본문 범위를 확인하세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let mut point = POINT::default();
-        if unsafe { GetCursorPos(&mut point) }.is_err() {
-            let mut owner = RECT::default();
-            if unsafe { GetWindowRect(hwnd, &mut owner) }.is_err() {
-                return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
-            }
-            point = POINT { x: owner.left, y: owner.top };
-        }
+        let Some(point) = self.body_font_popup_anchor(hwnd) else {
+            return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
+        };
         let recent = self.load_recent_fonts().unwrap_or_default();
         let representative = self.load_representative_fonts();
         self.file_prompt.set(true);

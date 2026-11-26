@@ -56,6 +56,13 @@ unsafe extern "system" fn drive_seed_followup(owner: HWND, _: u32, timer: usize,
 }
 
 fn invoke_seed_followup(owner: HWND, port: u16, paragraph: usize, expected: Option<&'static str>, approve: bool) {
+    let stage = if expected.is_some() { 2 } else { 1 };
+    invoke_seed_followup_and_check_stage(owner, port, paragraph, expected, approve, stage);
+}
+
+fn invoke_seed_followup_and_check_stage(
+    owner: HWND, port: u16, paragraph: usize, expected: Option<&'static str>, approve: bool, stage: u8,
+) {
     FOLLOWUP.set(Some(FollowupDriver {
         paragraph, port, expected, approve, stage: 0, deadline: Instant::now() + Duration::from_secs(6),
     }));
@@ -63,7 +70,139 @@ fn invoke_seed_followup(owner: HWND, port: u16, paragraph: usize, expected: Opti
     assert_ne!(timer, 0);
     menu(owner, MenuCommand::ModelReadParagraph);
     unsafe { let _ = KillTimer(Some(owner), timer); }
-    assert_eq!(FOLLOWUP.take().unwrap().stage, if expected.is_some() { 2 } else { 1 });
+    assert_eq!(FOLLOWUP.take().unwrap().stage, stage);
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n030_followup_revokes_authority_on_workspace_port_policy_or_seed_failure() {
+    on_test_desktop("N030FollowupRaces", |_| {
+        use jueony_editor_native::{TextPosition, view_preferences::StoredBodySelection};
+        use jueony_editor_native::model_runtime::institutional_policy::POLICY_PATH_VARIABLE;
+        use serde_json::{Value, json};
+        use std::fs;
+        const BODY: &str = "APPROVED PARAGRAPH";
+        const REPLY: &str = "synthetic response";
+        assert!(std::env::var_os(POLICY_PATH_VARIABLE).is_none(), "run in a disposable profile with no configured policy");
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().to_owned();
+        let policy = directory.join("synthetic-policy.json");
+        fs::write(&policy, br#"{"version":1,"rules":[]}"#).unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "승인 업무" }).unwrap()
+        else { panic!("workspace") };
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap()
+        else { panic!("other workspace") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: directory.clone(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = format!("LEFT{BODY}\nUNAPPROVED SECOND PARAGRAPH");
+        let doc = editor.paste_body(blank, at, at, &text).unwrap().version;
+        let doc = editor.insert_section_break(doc, TextPosition { byte: 4, ..at }).unwrap().version;
+        let bytes = editor.encode_document(doc, DocumentFormat::Hwpx).unwrap();
+        let path = directory.join("races.hwpx");
+        fs::write(&path, &bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        let fingerprint = state.preview.borrow().view_source().unwrap().1;
+        let selected = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+        let selection = StoredBodySelection::capture(fingerprint, selected, selected,
+            |paragraph| editor.paragraph(doc, paragraph).ok()).unwrap();
+        state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+        let version = state.preview.borrow().document_version();
+        assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
+
+        let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
+        for case in ["workspace", "chat-settings", "policy", "http-error", "cancel"] {
+            eprintln!("N030 approval scenario: {case}");
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let replacement = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            replacement.set_nonblocking(true).unwrap();
+            let response = if case == "http-error" { "503 Service Unavailable" } else { "200 OK" };
+            let (port, observed, server) = synthetic_model_server_on(
+                listener.try_clone().unwrap(), vec![(response, reply.clone())], case == "cancel", None, true, String::new(),
+            );
+            invoke_seed_menu(owner, port, 3, None);
+            let seed: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            let seed: Value = serde_json::from_str(seed["messages"][0]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(seed["addresses"], json!([{"section":1,"paragraph":0},{"section":1,"paragraph":1}]));
+            if case == "cancel" {
+                unsafe extern "system" fn confirm_cancel(owner: HWND, _: u32, timer: usize, _: u32) {
+                    if let Some(dialog) = owned_popup(owner) {
+                        unsafe {
+                            let _ = KillTimer(Some(owner), timer);
+                            let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None);
+                        }
+                    }
+                }
+                let timer = unsafe { SetTimer(Some(owner), 143, 20, Some(confirm_cancel)) };
+                assert_ne!(timer, 0);
+                menu(owner, MenuCommand::ModelReadSeed);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(state.model_session.test_worker().unwrap().cancellation.is_cancelled());
+            }
+            if matches!(case, "http-error" | "cancel") {
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap();
+                unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(worker.id)), None); }
+            } else {
+                complete_seed_text_response(state, owner, REPLY);
+                let directory = directory.clone();
+                let policy = policy.clone();
+                BEFORE_SEED_SEND.set(Some(Box::new(move || match case {
+                    "workspace" => {
+                        WorkspaceStore::open(&directory).unwrap()
+                            .apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                    }
+                    "chat-settings" => {
+                        let mut store = WorkspaceStore::open(&directory).unwrap();
+                        let model = ModelSelection::gemini("changed-synthetic-setting".into()).unwrap();
+                        store.set_chat_model(workspace, thread, store.state().revision(), Some(model)).unwrap();
+                    }
+                    // The serial isolated Windows runner owns this process environment.
+                    "policy" => unsafe { std::env::set_var(POLICY_PATH_VARIABLE, policy); },
+                    _ => unreachable!(),
+                })));
+                invoke_seed_followup(owner, port, 0, Some(BODY), true);
+                if case == "policy" {
+                    unsafe { std::env::remove_var(POLICY_PATH_VARIABLE); }
+                }
+                assert!(BEFORE_SEED_SEND.take().is_none(), "{case}");
+            }
+            server.join().unwrap();
+            assert!(!state.model_session.has_request(), "{case}");
+            assert!(state.seed_followup.borrow().is_none(), "{case}");
+            // The other address was in the original seed but needs a fresh approval.
+            invoke_seed_followup_and_check_stage(owner, port, 1, None, false, 0);
+            assert!(!state.model_session.has_request(), "{case}");
+            for endpoint in [&listener, &replacement] {
+                assert!(matches!(endpoint.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock), "{case}");
+            }
+            eprintln!("N030 approval scenario {case}: no connection to either port; follow-up unavailable");
+            if case == "workspace" {
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            }
+            if case == "chat-settings" {
+                store.refresh().unwrap();
+                store.set_chat_model(workspace, thread, store.state().revision(), None).unwrap();
+            }
+        }
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        FIXTURE.take();
+    });
 }
 
 unsafe extern "system" fn drive_seed_menu(owner: HWND, _: u32, timer: usize, _: u32) {

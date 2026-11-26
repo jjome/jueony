@@ -199,6 +199,13 @@ fn synthetic_model_server_with_headers(
     headers: String,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    synthetic_model_server_on(listener, responses, stalled, gate, local, headers)
+}
+
+fn synthetic_model_server_on(
+    listener: TcpListener, responses: Vec<(&'static str, Vec<u8>)>, stalled: bool,
+    gate: Option<Receiver<()>>, local: bool, headers: String,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();

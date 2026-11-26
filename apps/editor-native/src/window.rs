@@ -6584,6 +6584,7 @@ impl WindowState {
             .and_then(|snapshot| snapshot.value())
             .unwrap_or(ViewPreferences::FitPage);
         let view = View::from_preference(preference);
+        self.observe_chat_pane_view(&profile);
         self.view_profile.replace(Some(profile));
         self.startup_view.set(view);
         self.view.set(view);

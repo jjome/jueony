@@ -432,6 +432,68 @@ pub struct ViewPreferencesStore {
 const BACKUP_KIND: &str = "jueony-startup-view";
 const NEW_DOCUMENT_DEFAULTS: &str = "new-document-defaults.json";
 
+const CHAT_PANE_VIEW: &str = "chat-pane-view-v1.txt";
+
+/// Exact persisted bytes (or observed absence) for the profile's pane view.
+#[derive(Default)]
+pub struct ChatPaneViewSnapshot(Option<Vec<u8>>);
+
+impl ChatPaneViewSnapshot {
+    pub fn value(&self) -> &str {
+        self.0.as_deref().and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .map_or("hidden", str::trim)
+    }
+}
+
+fn valid_chat_pane_view(value: &str) -> bool {
+    matches!(value, "hidden" | "shown" | "focus" | "focus-and-restore")
+}
+
+impl ViewPreferencesStore {
+    pub fn load_chat_pane_view(&self) -> Result<ChatPaneViewSnapshot, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let snapshot = ChatPaneViewSnapshot(snapshot_bytes(&self.directory.join(CHAT_PANE_VIEW), MAX_BYTES)?);
+        if snapshot.0.as_deref().is_some_and(|bytes| {
+            !std::str::from_utf8(bytes).is_ok_and(|value| valid_chat_pane_view(value.trim()))
+        }) {
+            return Err(ViewPreferencesError::CorruptSnapshot);
+        }
+        Ok(snapshot)
+    }
+
+    pub fn save_chat_pane_view(
+        &self, expected: &ChatPaneViewSnapshot, value: &str,
+    ) -> Result<ChatPaneViewSnapshot, ViewPreferencesError> {
+        if self.document || !valid_chat_pane_view(value) {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let _lock = lock_writers(&self.directory.join("chat-pane-view-v1.lock"))?;
+        let target = self.directory.join(CHAT_PANE_VIEW);
+        if self.load_chat_pane_view()?.0 != expected.0 {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let bytes = format!("{value}\n").into_bytes();
+        if expected.0.as_ref() != Some(&bytes) {
+            let mut stage = NamedTempFile::new_in(&self.directory)?;
+            stage.write_all(&bytes)?;
+            stage.as_file().sync_all()?;
+            if snapshot_bytes(&target, MAX_BYTES)? != expected.0 {
+                return Err(ViewPreferencesError::Conflict);
+            }
+            if expected.0.is_some() {
+                stage.persist(target)
+            } else {
+                stage.persist_noclobber(target)
+            }.map_err(|error| ViewPreferencesError::Publish(error.error))?;
+        }
+        Ok(ChatPaneViewSnapshot(Some(bytes)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewDocumentDefaults {

@@ -27,6 +27,7 @@ use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
 use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
+use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ViewPreferencesError};
 use super::window_history_summary::HistorySummaryPane;
 
 #[path = "window_work_tree.rs"]
@@ -42,6 +43,7 @@ mod workspace_layout;
 const WORKSPACE_BUTTON_ID: usize = 1704;
 const HISTORY_BUTTON_ID: usize = 1706;
 const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
+#[cfg(test)]
 const VIEW_FILE: &str = "chat-pane-view-v1.txt";
 const DEFAULT_WIDTH: i32 = 360;
 
@@ -94,6 +96,7 @@ pub(super) struct ChatPane {
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
     view: Cell<PaneView>,
+    saved_view: RefCell<Option<ChatPaneViewSnapshot>>,
 }
 
 impl Default for ChatPane {
@@ -103,7 +106,7 @@ impl Default for ChatPane {
             controls: Cell::new(None), workspace_button: Cell::new(None), history_button: Cell::new(None),
             width: Cell::new(DEFAULT_WIDTH),
             work_tree: RefCell::new(None), reference_pane: RefCell::new(None),
-            drag: Cell::new(None), view: Cell::default(),
+            drag: Cell::new(None), view: Cell::default(), saved_view: RefCell::default(),
         }
     }
 }
@@ -365,7 +368,11 @@ impl WindowState {
     }
 
     pub(super) fn restore_chat_pane_view(&self, owner: HWND) {
-        let view = self.read_chat_setting(VIEW_FILE).map_or_else(PaneView::default, |value| PaneView::parse(&value));
+        if let Some(profile) = self.view_profile.borrow().as_ref() {
+            self.observe_chat_pane_view(profile);
+        }
+        let view = self.chat_pane.saved_view.borrow().as_ref()
+            .map_or_else(PaneView::default, |snapshot| PaneView::parse(snapshot.value()));
         self.chat_pane.view.set(view);
         self.refresh_requested_chat_pane(owner);
         self.update_focus_menu(owner);
@@ -448,9 +455,26 @@ impl WindowState {
         }
     }
 
+    pub(super) fn observe_chat_pane_view(&self, profile: &ProfileDirectory) {
+        let snapshot = (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let Some(directory) = profile.existing()? else { return Ok(ChatPaneViewSnapshot::default()) };
+            Ok(ViewPreferencesStore::open(&directory)?.load_chat_pane_view()?)
+        })();
+        self.chat_pane.saved_view.replace(snapshot.ok());
+    }
+
     fn save_pane_view(&self, owner: HWND) {
-        if self.write_chat_setting(VIEW_FILE, self.chat_pane.view.get().setting()).is_err() {
-            self.set_notice(owner, "문서 집중 보기 설정을 저장할 수 없습니다.");
+        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let profile = self.view_profile.borrow();
+            let Some(profile) = profile.as_ref() else { return Ok(()) };
+            let mut snapshot = self.chat_pane.saved_view.borrow_mut();
+            let expected = snapshot.as_ref().ok_or(ViewPreferencesError::CorruptSnapshot)?;
+            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+            *snapshot = Some(store.save_chat_pane_view(expected, self.chat_pane.view.get().setting())?);
+            Ok(())
+        };
+        if let Err(error) = save() {
+            self.set_notice(owner, format!("채팅 표시 설정은 현재 창에만 적용했습니다. {error}"));
         }
     }
 
@@ -1067,6 +1091,53 @@ mod tests {
             unsafe { GetWindowRect(controls.transcript, &mut rect).unwrap(); }
             assert_eq!(rect.right - rect.left, scale(DEFAULT_WIDTH + 10, dpi(owner)));
             assert_eq!(unsafe { GetFocus() }, owner);
+        });
+    }
+
+    #[test]
+    fn native_chat_pane_view_rejects_older_window_and_preserves_corruption() {
+        window_tabs_test::on_worker_desktop("native_chat_pane_view_rejects_older_window_and_preserves_corruption", || {
+            const PEER_PROFILE: &str = "JUEONY_TEST_CHAT_VIEW_PEER_PROFILE";
+            if let Some(root) = std::env::var_os(PEER_PROFILE) {
+                let profile = ProfileDirectory::from_local_app_data(std::path::Path::new(&root), ProfileArea::ViewPreferences).unwrap();
+                let peer = Window::create().unwrap();
+                peer.state.load_view_profile(profile);
+                peer.state.restore_chat_pane_view(peer.hwnd);
+                assert!(focused_menu(peer.hwnd));
+                focus_menu(peer.hwnd);
+                assert!(!focused_menu(peer.hwnd));
+                return;
+            }
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let older = Window::create().unwrap();
+            older.state.load_view_profile(profile.clone());
+            older.state.restore_chat_pane_view(older.hwnd);
+            assert!(profile.existing().unwrap().is_none());
+            focus_menu(older.hwnd);
+            let path = profile.existing().unwrap().unwrap().join(VIEW_FILE);
+            assert_eq!(std::fs::read(&path).unwrap(), b"focus\n");
+
+            // Each process owns its registered Win32 window class.
+            let peer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["native_chat_pane_view_rejects_older_window_and_preserves_corruption", "--test-threads=1", "--nocapture"])
+                .env(PEER_PROFILE, scratch.path()).output().unwrap();
+            assert!(peer.status.success(), "{:?}", String::from_utf8_lossy(&peer.stderr));
+            assert_eq!(std::fs::read(&path).unwrap(), b"hidden\n");
+
+            focus_menu(older.hwnd);
+            focus_menu(older.hwnd);
+            assert!(focused_menu(older.hwnd));
+            assert_eq!(std::fs::read(&path).unwrap(), b"hidden\n");
+            assert!(older.state.preview.borrow().notice().unwrap_or_default().contains("현재 창에만"));
+
+            std::fs::write(&path, b"damaged\xff").unwrap();
+            older.state.restore_chat_pane_view(older.hwnd);
+            assert!(!focused_menu(older.hwnd));
+            focus_menu(older.hwnd);
+            assert!(focused_menu(older.hwnd));
+            assert_eq!(std::fs::read(&path).unwrap(), b"damaged\xff");
+            assert!(older.state.preview.borrow().notice().unwrap_or_default().contains("현재 창에만"));
         });
     }
 

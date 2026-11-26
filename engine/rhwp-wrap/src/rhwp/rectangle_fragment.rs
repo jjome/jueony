@@ -227,6 +227,79 @@ fn stage(destination: &Document, at: TextPosition, fragment: &PlainRectangleFrag
     Ok((staged, owner))
 }
 
+fn stage_removal(source: &Document, owner: BodyObjectAddress) -> Result<Document, EditDocumentError> {
+    let section = ordinary_section(source, owner.anchor)?;
+    let original = source.inner.core.document();
+    let mut expected = copy_section_model(section);
+    if !raw_section_can_rebuild(section, &expected) {
+        return Err(UNSUPPORTED);
+    }
+    let host = expected.paragraphs.get_mut(owner.anchor.paragraph).ok_or(UNSUPPORTED)?;
+    if !host.char_offsets.is_empty() {
+        return Err(UNSUPPORTED);
+    }
+    host.controls.clear();
+    host.ctrl_data_records.clear();
+    host.char_count = host.char_count.checked_sub(8).ok_or(UNSUPPORTED)?;
+    host.control_mask &= !0x800;
+    host.has_para_text = false;
+
+    let mut staged = new_document(NewDocument::default()).map_err(|_| UNSUPPORTED)?;
+    staged.inner.core.set_document(original.clone());
+    staged.inner.core.delete_shape_control_native(owner.anchor.section, owner.anchor.paragraph, owner.control)
+        .map_err(|_| UNSUPPORTED)?;
+    let host = &mut staged.inner.core.document_mut().sections[owner.anchor.section].paragraphs[owner.anchor.paragraph];
+    host.control_mask &= !0x800;
+    host.has_para_text = false;
+    let reopened = open_document(&staged.encode(DocumentFormat::Hwp).map_err(|_| UNSUPPORTED)?)
+        .map_err(|_| UNSUPPORTED)?;
+    let actual = ordinary_section(&reopened, owner.anchor)?;
+    let actual_host = &actual.paragraphs[owner.anchor.paragraph];
+    let predicted_host = &mut expected.paragraphs[owner.anchor.paragraph];
+    // HWP regenerates the host's line-segment count. Check just that counter
+    // against the parsed layout; compare every other header byte as before.
+    let previous_header = &predicted_host.raw_header_extra;
+    let saved_header = &actual_host.raw_header_extra;
+    let count = u16::try_from(actual_host.line_segs.len()).map_err(|_| UNSUPPORTED)?.to_le_bytes();
+    if previous_header.get(..4) != saved_header.get(..4)
+        || previous_header.get(6..) != saved_header.get(6..)
+        || saved_header.get(4..6) != Some(count.as_slice())
+    {
+        return Err(UNSUPPORTED);
+    }
+    predicted_host.raw_header_extra.clone_from(saved_header);
+    for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+    let after = reopened.inner.core.document();
+    let mut before = source.layout(PageRange(0..1)).map_err(|_| UNSUPPORTED)?;
+    let [page] = before.pages.as_mut_slice() else { return Err(UNSUPPORTED) };
+    page.basic_rectangle = None;
+    let layout = reopened.layout(PageRange(0..1)).map_err(|_| UNSUPPORTED)?;
+    let [saved_page] = layout.pages.as_slice() else { return Err(UNSUPPORTED) };
+    let same_coordinate = |first: f64, second: f64| {
+        first.is_finite() && second.is_finite()
+            && (first - second).abs() <= 4.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
+    };
+    for (before, after) in page.text.iter_mut().zip(&saved_page.text) {
+        if !same_coordinate(before.bounds.y, after.bounds.y) || !same_coordinate(before.baseline_y, after.baseline_y) {
+            return Err(UNSUPPORTED);
+        }
+        before.bounds.y = after.bounds.y;
+        before.baseline_y = after.baseline_y;
+    }
+    if section_model_digest(&expected) != section_model_digest(actual)
+        || document_resource_state(original) != document_resource_state(after)
+        || record_digest(&original.doc_properties) != record_digest(&after.doc_properties)
+        || before.pages != layout.pages || before.total_pages != layout.total_pages
+    {
+        return Err(UNSUPPORTED);
+    }
+    Ok(staged)
+}
+
 fn verify_reconstruction(staged: &Document, owner: BodyObjectAddress, fragment: &PlainRectangleFragment)
     -> Result<Document, EditDocumentError>
 {
@@ -268,6 +341,35 @@ impl Document {
         self.inner.atomic_edit(|core| {
             core.set_document(staged.inner.core.document().clone());
             Ok(owner)
+        })
+    }
+
+    /// Stages removal and verifies the same-format saved result before publication.
+    pub fn prepare_plain_rectangle_cut(&self, owner: BodyObjectAddress)
+        -> Result<PlainRectangleFragment, EditDocumentError>
+    {
+        let fragment = self.extract_plain_rectangle_fragment(owner)?;
+        stage_removal(self, owner)?;
+        Ok(fragment)
+    }
+
+    /// Commits one verified removal if the current shape still matches the published fragment.
+    pub fn remove_plain_rectangle_for_cut(&mut self, owner: BodyObjectAddress, published: &PlainRectangleFragment)
+        -> Result<TextPosition, EditDocumentError>
+    {
+        if self.inner.opened_format != Some(DocumentFormat::Hwp) {
+            return Err(UNSUPPORTED);
+        }
+        let (geometry, displayed, seal) = inspect(self, owner)?;
+        if geometry != published.geometry || seal != published.seal
+            || displayed != (PageBasicRectangle { owner, ..published.displayed })
+        {
+            return Err(UNSUPPORTED);
+        }
+        let staged = stage_removal(self, owner)?;
+        self.inner.atomic_edit(|core| {
+            core.set_document(staged.inner.core.document().clone());
+            Ok(TextPosition { paragraph: owner.anchor, byte: 0 })
         })
     }
 }

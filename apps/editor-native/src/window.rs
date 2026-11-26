@@ -3372,7 +3372,10 @@ impl WindowState {
                 return;
             }
         }
-        self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
+        self.run_edit_key(hwnd, |preview| {
+            let tab = self.active_document_tab();
+            preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
+        });
     }
 
     fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {

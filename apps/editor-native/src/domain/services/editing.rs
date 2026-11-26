@@ -789,6 +789,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn prepare_plain_rectangle_cut(&self, document: &EngineDocument<E>, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        self.engine.prepare_plain_rectangle_cut(&document.document, owner)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn remove_plain_rectangle_for_cut(&self, document: &mut EngineDocument<E>,
+        version: DocumentVersion, owner: BodyObjectAddress, fragment: &rhwp_wrap::PlainRectangleFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.remove_plain_rectangle_for_cut(document, owner, fragment)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn extract_plain_rectangle_fragment(&self, document: &EngineDocument<E>, owner: BodyObjectAddress)
         -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
     {

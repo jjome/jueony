@@ -679,6 +679,22 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn prepare_plain_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        self.check_document_edit_policy(version)?;
+        self.editing.prepare_plain_rectangle_cut(self.current_document(version)?, owner)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn remove_plain_rectangle_for_cut(&mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        fragment: &rhwp_wrap::PlainRectangleFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_plain_rectangle_for_cut(doc, version, owner, fragment)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn extract_plain_rectangle_fragment(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
     {

@@ -1457,6 +1457,19 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn prepare_plain_rectangle_cut(&self, document: &Document, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        document.prepare_plain_rectangle_cut(engine_body_object(owner)).map_err(edit_error)
+    }
+
+    fn remove_plain_rectangle_for_cut(&self, document: &mut Document, owner: BodyObjectAddress, fragment: &rhwp_wrap::PlainRectangleFragment)
+        -> Result<TextPosition, DocumentError>
+    {
+        let at = document.remove_plain_rectangle_for_cut(engine_body_object(owner), fragment).map_err(edit_error)?;
+        Ok(TextPosition { paragraph: owner.anchor, byte: at.byte })
+    }
+
     fn extract_plain_rectangle_fragment(&self, document: &Document, owner: BodyObjectAddress)
         -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
     {

@@ -975,6 +975,134 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
 }
 
 #[test]
+fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
+    use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
+    use jueony_editor_native::{DocumentError, PageRect, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_V;
+
+    struct Publication<F>(F);
+    impl<F: FnMut()> TextClipboard for Publication<F> {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
+        fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
+        fn write_rectangle_fragment(&mut self, _: &rhwp_wrap::PlainRectangleFragment)
+            -> std::result::Result<(), ClipboardError>
+        {
+            (self.0)();
+            Ok(())
+        }
+    }
+
+    on_test_desktop("G114RectangleCut", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        let bytes = include_bytes!("../tests/fixtures/g114-plain-rectangle.hwp");
+        let mut editor = jueony_editor_native::open();
+        for menu in [false, true] {
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join("source.hwp");
+            let backup = scratch.path().join("original.hwp");
+            std::fs::write(&input, bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            window.draw_initial_frame().unwrap();
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            let tab = state.active_document_tab().unwrap();
+            let rectangle = state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+            let cut = || {
+                if menu { command(hwnd, MenuCommand::Cut); }
+                else { shortcut(state, hwnd, VK_X.0, true, false); }
+            };
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            assert_eq!(state.preview.borrow().selected_rectangle().unwrap().0, rectangle);
+            for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+                SYNTHETIC_RECTANGLE_WRITE.set(Some(Err(failure)));
+                cut();
+                assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none());
+                assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+                assert_eq!(version(), before);
+            }
+            let mut published = false;
+            state.preview.borrow_mut().clipboard_with_tab_guard(
+                ClipboardCommand::Cut, &mut Publication(|| published = true), || false,
+            );
+            assert!(published);
+            assert_eq!(version(), before);
+            state.preview.borrow_mut().clipboard(
+                ClipboardCommand::Cut, &mut Publication(|| {
+                    std::fs::rename(&input, &backup).unwrap();
+                    std::fs::write(&input, bytes).unwrap();
+                }),
+            );
+            assert!(backup.is_file());
+            assert_eq!(version(), before);
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())));
+            assert_eq!(version(), before);
+            std::fs::remove_file(&input).unwrap();
+            std::fs::rename(&backup, &input).unwrap();
+            state.preview.borrow_mut().clear_rectangle_focus();
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())));
+            assert_eq!(version(), before);
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            let bound = editor.open_file(input.clone()).unwrap();
+            let fragment = editor.prepare_plain_rectangle_cut(bound, rectangle.owner).unwrap();
+            editor.bind_workspace_edit_policy(bound, None, input.clone());
+            assert_eq!(editor.prepare_plain_rectangle_cut(bound, rectangle.owner), Err(DocumentError::ProtectedDocument));
+            assert_eq!(editor.remove_plain_rectangle_for_cut(bound, rectangle.owner, &fragment), Err(DocumentError::ProtectedDocument));
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            cut();
+            assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none());
+            let wire = SYNTHETIC_RECTANGLE_PASTE.take().unwrap();
+            assert_eq!(wire, fragment.encode_clipboard().unwrap());
+            assert_eq!(version().revision, before.revision + 1);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())));
+            assert_eq!(version().revision, before.revision + 1);
+            let mut cut_copy = None;
+            for (label, visible) in [("cut", false), ("undo", true), ("redo", false)] {
+                if label == "undo" { command(hwnd, MenuCommand::Undo); }
+                if label == "redo" { command(hwnd, MenuCommand::Redo); }
+                let path = scratch.path().join(format!("{label}.hwp"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let opened = editor.open_file(path.clone()).unwrap();
+                let page = editor.page_layout(opened, 0..1).unwrap();
+                assert_eq!(page.pages[0].basic_rectangle, visible.then_some(rectangle));
+                assert_eq!(editor.paragraph(opened, Paragraph { section: 0, index: 2 }), Ok("원본 뒤"));
+                if label == "cut" { cut_copy = Some(path); }
+            }
+            let target = scratch.path().join("separate.hwp");
+            let transfer = std::fs::read(cut_copy.unwrap()).unwrap();
+            std::fs::write(&target, &transfer).unwrap();
+            let opened = editor.open_file(target.clone()).unwrap();
+            let at = TextPosition { paragraph: rectangle.owner.anchor, byte: 0 };
+            let caret = editor.caret_rect(opened, at).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(target.clone())));
+            window.draw_initial_frame().unwrap();
+            assert_ne!(state.active_document_tab(), Some(tab));
+            click(hwnd, point_for_bounds(&window, PageRect { x: caret.x, y: caret.y, width: 1.0, height: caret.height }).0);
+            SYNTHETIC_RECTANGLE_PASTE.set(Some(wire));
+            shortcut(state, hwnd, VK_V.0, true, false);
+            assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+            assert_eq!(state.preview.borrow().page().unwrap().basic_rectangle, Some(rectangle));
+            let pasted = scratch.path().join("pasted.hwp");
+            state.preview.borrow_mut().save_new_file(pasted.clone()).unwrap();
+            let opened = editor.open_file(pasted).unwrap();
+            assert_eq!(editor.page_layout(opened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            assert_eq!(std::fs::read(&target).unwrap(), transfer);
+        }
+    });
+}
+
+#[test]
 fn native_g114_plain_rectangle_copies_and_pastes_only_into_hwp() {
     use crate::clipboard::{ClipboardError, SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
     use jueony_editor_native::{DocumentError, PageRect, RectangleAxis, ReplaceText, TextPosition, TextRange};
@@ -1102,7 +1230,7 @@ fn native_g114_plain_rectangle_copies_and_pastes_only_into_hwp() {
 
 #[test]
 fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
-    use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE, SYNTHETIC_TEXT_CUT};
+    use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE, SYNTHETIC_RECTANGLE_WRITE, SYNTHETIC_TEXT_CUT};
 
     on_test_desktop("G114RectangleCutBoundary", |_| {
         let mut editor = jueony_editor_native::open();
@@ -1133,9 +1261,11 @@ fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
             // A format fallback is detected without opening the system clipboard.
             for publication in [Ok(()), Err(ClipboardError::TransferFailed)] {
                 SYNTHETIC_PNG_WRITE.set(Some(publication));
+                SYNTHETIC_RECTANGLE_WRITE.set(Some(publication));
                 SYNTHETIC_TEXT_CUT.set(Some(publication));
                 shortcut(state, hwnd, VK_X.0, true, false);
                 assert_eq!(SYNTHETIC_PNG_WRITE.take(), Some(publication));
+                assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(publication));
                 assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(publication));
                 let preview = state.preview.borrow();
                 assert!(preview.is_current_version(version));

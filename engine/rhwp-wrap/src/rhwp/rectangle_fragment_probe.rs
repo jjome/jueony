@@ -21,6 +21,36 @@ fn blank_host(format: DocumentFormat, first: &str, last: &str) -> Document {
 }
 
 #[test]
+fn g114_hwp_rectangle_removal_requires_exact_saved_preservation() {
+    let format = DocumentFormat::Hwp;
+    let original = include_bytes!("../../../../apps/editor-native/tests/fixtures/g114-plain-rectangle.hwp");
+    let mut source = open_document(original).unwrap();
+    let baseline = source.encode(format).unwrap();
+    let owner = projection(&source).unwrap().owner;
+    let candidate = source.prepare_plain_rectangle_cut(owner).unwrap();
+    assert_eq!(source.encode(format).unwrap(), baseline);
+    let checkpoint = source.checkpoint().unwrap();
+    let mut altered = candidate.clone();
+    altered.geometry.fill ^= 1;
+    assert!(source.remove_plain_rectangle_for_cut(owner, &altered).is_err());
+    assert_eq!(source.encode(format).unwrap(), baseline);
+    let caret = source.remove_plain_rectangle_for_cut(owner, &candidate).unwrap();
+    assert_eq!(caret, TextPosition { paragraph: owner.anchor, byte: 0 });
+    let changed = source.encode(format).unwrap();
+    let reopened = open_document(&changed).unwrap();
+    assert!(projection(&reopened).is_none());
+    assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }), Ok("원본 앞"));
+    assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: 2 }), Ok("원본 뒤"));
+    assert!(source.remove_plain_rectangle_for_cut(owner, &candidate).is_err());
+    assert_eq!(source.encode(format).unwrap(), changed);
+    source.restore_checkpoint(&checkpoint).unwrap();
+    assert_eq!(source.encode(format).unwrap(), baseline);
+    let mut hwpx = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+    assert!(hwpx.prepare_plain_rectangle_cut(owner).is_err());
+    assert!(hwpx.remove_plain_rectangle_for_cut(owner, &candidate).is_err());
+}
+
+#[test]
 fn g114_hwp_rectangle_port_verifies_reopen_and_preserves_checkpoints() {
     let hwp = DocumentFormat::Hwp;
     let hwpx = DocumentFormat::Hwpx;

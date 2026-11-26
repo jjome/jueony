@@ -4210,9 +4210,17 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
+        self.clipboard_with_tab_guard(command, clipboard, || true);
+    }
+
+    pub(crate) fn clipboard_with_tab_guard(
+        &mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard, tab_unchanged: impl Fn() -> bool,
+    ) {
         let result = match command {
-            ClipboardCommand::Copy | ClipboardCommand::Cut => self.copy_or_cut(clipboard, command == ClipboardCommand::Cut),
+            ClipboardCommand::Copy | ClipboardCommand::Cut =>
+                self.copy_or_cut(clipboard, command == ClipboardCommand::Cut, &tab_unchanged),
             ClipboardCommand::Paste => self.paste(clipboard),
         };
         if let Err(error) = result {
@@ -4237,7 +4245,9 @@ impl Preview {
             .then(|| path.root())
     }
 
-    fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+    fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
         if let Some(table) = self.selected_whole_table_for_copy() {
             if cut {
                 return self.cut_whole_table(clipboard, table);
@@ -4257,6 +4267,10 @@ impl Preview {
                 }
                 return clipboard.write_rectangle_fragment(&fragment);
             }
+        }
+
+        if cut && self.rectangle_focus.is_some() {
+            return self.cut_single_rectangle(clipboard, tab_unchanged);
         }
 
         if cut && self.cell_view.is_some() {
@@ -4302,6 +4316,30 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_confirmed_text_cut(&target.text, &bold)?;
         self.finish_text_cut(target)
+    }
+
+    fn cut_single_rectangle(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let version = self.version;
+        let selection = self.rectangle_focus;
+        let (rectangle, _) = self.selected_rectangle().ok_or(ClipboardError::UnsupportedTarget)?;
+        let source = self.editor.view_source(version).map_err(|_| ClipboardError::UnsupportedTarget)?;
+        let fragment = self.editor.prepare_plain_rectangle_cut(version, rectangle.owner)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_rectangle_fragment(&fragment)?;
+        if self.version != version || self.rectangle_focus != selection
+            || self.selected_rectangle().map(|(shape, _)| shape) != Some(rectangle)
+            || !tab_unchanged() || self.editor.view_source(version).ok().as_ref() != Some(&source)
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        let receipt = self.editor.remove_plain_rectangle_for_cut(version, rectangle.owner, &fragment)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        self.cancel_pending_input();
+        self.clear_rectangle_focus();
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     fn cut_whole_table(&mut self, clipboard: &mut impl TextClipboard, table: TableAddress)

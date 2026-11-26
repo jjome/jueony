@@ -980,6 +980,20 @@ impl Jueony {
 
     /// Creates one body table with the requested combined column width and records one edit.
     #[cfg(windows)]
+    pub fn prepare_plain_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+    {
+        self.host.prepare_plain_rectangle_cut(version, owner)
+    }
+
+    #[cfg(windows)]
+    pub fn remove_plain_rectangle_for_cut(&mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        fragment: &rhwp_wrap::PlainRectangleFragment,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_plain_rectangle_for_cut(version, owner, fragment)
+    }
+
+    #[cfg(windows)]
     pub fn extract_plain_rectangle_fragment(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
     {

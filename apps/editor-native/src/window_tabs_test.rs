@@ -3907,6 +3907,71 @@ fn cancel_next_confirmation(owner: HWND) {
 }
 
 #[test]
+fn r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab() {
+    on_worker_desktop("r12_cancel_window_close_restores_chat_focus_with_parked_dirty_tab", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        WorkspaceStore::open(&workspaces).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "종료 초점 검사" }).unwrap();
+        for (extension, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+        ] {
+            let source = scratch.path().join(format!("parked.{extension}"));
+            std::fs::write(&source, bytes).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile.clone());
+            state.enable_document_tabs(hwnd).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            let original = state.preview.borrow().paragraph_snapshot().unwrap().text;
+            unsafe {
+                let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM('가' as usize)), Some(LPARAM(1)));
+            }
+            let dirty = state.active_document_tab().unwrap();
+            let edit_version = state.preview.borrow().document_version();
+            assert!(state.preview.borrow().has_unsaved_changes(), "{extension}");
+            assert!(state.create_document_tab(hwnd, None));
+            let initial = state.active_document_tab();
+            unsafe {
+                SetWindowPos(hwnd, None, 0, 0, 1100 * dpi(hwnd) as i32 / 96, 740, SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+            }
+            command(hwnd, MenuCommand::WorkspaceChatPane);
+            assert!(state.focus_chat_splitter(hwnd));
+            let chat_focus = unsafe { GetFocus() };
+            assert_ne!(chat_focus, hwnd);
+            assert!(!chat_focus.0.is_null());
+            cancel_next_confirmation(hwnd);
+            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+            assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
+            assert!(unsafe { IsWindow(Some(hwnd)).as_bool() });
+            assert_eq!(state.active_document_tab(), initial);
+            assert_eq!(unsafe { GetFocus() }, chat_focus, "{extension}");
+            {
+                let tabs = state.tabs.borrow();
+                let parked = tabs.as_ref().unwrap().session.parked_preview(dirty).unwrap();
+                assert_eq!(parked.document_version(), edit_version);
+                assert!(parked.has_unsaved_changes());
+            }
+            state.change_tab_during_test_prompt(hwnd);
+            assert_eq!(state.active_document_tab(), Some(dirty));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, original);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.take();
+    });
+}
+
+#[test]
 #[ignore = "requires a local CLI and permission to create a Win32 test desktop"]
 fn native_administrative_merged_and_single_cell_selection_is_read_only() {
     use jueony_editor_native::{

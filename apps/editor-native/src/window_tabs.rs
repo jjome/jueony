@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDOK, IDYES, IsWindow, MB_DEFBUTTON2, MB_OKCANCEL, MESSAGEBOX_RESULT, MessageBoxW};
+use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDOK, IDYES, IsChild, IsWindow, IsWindowVisible, MB_DEFBUTTON2, MB_OKCANCEL, MESSAGEBOX_RESULT, MessageBoxW};
 use windows::core::{PCWSTR, w};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus};
 
 use crate::auto_recovery::AutoRecovery;
 use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
@@ -341,10 +341,17 @@ impl WindowState {
         let pending = self.tabs.borrow().as_ref()
             .map(|tabs| (tabs.session.active(), tabs.session.dirty_tabs(&self.preview.borrow())));
         let Some((initial, dirty)) = pending else { return self.confirm_document_change(hwnd) };
+        let focus = unsafe { GetFocus() };
+        let owned_focus = unsafe { IsChild(hwnd, focus).as_bool() };
         for id in dirty {
             if self.activate_document_tab(hwnd, id).is_err() || !self.confirm_document_change(hwnd) {
                 if self.activate_document_tab(hwnd, initial).is_err() {
                     self.set_notice(hwnd, "이전 탭으로 돌아가지 못했습니다.");
+                } else if owned_focus && unsafe {
+                    GetActiveWindow() == hwnd && IsChild(hwnd, focus).as_bool()
+                        && IsWindowVisible(focus).as_bool() && IsWindowEnabled(focus).as_bool()
+                } {
+                    let _ = unsafe { SetFocus(Some(focus)) };
                 }
                 return false;
             }

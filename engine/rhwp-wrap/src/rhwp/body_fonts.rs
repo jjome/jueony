@@ -4,7 +4,7 @@ use ::rhwp::model::{
     document::Document,
     paragraph::Paragraph,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{CharShape, CharShapeMods},
+    style::{CharShape, CharShapeMods, Font, FontTypeOrigin},
 };
 use ::rhwp::serializer::doc_info::serialize_char_shape;
 
@@ -46,7 +46,6 @@ impl EngineDocument {
         }).collect()
     }
     pub(crate) fn is_plain_ttf_font(&self, language: usize, id: u16) -> Result<bool, EditDocumentError> {
-        use ::rhwp::model::style::FontTypeOrigin;
         use ::rhwp::serializer::doc_info::serialize_face_name;
 
         let font = self.core.document().doc_info.font_faces.get(language)
@@ -67,8 +66,60 @@ impl EngineDocument {
         self.body_character_shape_at(position).map(|shape| shape.font_ids)
     }
 
+    /// Resolve all seven verified donor faces before changing the HWPX target.
+    #[cfg(test)]
+    pub(crate) fn transfer_plain_ttf_body_fonts(
+        &mut self, range: TextRange, donor: &Self, donor_ids: [u16; 7],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let doc_info = &self.core.document().doc_info;
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+            || doc_info.raw_stream.is_some() || doc_info.raw_provenance.is_some()
+            || doc_info.font_faces.len() != 7
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut ids = [0; 7];
+        let mut addition = None;
+        for (language, source_id) in donor_ids.into_iter().enumerate() {
+            if !donor.is_plain_ttf_font(language, source_id)? {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let name = &donor.core.document().doc_info.font_faces[language][usize::from(source_id)].name;
+            let table = &doc_info.font_faces[language];
+            let mut matches = table.iter().enumerate().filter(|(_, face)| &face.name == name);
+            ids[language] = match matches.next() {
+                Some((index, _)) => {
+                    let id = u16::try_from(index).map_err(|_| EditDocumentError::UnsupportedContent)?;
+                    if matches.next().is_some() || !self.is_plain_ttf_font(language, id)? {
+                        return Err(EditDocumentError::UnsupportedContent);
+                    }
+                    id
+                }
+                None if addition.is_none() && table.len() < usize::from(u16::MAX) => {
+                    let id = table.len() as u16;
+                    addition = Some((language, Font {
+                        name: name.clone(), alt_type: 1,
+                        hwpx_type_origin: Some(FontTypeOrigin::TrueType), ..Font::default()
+                    }));
+                    id
+                }
+                None => return Err(EditDocumentError::UnsupportedContent),
+            };
+        }
+        if addition.is_none() || range.bytes.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        self.set_body_font_ids_with_addition(range, ids, addition)
+    }
+
     pub(crate) fn set_body_font_ids(
         &mut self, range: TextRange, font_ids: [u16; 7],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.set_body_font_ids_with_addition(range, font_ids, None)
+    }
+
+    fn set_body_font_ids_with_addition(
+        &mut self, range: TextRange, font_ids: [u16; 7], addition: Option<(usize, Font)>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         let paragraph = structurally_editable_paragraph(&self.core, target)?;
@@ -76,7 +127,9 @@ impl EngineDocument {
         let document = self.core.document();
         let resources = &document.doc_info;
         if font_ids.iter().enumerate().any(|(language, &id)| {
-            resources.font_faces.get(language).and_then(|faces| faces.get(usize::from(id))).is_none()
+            let Some(table) = resources.font_faces.get(language) else { return true };
+            let adds_here = addition.as_ref().is_some_and(|(slot, _)| *slot == language);
+            usize::from(id) >= table.len() + usize::from(adds_here)
         }) {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -93,8 +146,11 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let mods = CharShapeMods { font_ids: Some(font_ids), ..CharShapeMods::default() };
-        // Resolve reuse with the same rules as the engine, including style-owned IDs.
         let mut planned = Document { doc_info: resources.clone(), ..Document::default() };
+        if let Some((language, face)) = &addition {
+            planned.doc_info.font_faces[*language].push(face.clone());
+        }
+        // Resolve reuse with the same rules as the engine, including style-owned IDs.
         let mut mapped = HashMap::new();
         for id in effective_shape_ids(paragraph).skip(start).take(end - start) {
             if mapped.contains_key(&id) {
@@ -119,6 +175,7 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let expected_resources = document_resource_state_with_doc_info(document, &planned.doc_info);
+        let expected_faces = addition.as_ref().map(|_| font_table_state(&planned.doc_info.font_faces));
         drop(planned);
         let other_sections = other_section_state(document, target.section);
         let raw = resources.raw_stream.as_deref().map(bytes_digest);
@@ -126,6 +183,9 @@ impl EngineDocument {
         let properties = serde_json::json!({ "fontIds": font_ids }).to_string();
 
         self.atomic_edit(|core| {
+            if let Some((language, face)) = addition {
+                core.document_mut().doc_info.font_faces[language].push(face);
+            }
             core.apply_char_format_native(target.section, target.paragraph, start, end, &properties)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let document = core.document();
@@ -148,6 +208,7 @@ impl EngineDocument {
             if section_model_digest(section) != section_model_digest(&expected)
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
+                || expected_faces.as_ref().is_some_and(|expected| *expected != font_table_state(&document.doc_info.font_faces))
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
                 || document.doc_info.raw_provenance != seal
             {
@@ -158,6 +219,12 @@ impl EngineDocument {
         receipt.changed = true;
         Ok(receipt)
     }
+}
+
+fn font_table_state(faces: &[Vec<Font>]) -> Vec<Vec<([u8; 32], Option<[u8; 32]>)>> {
+    faces.iter().map(|table| table.iter().map(|face| {
+        (record_digest(face), face.raw_data.as_deref().map(bytes_digest))
+    }).collect()).collect()
 }
 
 pub(super) fn effective_shape_ids(paragraph: &Paragraph) -> impl Iterator<Item = u32> + '_ {
@@ -183,6 +250,82 @@ mod tests {
         EditDocumentError, EncodeDocumentError, NewDocument, TextPosition, TextRange,
     };
     use ::rhwp::model::style::FontTypeOrigin;
+
+    #[test]
+    fn g113_single_hwpx_slot_transfer_is_checkpointed_and_hwp_is_rejected() {
+        use super::font_table_state;
+
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "한A字あ📝 끝";
+        let end = "한A字あ📝".len();
+        let range = || TextRange { paragraph, bytes: 0..end };
+        let at = |byte| TextPosition { paragraph, byte };
+        seed.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+        }).unwrap();
+        let name = "G113 Single Slot Synthetic";
+        assert!(seed.inner.core.find_or_create_font_id_native(name) >= 0);
+        let donor_bytes = seed.encode(DocumentFormat::Hwpx).unwrap();
+        let donor = open_document(&donor_bytes).unwrap();
+        let ids = std::array::from_fn(|slot| {
+            donor.font_declarations(slot).unwrap().into_iter().find(|(_, face)| face == name).unwrap().0
+        });
+
+        seed.inner.core.document_mut().doc_info.font_faces[6].pop().unwrap();
+        let target_bytes = seed.encode(DocumentFormat::Hwpx).unwrap();
+        let mut target = open_document(&target_bytes).unwrap();
+        let old_faces = font_table_state(&target.inner.core.document().doc_info.font_faces);
+        let original_refs = target.body_font_ids_at(at(0)).unwrap();
+        let expected_id = u16::try_from(old_faces[6].len()).unwrap();
+        assert!(target.inner.transfer_plain_ttf_body_fonts(
+            TextRange { paragraph, bytes: 1..end }, &donor.inner, ids,
+        ).is_err());
+        assert_eq!(font_table_state(&target.inner.core.document().doc_info.font_faces), old_faces);
+        assert_eq!(target.encode(DocumentFormat::Hwpx).unwrap(), target_bytes);
+        let checkpoint = target.checkpoint().unwrap();
+        assert!(target.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids).unwrap().changed);
+        let after_faces = font_table_state(&target.inner.core.document().doc_info.font_faces);
+        assert_eq!(after_faces[..6], old_faces[..6]);
+        assert_eq!(after_faces[6].len(), old_faces[6].len() + 1);
+        assert!(after_faces[6].starts_with(&old_faces[6]));
+        assert_eq!(target.font_declarations(6).unwrap().last(), Some(&(expected_id, name.to_owned())));
+        let reopened = open_document(&target.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut expected_refs = ids;
+        expected_refs[6] = expected_id;
+        assert_eq!(reopened.body_font_ids_at(at(0)).unwrap(), expected_refs);
+        assert_eq!(reopened.body_font_ids_at(at(end)).unwrap(), original_refs);
+        assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
+        assert_eq!(font_table_state(&reopened.inner.core.document().doc_info.font_faces), after_faces);
+        assert_eq!(donor.encode(DocumentFormat::Hwpx).unwrap(), donor_bytes);
+        target.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(font_table_state(&target.inner.core.document().doc_info.font_faces), old_faces);
+        assert_eq!(target.body_font_ids_at(at(0)).unwrap(), original_refs);
+        assert_eq!(target.encode(DocumentFormat::Hwpx).unwrap(), target_bytes);
+
+        let hwp_bytes = seed.encode(DocumentFormat::Hwp).unwrap();
+        let mut hwp = open_document(&hwp_bytes).unwrap();
+        assert!(matches!(hwp.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
+            Err(EditDocumentError::UnsupportedContent)));
+        assert_eq!(hwp.encode(DocumentFormat::Hwp).unwrap(), hwp_bytes);
+
+        let mut two_missing = open_document(&target_bytes).unwrap();
+        two_missing.inner.core.document_mut().doc_info.font_faces[5].pop().unwrap();
+        let before_two_missing = two_missing.encode(DocumentFormat::Hwpx).unwrap();
+        assert!(matches!(two_missing.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
+            Err(EditDocumentError::UnsupportedContent)));
+        assert_eq!(two_missing.encode(DocumentFormat::Hwpx).unwrap(), before_two_missing);
+
+        let mut collision = open_document(&target_bytes).unwrap();
+        collision.inner.core.document_mut().doc_info.font_faces[6].push(::rhwp::model::style::Font {
+            name: name.into(), hwpx_type_origin: Some(FontTypeOrigin::Representative),
+            ..Default::default()
+        });
+        let before_collision = collision.encode(DocumentFormat::Hwpx).unwrap();
+        assert!(matches!(collision.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
+            Err(EditDocumentError::UnsupportedContent)));
+        assert_eq!(collision.encode(DocumentFormat::Hwpx).unwrap(), before_collision);
+    }
 
     #[test]
     fn g113_new_ttf_declarations_and_language_references_survive_both_formats() {

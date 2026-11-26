@@ -151,9 +151,16 @@ impl WorkspaceStore {
 
     /// Hold the workspace writer lock while an approved external operation completes.
     pub fn guard_workspace_activation(&mut self, workspace: u64, generation: u64) -> Result<File, WorkspaceStoreError> {
+        self.guard_workspace_activation_snapshot(Some(workspace), generation)
+    }
+
+    /// Includes a snapshot in which no workspace was active.
+    pub fn guard_workspace_activation_snapshot(
+        &mut self, workspace: Option<u64>, generation: u64,
+    ) -> Result<File, WorkspaceStoreError> {
         let guard = self.lock_for_write()?;
         self.refresh()?;
-        if self.state.revision() != generation || self.state.active_workspace().map(|id| id.get()) != Some(workspace) {
+        if self.state.revision() != generation || self.state.active_workspace().map(|id| id.get()) != workspace {
             return Err(WorkspaceStoreError::StaleState);
         }
         Ok(guard)

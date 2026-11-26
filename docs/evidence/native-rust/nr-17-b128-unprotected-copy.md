@@ -15,3 +15,14 @@
 Windows GNU 소형 래퍼에서 `rhwp::unprotected_copy_preserves_two_page_table_and_reopens_without_password`가 HWP와 HWPX 모두 통과했다. 기존 암호 변경의 양형식 성공 및 책갈피 거절 회귀 2건도 통과했다. 책갈피 표적에 새 평문 사본의 거절 단언을 추가했다. 로그는 `build/b128-unprotected-copy/wrapper.log` 및 `regression.log`다.
 
 정확 파일 표적 `file_storage::password_change_tests::unprotected_copy_leaves_source_target_conflicts_and_recovery_unchanged`은 Windows GNU 타입 검사에 통과했다. 실행은 통합 검수 범위다. 별도 HWND, 업무 정책 연결과 전체 앱 링크는 수행하지 않았다.
+
+## 48차 Windows 진입점 후보
+
+보호 문서 Open의 `암호 없는 별도 사본…`은 기존 같은 형식의 Shell 저장 선택기를 사용한다. 전체 원본·대상 경로와 암호가 없는 새 파일이라는 설명을 표시하고 기본 버튼은 아니요다. 별도 승인 뒤 현재 암호를 받는다. 저장 직전 대상 경로와 선점 여부, 업무 활성 상태·세대, 기존 업무 대상 쓰기 보호를 검사하고 파일 포트가 원본 바인딩을 검사한다. 작업 중 업무 저장소를 잠글 수 없거나 세대가 달라지면 새 승인 없이 진행하지 않는다. 업무 전체 세대를 쓰므로 승인 도중의 다른 업무 저장소 갱신도 재승인을 요구할 수 있다.
+
+격리 HWND 양형식 표적은 대상 선택·경로 승인·암호 입력 취소, 오암호, 승인 뒤 대상 선점·동일 바이트 원본 교체·업무 전환, 업무 경로의 암호 없는 사본 재열기를 대조한다. 기존 일반 탭, Undo, 보호 원본과 복구 기록의 보존을 검사한다.
+
+- `window::window_tabs_test::window_protected_open_test::native_protected_unprotected_copy_hwp`
+- `window::window_tabs_test::window_protected_open_test::native_protected_unprotected_copy_hwpx`
+
+HWND 실행과 실제 설치는 통합 검수에 남아 있다. 로컬 확인에는 전체 앱 링크를 사용하지 않았다.

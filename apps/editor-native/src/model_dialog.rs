@@ -55,6 +55,7 @@ pub(crate) const PROTECTED_EDIT_EXPECTED: u16 = 119;
 pub(crate) const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
 pub(crate) const PROTECTED_SAVE_ORIGINAL: u16 = 121;
 pub(crate) const PROTECTED_CHANGE_PASSWORD: u16 = 122;
+pub(crate) const PROTECTED_UNPROTECTED_COPY: u16 = 123;
 
 #[cfg(test)]
 thread_local! {
@@ -105,15 +106,16 @@ pub(crate) struct ProtectedOpenInput {
 pub(crate) enum ProtectedOpenAction {
     Authenticate(ProtectedOpenInput),
     ChangePassword,
+    UnprotectedCopy,
 }
 
 pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenAction>, ModelDialogError> {
     let state = DialogState::new(Stage::OpenPassword);
-    if !run_dialog(owner, &state, "보호 문서 정보", 135, &OPEN_PASSWORD_CONTROLS)? {
+    if !run_dialog(owner, &state, "보호 문서 정보", 152, &OPEN_PASSWORD_CONTROLS)? {
         return Ok(None);
     }
-    if state.protected_change_password.get() {
-        return Ok(Some(ProtectedOpenAction::ChangePassword));
+    if let Some(action) = state.protected_open_command.into_inner() {
+        return Ok(Some(action));
     }
     state.open_password.into_inner().map(ProtectedOpenAction::Authenticate).map(Some)
         .ok_or(ModelDialogError::TextUnavailable)
@@ -696,7 +698,7 @@ struct DialogState<'a> {
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
     open_password: RefCell<Option<ProtectedOpenInput>>,
-    protected_change_password: Cell<bool>,
+    protected_open_command: RefCell<Option<ProtectedOpenAction>>,
     protected_replacement: RefCell<Option<ProtectedReplacement>>,
     page_error: Cell<Option<jueony_editor_native::FileError>>,
 }
@@ -712,7 +714,7 @@ impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
         Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
-            open_password: RefCell::new(None), protected_change_password: Cell::new(false),
+            open_password: RefCell::new(None), protected_open_command: RefCell::new(None),
             protected_replacement: RefCell::new(None),
             page_error: Cell::new(None) }
     }
@@ -771,17 +773,21 @@ unsafe extern "system" fn dialog_proc(
         return 0;
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
-        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD)
+        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY)
     {
         return 0;
     }
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
-    if word.0 as u16 == PROTECTED_CHANGE_PASSWORD {
+    if word.0 as u16 != ACTION {
         if !matches!(state.stage, Stage::OpenPassword) {
             return 0;
         }
-        state.protected_change_password.set(true);
+        *state.protected_open_command.borrow_mut() = Some(if word.0 as u16 == PROTECTED_CHANGE_PASSWORD {
+            ProtectedOpenAction::ChangePassword
+        } else {
+            ProtectedOpenAction::UnprotectedCopy
+        });
         finish_dialog(window, ACTION as isize);
         return 1;
     }
@@ -1349,8 +1355,8 @@ const PROTECTED_PAGE_CONTROLS: [Control; 3] = [
     control(PROTECTED_PREVIEW_SURFACE, STATIC, [12, 25, 354, 315], WS_BORDER.0, ""),
 ];
 
-const OPEN_PASSWORD_CONTROLS: [Control; 11] = [
-    control(CANCEL, BUTTON, [296, 112, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+const OPEN_PASSWORD_CONTROLS: [Control; 12] = [
+    control(CANCEL, BUTTON, [296, 129, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력해 보호 문서 정보를 확인합니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
     control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
@@ -1360,7 +1366,8 @@ const OPEN_PASSWORD_CONTROLS: [Control; 11] = [
     control(PROTECTED_PREVIEW_NUMBER, EDIT, [243, 76, 55, 14], SINGLE_LINE, "1"),
     control(PROTECTED_EDIT_COPY, BUTTON, [12, 94, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "암호 사본 편집"),
     control(PROTECTED_CHANGE_PASSWORD, BUTTON, [12, 112, 100, 15], WS_TABSTOP.0, "암호 변경…"),
-    control(ACTION, BUTTON, [218, 112, 70, 15], WS_TABSTOP.0, "확인"),
+    control(PROTECTED_UNPROTECTED_COPY, BUTTON, [120, 112, 143, 15], WS_TABSTOP.0, "암호 없는 별도 사본…"),
+    control(ACTION, BUTTON, [218, 129, 70, 15], WS_TABSTOP.0, "확인"),
 ];
 
 const PROTECTED_EDIT_CONTROLS: [Control; 9] = [

@@ -112,6 +112,8 @@ impl ProtectedFileOpen {
 
     pub fn original_path(&self) -> &Path { self.0.path() }
 
+    pub fn format(&self) -> DocumentFormat { self.0.format() }
+
     /// Pins the source and an unused same-format destination before plain-copy approval.
     pub fn prepare_unprotected_copy(self, destination: PathBuf) -> Result<PreparedUnprotectedCopy, FileError> {
         if path_format(&destination) != Some(self.0.format) {

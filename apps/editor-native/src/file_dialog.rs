@@ -282,16 +282,7 @@ pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, 
 }
 
 pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<Option<PathBuf>, FileDialogError> {
-    let _apartment = DialogApartment::enter()?;
-    let (filter, extension) = match format {
-        DocumentFormat::Hwp => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") }, w!("hwp")),
-        DocumentFormat::Hwpx => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }, w!("hwpx")),
-    };
-    let filters = [filter];
-    let dialog = configured_output_dialog(&filters, 1, extension, w!("암호 사본 저장"))?;
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    modal_test::assert_password_save_filter(&dialog, &filters, extension);
-    let selected = show_new_document_dialog(&dialog, owner)?;
+    let selected = save_same_format_copy(owner, format, w!("암호 사본 저장"))?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if selected.is_some() {
         if let Some(after_selection) = modal_test::AFTER_PASSWORD_COPY_SELECTION.take() {
@@ -299,6 +290,25 @@ pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<
         }
     }
     Ok(selected)
+}
+
+pub(crate) fn save_unprotected_copy(owner: HWND, format: DocumentFormat) -> Result<Option<PathBuf>, FileDialogError> {
+    save_same_format_copy(owner, format, w!("암호 없는 별도 사본 저장"))
+}
+
+fn save_same_format_copy(
+    owner: HWND, format: DocumentFormat, title: PCWSTR,
+) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let (filter, extension) = match format {
+        DocumentFormat::Hwp => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") }, w!("hwp")),
+        DocumentFormat::Hwpx => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }, w!("hwpx")),
+    };
+    let filters = [filter];
+    let dialog = configured_output_dialog(&filters, 1, extension, title)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    modal_test::assert_password_save_filter(&dialog, &filters, extension);
+    show_new_document_dialog(&dialog, owner)
 }
 
 fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

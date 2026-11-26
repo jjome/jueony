@@ -39,6 +39,18 @@ struct ProtectedOriginalAuthorization {
     workspace: Option<ProtectedOriginalSaveApproval>,
 }
 
+struct UnprotectedCopyWorkspace {
+    directory: PathBuf,
+    active: Option<u64>,
+    revision: u64,
+}
+
+fn canonical_copy_destination(path: &Path) -> std::result::Result<PathBuf, FileError> {
+    let parent = path.parent().ok_or(FileError::InvalidTarget)?;
+    let name = path.file_name().ok_or(FileError::InvalidTarget)?;
+    Ok(parent.canonicalize().map_err(|_| FileError::InvalidTarget)?.join(name))
+}
+
 pub(super) struct DocumentViewBinding {
     store: ViewPreferencesStore,
     snapshot: VersionedViewPreferences,
@@ -329,6 +341,73 @@ impl WindowState {
         }
     }
 
+    pub(super) fn save_unprotected_copy(
+        &self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen,
+    ) {
+        let policy = self.document_file_session();
+        let scope = match policy.unprotected_copy_workspace() {
+            Ok(scope) => scope,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let destination = match file_dialog::save_unprotected_copy(hwnd, selected.format()) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let copy = match canonical_copy_destination(&destination)
+            .and_then(|destination| selected.prepare_unprotected_copy(destination))
+        {
+            Ok(copy) => copy,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let (Some(source), Some(target)) = (copy.source_path().to_str(), copy.destination_path().to_str()) else {
+            return show_file_error(hwnd, "원본과 사본의 정확한 경로를 표시할 수 없습니다.");
+        };
+        let prompt: Vec<_> = format!(
+            "새 사본에 암호가 설정되지 않습니다. 이 경로에 저장하시겠습니까?\n\n원본: {source}\n사본: {target}",
+        ).encode_utf16().chain([0]).collect();
+        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("암호 없는 별도 사본 확인"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) } != IDYES
+        {
+            return;
+        }
+        let password = match crate::model_dialog::collect_current_password(hwnd) {
+            Ok(Some(password)) => password,
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "현재 암호 확인 창을 열 수 없습니다."),
+        };
+        let _workspace_guard = match policy.guard_unprotected_copy_workspace(scope) {
+            Ok(guard) => guard,
+            Err(_) => {
+                drop(password);
+                return show_file_error(hwnd, "사본 승인 중 업무 상태가 변경되었습니다. 다시 시도하세요.");
+            }
+        };
+        let destination = copy.destination_path().to_owned();
+        if destination.symlink_metadata().is_ok() {
+            drop(password);
+            drop(_workspace_guard);
+            return show_file_error(hwnd, file_error_message(FileError::TargetExists));
+        }
+        let copy = Cell::new(Some(copy));
+        let result = policy.publish_new_password_copy(&destination, |authorized_path| {
+            if canonical_copy_destination(authorized_path)? != destination {
+                return Err(FileError::InvalidTarget);
+            }
+            copy.take().ok_or(FileError::InvalidTarget)?.publish_approved(&password).map(|_| ())
+        });
+        drop(password);
+        drop(_workspace_guard);
+        match result {
+            Ok(()) => self.set_notice(hwnd, "암호 없는 별도 사본을 저장했습니다."),
+            Err(FileError::ExternalChange) =>
+                show_file_error(hwnd, "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요."),
+            Err(FileError::OutcomeUnknown) =>
+                show_file_error(hwnd, "사본의 저장 결과를 확인할 수 없습니다. 선택한 사본 경로를 다시 확인하세요."),
+            Err(error) => show_file_error(hwnd, protected_original_error(error)),
+        }
+    }
+
     pub(super) fn open_text_box_view(&self, owner: BodyObjectAddress, text: &str) -> Option<OpenTextBoxView> {
         self.open_text_box_selection(false, owner, text)
     }
@@ -606,6 +685,29 @@ impl DocumentFileSession<'_> {
             None => ProfileDirectory::for_current_user(ProfileArea::Workspaces).map_err(denied)?,
         };
         profile.existing().map_err(denied)
+    }
+
+    fn unprotected_copy_workspace(&self) -> std::result::Result<Option<UnprotectedCopyWorkspace>, FileError> {
+        self.file_policy_directory()?.map(|directory| {
+            let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
+            Ok(UnprotectedCopyWorkspace {
+                directory, active: store.state().active_workspace().map(|id| id.get()), revision: store.state().revision(),
+            })
+        }).transpose()
+    }
+
+    fn guard_unprotected_copy_workspace(
+        &self, scope: Option<UnprotectedCopyWorkspace>,
+    ) -> std::result::Result<Option<std::fs::File>, FileError> {
+        match (scope, self.file_policy_directory()?) {
+            (None, None) => Ok(None),
+            (Some(scope), Some(directory)) if scope.directory == directory => {
+                WorkspaceStore::open(&directory).and_then(|mut store| {
+                    store.guard_workspace_activation_snapshot(scope.active, scope.revision)
+                }).map(Some).map_err(|_| FileError::ExternalChange)
+            }
+            _ => Err(FileError::ExternalChange),
+        }
     }
 
     fn authorize_protected_original(&self, path: &Path) -> std::result::Result<ProtectedOriginalAuthorization, FileError> {

@@ -43,3 +43,23 @@ cargo test --release --offline --locked -j 1 --config profile.release.opt-level=
 `4a5357649511aa01bbba28efe96b06c52d4fe5bd`의 후속 후보는 기존 반복 행이 사용하는 업무 저장소 위치·활성 업무·리비전을 보존한다. 모델 전송 직전, 결과 수신 뒤 편집 확인창 표시 전, 그리고 대기 중인 적용 메시지를 처리할 때 스냅샷이 같아야 한다. 각 경계에서 같은 저장소를 열어 최신 원본 보호 상태를 확인하고 TSF 조합·대기·잠금을 검사한다. 적용 메시지에서 거절한 승인도 소비된다. 기존 문서·탭·개정·셀 선택·파일 신원과 실제 편집 정책 검사는 계속 적용된다.
 
 Win32 표적에 전송 확인 중 업무 변경, 모델 응답 뒤 업무 변경, 승인 뒤 업무 변경, 활성 업무로 돌아왔지만 리비전이 바뀐 경우, 업무 리비전이 유지된 외부 원본 보호 변경, TSF 쓰기 잠금, TSF 커밋 대기를 추가했다. 이전의 양형식 정상 채우기, 원본·Undo/Redo, 고정 슬롯 검사는 같은 실행에 포함한다.
+
+### 보완 후보 실행 결과
+
+제품 및 시험 커밋 `09d83312c9c1742b1f25896e7a5531bf45c966d8`을 전용 작업트리에서 실행했다. 가용 메모리 4,739MiB에서 기존 링크가 종료된 것을 확인한 뒤 Windows GNU 단일 작업 링크를 시작했다. 본문의 오프라인 빌드 명령으로 앱 표적을 빌드했으며, 아래 로그는 새 작업트리의 `build/n010`에 있다.
+
+격리 Win32·로컬 WinHTTP에서 HWP·HWPX 각 20개 경우와 기존 메뉴·수동 날짜·정수·수식 회귀를 포함해 표적 시험 10건이 통과했다. 업무를 바꾼 응답은 편집 확인창을 열지 않았으며, 거절 뒤 창이 다음 명령을 받을 수 있었다. 보호 정책 변경은 업무 리비전을 유지한 채 기록했고 대기 승인 적용은 거절됐다. TSF 쓰기 잠금 상태와 커밋 대기에서 대기 승인을 소비하면서 날짜 편집을 만들지 않았다. 대기 있던 입력만 별도 적용하고 Undo할 수 있었다. 성공 경로는 단일 Undo/Redo, 양형식 사본 저장 및 재열기와 원본 바이트 보존을 다시 확인했다.
+
+| 보완 로그 또는 바이너리 | SHA-256 |
+|---|---|
+| `workspace-link-memory.log` | `4db4ee3199fd17c42fce783c6e3dfc3d0c8dbed319477b03af8baa65a6670a21` |
+| `workspace-build-final.log` | `583496ccff0676093658ae9f6c0913329b69a35bfe96f7c752d9d6e58f0d7e06` |
+| `native_openai_n010_month_fill_menu_uses_a_local_plan.log` | `80af1c8f77e05a28b9f4b8e684112377a80cfec810e121942eac9ff7d7340dee` |
+| `date_fill_menu_flow.log` | `dd46d24a95b0c4047bb59ab18e86f5464a195e65bd816873f99209eac4cc87d6` |
+| `integer_fill_menu_flow.log` | `02356266f38c77c65ba052d937b0e482866720d4ffe5637de388c46858a5fdff` |
+| `native_table_fill_modals_cancel_and_apply_in_both_formats.log` | `cb5bc7a8eb45fb7cdb5daf1f596b2859f3ae4119f75ad614b49fa43d6a097738` |
+| `native_date_fill_rejections_preserve_files_and_table_history_in_both_formats.log` | `9fd41870c86d26eacde0722dad036e8bc535180b0a7f044aa6a85ea9f36fd714` |
+| `formula_fill_menu_flow.log` | `089311628d6159f8d266f80171faaf5a1540bcf9074d09c470cacf264cdcd3de` |
+| `native_formula_fill_menu_opens_and_saves_both_formats.log` | `0e1bfc27391cf50d15466a583d15d22fe136a2afd576b0a74c710960e69379c5` |
+| `win32_menu_ids_match_only_genuine_menu_commands.log` | `8ef1fb68a1d4eebb3c76a7b37b8db3f5db9a80655086bffb0f38f7416ed9b13d` |
+| Win32 시험 바이너리 | `7ec7637ccac98ffa0fe979fda5fdebf87b0865a361eaf3c4d0cd31d15b4837c1` |

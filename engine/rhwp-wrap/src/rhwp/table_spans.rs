@@ -36,8 +36,11 @@ impl EngineDocument {
         if !valid_merged_paragraph_text(&source.text)
             || has_numbering(shape) || source.numbering_restart.is_some()
             || !source.tab_extended.is_empty()
-            || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
-            || super::has_unmapped_annotations(paragraph))
+            || !source.controls.is_empty() || super::has_unmapped_annotations(source)
+            || cell.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                (!paragraph.controls.is_empty() || super::has_unmapped_annotations(paragraph))
+                    && field_sibling(CellParagraph { paragraph: index, ..target }, paragraph).is_none()
+            })
             || source.char_shapes.is_empty()
             || source.char_shapes.iter().any(|shape| shape.char_shape_id != source.char_shapes[0].char_shape_id)
         {
@@ -243,6 +246,35 @@ struct SiblingEvidence {
 enum SiblingKind {
     Tab(Vec<[u16; 7]>, ::rhwp::model::style::TabDef),
     Number { id: u16, level: u8, definition: [u8; 32], marker: String, bounds: crate::Rect, baseline: f64 },
+    Field {
+        control: [u8; 32],
+        end_field_id: u32,
+        font: u32,
+        range: std::ops::Range<usize>,
+        runs: Vec<FieldRun>,
+    },
+}
+
+#[derive(PartialEq)]
+struct FieldRun {
+    text: String,
+    bounds: crate::Rect,
+    baseline: f64,
+    font_family: String,
+    font_size: f64,
+}
+
+fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::CellInputField<'_>> {
+    let field = super::fields::read_simple_cell_field(target, paragraph)?;
+    let super::Control::Field(control) = &paragraph.controls[field.address.control] else { return None; };
+    (!super::has_unmapped_paragraph_metadata(paragraph)
+        && control.memo_paragraphs.is_empty()
+        && paragraph.tab_extended.is_empty()
+        && paragraph.numbering_restart.is_none()
+        && valid_merged_paragraph_text(&paragraph.text)
+        && !paragraph.text.contains('\u{fffc}')
+        && paragraph.char_shapes.len() == 1 && paragraph.char_shapes[0].start_pos == 0)
+        .then_some(field)
 }
 
 fn has_numbering(shape: &ParaShape) -> bool {
@@ -262,6 +294,7 @@ fn sibling_evidence(
     }).collect::<Result<_, _>>()?;
     if !cell.paragraphs.iter().zip(&shapes).any(|(paragraph, shape)| {
         paragraph.text.contains('\t') || has_numbering(shape) || paragraph.numbering_restart.is_some()
+            || !paragraph.field_ranges.is_empty()
     }) {
         return Ok(Vec::new());
     }
@@ -276,6 +309,7 @@ fn sibling_evidence(
     let bounds = super::page_rect(cell_node.bbox);
     let mut evidence = Vec::new();
     let mut numbered = false;
+    let mut field_seen = false;
     for (paragraph_index, (paragraph, shape)) in cell.paragraphs.iter().zip(shapes).enumerate() {
         if paragraph_index == target.paragraph {
             continue;
@@ -283,7 +317,22 @@ fn sibling_evidence(
         if paragraph.numbering_restart.is_some() {
             return Err(UnsupportedContent);
         }
-        let kind = if has_numbering(shape) {
+        let kind = if !paragraph.field_ranges.is_empty() {
+            if field_seen || has_numbering(shape) {
+                return Err(UnsupportedContent);
+            }
+            field_seen = true;
+            let owner = CellParagraph { paragraph: paragraph_index, ..target };
+            let field = field_sibling(owner, paragraph).ok_or(UnsupportedContent)?;
+            let mut runs = Vec::new();
+            owned_text_runs(cell_node, address, index, paragraph_index, &mut runs);
+            if runs.iter().map(|run| run.text.as_str()).collect::<String>() != paragraph.text {
+                return Err(UnsupportedContent);
+            }
+            SiblingKind::Field { control: record_digest(&paragraph.controls[field.address.control]),
+                end_field_id: paragraph.field_ranges[0].end_field_id,
+                font: paragraph.char_shapes[0].char_shape_id, range: field.bytes, runs }
+        } else if has_numbering(shape) {
             if numbered || paragraph.text.contains('\t') || !paragraph.tab_extended.is_empty() {
                 return Err(UnsupportedContent);
             }
@@ -334,7 +383,38 @@ fn sibling_evidence(
             paragraph: paragraph_index, text: paragraph.text.clone(), kind, carets,
         });
     }
+    if field_seen && evidence.len() != 1 {
+        return Err(UnsupportedContent);
+    }
     Ok(evidence)
+}
+
+fn owned_text_runs(
+    node: &RenderNode, address: TableAddress, cell: usize, paragraph: usize,
+    runs: &mut Vec<FieldRun>,
+) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    if let RenderNodeType::TextRun(run) = &node.node_type {
+        if run.char_start.is_some() && !run.text.is_empty()
+            && run.section_index == Some(address.anchor.section)
+            && run.cell_context.as_ref().is_some_and(|context| {
+                context.parent_para_index == address.anchor.paragraph
+                    && matches!(context.path.as_slice(), [owner]
+                        if (owner.control_index, owner.cell_index, owner.cell_para_index)
+                            == (address.control, cell, paragraph))
+            })
+        {
+            runs.push(FieldRun {
+                text: run.display_or_text().to_owned(), bounds: super::page_rect(node.bbox),
+                baseline: run.baseline, font_family: run.style.font_family.clone(), font_size: run.style.font_size,
+            });
+        }
+    }
+    for child in &node.children {
+        owned_text_runs(child, address, cell, paragraph, runs);
+    }
 }
 
 fn number_marker_runs(
@@ -414,6 +494,53 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_preserves_read_only_field_sibling_in_both_formats() {
+        let source = crate::open_document(include_bytes!(
+            "../../../../apps/editor-native/tests/fixtures/win32-input-field.hwpx"
+        )).unwrap();
+        let mut field = source.inner.core.document().sections[0].paragraphs[0].clone();
+        let anchor_units = field.char_offsets[0];
+        for offset in &mut field.char_offsets {
+            *offset -= anchor_units;
+        }
+        field.char_count -= anchor_units;
+        field.controls.retain(|control| matches!(control, Control::Field(_)));
+        field.ctrl_data_records.clear();
+        field.field_ranges[0].control_idx = 0;
+        let mut seed = crate::open_document(include_bytes!(
+            "../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx"
+        )).unwrap();
+        let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        seed.merge_table_cells(address, (0, 0), (0, 1)).unwrap();
+        let mut model = seed.inner.core.document().clone();
+        let Control::Table(table) = &mut model.sections[0].paragraphs[0].controls[address.control] else {
+            panic!("expected table");
+        };
+        table.cells[0].paragraphs[0] = field;
+        seed.inner.core.set_document(model);
+        let plain = CellParagraph { table: address, row: 0, column: 0, paragraph: 1 };
+        let field = CellParagraph { paragraph: 0, ..plain };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let original = document.encode(format).unwrap();
+            let before = sibling_evidence(&document.inner.core, plain, 0, 0)
+                .unwrap_or_else(|error| panic!("{format:?} field evidence: {error:?}"));
+            let paragraph = &body_table(&document.inner.core, address).unwrap().cells[0].paragraphs[0];
+            let protected = field_sibling(field, paragraph).unwrap();
+            assert_eq!((protected.address.field_id, protected.value), (1, "기존"));
+            assert_eq!(document.replace_merged_primary_paragraph(field, "가😀기존나다", "X"), Err(EditDocumentError::UnsupportedContent));
+            let checkpoint = document.inner.checkpoint().unwrap();
+            document.replace_merged_primary_paragraph(plain, "상단", "변경")
+                .unwrap_or_else(|error| panic!("{format:?} field sibling edit: {error:?}"));
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.merged_primary_paragraph(plain), Ok("변경"));
+            assert!(sibling_evidence(&reopened.inner.core, plain, 0, 0).unwrap() == before);
+            document.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
 
     #[test]
     fn n004_preserves_read_only_tab_sibling_in_both_formats() {

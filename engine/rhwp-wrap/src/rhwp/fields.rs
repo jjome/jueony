@@ -117,23 +117,29 @@ impl EngineDocument {
         let table = super::body_table(&self.core, target.table)?;
         let (_, cell) = super::unmerged_cell(table, target.row, target.column).ok()?;
         let paragraph = cell.paragraphs.get(target.paragraph)?;
-        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
-        let [range] = paragraph.field_ranges.as_slice() else { return None };
-        if range.control_idx != 0 || field.field_type != FieldType::ClickHere
-            || field.field_id == 0 || field.ctrl_id == 0
-            || range.inner_slot_count != 0
-        {
-            return None;
-        }
-        let bytes = range_bytes(&paragraph.text, range)?;
-        let value = &paragraph.text[bytes.clone()];
-        if value.is_empty() || value.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
-            return None;
-        }
-        let address = CellInputFieldAddress { paragraph: target, control: 0, field_id: field.field_id };
-        Some(CellInputField { address, bytes, value })
+        read_simple_cell_field(target, paragraph)
     }
+}
 
+pub(super) fn read_simple_cell_field(target: crate::CellParagraph, paragraph: &Paragraph) -> Option<CellInputField<'_>> {
+    let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
+    let [range] = paragraph.field_ranges.as_slice() else { return None };
+    if range.control_idx != 0 || field.field_type != FieldType::ClickHere
+        || field.field_id == 0 || field.ctrl_id == 0
+        || range.inner_slot_count != 0
+    {
+        return None;
+    }
+    let bytes = range_bytes(&paragraph.text, range)?;
+    let value = &paragraph.text[bytes.clone()];
+    if value.is_empty() || value.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
+        return None;
+    }
+    let address = CellInputFieldAddress { paragraph: target, control: 0, field_id: field.field_id };
+    Some(CellInputField { address, bytes, value })
+}
+
+impl EngineDocument {
     pub(crate) fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         let mut fields = Vec::new();
         for (section, value) in self.core.document().sections.iter().enumerate() {

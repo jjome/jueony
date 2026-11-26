@@ -73,6 +73,9 @@ fn native_openai_replace_primary_release_menu() {
         let numbers = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-number.hwpx")).unwrap();
         let number_owner = source.page_layout(numbers, 0..1).unwrap().pages[0].merged_cells[0].table;
         let number_owner = CellParagraph { table: number_owner, ..primary };
+        let fields = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-field.hwpx")).unwrap();
+        let field_owner = source.page_layout(fields, 0..1).unwrap().pages[0].merged_cells[0].table;
+        let field_owner = CellParagraph { table: field_owner, ..primary };
         for (format, ext, sibling, merged, primary) in [
             (DocumentFormat::Hwp, "hwp", "plain", merged, primary),
             (DocumentFormat::Hwpx, "hwpx", "plain", merged, primary),
@@ -80,6 +83,8 @@ fn native_openai_replace_primary_release_menu() {
             (DocumentFormat::Hwpx, "hwpx", "tab", tabs, tab_owner),
             (DocumentFormat::Hwp, "hwp", "number", numbers, number_owner),
             (DocumentFormat::Hwpx, "hwpx", "number", numbers, number_owner),
+            (DocumentFormat::Hwp, "hwp", "field", fields, field_owner),
+            (DocumentFormat::Hwpx, "hwpx", "field", fields, field_owner),
         ] {
             let protected_sibling = sibling != "plain";
             let original_text = if protected_sibling { "상단" } else { "둘째" };
@@ -93,7 +98,7 @@ fn native_openai_replace_primary_release_menu() {
                 let blank = source.replace_merged_primary_paragraph(blank, target, original_text, "").unwrap();
                 source.encode_document(blank, format).unwrap()
             };
-            let scenarios: &[&str] = if sibling == "number" {
+            let scenarios: &[&str] = if matches!(sibling, "number" | "field") {
                 &["slot", "decline", "late-revision", "late-lock", "stale-source", "apply"]
             } else if protected_sibling {
                 &["slot", "decline", "stale-selection", "late-lock", "stale-source", "apply"]
@@ -112,6 +117,9 @@ fn native_openai_replace_primary_release_menu() {
                     assert!(state.create_document_tab(owner, Some(path.clone())));
                 }
                 click_table_cell(&window, 0, 0, true);
+                if sibling == "field" {
+                    assert!(state.preview.borrow().capture_agent_replace_primary(0, 0.."가😀".len()).is_err());
+                }
                 let before = state.preview.borrow().document_version();
                 let timer_id = if protected_sibling { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
                 let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
@@ -161,6 +169,12 @@ fn native_openai_replace_primary_release_menu() {
                 if sibling == "number" {
                     let wire = payload.to_string();
                     for private in ["앞🙂", "상단", "numbering_id", "cellContext"] {
+                        assert!(!wire.contains(private));
+                    }
+                }
+                if sibling == "field" {
+                    let wire = payload.to_string();
+                    for private in ["신청자", "기존", "가😀", "상단", "Clickhere", "field_id"] {
                         assert!(!wire.contains(private));
                     }
                 }

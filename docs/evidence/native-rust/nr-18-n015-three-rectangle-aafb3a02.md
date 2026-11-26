@@ -37,3 +37,7 @@ $out = 'build/rhwp-wrap/n015-three-rectangle-aafb3a02'
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib rectangle_view::tests -- --nocapture
 ```
+
+후속 실행은 구현 커밋 `1973fec9f28315cd5cf9e72f28b9aad92e453462`에서 Windows GNU 소형 하니스를 단일 코드 생성 단위로 링크했다. 기존 쌍 검증의 오프라인 엔진·편집기 캐시로 HWP/HWPX를 읽고 썼으며 현재 사각형 선택과 문서 보기 저장 코드를 컴파일했다. 하니스는 무관한 보기 모듈과 비공개 엔진 연결만 제외했다.
+
+`view_preferences::rectangle_view::tests --nocapture --test-threads=1`은 3건 통과, 0건 실패(1.12초)였다. 두 형식에서 기존 스키마 6·7과 스키마 8을 읽고 썼으며, 잠긴 대상의 게시 실패에서 이전 레코드 바이트를 보존했다. 세 개 레코드의 순서 및 마지막 활성 인덱스, 잘못된 범위·지문·쪽·주소, 충돌, 미래 스키마 9 원본 바이트 보존도 통과했다. 작업트리의 `build/rhwp-wrap/n015-triple-1973fec9/run.ps1` 및 `run.log`에 재현과 결과가 있다. 로그 SHA-256은 `ebb88425612b2dbe1d13b70a5342eb127bda7f67ef1def029210d88bcdf231f7`이다. 실제 투영에서 얻은 세 주소 및 GUI 재열기는 후속 연결에서 검증한다.

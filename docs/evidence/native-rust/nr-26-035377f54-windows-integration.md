@@ -23,9 +23,9 @@
 | native_openai_n007_prepend_title_xml | PASS | 93f5f282eafd3909d01e0399b044cd356d593db6394f34e2f6bfda651c876b77 |
 | native_g110_shift_line_edges_preserve_body_selection_and_sources | PASS | 6e4e359934e7eef9242c56b192159d7db8a8db6c247cd865d695706e5f1807cb |
 
-Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작업트리의 build/task17/035377f54 아래에 보관했다. check*/command.json 및 output.log는 Cargo 구성, r10-run-fresh의 명령과 approved-hwnd는 단일 Win32 앱 시험, compile-gate.jsonl은 가용 메모리와 경쟁 컴파일러·링커 확인 기록이다.
+최초 Win32 표적 4건 통과, 0 실패. 아래 복구·Agent·보기 설정을 포함한 전체 Win32 표적은 11건 통과, 0 실패다. 원시 자료는 독립 작업트리의 build/task17/035377f54 아래에 보관했다. check*/command.json 및 output.log는 Cargo 구성, r10-run-fresh의 명령과 approved-hwnd는 단일 Win32 앱 시험, compile-gate.jsonl은 가용 메모리와 경쟁 컴파일러·링커 확인 기록이다.
 
-운영 배포·설치 GUI, 한글 2024, 실제 공급자 계정, 물리 입력·프린터는 미실행이다. R10은 타입 검사만 수행했다.
+운영 배포·설치 GUI, 한글 2024, 실제 공급자 계정, 물리 입력·프린터는 미실행이다. 독립 R10 시험 크레이트는 타입 검사까지만 수행했다.
 
 공유 저장 모듈, 루트 RAG 시료, N006·1848·G110 관련 코드의 Git blob을 고정 커밋과 대조했다. 원시 목록 source-files.json SHA-256 eaf8066b9f5706138b3e77a853be0b081c946407f7e6ad7f59808aa9dcf12510.
 

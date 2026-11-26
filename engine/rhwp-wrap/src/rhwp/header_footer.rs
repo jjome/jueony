@@ -638,6 +638,41 @@ mod tests {
     const SECOND: BodyParagraph = BodyParagraph { section: 1, paragraph: 0 };
 
     #[test]
+    fn inherited_stories_follow_the_restarted_displayed_page_number() {
+        for (restart, expected_pages, expected_text) in [
+            (7, HeaderFooterPages::Odd, "홀수 머리말"),
+            (8, HeaderFooterPages::Even, "짝수 머리말"),
+        ] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let core = &mut document.inner.core;
+            core.insert_text_native(0, 0, 0, "첫째둘째").unwrap();
+            core.insert_section_break_native(0, 0, 2).unwrap();
+            core.insert_new_number_native(1, 0, 0, restart).unwrap();
+            for (pages, caption) in [(HeaderFooterPages::Odd, "홀수 머리말"), (HeaderFooterPages::Even, "짝수 머리말")] {
+                let address = document.create_header_footer(0, HeaderFooterKind::Header, pages).unwrap();
+                document.replace_header_footer_text(address, 0..0, caption).unwrap();
+            }
+            for format in FORMATS {
+                let bytes = document.encode(format).unwrap();
+                let reopened = open_document(&bytes).unwrap();
+                let core = &reopened.inner.core;
+                assert_eq!(core.page_count(), 2);
+                let info: serde_json::Value = serde_json::from_str(&core.get_page_info_native(1).unwrap()).unwrap();
+                assert_eq!(info["pageNumber"].as_u64(), Some(u64::from(restart)));
+                assert_eq!(info["sectionIndex"].as_u64(), Some(1));
+                let owner = reopened.page_header_footer(1, HeaderFooterKind::Header).unwrap().unwrap();
+                assert_eq!((owner.anchor, owner.pages), (FIRST, expected_pages));
+                assert_eq!(reopened.header_footer_text(owner), Ok(expected_text));
+                assert_eq!(reopened.direct_page_header_footer(1, HeaderFooterKind::Header), Ok(None));
+                let layout = reopened.inner.layout(crate::PageRange(1..2)).unwrap();
+                assert_eq!(layout.pages[0].text.iter().filter(|run| run.text.ends_with("머리말"))
+                    .map(|run| run.text.as_str()).collect::<Vec<_>>(), [expected_text]);
+                println!("{format:?}: physical page 2, displayed {restart}, inherited {expected_pages:?}");
+            }
+        }
+    }
+
+    #[test]
     fn hidden_inherited_story_retains_source_and_wrong_parity_is_not_selectable() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let core = &mut document.inner.core;

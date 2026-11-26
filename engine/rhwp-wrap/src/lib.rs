@@ -2017,6 +2017,13 @@ impl Document {
         self.inner.insert_repeated_first_body_row(table, index)
     }
 
+    /// Prepends an empty repeated title row to a verified one-page 4×2 title table.
+    pub fn insert_first_repeated_title_row(
+        &mut self, table: TableAddress,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_first_repeated_title_row(table)
+    }
+
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
     pub fn insert_table_column(

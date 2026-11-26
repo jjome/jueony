@@ -269,7 +269,7 @@ impl EngineDocument {
                 if hwp {
                     verify_vertical_insert_hwp(core, address, &heights)
                 } else {
-                    verify_hwpx_table_geometry(core, &[address])
+                    verify_hwpx_table_geometry(core, &[address], false)
                 }
             })?;
             return Ok((rows, columns));
@@ -601,7 +601,7 @@ impl EngineDocument {
         if !supports_simple_table(table) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true)
+        self.insert_table_row_checked(address, index, true, false)
     }
 
     pub(crate) fn insert_repeated_first_body_row(
@@ -613,7 +613,24 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true)
+        self.insert_table_row_checked(address, index, true, false)
+    }
+
+    pub(crate) fn insert_first_repeated_title_row(
+        &mut self, address: TableAddress,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
+            || (table.row_count, table.col_count) != (4, 2) || self.core.page_count() != 1
+            || self.core.document().sections.len() != 1
+            || !self.is_repeated_first_body_row(address, 2, table)
+            || table.cells.iter().any(Cell::editable_in_form)
+            || table.cells.iter().enumerate().any(|(index, cell)| cell.is_header != (index < 4))
+            || table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height)
+        {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        self.insert_table_row_checked(address, 0, true, true)
     }
 
     pub(crate) fn insert_table_row(
@@ -621,7 +638,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_table_row_checked(address, index, false)
+        self.insert_table_row_checked(address, index, false, false)
     }
 
     fn insert_table_row_checked(
@@ -629,6 +646,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
         preserve_page: bool,
+        leading_title: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
@@ -641,7 +659,7 @@ impl EngineDocument {
             return Err(TableStructureError::UnsupportedContent);
         }
         let repeated_boundary = self.is_repeated_first_body_row(address, index, table);
-        if !supports_simple_table(table) && !repeated_boundary {
+        if !supports_simple_table(table) && !repeated_boundary && !leading_title {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
@@ -663,6 +681,9 @@ impl EngineDocument {
 
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
+        let format = self.opened_format;
+        let title_layout = leading_title.then(|| flat_title_bands(&self.core, address, 4))
+            .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
                 .map_err(|_| EditDocumentError::EditFailed)?;
@@ -670,7 +691,7 @@ impl EngineDocument {
             let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
             let mut updated = copy_section_model(updated);
             let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_inserted_row(&old_table, &table, index, template)
+            if !matches_inserted_row(&old_table, &table, index, template, leading_title)
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
@@ -680,6 +701,33 @@ impl EngineDocument {
             let new_page = simple_grid_page(core, address, rows, columns)?.ok_or(EditDocumentError::EditFailed)?;
             if preserve_page && (new_page != page || core.page_count() != page_count) {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some((before, old_bands)) = &title_layout {
+                if table.cells.iter().enumerate().any(|(index, cell)| cell.is_header != (index < 6)) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                let (after, new_bands) = flat_title_bands(core, address, 5)?;
+                let added = old_bands[0];
+                let same = |a: f64, b: f64| (a - b).abs() < 0.02;
+                if !same_table_origin_and_width(*before, after)
+                    || !same(after.height, before.height + added.height)
+                    || old_bands[..2].iter().zip(&new_bands[..2]).any(|(old, new)| {
+                        !same(old.x, new.x) || !same(old.y, new.y)
+                            || !same(old.width, new.width) || !same(old.height, new.height)
+                    })
+                    || old_bands.iter().zip(&new_bands[2..]).any(|(old, new)| {
+                        !same(old.x, new.x) || !same(old.width, new.width) || !same(old.height, new.height)
+                            || !same(old.y + added.height, new.y)
+                    })
+                {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                if format == Some(crate::DocumentFormat::Hwp) {
+                    let saved = reopen_hwp_table_geometry(core, address, true)?;
+                    verify_split_page(core, &saved)?;
+                } else {
+                    verify_hwpx_table_geometry(core, &[address], true)?;
+                }
             }
             Ok(())
         }).map_err(|error| match error {
@@ -694,6 +742,17 @@ impl EngineDocument {
             && self.table_pagination(address).is_ok_and(|options| options.header_rows == index)
             && supports_repeated_flat_grid(table)
     }
+}
+
+fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16) -> Result<(Rect, Vec<Rect>), EditDocumentError> {
+    let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
+    let fragment = complete_table_fragment(&tree.root, address, rows, 2)
+        .ok().flatten().ok_or(EditDocumentError::UnsupportedContent)?;
+    let bands = fragment.children.iter().filter_map(|node| match node.node_type {
+        RenderNodeType::TableCell(_) => Some(page_rect(node.bbox)),
+        _ => None,
+    }).collect();
+    Ok((page_rect(fragment.bbox), bands))
 }
 
 pub(super) fn simple_table_anchor(core: &DocumentCore, address: TableAddress) -> bool {
@@ -835,7 +894,7 @@ fn supports_repeated_flat_grid(table: &Table) -> bool {
     supports_simple_table_grid(&flat)
 }
 
-fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16) -> bool {
+fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool) -> bool {
     let supported = if before.repeat_header {
         supports_repeated_flat_grid(after)
     } else {
@@ -865,9 +924,12 @@ fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16
     }
     (0..before.col_count).all(|col| {
         let source = &before.cells[usize::from(template) * usize::from(before.col_count) + usize::from(col)];
-        let expected = Cell::new_from_template(col, index, source.width, source_height, source);
+        let mut expected = Cell::new_from_template(col, index, source.width, source_height, source);
+        if inserted_title {
+            expected.set_header(true);
+        }
         after.cell_index_at(index, col).is_some_and(|cell| {
-            !after.cells[cell].is_header && record_digest(&after.cells[cell]) == record_digest(&expected)
+            after.cells[cell].is_header == inserted_title && record_digest(&after.cells[cell]) == record_digest(&expected)
         })
     })
 }
@@ -944,6 +1006,14 @@ fn exact_vertical_frame(core: &DocumentCore, address: TableAddress, heights: &[u
 }
 
 fn verify_vertical_insert_hwp(core: &DocumentCore, address: TableAddress, heights: &[u32]) -> Result<(), EditDocumentError> {
+    let saved = reopen_hwp_table_geometry(core, address, false)?;
+    if exact_vertical_frame(core, address, heights)? != exact_vertical_frame(&saved.core, address, heights)? {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    verify_split_page(core, &saved)
+}
+
+fn reopen_hwp_table_geometry(core: &DocumentCore, address: TableAddress, leading_title: bool) -> Result<EngineDocument, EditDocumentError> {
     use EditDocumentError::{EditFailed, UnsupportedContent};
     let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
     if !output.content_loss().is_empty() {
@@ -958,14 +1028,32 @@ fn verify_vertical_insert_hwp(core: &DocumentCore, address: TableAddress, height
     };
     let reopened = body_table(&saved.core, address).ok_or(EditFailed)?;
     complete_hwp_table_header(live, reopened);
+    if leading_title {
+        for (expected, actual) in live.cells.iter_mut().zip(&reopened.cells).take(2) {
+            let [before] = expected.paragraphs.as_mut_slice() else { return Err(UnsupportedContent) };
+            let [after] = actual.paragraphs.as_slice() else { return Err(UnsupportedContent) };
+            if !before.text.is_empty() || !after.text.is_empty() {
+                return Err(UnsupportedContent);
+            }
+            // The HWP writer regenerates the paragraph's three list counts.
+            // Only normalize those bytes in the new blank cell comparison.
+            let counts = [after.char_shapes.len(), after.range_tags.len(), after.line_segs.len()];
+            let header = before.raw_header_extra.get_mut(..6).ok_or(UnsupportedContent)?;
+            let actual = after.raw_header_extra.get(..6).ok_or(UnsupportedContent)?;
+            for ((chunk, saved), count) in header.chunks_exact_mut(2).zip(actual.chunks_exact(2)).zip(counts) {
+                let count = u16::try_from(count).map_err(|_| UnsupportedContent)?.to_le_bytes();
+                if saved != count { return Err(UnsupportedContent); }
+                chunk.copy_from_slice(&count);
+            }
+        }
+    }
     if section_model_digest(&expected) != section_model_digest(section)
         || !raw_section_can_rebuild(section, &copy_section_model(section))
         || document_resource_state(core.document()) != document_resource_state(model)
-        || exact_vertical_frame(core, address, heights)? != exact_vertical_frame(&saved.core, address, heights)?
     {
         return Err(UnsupportedContent);
     }
-    verify_split_page(core, &saved)
+    Ok(saved)
 }
 
 fn complete_hwp_table_header(comparison: &mut Table, reopened: &Table) {
@@ -1036,10 +1124,10 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
 fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: TableAddress)
     -> Result<(), EditDocumentError>
 {
-    verify_hwpx_table_geometry(core, &[front, rear])
+    verify_hwpx_table_geometry(core, &[front, rear], false)
 }
 
-fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress])
+fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress], leading_title: bool)
     -> Result<(), EditDocumentError>
 {
     let failed = EditDocumentError::EditFailed;
@@ -1063,6 +1151,15 @@ fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress])
         }
         for (expected, actual) in live.cells.iter().zip(&reopened.cells) {
             let mut expected = expected.clone();
+            if leading_title && expected.row == 0 {
+                let [before] = expected.paragraphs.as_mut_slice() else { return Err(failed) };
+                let [after] = actual.paragraphs.as_slice() else { return Err(failed) };
+                if !before.text.is_empty() || !after.text.is_empty() || after.char_count_msb {
+                    return Err(failed);
+                }
+                // HWPX has no serialized HWP list-termination bit.
+                before.char_count_msb = false;
+            }
             for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
                 if before.raw_header_extra.len() == 10 && after.raw_header_extra.len() == 10 {
                     // HWPX gives moved paragraphs new document-local XML IDs.
@@ -1833,6 +1930,65 @@ mod tests {
                 assert_eq!(document.delete_table_strip(missing, 1, true), Err(EditDocumentError::InvalidRange));
                 assert_eq!(document.encode(format).unwrap(), before);
             }
+        }
+    }
+
+    #[test]
+    fn leading_title_insertion_round_trips_and_preserves_survivors() {
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        sample.core.create_table_native(0, 0, 0, 4, 2).unwrap();
+        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+        for (index, text) in ["첫 제목🙂", "가", "둘째 제목", "나", "첫 본문", "다", "둘째 본문", "라"].into_iter().enumerate() {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0, text).unwrap();
+        }
+        sample.core.apply_char_format_in_cell_native(0, 0, address.control, 0, 0, 0, 4,
+            r#"{"bold":true,"fontSize":1300}"#).unwrap();
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        table.repeat_header = true;
+        table.page_break = TablePageBreak::RowBreak;
+        let heights = [2600, 2700, 2800, 2900];
+        table.common.height = heights.iter().sum();
+        if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+            raw.copy_from_slice(&table.common.height.to_le_bytes());
+        }
+        for cell in &mut table.cells {
+            cell.set_header(cell.row < 2);
+            cell.height = heights[usize::from(cell.row)];
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let original = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.table_pagination(address).unwrap().header_rows, 2);
+            assert_eq!(document.insert_table_row(address, 0), Err(TableStructureError::UnsupportedContent));
+            let applied = document.insert_first_repeated_title_row(address)
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!((applied.inserted_row, applied.rows, applied.columns), (0, 5, 2));
+            let edited = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&edited).unwrap();
+            assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 3);
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2600, 2600, 2700, 2800, 2900]);
+            assert_eq!(table.cells.iter().map(|cell| cell.is_header).collect::<Vec<_>>(),
+                [true, true, true, true, true, true, false, false, false, false]);
+            assert_eq!(table.cells.iter().map(|cell| cell.paragraphs[0].text.as_str()).collect::<Vec<_>>(),
+                ["", "", "첫 제목🙂", "가", "둘째 제목", "나", "첫 본문", "다", "둘째 본문", "라"]);
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, document.layout(PageRange(0..1)).unwrap().pages);
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), edited);
+
+            let mut protected = EngineDocument::open(&original).unwrap();
+            protected.core.set_cell_properties_native(0, 0, address.control, 2, r#"{"cellProtect":true}"#).unwrap();
+            let before = protected.encode(format).unwrap();
+            assert_eq!(protected.insert_first_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(protected.encode(format).unwrap(), before);
+            println!("{format:?}: leading title row blank; three titles, two body rows, and checkpoints preserved");
         }
     }
 

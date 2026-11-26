@@ -44,3 +44,13 @@ Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작
 | engine/rhwp-wrap/src/rhwp/table_projection.rs | 177cbdf17a027afe614b8df78617743d337c3d68 | 434c21cbfe8ab4fc3bef3e252551abf518d865958361dbd8468cc3bbca18ab3a |
 
 1848은 표시 항목과 ID 등록부터 InsertFirstRepeatedTitleRow 작업 연결까지 확인했다. 작업 16의 동일 제품 휴대용 릴리스 영수증을 대조한 뒤, 가용 4.494GiB와 경쟁 컴파일러·링커 부재를 확인해 격리 앱을 한 번 링크했다. 네 필터가 모두 종료 코드 0이었다. N006은 HWP/HWPX 한글 끝 캡션의 승인과 동형식 재열기, 1848은 두 형식의 빈 반복 제목 첫 행 삽입과 원복, G110은 렌더 캐시의 표시 줄 끝 캐럿과 선택을 검증했다. 앞선 후보 결과는 합산하지 않았다.
+
+## 추가 합성 복구 회귀
+
+같은 격리 EXE를 그대로 사용했다. 각 필터는 고유 폐기 TEMP/TMP/APPDATA/LOCALAPPDATA에서 --exact --include-ignored --test-threads=1 --nocapture로 실행했다. 대상 폐기와 저장 이력 재시작을 먼저 통과시킨 뒤, named private desktop 및 합성 프로필 마커를 검사하는 강제 종료 표적을 한 번만 실행했다. 강제 종료는 하니스가 시작한 writer PID에 한정하며 입력 데스크톱은 전환하지 않는다. HWP·HWPX에서 복구 타이머 게시, 원본 보호, 다른 업무 분리, 별도 복원 프로세스와 사본 재열기를 확인했다.
+
+| 표적 | 종료 | stdout SHA-256 | stderr SHA-256 |
+| --- | ---: | --- | --- |
+| recovery_menu_discards_only_v3_target_with_unusable_companion | 0 | 165ffddf4eb632d4408e4efa947df0ed5c14e507eda8f49b64b64109aa7403d3 | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| saved_history_restart_starts_empty_in_both_formats | 0 | d35b5be410aee8f468a9a9eea61b799dcbe53074bd3f90d1b027b71a22e11bfb | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| forced_editor_exit_restores_both_native_formats | 0 | 86d3b62634fbae1c3ac2718ad9e959b0ba85f4153380eff3a413d3baf1c84fe0 | 483dec65e1979b3aaf839de5f0141379791fa6f4f3101e2bfab87546ccacde2a |

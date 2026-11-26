@@ -10,6 +10,200 @@ thread_local! {
     static READ_RANGE_REVIEW: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
 }
 
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n030_read_range_edit_requires_separate_transmission_and_application() {
+    on_test_desktop("N030ReadRangeEdit", |_| {
+        use jueony_editor_native::{
+            CharacterFormat, FontWeight, FormatBodyText, TextPosition, view_preferences::StoredBodySelection,
+        };
+        use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        use serde_json::{Value, json};
+        use std::fs;
+        const BEFORE: &str = "가🧩를 읽습니다.";
+        const AFTER: &str = "가🧪를 읽습니다.";
+        const REPLY: &str = r#"{"name":"replace_body_text","replacement":"DO NOT APPLY"}"#;
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().to_owned();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 범위 편집" }).unwrap()
+        else { panic!("workspace") };
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        let WorkspaceChange::ThreadCreated(other) =
+            store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap()
+        else { panic!("thread") };
+        let WorkspaceChange::WorkspaceCreated(other_workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("other workspace") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        store.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
+        let policy = directory.join("deny.json");
+        fs::write(&policy, br#"{"version":1,"rules":[]}"#).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: directory.clone(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: OPENAI_BOOKMARK_MODEL.to_owned(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let doc = editor.paste_body(blank, at, at, &format!("UNAPPROVED{BEFORE}")).unwrap().version;
+        let doc = editor.insert_section_break(doc, TextPosition { byte: "UNAPPROVED".len(), ..at }).unwrap().version;
+        let paragraph = Paragraph { section: 1, index: 0 };
+        let doc = editor.set_body_character_format(FormatBodyText {
+            version: doc, range: jueony_editor_native::TextRange { paragraph, bytes: 0..BEFORE.len() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let chosen = TextPosition { paragraph, byte: "가".len() };
+        let expected_format = editor.body_character_format_at(doc, chosen).unwrap();
+        let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(doc, format).unwrap();
+            for case in ["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
+                "late-chat", "late-tab", "late-policy", "late-source", "success"] {
+                let path = directory.join(format!("{case}.{extension}"));
+                fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                let fingerprint = state.preview.borrow().view_source().unwrap().1;
+                let version = state.preview.borrow().document_version();
+                let select = |start, end| {
+                    let at = TextPosition { paragraph, byte: start };
+                    let to = TextPosition { paragraph, byte: end };
+                    let selection = StoredBodySelection::capture(fingerprint, at, to,
+                        |paragraph| editor.paragraph(doc, paragraph).ok()).unwrap();
+                    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+                };
+                select(0, 0);
+                let (port, read_wire, server) = synthetic_model_server(
+                    vec![("200 OK", reply.clone()), ("200 OK", reply.clone())], false, None, true,
+                );
+                invoke_seed_menu(owner, port, 3, None);
+                read_wire.recv_timeout(Duration::from_secs(5)).unwrap();
+                complete_seed_text_response(state, owner, REPLY);
+                invoke_seed_followup(owner, port, 0, Some(BEFORE), true);
+                read_wire.recv_timeout(Duration::from_secs(5)).unwrap();
+                complete_seed_text_response(state, owner, REPLY);
+                server.join().unwrap();
+                select("가".len(), "가🧩".len());
+
+                if matches!(case, "send-cancel" | "policy" | "workspace") {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
+                    if case == "send-cancel" {
+                        crate::model_dialog::chat_model_win32_test::decline_network_review(
+                            owner, provider, OPENAI_BOOKMARK_MODEL, || menu(owner, MenuCommand::ModelEditReadParagraph),
+                        );
+                    } else {
+                        let policy = policy.clone();
+                        let directory = directory.clone();
+                        with_review_driver(owner, provider, Some(OPENAI_BOOKMARK_MODEL), None, Some(Box::new(move || {
+                            if case == "policy" {
+                                super::window_institution_policy_test::set_institutional_policy_fixture(Some(policy.into_os_string()));
+                            } else {
+                                WorkspaceStore::open(&directory).unwrap()
+                                    .apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                            }
+                        })), || menu(owner, MenuCommand::ModelEditReadParagraph));
+                        super::window_institution_policy_test::set_institutional_policy_fixture(None);
+                        if case == "workspace" {
+                            store.refresh().unwrap();
+                            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                        }
+                    }
+                    assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    OPENAI_WIRE.take();
+                } else {
+                    let replacement = if case == "overlong" { "가".repeat(1025) } else { "🧪".to_owned() };
+                    let output = json!({"status":"completed","output":[{
+                        "type":"function_call","status":"completed","name":REPLACE_BODY_TOOL,"call_id":"synthetic",
+                        "arguments":json!({"slot":usize::from(case == "slot"),"replacement":replacement}).to_string()
+                    }]});
+                    let (port, observed, server) = openai_server(output.to_string().into_bytes(), false);
+                    OPENAI_WIRE.set(Some(port));
+                    with_review_driver(owner, provider, Some(OPENAI_BOOKMARK_MODEL), None, None, || {
+                        menu(owner, MenuCommand::ModelEditReadParagraph);
+                    });
+                    let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                    assert_eq!(request["input"].as_str().unwrap().split_once("\n\n").unwrap().1, "🧩");
+                    assert_eq!(request["tools"].as_array().unwrap().len(), 1);
+                    assert_eq!(request["tools"][0]["parameters"]["properties"]["slot"]["enum"], json!([0]));
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    wait_for_worker(state);
+                    server.join().unwrap();
+                    let timer = if matches!(case, "slot" | "overlong") { None } else {
+                        REVIEW_ACTION.set(Some((case != "apply-cancel", Instant::now() + Duration::from_secs(5))));
+                        Some(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) })
+                    };
+                    let id = state.model_session.test_worker().unwrap().id;
+                    unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                    if let Some(timer) = timer {
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert!(REVIEW_ACTION.take().is_none());
+                    }
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    let mut message = MSG::default();
+                    let queued = unsafe {
+                        PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                    }.as_bool();
+                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source"));
+                    if case == "late-chat" {
+                        store.refresh().unwrap();
+                        store.apply(WorkspaceCommand::SwitchThread { workspace, thread: other }).unwrap();
+                    }
+                    if case == "late-tab" { state.change_tab_during_test_prompt(owner); }
+                    if case == "late-policy" {
+                        super::window_institution_policy_test::set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                    }
+                    if case == "late-source" { fs::write(&path, b"synthetic external change").unwrap(); }
+                    if queued { unsafe { let _ = DispatchMessageW(&message); } }
+                    if case == "late-chat" {
+                        store.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
+                    }
+                    if case == "late-tab" { state.change_tab_during_test_prompt(owner); }
+                    if case == "late-policy" { super::window_institution_policy_test::set_institutional_policy_fixture(None); }
+                    if case == "late-source" { fs::write(&path, &bytes).unwrap(); }
+                }
+                let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+                if case == "success" {
+                    assert_eq!(text(), AFTER);
+                    let copy = directory.join(format!("verified.{extension}"));
+                    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                    let mut reopened = jueony_editor_native::open();
+                    let saved = reopened.open_file(copy).unwrap();
+                    assert_eq!(reopened.paragraph(saved, paragraph).unwrap(), AFTER);
+                    assert_eq!(reopened.body_character_format_at(saved, chosen).unwrap(), expected_format);
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(text(), BEFORE);
+                    state.preview.borrow_mut().save_file().unwrap();
+                } else {
+                    assert_eq!(text(), BEFORE);
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                }
+                let unchanged = state.preview.borrow().document_version();
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().document_version(), unchanged);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert!(!state.model_session.has_request());
+                assert!(!state.model_session.has_review());
+                state.close_active_tab(owner);
+                eprintln!("{format:?}/{case}: read proof and separate edit approvals verified");
+            }
+        }
+        FIXTURE.take();
+    });
+}
+
 fn invoke_read_range_review(owner: HWND, confirm: bool) -> bool {
     unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
         let Some((confirm, _)) = READ_RANGE_REVIEW.get() else { return };

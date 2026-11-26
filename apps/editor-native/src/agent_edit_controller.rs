@@ -51,6 +51,7 @@ impl ModelSession {
         if !preview.matches_agent_review_selection(&review) {
             return Err("응답을 기다리는 동안 선택 범위가 바뀌어 이 제안을 표시할 수 없습니다.".into());
         }
+        preview.check_agent_read_range_source(&review).map_err(|error| error.to_string())?;
         let comparison = receive(&mut review).map_err(|error| error.to_string())?;
         self.stage_prepared_document_review(preview, review, comparison)
     }

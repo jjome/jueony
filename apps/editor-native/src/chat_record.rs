@@ -47,6 +47,15 @@ impl ChatModelContext {
         self.store.state().revision()
     }
 
+    pub(crate) fn hold_current(&self) -> Result<std::fs::File, WorkspaceStoreError> {
+        let mut current = WorkspaceStore::open(&self.directory)?;
+        let guard = current.guard_workspace_activation(self.workspace.get(), self.revision())?;
+        if current.state().workspace(self.workspace).is_none_or(|workspace| workspace.active_thread() != self.thread) {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        Ok(guard)
+    }
+
     /// Rechecks the pre-dialog snapshot without storing the transient local model.
     pub(crate) fn confirm_local_settings(
         &self, selection: ModelSelection,

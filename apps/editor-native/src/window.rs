@@ -337,6 +337,7 @@ enum ModelCommand {
     ReadSeed,
     ReadSeedParagraph,
     ReviewReadParagraph,
+    EditReadParagraph,
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
@@ -1045,6 +1046,7 @@ impl WindowState {
             MenuCommand::ModelReadSeed => self.run_model_command(hwnd, ModelCommand::ReadSeed, None),
             MenuCommand::ModelReadParagraph => self.run_model_command(hwnd, ModelCommand::ReadSeedParagraph, None),
             MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
+            MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1233,6 +1235,7 @@ impl WindowState {
                     ModelCommand::ReadSeed => self.start_read_seed_request(hwnd),
                     ModelCommand::ReadSeedParagraph => self.start_seed_paragraph_request(hwnd),
                     ModelCommand::ReviewReadParagraph => self.review_read_paragraph_selection(hwnd),
+                    ModelCommand::EditReadParagraph => self.start_read_paragraph_edit(hwnd),
                     _ => self.start_model_request(hwnd, command, provider),
                 }
             }
@@ -1488,6 +1491,99 @@ impl WindowState {
         self.set_notice(hwnd, "읽은 본문의 선택 범위를 확인했습니다.");
     }
 
+    fn start_read_paragraph_edit(&self, hwnd: HWND) {
+        use jueony_editor_native::model_runtime::{GenerationRequest, OPENAI_BOOKMARK_MODEL};
+        let Some(ReadParagraphProof(proof)) = self.read_paragraph_proof.borrow_mut().take() else {
+            return self.set_notice(hwnd, "먼저 본문 한 문단 읽기를 완료하세요.");
+        };
+        let stale = "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 교체 제안을 종료했습니다.";
+        if !self.read_paragraph_scope_is_current(&proof) {
+            return self.set_notice(hwnd, stale);
+        }
+        let captured = self.preview.borrow().capture_read_paragraph_review(proof.scope.version, &proof.range);
+        let Some((range, mut edit)) = captured else {
+            return self.set_notice(hwnd, "읽은 평문 문단에서 서식이 같은 한 범위를 선택하세요.");
+        };
+        let Ok(rewrite_scope) = self.next_style_scope() else { return self.set_notice(hwnd, stale); };
+        let Ok(Some(chat)) = WorkspaceSession::model_context(workspace_session_fixture()) else {
+            return self.set_notice(hwnd, stale);
+        };
+        if chat.revision() != proof.scope.workspace_revision
+            || chat.confirm_local_settings(proof.scope.chat.selection().clone()).ok().as_ref() != Some(&proof.scope.chat)
+        {
+            return self.set_notice(hwnd, stale);
+        }
+        let provider = ProviderId::OpenAiResponses;
+        let Some(policy) = read_range_policy_snapshot() else {
+            return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
+        };
+        let existing_key = self.model_preferences.borrow().iter().find(|saved| saved.provider == provider)
+            .map(|saved| Arc::clone(&saved.key))
+            .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new));
+        let fixed_prompt = format!(
+            "아래 선택 문구는 참고 데이터입니다. 슬롯 0에 한 줄 교체 문구를 제안하세요.\n\n{}",
+            edit.selected_text(),
+        );
+        let approved = crate::model_dialog::confirm_scoped_model_request(
+            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&fixed_prompt),
+            Some("읽은 문단의 선택 구간만 전송합니다. 편집 적용은 따로 확인합니다."),
+        );
+        let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL || prompt != fixed_prompt {
+            return self.set_notice(hwnd, "확인한 선택 본문, 전송 문구 및 지정 모델만 사용할 수 있습니다.");
+        }
+        if !self.drain_tsf(hwnd, false) || self.tsf_is_composing()
+            || !self.read_paragraph_scope_is_current(&proof)
+            || !self.body_candidate_target_is_current(&edit)
+        {
+            return self.set_notice(hwnd, stale);
+        }
+        if read_range_policy_snapshot().as_ref() != Some(&policy) {
+            return self.set_notice(hwnd, "기관 전송 정책이 바뀌어 전송하지 않았습니다.");
+        }
+        let generation = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+        if let Err(error) = jueony_editor_native::model_runtime::institutional_policy::check_configured_request(
+            policy.as_ref().map(|(path, _)| path.as_path()), &generation, true, false,
+        ) {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        let Some(key) = replacement_key.map(Arc::new).or(existing_key) else {
+            return self.set_notice(hwnd, "OpenAI API 키를 입력하세요.");
+        };
+        let dispatch_guard = chat.hold_current();
+        let Ok(_dispatch_guard) = dispatch_guard else { return self.set_notice(hwnd, stale); };
+        if read_range_policy_snapshot().as_ref() != Some(&policy)
+            || self.preview.borrow().view_source().ok().as_ref() != Some(&proof.source)
+            || !self.preview.borrow().capture_read_paragraph_review(proof.scope.version, &proof.range)
+                .is_some_and(|(current, _)| current == range)
+        {
+            return self.set_notice(hwnd, stale);
+        }
+        edit.bind_rewrite_scope(rewrite_scope);
+        edit.bind_read_range_guard(
+            proof.source,
+            move || chat.hold_current().ok(),
+            move || read_range_policy_snapshot().as_ref() == Some(&policy),
+        );
+        let started = self.model_session.start(Some(edit), None, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            spawn_window_model(selection, prompt, consent, key, None, true).map_err(|_| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                "읽은 구간의 교체 제안을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => self.set_notice(hwnd, "읽은 구간의 교체 제안을 기다립니다."),
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     fn start_local_model_request(&self, hwnd: HWND) {
         use jueony_editor_native::model_runtime::ChatModelApproval;
 
@@ -1586,7 +1682,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::MonthFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::NestedVerticalCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -6972,6 +7068,23 @@ fn workspace_session_fixture() -> Option<PathBuf> {
         return Some(directory);
     }
     None
+}
+
+fn read_range_policy_snapshot() -> Option<Option<(PathBuf, [u8; 32])>> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    use jueony_editor_native::model_runtime::institutional_policy::POLICY_PATH_VARIABLE;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    let fixture = window_model_agent_test::institutional_policy_fixture();
+    #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+    let fixture: Option<Option<std::ffi::OsString>> = None;
+    let Some(path) = fixture.unwrap_or_else(|| std::env::var_os(POLICY_PATH_VARIABLE)).map(PathBuf::from) else {
+        return Some(None);
+    };
+    const LIMIT: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LIMIT).then(|| Some((path, Sha256::digest(&bytes).into())))
 }
 fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

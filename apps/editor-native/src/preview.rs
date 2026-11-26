@@ -4861,6 +4861,10 @@ impl Preview {
         review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
     }
 
+    pub(crate) fn check_agent_read_range_source(&self, review: &WindowAgentReview) -> Result<(), AgentEditError> {
+        review.check_read_range_source(&self.editor, self.version)
+    }
+
     pub(crate) fn matches_body_candidate_target(&self, review: &WindowAgentReview) -> bool {
         if self.version != review.version() || self.cell_focus.is_some() {
             return false;

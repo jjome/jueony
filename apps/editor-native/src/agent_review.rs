@@ -577,8 +577,15 @@ impl fmt::Display for AgentToolPortError {
     }
 }
 
+struct ReadRangeEditGuard {
+    source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+    hold_workspace: Box<dyn Fn() -> Option<std::fs::File>>,
+    policy_is_current: Box<dyn Fn() -> bool>,
+}
+
 pub(crate) struct WindowAgentReview {
     citation: Option<crate::reference_citation_edit::CitationEditProof>,
+    read_range_guard: Option<ReadRangeEditGuard>,
     rewrite_scope: Option<next_paragraph_style::NextStyleScope>,
     port: AgentToolPort,
     round: AgentToolRound,
@@ -616,11 +623,37 @@ impl WindowAgentReview {
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
         let caret_byte = selection.bytes.start;
-        Ok(Self { citation: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+        Ok(Self { citation: None, read_range_guard: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
     }
 
     pub(crate) fn bind_rewrite_scope(&mut self, scope: next_paragraph_style::NextStyleScope) {
         self.rewrite_scope = Some(scope);
+    }
+
+    pub(crate) fn bind_read_range_guard(
+        &mut self, source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+        hold_workspace: impl Fn() -> Option<std::fs::File> + 'static,
+        policy_is_current: impl Fn() -> bool + 'static,
+    ) {
+        self.read_range_guard = Some(ReadRangeEditGuard {
+            source, hold_workspace: Box::new(hold_workspace), policy_is_current: Box::new(policy_is_current),
+        });
+    }
+
+    fn hold_read_range(&self) -> Result<Option<std::fs::File>, AgentToolPortError> {
+        self.read_range_guard.as_ref().map(|guard| {
+            let workspace = (guard.hold_workspace)().ok_or(AgentToolPortError::StaleRound)?;
+            (guard.policy_is_current)().then_some(workspace).ok_or(AgentToolPortError::StaleRound)
+        }).transpose()
+    }
+
+    pub(crate) fn check_read_range_source(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
+        if self.read_range_guard.as_ref().is_some_and(|guard| {
+            editor.view_source(version).ok().as_ref() != Some(&guard.source)
+        }) {
+            return Err(AgentEditError::SourceChanged);
+        }
+        Ok(())
     }
 
     pub(crate) fn rewrite_scope(&self) -> Option<next_paragraph_style::NextStyleScope> {
@@ -665,7 +698,20 @@ impl WindowAgentReview {
     pub(crate) fn receive_openai_response(
         &mut self, bytes: &[u8], cancellation: &Cancellation,
     ) -> Result<AgentReviewText, AgentToolPortError> {
-        self.port.receive_openai_response(&self.round, bytes, cancellation)?;
+        if self.read_range_guard.is_some() {
+            let _guard = self.hold_read_range()?;
+            self.port.receive_wire_response(&self.round, bytes, cancellation, |bytes, cancellation| {
+                let calls = OpenAiResponses::decode_body_tool_response(bytes, cancellation)?;
+                if !matches!(calls.as_slice(), [call] if call.slot == 0
+                    && crate::reference_citation_edit::valid_replacement(&call.replacement))
+                {
+                    return Err(ModelFailure::InvalidResponse);
+                }
+                Ok(calls)
+            })?;
+        } else {
+            self.port.receive_openai_response(&self.round, bytes, cancellation)?;
+        }
         self.preview_text()
     }
 
@@ -738,6 +784,8 @@ impl WindowAgentReview {
         format: DocumentFormat, displayed: u32,
         validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<jueony_editor_native::DocumentPage, DocumentError>,
     ) -> Result<(EditReceipt, Option<jueony_editor_native::DocumentPage>), AgentToolPortError> {
+        let _read_range = self.hold_read_range()?;
+        self.check_read_range_source(editor, version).map_err(AgentToolPortError::Edit)?;
         let _citation = self.citation.as_ref().map(|proof| proof.hold())
             .transpose().map_err(|_| AgentToolPortError::StaleCitation)?;
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
@@ -746,7 +794,12 @@ impl WindowAgentReview {
         let (version, page) = approval.apply_checked_with(editor, version, scope, |editor, version, requests| {
             preflight_copy(editor, version, requests, format, |copy, edited, path| {
                 copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-            })
+            })?;
+            self.check_read_range_source(editor, version)?;
+            if self.read_range_guard.as_ref().is_some_and(|guard| !(guard.policy_is_current)()) {
+                return Err(AgentEditError::OutsideScope);
+            }
+            Ok(())
         }, |editor, version, requests| {
             editor.replace_text_batch_for_preview(version, requests, caret, displayed, validate)
         }).map_err(AgentToolPortError::Edit)?;

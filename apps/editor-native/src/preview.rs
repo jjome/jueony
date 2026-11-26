@@ -151,6 +151,11 @@ pub(crate) struct AuditSource {
     file: Option<PathBuf>,
 }
 
+pub(crate) enum RectangleMacroProposal {
+    Axis(jueony_editor_native::macro_replay::RectangleResizeProposal),
+    Size(jueony_editor_native::macro_replay::RectangleSizeProposal),
+}
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
@@ -2788,38 +2793,50 @@ impl Preview {
         self.editor.rectangle_selection(self.version, page, rectangle.owner)
     }
 
-    pub(crate) fn preview_rectangle_axis_macro(
+    pub(crate) fn preview_rectangle_macro(
         &self, selection: jueony_editor_native::RectangleSelection,
-        request: Result<(jueony_editor_native::RectangleAxis, PageLength), &DocumentMacro>,
-    ) -> Result<jueony_editor_native::macro_replay::RectangleResizeProposal, ReplayError> {
-        use jueony_editor_native::macro_replay::RectangleResizeProposal;
+        request: Result<(PageLength, PageLength), &DocumentMacro>,
+    ) -> Result<RectangleMacroProposal, ReplayError> {
+        use jueony_editor_native::{RectangleAxis, macro_replay::{RectangleResizeProposal, RectangleSizeProposal}};
         let rectangle = self.selected_rectangle().ok_or(ReplayError::ChangedRectangle)?.0;
         if self.rectangle_selection(rectangle).ok() != Some(selection) {
             return Err(ReplayError::ChangedRectangle);
         }
         let format = self.preferred_format();
         match request {
-            Ok((axis, extent)) => RectangleResizeProposal::preview(&self.editor, selection, format, axis, extent),
-            Err(recording) => recording.preview_recorded_rectangle_resize(&self.editor, selection, format),
+            Ok(size) => {
+                let before = selection.size();
+                match (before.0 != size.0, before.1 != size.1) {
+                    (true, false) => RectangleResizeProposal::preview(&self.editor, selection, format, RectangleAxis::Width, size.0).map(RectangleMacroProposal::Axis),
+                    (false, true) => RectangleResizeProposal::preview(&self.editor, selection, format, RectangleAxis::Height, size.1).map(RectangleMacroProposal::Axis),
+                    (true, true) => RectangleSizeProposal::preview(&self.editor, selection, format, size).map(RectangleMacroProposal::Size),
+                    (false, false) => Err(ReplayError::ChangedRectangle),
+                }
+            }
+            Err(recording) if recording.is_rectangle_size_recording() =>
+                recording.preview_recorded_rectangle_size(&self.editor, selection, format).map(RectangleMacroProposal::Size),
+            Err(recording) => recording.preview_recorded_rectangle_resize(&self.editor, selection, format).map(RectangleMacroProposal::Axis),
         }
     }
 
-    pub(crate) fn apply_rectangle_axis_macro(
+    pub(crate) fn apply_rectangle_macro(
         &mut self, selection: jueony_editor_native::RectangleSelection,
-        approved: jueony_editor_native::macro_replay::ApprovedRectangleResize,
+        proposal: RectangleMacroProposal,
         publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
     ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
         let rectangle = self.selected_rectangle().ok_or(ReplayError::ChangedRectangle)?.0;
         if self.rectangle_selection(rectangle).ok() != Some(selection) {
             return Err(ReplayError::ChangedRectangle);
         }
-        let updated = if let Some(publish) = publish {
-            match approved.record(&mut self.editor, selection, publish)? {
-                Ok(updated) => updated,
-                Err(error) => return Ok(Err(error)),
-            }
-        } else {
-            approved.apply(&mut self.editor, selection)?
+        let result = match (proposal, publish) {
+            (RectangleMacroProposal::Axis(proposal), Some(publish)) => proposal.approve().record(&mut self.editor, selection, publish),
+            (RectangleMacroProposal::Size(proposal), Some(publish)) => proposal.approve().record(&mut self.editor, selection, publish),
+            (RectangleMacroProposal::Axis(proposal), None) => proposal.approve().apply(&mut self.editor, selection).map(Ok),
+            (RectangleMacroProposal::Size(proposal), None) => proposal.approve().apply(&mut self.editor, selection).map(Ok),
+        }?;
+        let updated = match result {
+            Ok(updated) => updated,
+            Err(error) => return Ok(Err(error)),
         };
         self.refresh_story_page(updated);
         self.clear_rectangle_focus();

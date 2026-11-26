@@ -559,7 +559,7 @@ fn native_template() -> Vec<u32> {
         (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
         (EXPORT_FINAL_TWO_LINE, BUTTON, [278, 394, 92, 18], TAB, "두 줄 기록 내보내기"),
         (IMPORT_FINAL_TWO_LINE, BUTTON, [278, 417, 92, 18], TAB, "두 줄 기록 가져오기"),
-        (RECORD_RECTANGLE_AXIS, BUTTON, [278, 440, 92, 18], TAB, "사각형 한 축 기록"),
+        (RECORD_RECTANGLE_AXIS, BUTTON, [278, 440, 92, 18], TAB, "사각형 크기 기록"),
         (RUN_RECTANGLE_AXIS, BUTTON, [278, 463, 92, 18], TAB, "사각형 기록 실행"),
         (RECORD_SIMPLE_ROW, BUTTON, [278, 486, 92, 18], TAB, "표 빈 행 기록"),
         (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),

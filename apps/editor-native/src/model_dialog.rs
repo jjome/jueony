@@ -417,10 +417,11 @@ pub(crate) fn confirm_table_row_break_macro(
     confirm_text_change(owner, "표 행 나눔 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
-pub(crate) fn confirm_rectangle_axis_macro(
-    owner: HWND, before: &str, after: &str,
+pub(crate) fn confirm_rectangle_macro(
+    owner: HWND, before: &str, after: &str, both: bool,
 ) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "사각형 한 축 변경 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+    let title = if both { "사각형 두 축 변경 확인" } else { "사각형 한 축 변경 확인" };
+    confirm_text_change(owner, title, before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_png_resize_macro(

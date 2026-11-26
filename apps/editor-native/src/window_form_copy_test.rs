@@ -2016,11 +2016,21 @@ fn native_final_two_line_json_exchange_uses_review_and_protects_files() {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_rectangle_axis_macro_records_and_replays_both_formats() {
+    exercise_rectangle_macro(false);
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_rectangle_size_macro_records_and_replays_both_formats() {
+    exercise_rectangle_macro(true);
+}
+
+fn exercise_rectangle_macro(both: bool) {
     use jueony_editor_native::PageLength;
     use std::{fs, os::windows::fs::OpenOptionsExt};
     use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
 
-    on_test_desktop("RectangleAxisMacro", |_| {
+    fn exercise(both: bool) {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -2057,16 +2067,17 @@ fn native_rectangle_axis_macro_records_and_replays_both_formats() {
             let original = select();
             let before = version();
             let (width, height) = window.state.preview.borrow().rectangle_selection(original).unwrap().size();
-            let (next_width, next_height) = if format == DocumentFormat::Hwp { (width.0 + 300, height.0) }
+            let (next_width, next_height) = if both { (width.0 + 300, height.0 + 300) }
+                else if format == DocumentFormat::Hwp { (width.0 + 300, height.0) }
                 else { (width.0, height.0 + 300) };
             let run = |record, approved| {
                 MACRO_INDEX.set(0);
                 let mut steps = VecDeque::from([("저장된 반복 치환", if record { 651 } else { 652 })]);
                 if record {
                     DRAFT_VALUES.set(Some(format!("{next_width}, {next_height}").encode_utf16().chain([0]).collect()));
-                    steps.push_back(("사각형 한 축 기록", IDOK.0 as usize));
+                    steps.push_back(("사각형 크기 기록", IDOK.0 as usize));
                 }
-                steps.push_back(("사각형 한 축 변경 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+                steps.push_back((if both { "사각형 두 축 변경 확인" } else { "사각형 한 축 변경 확인" }, if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
                 run_macro_steps(&window, steps, None, true);
                 DRAFT_VALUES.set(None);
                 let (before, after) = MASTER_REVIEW.take().unwrap();
@@ -2085,6 +2096,7 @@ fn native_rectangle_axis_macro_records_and_replays_both_formats() {
             assert_eq!(version().revision, before.revision + 1);
             assert!(macros.load_recording(workspace, "사각형 한 축").unwrap().is_some());
             let stored = fs::read(&sidecar).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&stored).unwrap()["schema"], if both { 29 } else { 13 });
             window.state.preview.borrow_mut().restore_history(false);
             assert_eq!(select(), original);
             let undone = version();
@@ -2109,7 +2121,12 @@ fn native_rectangle_axis_macro_records_and_replays_both_formats() {
             assert_eq!(fs::read(&source).unwrap(), bytes);
             assert_eq!(fs::read(&sidecar).unwrap(), stored);
         }
-    });
+    }
+    if both {
+        on_test_desktop("RectangleSizeMacro", |_| exercise(true));
+    } else {
+        on_test_desktop("RectangleAxisMacro", |_| exercise(false));
+    }
 }
 
 #[test]

@@ -966,6 +966,14 @@ impl Host {
         self.editing.resize_rectangle(document, selection, size)
     }
 
+    pub(crate) fn resize_rectangle_with_recording<P>(
+        &mut self, selection: crate::RectangleSelection, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&selection.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_rectangle_with_recording(document, selection, size, publish)
+    }
+
     pub(crate) fn resize_rectangle_axis(
         &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

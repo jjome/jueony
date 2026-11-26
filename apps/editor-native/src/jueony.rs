@@ -1260,6 +1260,13 @@ impl Jueony {
         self.host.resize_rectangle(selection, size)
     }
 
+    pub(crate) fn resize_rectangle_with_recording<P>(
+        &mut self, selection: crate::RectangleSelection, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.resize_rectangle_with_recording(selection, size, publish)
+    }
+
     pub fn resize_rectangle_axis(
         &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

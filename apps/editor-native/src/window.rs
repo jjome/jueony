@@ -6029,27 +6029,36 @@ impl WindowState {
                         let (width, height) = selection.size();
                         let initial = format!("{}, {}", width.0, height.0);
                         let Some(input) = crate::story_dialog::edit_single_line(
-                            hwnd, "사각형 한 축 기록", "너비, 높이 (HWPUNIT) 중 하나만 변경", &initial,
+                            hwnd, "사각형 크기 기록", "너비, 높이 (HWPUNIT)", &initial,
                         )? else { return Ok(None) };
                         let (new_width, new_height) = input.split_once(',').and_then(|(width, height)| {
                             Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
                         }).ok_or("너비와 높이를 쉼표로 구분한 정수로 입력하세요.")?;
-                        match (new_width != width.0, new_height != height.0) {
-                            (true, false) => Ok((RectangleAxis::Width, PageLength(new_width))),
-                            (false, true) => Ok((RectangleAxis::Height, PageLength(new_height))),
-                            (false, false) => return Ok(None),
-                            (true, true) => return Ok(Some("너비와 높이 중 하나만 변경하세요.")),
-                        }
+                        if (new_width, new_height) == (width.0, height.0) { return Ok(None); }
+                        Ok((PageLength(new_width), PageLength(new_height)))
                     } else {
-                        Err(saved.as_ref().ok_or("이 정의에 저장된 사각형 한 축 기록이 없습니다.")?)
+                        Err(saved.as_ref().ok_or("이 정의에 저장된 사각형 크기 기록이 없습니다.")?)
                     };
-                    let proposal = self.preview.borrow().preview_rectangle_axis_macro(selection, request)
+                    use crate::preview::RectangleMacroProposal;
+                    let proposal = self.preview.borrow().preview_rectangle_macro(selection, request)
                         .map_err(|_| "기록과 같은 형식·원본 내용·사각형 및 축 크기를 확인하세요.")?;
-                    let (axis, before, after) = proposal.review();
-                    let axis = match axis { RectangleAxis::Width => "너비", RectangleAxis::Height => "높이" };
                     let context = format!("업무: {}\n기록 이름: {}\n파일: {}", active.name(), definition.name(), source.0.display());
-                    let description = |extent: PageLength| format!("{context}\n{axis} {} HWPUNIT", extent.0);
-                    if !crate::model_dialog::confirm_rectangle_axis_macro(hwnd, &description(before), &description(after))? {
+                    let (before, after, both) = match &proposal {
+                        RectangleMacroProposal::Axis(proposal) => {
+                            let (axis, before, after) = proposal.review();
+                            let axis = match axis { RectangleAxis::Width => "너비", RectangleAxis::Height => "높이" };
+                            let describe = |extent: PageLength| format!("{context}\n{axis} {} HWPUNIT", extent.0);
+                            (describe(before), describe(after), false)
+                        }
+                        RectangleMacroProposal::Size(proposal) => {
+                            let (before, after) = proposal.review();
+                            let describe = |(width, height): (PageLength, PageLength)| {
+                                format!("{context}\n너비 {}, 높이 {} HWPUNIT", width.0, height.0)
+                            };
+                            (describe(before), describe(after), true)
+                        }
+                    };
+                    if !crate::model_dialog::confirm_rectangle_macro(hwnd, &before, &after, both)? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
@@ -6063,18 +6072,33 @@ impl WindowState {
                             return Ok(Some("문서 탭, 원본 파일, 선택 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
                         }
                     }
+                    if both && (!self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                        !session.lock_is_active() && session.document_change_ready()))
+                        || window_tabs::document_protection(&self.tab_protection_store(), Some(source.0.as_path()))
+                            != document_tab_session::TabProtection::Unprotected)
+                    {
+                        return Ok(Some("문서 보호 또는 입력 상태가 바뀌어 적용하지 않았습니다."));
+                    }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        if both {
+                            store.insert_recording_for_reviewed_definition(definition, recipe)
+                        } else {
+                            store.insert_recording(workspace, definition.name(), recipe)
+                        }
                     });
-                    let result = self.preview.borrow_mut().apply_rectangle_axis_macro(selection, proposal.approve(), publish)
+                    let result = self.preview.borrow_mut().apply_rectangle_macro(selection, proposal, publish)
                         .map_err(|_| "선택한 사각형이 바뀌었거나 크기를 적용할 수 없습니다.")?;
                     if result.is_err() {
                         return Ok(Some("업무 기록을 저장하지 못해 사각형 크기 변경을 취소했습니다."));
                     }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some(if record { "사각형의 한 축을 바꾸고 업무에 기록했습니다." }
-                        else { "사각형 한 축 기록을 실행했습니다." }))
+                    Ok(Some(match (both, record) {
+                        (true, true) => "사각형의 두 축을 바꾸고 업무에 기록했습니다.",
+                        (true, false) => "사각형 두 축 기록을 실행했습니다.",
+                        (false, true) => "사각형의 한 축을 바꾸고 업무에 기록했습니다.",
+                        (false, false) => "사각형 한 축 기록을 실행했습니다.",
+                    }))
                 }
                 MacroLibraryAction::RecordPngResize(index) | MacroLibraryAction::RunPngResize(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

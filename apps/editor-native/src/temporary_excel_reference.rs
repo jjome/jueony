@@ -69,6 +69,7 @@ impl ExcelOriginal {
 pub struct ExcelReferenceReview {
     model: ModelSelection,
     destination: String,
+    workspace_revision: u64,
     citation: ExcelCitation,
     label: String,
     excerpt: String,
@@ -296,7 +297,8 @@ impl ExcelReference {
             return Err(TemporaryReferenceError::Transfer(ReferenceTransferError::LimitReached));
         }
         Ok(ExcelReferenceReview {
-            model: model.clone(), destination: model.destination(), citation: citation.clone(),
+            model: model.clone(), destination: model.destination(),
+            workspace_revision: store.state().revision(), citation: citation.clone(),
             label: self.label.clone(), excerpt: excerpt.to_owned(),
         })
     }
@@ -306,6 +308,9 @@ impl ExcelReference {
     ) -> Result<ModelReferenceData, TemporaryReferenceError> {
         self.scope.checked_index(store)?;
         let review = approved.0;
+        if store.state().revision() != review.workspace_revision {
+            return Err(TemporaryReferenceError::WrongChat);
+        }
         use ReferenceTransferError::*;
         if review.model != *model {
             return Err(TemporaryReferenceError::Transfer(ModelChanged));
@@ -315,6 +320,10 @@ impl ExcelReference {
         }
         if self.read_citation(store, &review.citation)? != review.excerpt || self.label != review.label {
             return Err(TemporaryReferenceError::Transfer(ContentChanged));
+        }
+        self.scope.checked_index(store)?;
+        if store.state().revision() != review.workspace_revision {
+            return Err(TemporaryReferenceError::WrongChat);
         }
         Ok(ModelReferenceData::from_approved_excel(ValidatedExcelReference(review)))
     }

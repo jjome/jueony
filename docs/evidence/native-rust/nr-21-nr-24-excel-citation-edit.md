@@ -29,3 +29,17 @@ XLSX 메뉴 표적은 대상 형식마다 요청 취소, 전송 취소, 별도 �
 | `excel-r10-native-final.log` | `8D1F294AC203C9D07D79B6FC43CA8E34A1823C0F3AB9CFA9482FA1AAD306FFAE` |
 
 직접 등록한 XLSX의 적용·해제 검증은 R10 포트에서 수행했다. Win32 루프백은 연결 폴더 경로를 사용했다. 운영 계정, 실사용 프로필, 외부 네트워크와 릴리스 패키징은 검증 범위 밖이다.
+
+## 연결 XLSX의 C2 승인과 업무 왕복
+
+기준 `57d1b548fd5c08208ad7d02de56b01f710daa942`. 본문 1677은 `ExcelReference::capture_review` → `consume_approval` → `CitationEditProof::hold`를 사용한다. 후자의 가드는 정확한 원본 핸들과 업무 개정을 적용까지 확인한다. 1811 `ModelSimpleCellText`는 선택한 문서 셀 값과 셀 편집 승인만 사용한다. 연결 XLSX 인용 패킷이나 `CitationEditProof`를 1811에 넘기는 연결은 현재 없다. 32차 #11의 메뉴와 전송 범위에는 변경이 없다.
+
+폴더로 연결한 XLSX의 승인 소비는 현재 업무·채팅 ID와 원본 파일 식별·내용 지문을 검사했지만, 승인 뒤 업무 A→B→A로 왕복하면 이전 토큰으로 패킷을 만들 수 있었다. 좁은 변경으로 검토 시의 업무 저장 개정을 토큰에 보관하고 소비 시 셀·원본 검증 전후에 다시 검사한다. 동일 업무의 정상 새 승인은 `현행!C2` 값 한 개만 내보내며, 업무 왕복 뒤 이전 승인은 `WrongChat`, 동일 바이트의 새 원본은 `SourceChanged`로 거절한다.
+
+고정 257패치 Windows 캐시의 공개 포트로 기존 결함을 재현했다. 합성 C2의 승인 토큰 두 개 중 다른 업무에서 소비한 것은 거절됐고, 원래 업무로 돌아간 뒤 두 번째 토큰은 기존 코드에서 승인 패킷으로 소비됐다. 이 결함을 확인하는 하니스 표적 1건은 0.07초에 통과했다. 비교한 `7942101f`와 기준의 XLSX·업무 저장·패킷 소스가 일치했다. 링크한 제품 RLIB SHA-256 `ff9d732d86edd4a85578c2888660587347285e0da0d74b62f9ca47cae37432d4`, 로그 SHA-256 `3293fb004c39f7057260268545a83ca2bd05a9c71b0802883ce1469488091e82`다. 작업트리의 `build/rhwp-wrap/excel-c2-57d1b548/run-baseline.ps1`와 `baseline.log`에 기록했다.
+
+변경된 소스 SHA-256은 `temporary_excel_reference.rs` `05698a119ef3fa461de09d072f5c015be2b6553c9a947b4f7c4b69de1d1b411a`, `excel_reference_data_tests.rs` `662a44216fd2cbec923965cf1042419c771ff358e3bd2368a13af1e77ee4b350`이다. 새 단위 회귀는 업무 전환·왕복·원본 교체의 거절과 새 C2 승인의 정확한 JSON을 검사한다. 변경 후 실행 및 셀 UI에서의 별도 인용 연결은 검증 대기다.
+
+```powershell
+cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib linked_excel_c2_approval_is_scoped_to_the_workspace_generation
+```

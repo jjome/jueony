@@ -13,6 +13,59 @@ mod workbook_fixture;
 use workbook_fixture::fixture;
 
 #[test]
+fn linked_excel_c2_approval_is_scoped_to_the_workspace_generation() {
+    use crate::workspaces::FolderRelativePath;
+    use serde_json::{Value, json};
+    use std::path::Path;
+
+    let profile = tempfile::tempdir().unwrap();
+    let originals = tempfile::tempdir().unwrap();
+    let source = originals.path().join("budget.xlsx");
+    let parked = originals.path().join("parked.xlsx");
+    let bytes = workbook_fixture::ranked_fixture("이전");
+    fs::write(&source, &bytes).unwrap();
+    let mut store = WorkspaceStore::open(profile.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(other) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "이웃 업무" }).unwrap()
+    else { panic!("workspace") };
+    let WorkspaceChange::WorkspaceCreated(owner) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "예산 업무" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(owner, originals.path()).unwrap();
+    let relative = FolderRelativePath::parse(Path::new("budget.xlsx")).unwrap();
+    let book = ExcelReference::attach_linked(&mut store, folder, &relative).unwrap();
+    let model = ModelSelection::openai("synthetic-budget".into()).unwrap();
+    let cell = book.cite_cell(&mut store, "현행", "C2").unwrap().unwrap();
+    let approve = |store: &mut WorkspaceStore| book.capture_review(store, &model, &cell).unwrap().approve();
+    let foreign = approve(&mut store);
+    let delayed = approve(&mut store);
+    let mut peer = WorkspaceStore::open(profile.path()).unwrap();
+    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &model, foreign), Err(TemporaryReferenceError::WrongChat)));
+    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &model, delayed), Err(TemporaryReferenceError::WrongChat)));
+
+    let replaced = approve(&mut store);
+    fs::rename(&source, &parked).unwrap();
+    fs::write(&source, &bytes).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &model, replaced), Err(TemporaryReferenceError::SourceChanged)));
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    fs::remove_file(&source).unwrap();
+    fs::rename(parked, &source).unwrap();
+
+    let fresh = approve(&mut store);
+    let packet = book.consume_approval(&mut store, &model, fresh).unwrap().encode(&model).unwrap();
+    let excerpt = "둘째 CITE-48000";
+    assert_eq!(serde_json::from_str::<Value>(&packet).unwrap(), json!({
+        "type":"jueony_reference_data", "citations":[{
+            "label":"budget.xlsx", "location":{"kind":"excel_cell","sheet":"현행","cell":"C2"},
+            "bytes":{"start":0,"end":excerpt.len()}, "excerpt":excerpt
+        }]
+    }));
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
 fn registered_excel_reference_preserves_selected_cell_and_rejects_old_approval() {
     let scratch = tempfile::tempdir().unwrap();
     let profile = scratch.path().join("profile");

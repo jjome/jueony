@@ -78,6 +78,7 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
             let launch = || menu(owner, MenuCommand::ModelBodyDraft);
             for case in ["deny-consent", "deny-policy", "line", "schema", "cancel-worker", "stale",
                 "stale-tab", "stale-revision", "composition", "decline-edit", "apply"] {
+                let mut completion = None;
                 let before_scope = state.body_draft_generation().unwrap();
                 let old_version = state.preview.borrow().document_version();
                 set_institutional_policy_fixture(Some(if case == "deny-policy" { &denied } else { &allowed }
@@ -137,6 +138,7 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                         service
                     });
                     let id = state.model_session.test_worker().unwrap().id;
+                    completion = Some(id);
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
                     if let Some(service) = composition {
                         assert!(state.tsf_is_composing());
@@ -161,6 +163,41 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                 assert_eq!(std::fs::read(&input).unwrap(), bytes);
                 if case == "apply" {
                     assert_ne!(state.active_document_tab(), old_tab);
+                    let draft_tab = state.active_document_tab();
+                    let tab_count = || state.tabs.borrow().as_ref().unwrap().session.entries().len();
+                    let published_tabs = tab_count();
+                    let published = state.preview.borrow().document_version();
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, DRAFT);
+                    let replay_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    replay_listener.set_nonblocking(true).unwrap();
+                    let replay_port = replay_listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(replay_port));
+                    let occupied = scratch.path().join(format!("occupied.{ext}"));
+                    std::fs::write(&occupied, b"synthetic occupied destination").unwrap();
+                    assert_eq!(
+                        state.preview.borrow_mut().save_new_file(occupied.clone()),
+                        Err(jueony_editor_native::FileError::TargetExists),
+                    );
+                    let id = completion.unwrap();
+                    unsafe {
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                    }
+                    assert_eq!(state.active_document_tab(), draft_tab);
+                    assert_eq!(tab_count(), published_tabs);
+                    assert_eq!(state.preview.borrow().document_version(), published);
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, DRAFT);
+                    assert!(state.preview.borrow().has_unsaved_changes());
+                    assert!(state.preview.borrow().file_path().is_none());
+                    assert_eq!(OPENAI_WIRE.take(), Some(replay_port));
+                    assert!(matches!(replay_listener.accept(),
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                    assert_eq!(EDIT_REVIEWS.get(), 1);
+                    assert_eq!(std::fs::read(&occupied).unwrap(), b"synthetic occupied destination");
+                    assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                    println!("a001/{ext}/published-then-target-conflict: same draft tab and revision, no replay or second edit");
+
                     let output = scratch.path().join(format!("draft.{ext}"));
                     let mut preview = state.preview.borrow_mut();
                     assert!(preview.file_path().is_none());

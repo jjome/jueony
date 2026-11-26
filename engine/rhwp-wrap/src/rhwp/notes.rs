@@ -502,18 +502,39 @@ mod tests {
         exercise_g038_footnote_order(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g038_footnote_order(format: DocumentFormat) {
-        use ::rhwp::model::raw_provenance::record_digest;
+    #[test]
+    #[ignore = "requires an isolated G038 fixture directory"]
+    fn g038_export_footnote_order_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, _, _, _, _, _) = g038_footnote_order_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "footnote-order.hwp"), (DocumentFormat::Hwpx, "footnote-order.hwpx")] {
+            std::fs::File::create_new(directory.join(name)).unwrap().write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn g038_footnote_order_fixture() -> (crate::Document, BodyNoteAddress, TextPosition, u8, u8, (u16, u16)) {
         let (mut seed, note, marker, style, other, shapes) = direct_footnote_style_fixture();
         assert_eq!(other, style + 1);
         seed.set_next_paragraph_style(style, other).unwrap();
         seed.set_next_paragraph_style(other, style).unwrap();
+        seed.inner.core.split_paragraph_native(0, 0, 4, None).unwrap();
+        seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         let section = &mut seed.inner.core.document_mut().sections[0];
         section.paragraphs[note.anchor.paragraph].style_id = other;
+        section.paragraphs[1].style_id = other;
         section.raw_stream = None;
         section.raw_provenance = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, note, marker, style, other, shapes)
+    }
+
+    fn exercise_g038_footnote_order(format: DocumentFormat) {
+        use ::rhwp::model::raw_provenance::record_digest;
+        let (seed, note, marker, style, other, shapes) = g038_footnote_order_fixture();
         let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+        let independent = BodyParagraph { section: 0, paragraph: 1 };
+        assert_eq!(doc.body_paragraph_style(independent), Ok(other));
         let before = doc.encode(format).unwrap();
         let layout = doc.inner.layout(crate::PageRange(0..1)).unwrap();
         let mut body = doc.inner.core.document().sections[0].paragraphs[note.anchor.paragraph].clone();
@@ -530,13 +551,19 @@ mod tests {
             assert!(list.contains(&(style, "G039 인접 스타일".to_owned())));
             assert_eq!(saved.next_paragraph_style(other), Ok(Some(style)));
             assert_eq!(saved.next_paragraph_style(style), Ok(Some(other)));
+            assert_eq!(saved.body_paragraph_style(independent), Ok(style));
+            assert_eq!(saved.paragraph_text(independent), Ok("독립 본문"));
             assert_eq!(saved.paragraph_style_shape_ids(other).unwrap(), shapes);
             assert_eq!(saved.inner.checked_style_order_footnote(), Ok((note, marker, other)));
             assert_eq!(saved.inner.layout(crate::PageRange(0..1)).unwrap(), layout);
             assert_eq!(record_digest(&saved.inner.core.document().sections[0].paragraphs[note.anchor.paragraph]),
                 record_digest(&body));
+            let redo = doc.checkpoint().unwrap();
             doc.restore_checkpoint(&undo).unwrap();
             assert_eq!(doc.encode(format).unwrap(), before);
+            doc.restore_checkpoint(&redo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), bytes);
+            doc.restore_checkpoint(&undo).unwrap();
         }
     }
 

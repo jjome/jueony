@@ -2568,23 +2568,40 @@ mod tests {
     #[test]
     #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
     fn g038_native_direct_header_style_order_hwp() {
-        on_test_desktop("G038HeaderOrderHwp", |desktop| exercise_g038_header_order(desktop, "hwp", DocumentFormat::Hwp));
+        on_test_desktop("G038HeaderOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, false));
     }
 
     #[test]
     #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
     fn g038_native_direct_header_style_order_hwpx() {
-        on_test_desktop("G038HeaderOrderHwpx", |desktop| exercise_g038_header_order(desktop, "hwpx", DocumentFormat::Hwpx));
+        on_test_desktop("G038HeaderOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, false));
     }
 
-    fn exercise_g038_header_order(desktop: usize, ext: &str, format: DocumentFormat) {
+    #[test]
+    #[ignore = "requires generated G038 footnote fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_footnote_style_order_hwp() {
+        on_test_desktop("G038FootnoteOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, true));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 footnote fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_footnote_style_order_hwpx() {
+        on_test_desktop("G038FootnoteOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, true));
+    }
+
+    fn exercise_g038_story_order(desktop: usize, ext: &str, format: DocumentFormat, footnote: bool) {
         use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, profile_directory::MACRO_TEST_PROFILE, story_dialog::{STYLE_DOWN, STYLE_UP}};
         use jueony_editor_native::HeaderFooterKind;
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let dir = PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
-        let source = dir.join(format!("header-order.{ext}"));
+        let (fixture, story_name, body_name, host_text) = if footnote {
+            ("footnote-order", "G039 직속 각주", "G039 인접 스타일", "앞😀본문")
+        } else {
+            ("header-order", "G039 직속 홀수", "G038 본문 이웃", "본문")
+        };
+        let source = dir.join(format!("{fixture}.{ext}"));
         let bytes = std::fs::read(&source).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -2598,33 +2615,43 @@ mod tests {
         let mut reader = jueony_editor_native::open();
         let original = reader.open_document(&bytes).unwrap();
         let definitions = reader.paragraph_style_declarations(original).unwrap();
-        let header_style = definitions.iter().find(|(_, name)| name == "G039 직속 홀수").unwrap().0;
-        let body_style = definitions.iter().find(|(_, name)| name == "G038 본문 이웃").unwrap().0;
-        assert_eq!(body_style, header_style + 1);
+        let story_style = definitions.iter().find(|(_, name)| name == story_name).unwrap().0;
+        let body_style = definitions.iter().find(|(_, name)| name == body_name).unwrap().0;
+        assert_eq!(body_style, story_style + 1);
         let visible: Vec<_> = definitions.iter().filter(|(id, _)| *id != 0).collect();
         let rows = |id| u8::try_from(visible.len() - visible.iter().position(|(value, _)| *value == id).unwrap()).unwrap();
-        let header = reader.direct_page_header_footer(original, 0, HeaderFooterKind::Header).unwrap().unwrap();
+        let header = (!footnote).then(|| reader.direct_page_header_footer(original, 0, HeaderFooterKind::Header).unwrap().unwrap());
+        let before_footnote = footnote.then(|| reader.page_direct_footnote_style_alignment(original, 0, story_style).unwrap());
         let host = Paragraph { section: 0, index: 0 };
         let body = Paragraph { index: 1, ..host };
         assert_eq!(reader.paragraph_style(original, body), Ok(body_style));
         let before_page = reader.page_layout(original, 0..1).unwrap();
-        let before_alignment = reader.header_footer_alignment(original, header).unwrap();
+        let before_alignment = header.map(|address| reader.header_footer_alignment(original, address).unwrap());
         let verify = |bytes: &[u8], moved| {
             let mut editor = jueony_editor_native::open();
             let saved = editor.open_document(bytes).unwrap();
-            let (head, adjacent) = if moved { (body_style, header_style) } else { (header_style, body_style) };
+            let (head, adjacent) = if moved { (body_style, story_style) } else { (story_style, body_style) };
             let list = editor.paragraph_style_declarations(saved).unwrap();
-            assert!(list.contains(&(head, "G039 직속 홀수".to_owned())));
-            assert!(list.contains(&(adjacent, "G038 본문 이웃".to_owned())));
+            assert!(list.contains(&(head, story_name.to_owned())));
+            assert!(list.contains(&(adjacent, body_name.to_owned())));
             assert_eq!(editor.next_paragraph_style(saved, head), Ok(Some(adjacent)));
             assert_eq!(editor.next_paragraph_style(saved, adjacent), Ok(Some(head)));
             assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
             assert_eq!(editor.paragraph(saved, body), Ok("독립 본문"));
-            assert_eq!(editor.paragraph(saved, host), Ok("본문"));
-            let (_, value) = editor.direct_odd_header_style_alignment(saved, header, head).unwrap();
-            assert_eq!(value, before_alignment);
-            assert_eq!(editor.header_footer_text(saved, header), Ok("합성 머리말"));
-            assert_eq!(editor.header_footer_bold(saved, header), Ok(true));
+            assert_eq!(editor.paragraph(saved, host), Ok(host_text));
+            if let Some(header) = header {
+                let (_, value) = editor.direct_odd_header_style_alignment(saved, header, head).unwrap();
+                assert_eq!(Some(value), before_alignment);
+                assert_eq!(editor.header_footer_text(saved, header), Ok("합성 머리말"));
+                assert_eq!(editor.header_footer_bold(saved, header), Ok(true));
+            }
+            if let Some(mut expected) = before_footnote {
+                expected.style = head;
+                let actual = editor.page_direct_footnote_style_alignment(saved, 0, head).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(editor.body_note_text(saved, actual.address),
+                    reader.body_note_text(original, expected.address));
+            }
             assert_eq!(editor.page_layout(saved, 0..1).unwrap(), before_page);
         };
         let version = || state.preview.borrow().page_with_version().unwrap().0;
@@ -2636,7 +2663,7 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-        for (direction, button, id) in [("up", STYLE_UP, body_style), ("down", STYLE_DOWN, header_style)] {
+        for (direction, button, id) in [("up", STYLE_UP, body_style), ("down", STYLE_DOWN, story_style)] {
             let input = scratch.path().join(format!("input-{direction}.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             state.open_document_path(hwnd, input.clone());

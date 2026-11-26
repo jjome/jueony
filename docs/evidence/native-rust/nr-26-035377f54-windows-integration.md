@@ -1,0 +1,42 @@
+# NR-26 035377f54 Windows 통합 후속 검수
+
+제품 035377f54c8a857992cfcb07060d5c0ed75fd1b6, 트리 77cb91b8b352f2144d81d3f9675bb4a8bbbf12ae. Windows GNU Rust/Cargo 1.93.1. 소스 아카이브 SHA-256 aaaabf3d4096b4db21186b3ab119d30bd3dcb58a94227ed63f17eb7ed88698a7, Cargo.lock 49d531626da4d68f5f50e99c9497513d38614d12fb39e122fb942097cb7186d7. 준비 엔진 2d33cc40da36477e 256패치, 준비 매니페스트 SHA-256 f7b313c66ec97ef58b208dbf281af11678a204301c2455f8d123234d16ae3539.
+
+명령 공통부는 cargo check --release --locked --offline --jobs 1 --target x86_64-pc-windows-gnu다.
+
+| 타입 구성 | 종료 | 출력 SHA-256 |
+| --- | ---: | --- |
+| 기본 --all-targets | 0 | 365c5d8811561bdbf9e28ab84d9f1fe9723a4859409d632cdf40e51cffe8923f |
+| --test native_r10_context_boundary | 0 | 67b82d72f419a3ebf69747dd14ec19b241529aae1c123f3f2a89c02f63cbfc2e |
+| --all-targets + native-isolated-desktop-tests,model-loopback-tests | 0 | 3573bcf2989d62b264f170333a74beae29ebad2d7da3aac3a6eba74bc45f6c3c |
+
+정적 검사에서 메뉴 enum ID 290개의 유일성을 확인했다. 메뉴 로그 SHA-256 035c891fce2bce55462ddf021e3736a59bfac996c44696087e9e60bbdd2eda55. 1848 맨 위 빈 반복 제목 행 삽입의 등록·디스패치도 검사했다.
+
+| 합성 실행 표적 | 결과 | stdout SHA-256 |
+| --- | --- | --- |
+| native_n006_edits_positioned_caption_after_approval | NOT_RUN | — |
+| native_openai_n007_prepend_title_binary | NOT_RUN | — |
+| native_openai_n007_prepend_title_xml | NOT_RUN | — |
+| native_g110_shift_line_edges_preserve_body_selection_and_sources | NOT_RUN | — |
+
+Win32 표적 합계 0 통과, 0 실패, 4 미실행. 원시 자료는 독립 작업트리의 build/task17/035377f54 아래에 보관했다. check*/command.json 및 output.log는 Cargo 구성, r10-run-fresh의 명령과 approved-hwnd는 단일 Win32 앱 시험, compile-gate.jsonl은 가용 메모리와 경쟁 컴파일러·링커 확인 기록이다.
+
+운영 배포·설치 GUI, 한글 2024, 실제 공급자 계정, 물리 입력·프린터는 미실행이다. R10은 타입 검사만 수행했다.
+
+공유 저장 모듈, 루트 RAG 시료, N006·1848·G110 관련 코드의 Git blob을 고정 커밋과 대조했다. 원시 목록 source-files.json SHA-256 eaf8066b9f5706138b3e77a853be0b081c946407f7e6ad7f59808aa9dcf12510.
+
+| 소스 파일 | Git blob | SHA-256 |
+| --- | --- | --- |
+| apps/editor/src-tauri/src/storage.rs | 446e17d9218cc55ac5c4b72c910f50b4cd694b3e | 393cb303231dd44d7d6aac7deb852d62af6aebb183aff7dd9bafc949eb40ef19 |
+| fixtures/rag-evaluation/manifest.json | 4a973b4f70b4c4a70b7a3fc48ac2da362ca806e2 | 45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0 |
+| fixtures/rag-evaluation/evaluation-cases.json | 298cd9afd50623e21269520d4141c273980116dc | 2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468 |
+| apps/editor-native/src/document_menu.rs | 82248b7f3170659e25cefaf09fb287b85f4904b8 | 8bc2590a35e8d36a9c84888572b011a5d8627855a9de8346ca37a9baf70a4c0a |
+| apps/editor-native/src/window.rs | f76aa00a0db4e5a5e539752735678588a80a827a | b6924a2809c13a097bdac26e2fd2894671c933749a321142cbf68d7366e69723 |
+| apps/editor-native/src/window_agent_simple_row_wire_test.rs | b21420d414d987351bafbb87e82f96243681fa58 | aaf9876cf96a7e8407d0ba5b6622aa9c5bd290ed7aed6258e8983c58c987d2ed |
+| apps/editor-native/src/window_selection_read.rs | 2075a65ff858eeea8c95093d7df75261ceb5e6e4 | 4f8f758dea28d18ec4eed498cdfe2cd517598d2ffac823e58cb4d37305526564 |
+| apps/editor-native/src/window_word_delete_test.rs | 88fb790d1619db56933dc0103be103431e5679e9 | df62e47ea0ff9170febaffc1d05790275b8db62674b49e54f9e34660b1681eb0 |
+| engine/rhwp-wrap/src/rhwp/body_line_range.rs | 5c44b8df8a9598fc036b7bbb8b4a6d98801bd9e2 | 4cec9713fe0b30695a58226dbae61e3287e3f1004348480015913e1759f72d4c |
+| engine/rhwp-wrap/src/rhwp/table_rows.rs | 6d9abbe79278653b70805de1070e559da21595c9 | ef957dd23f976b59a55f2cec2532ba3ab5930003e3caf04a4b03ed628a123bac |
+| engine/rhwp-wrap/src/rhwp/table_projection.rs | 177cbdf17a027afe614b8df78617743d337c3d68 | 434c21cbfe8ab4fc3bef3e252551abf518d865958361dbd8468cc3bbca18ab3a |
+
+1848은 document_menu.rs의 표시 항목·숫자 등록과 window.rs의 InsertFirstRepeatedTitleRow 작업 연결까지 확인했다. N006 한글 끝 캡션, 1848 HWP/HWPX, G110 캐시 줄 끝 캐럿은 정확한 통합 소스의 타입 범위에 포함했다. 이번 기록 시점에 작업 16의 같은 제품 릴리스가 시작됐고 완료 영수증이 없었다. 경쟁을 피하기 위해 새 격리 앱 링크를 시작하지 않았다. 이전 후보의 독립 HWND 결과는 이 기준의 실행 건수에 합산하지 않았다.

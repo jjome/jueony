@@ -2234,12 +2234,16 @@ impl<E: DocumentEngine> Editing<E> {
         }, publish)
     }
 
-    pub(crate) fn record_nested_top_caption_end<P>(
+    pub(crate) fn record_nested_top_caption_end_for_mode<P>(
         &self, doc: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress,
-        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+        source: &str, replacement: &str, hangul: bool, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(doc, version, |engine, document| {
-            engine.change_nested_top_caption_end(document, 0, address, source, replacement)
+            if hangul {
+                engine.change_nested_top_caption_hangul_end(document, 0, address, source, replacement)
+            } else {
+                engine.change_nested_top_caption_end(document, 0, address, source, replacement)
+            }
         }, publish)
     }
 

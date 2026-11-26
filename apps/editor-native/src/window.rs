@@ -6040,6 +6040,8 @@ impl WindowState {
                         let target = preview.capture_nested_table_read(workspace, thread)
                             .map_err(|_| "위쪽 캡션이 있는 중첩 표의 셀을 선택하세요.")?;
                         let before = preview.read_nested_top_caption_end_target(&target, workspace, thread)
+                            .or_else(|_| preview.read_positioned_nested_caption_target(&target, workspace, thread,
+                                jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top)))
                             .map_err(|_| "편집 가능한 위쪽 캡션 한 줄이 필요합니다.")?.to_owned();
                         (target, preview.view_source().map_err(file_error_message)?, preview.preferred_format(), before)
                     };
@@ -6047,7 +6049,7 @@ impl WindowState {
                         Err(recipe)
                     } else {
                         let Some(text) = crate::story_dialog::edit_single_line(
-                            hwnd, "위쪽 캡션 끝 글자 기록", "끝 영문자 한 글자를 추가하거나 삭제하세요.", &before,
+                            hwnd, "위쪽 캡션 끝 글자 기록", "끝 영문자 또는 한글 한 글자를 추가하거나 삭제하세요.", &before,
                         )? else { return Ok(None) };
                         Ok(text)
                     };

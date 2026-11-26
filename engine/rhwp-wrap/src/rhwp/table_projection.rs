@@ -19,7 +19,7 @@ pub struct ProjectedTableOwner {
 
 /// Read-only comparison for the existing split, single-line top caption edit.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NestedTopCaptionEvidence {
+pub struct NestedTopCaptionEvidence<const RUNS: usize = 3> {
     pub format: crate::DocumentFormat,
     pub owner: ProjectedTableOwner,
     pub text: String,
@@ -27,7 +27,7 @@ pub struct NestedTopCaptionEvidence {
     pub caption_width: u32,
     pub caption_max_width: u32,
     pub caption_spacing: i16,
-    pub runs: [CaptionRunGeometry; 3],
+    pub runs: [CaptionRunGeometry; RUNS],
 }
 
 /// Page-local geometry in millionths of a DIP.
@@ -255,7 +255,7 @@ impl EngineDocument {
 
     fn nested_caption_edit_layout(
         &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str, end_edit: bool,
-        evidence: Option<&mut Option<[CaptionRunGeometry; 3]>>,
+        evidence: Option<&mut Vec<CaptionRunGeometry>>,
     ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, UnsupportedContent};
         let mut layout = self.layout(PageRange(0..1)).map_err(|_| EditFailed)?;
@@ -292,7 +292,7 @@ impl EngineDocument {
                 return Err(UnsupportedContent);
             }
             if let Some(evidence) = evidence {
-                *evidence = Some([
+                evidence.extend([
                     CaptionRunGeometry::capture(first).ok_or(UnsupportedContent)?,
                     CaptionRunGeometry::capture(emoji).ok_or(UnsupportedContent)?,
                     CaptionRunGeometry::capture(last).ok_or(UnsupportedContent)?,
@@ -307,7 +307,11 @@ impl EngineDocument {
             caption.bounds.width = 0.0;
         } else {
             let mut runs = layout.pages[0].text.iter_mut().filter(|run| run.bounds == caption.bounds && run.text == text);
-            runs.next().ok_or(UnsupportedContent)?.text.clear();
+            let run = runs.next().ok_or(UnsupportedContent)?;
+            if let Some(evidence) = evidence {
+                evidence.push(CaptionRunGeometry::capture(run).ok_or(UnsupportedContent)?);
+            }
+            run.text.clear();
             if runs.next().is_some() { return Err(UnsupportedContent); }
         }
         Ok((layout, page, caption))
@@ -345,16 +349,22 @@ impl EngineDocument {
         Ok(text)
     }
 
-    pub(crate) fn nested_top_caption_evidence(
-        &self, page: u32, address: &crate::NestedCellAddress,
-    ) -> Result<NestedTopCaptionEvidence, crate::EditDocumentError> {
+    pub(crate) fn nested_top_caption_evidence<const RUNS: usize>(
+        &self, page: u32, address: &crate::NestedCellAddress, hangul: bool,
+    ) -> Result<NestedTopCaptionEvidence<RUNS>, crate::EditDocumentError> {
         use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
         use ::rhwp::model::style::Alignment;
         if page != 0 || self.core.page_count() != 1 {
             return Err(UnsupportedContent);
         }
         let format = self.opened_format.ok_or(UnsupportedContent)?;
-        let text = self.read_nested_top_caption_for_end_edit(page, address)?;
+        let text = if hangul {
+            let (direction, text) = self.nested_table_caption_with_mode(page, address, false)?;
+            if direction != ::rhwp::model::shape::CaptionDirection::Top { return Err(UnsupportedContent); }
+            text
+        } else {
+            self.read_nested_top_caption_for_end_edit(page, address)?
+        };
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
         let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
@@ -372,11 +382,11 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
-        let mut runs = None;
-        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, true, Some(&mut runs))?;
+        let mut runs = Vec::new();
+        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, !hangul, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
             format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
-            text: text.to_owned(), resolved_format, runs: runs.ok_or(UnsupportedContent)?,
+            text: text.to_owned(), resolved_format, runs: runs.try_into().map_err(|_| UnsupportedContent)?,
             caption_width: caption.width, caption_max_width: caption.max_width,
             caption_spacing: caption.spacing,
         })
@@ -1250,7 +1260,7 @@ mod paper_boundary_tests {
                 assert_eq!(baseline_paragraph.text, "Nested 🍎proof");
                 assert_eq!(baseline_paragraph.line_segs.len(), 1);
                 let before_read = baseline.encode(format).unwrap();
-                let evidence = baseline.nested_top_caption_evidence(0, &address).unwrap();
+                let evidence = baseline.nested_top_caption_evidence::<3>(0, &address, false).unwrap();
                 assert_eq!(evidence.owner, ProjectedTableOwner {
                     anchor: address.anchor, ancestors: vec![TableOwnerStep { control: outer, cell: 0, paragraph: parent }],
                     control: inner,
@@ -1282,13 +1292,13 @@ mod paper_boundary_tests {
                         assert_ne!(id, new_id);
                     }
                     candidate.inner.core.set_document(model);
-                    let observed = candidate.nested_top_caption_evidence(0, &address).unwrap();
+                    let observed = candidate.nested_top_caption_evidence::<3>(0, &address, false).unwrap();
                     assert_eq!((&observed.owner, &observed.text), (&evidence.owner, &evidence.text));
                     match variant {
                         "equivalent-id" => {
                             assert_eq!(observed, evidence);
                             let copy = crate::open_document(&candidate.encode(format).unwrap()).unwrap();
-                            assert_eq!(copy.nested_top_caption_evidence(0, &address).unwrap(), evidence);
+                            assert_eq!(copy.nested_top_caption_evidence::<3>(0, &address, false).unwrap(), evidence);
                         }
                         "color" => assert_ne!(observed.resolved_format, evidence.resolved_format),
                         "width" => assert_ne!(observed.caption_width, evidence.caption_width),

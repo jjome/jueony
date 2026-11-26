@@ -1566,18 +1566,18 @@ impl Host {
         self.editing.change_nested_top_caption_hangul_end(doc, page, address, source, replacement)
     }
 
-    pub(crate) fn nested_top_caption_evidence(
-        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    pub(crate) fn nested_top_caption_evidence_for_mode(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, hangul: bool,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
-        self.editing.nested_top_caption_evidence(self.current_document(version)?, page, address)
+        self.editing.nested_top_caption_evidence(self.current_document(version)?, page, address, hangul)
     }
 
-    pub(crate) fn record_nested_top_caption_end<P>(
+    pub(crate) fn record_nested_top_caption_end_for_mode<P>(
         &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
-        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+        source: &str, replacement: &str, hangul: bool, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.record_nested_top_caption_end(doc, version, address, source, replacement, publish)
+        self.editing.record_nested_top_caption_end_for_mode(doc, version, address, source, replacement, hangul, publish)
     }
 
     pub(crate) fn read_positioned_nested_caption(

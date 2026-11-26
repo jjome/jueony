@@ -426,7 +426,13 @@ pub(crate) trait DocumentEngine {
     }
 
     fn nested_top_caption_evidence(
-        &self, _: &Self::Document, _: u32, _: &crate::NestedCellAddress,
+        &self, document: &Self::Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.nested_top_caption_evidence_for_mode(document, page, address, false)
+    }
+
+    fn nested_top_caption_evidence_for_mode(
+        &self, _: &Self::Document, _: u32, _: &crate::NestedCellAddress, _: bool,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -54,24 +54,29 @@ pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     replacement.strip_prefix(source).is_some_and(letter) || source.strip_prefix(replacement).is_some_and(letter)
 }
 
+fn is_hangul_syllable(ch: char) -> bool {
+    ('\u{ac00}'..='\u{d7a3}').contains(&ch)
+}
+
+/// Supported text for a single-run Korean caption end edit.
+pub fn supports_nested_hangul_caption_text(text: &str) -> bool {
+    let mut emoji = 0;
+    let allowed = text.chars().all(|ch| {
+        if ('\u{1f300}'..='\u{1faff}').contains(&ch) {
+            emoji += 1;
+            true
+        } else { is_hangul_syllable(ch) || ch == ' ' }
+    });
+    allowed && emoji == 1 && text.starts_with(is_hangul_syllable) && text.ends_with(is_hangul_syllable)
+}
+
 /// Local-only edit for a single-run Korean caption with one emoji.
 pub fn is_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
-    let hangul = |ch| ('\u{ac00}'..='\u{d7a3}').contains(&ch);
-    let supported = |text: &str| {
-        let mut emoji = 0;
-        let allowed = text.chars().all(|ch| {
-            if ('\u{1f300}'..='\u{1faff}').contains(&ch) {
-                emoji += 1;
-                true
-            } else { hangul(ch) || ch == ' ' }
-        });
-        allowed && emoji == 1 && text.starts_with(hangul) && text.ends_with(hangul)
-    };
     let one = |suffix: &str| {
         let mut chars = suffix.chars();
-        chars.next().is_some_and(hangul) && chars.next().is_none()
+        chars.next().is_some_and(is_hangul_syllable) && chars.next().is_none()
     };
-    supported(source) && supported(replacement)
+    supports_nested_hangul_caption_text(source) && supports_nested_hangul_caption_text(replacement)
         && (replacement.strip_prefix(source).is_some_and(one) || source.strip_prefix(replacement).is_some_and(one))
 }
 
@@ -2492,7 +2497,11 @@ impl Document {
     }
 
     pub fn nested_top_caption_evidence(&self, page: u32, address: &NestedCellAddress) -> Result<NestedTopCaptionEvidence, EditDocumentError> {
-        self.inner.nested_top_caption_evidence(page, address)
+        self.inner.nested_top_caption_evidence(page, address, false)
+    }
+
+    pub fn nested_top_hangul_caption_evidence(&self, page: u32, address: &NestedCellAddress) -> Result<NestedTopCaptionEvidence<1>, EditDocumentError> {
+        self.inner.nested_top_caption_evidence(page, address, true)
     }
 
     pub fn change_nested_top_caption_end(

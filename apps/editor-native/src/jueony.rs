@@ -1991,14 +1991,27 @@ impl Jueony {
     pub(crate) fn nested_top_caption_evidence(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
-        self.host.nested_top_caption_evidence(version, page, address)
+        self.host.nested_top_caption_evidence_for_mode(version, page, address, false)
     }
 
     pub(crate) fn record_nested_top_caption_end<P>(
         &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
         source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
-        self.host.record_nested_top_caption_end(version, address, source, replacement, publish)
+        self.host.record_nested_top_caption_end_for_mode(version, address, source, replacement, false, publish)
+    }
+
+    pub(crate) fn nested_top_hangul_caption_evidence(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.host.nested_top_caption_evidence_for_mode(version, page, address, true)
+    }
+
+    pub(crate) fn record_nested_top_hangul_caption_end<P>(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.record_nested_top_caption_end_for_mode(version, address, source, replacement, true, publish)
     }
 
     pub fn read_positioned_nested_caption(

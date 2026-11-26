@@ -4,6 +4,8 @@
 
 제품 코드와 스키마는 그대로다. `git diff --cached --check`를 통과했다. 28차와의 경합을 피하기 위해 새 링크 및 HWND 실행은 보류했다.
 
+28차의 첫 실행은 초기 Ctrl+1 후 쪽 맞춤이 유지되어 배율 한계에 도달하기 전에 실패했다. 일반 문서의 `WM_KEYDOWN`에서 기본 문단 스타일 처리기가 Ctrl+1을 ‘바탕글’ 슬롯으로 먼저 소비한다. 뒤쪽 일반 키 처리기에 실제 크기 분기가 있지만 이 문서 경로에서는 도달하지 않는다. 시험은 기존 `MenuCommand::ActualSize`로 초기화하고 Ctrl+휠·숫자패드 단계부터 실제 입력을 보낸다. 수정 표적은 29차 실행 대기 중이다.
+
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests --bin jueony-editor-native s014_s015_native_zoom_limits_and_corrupt_document_view -- --test-threads=1 --nocapture
 ```

@@ -1960,7 +1960,7 @@ fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
             let wheel = |delta: i16| unsafe {
                 SendMessageW(hwnd, WM_MOUSEWHEEL, Some(WPARAM((usize::from(delta as u16) << 16) | MK_CONTROL)), None);
             };
-            shortcut(state, hwnd, 0x31, true, false);
+            command(hwnd, MenuCommand::ActualSize);
             assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
             for _ in 0..32 { wheel(-120); }
             g025_assert_geometry(state, g025_percent(15));

@@ -4,7 +4,7 @@
 
 **전체 구현 완료율 69.5%** · 기능별 실행 작업 완료 171/246 · 부분 67
 
-검증 83/246 · 부분 154 · Agent 68/121 · 부분 20
+검증 83/246 · 부분 154 · Agent 68/121 · 부분 21
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 35/43 · 부분 8 | 11/43 · 부분 32 | 20/35 · 부분 4 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 35/43 · 부분 8 | 11/43 · 부분 32 | 20/35 · 부분 5 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -501,7 +501,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [N007](<features/08-tables.md#n007>) 병합 포함 행/열 추가·삭제 Agent | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [첫 제목·본문 행 메뉴 회귀](evidence/native-rust/nr-12-n007-win32-row-delete-94eb875f.md) · [한 쪽 반복 제목 표의 첫 본문행 앞 AI 승인 빈 행 삽입](nr-12-n007-agent-first-body-row.md) · [AI의 반복 제목 표 첫 본문 행 삭제와 HWP·HWPX 승인·재열기](nr-12-n007-agent-delete-first-body-row.md) |
 | [N008](<features/08-tables.md#n008>) 표 나누기·붙이기 Agent | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [정확 앱 양형식 Agent 승인](evidence/native-rust/native-package-06b76286.md) · [입증된 HWP 범위의 승인](evidence/native-rust/nr-12-n008-hwp-agent-join.md) · [정규 설치 HWP 동폭 수동 붙이기](evidence/native-rust/nr-25-c7659301-installed-hwp-next-table.md) · [HWP 2×2 평면 표 수동 나누기·재열기 및 Undo](evidence/native-rust/nr-12-n008-hwp-table-row-split.md) · [HWP·HWPX 승인형 평면 표 나누기 및 인접 표 붙이기 회귀](evidence/native-rust/nr-12-a048-hwp-agent-row-split.md) · [첫 행 가로 병합의 HWP·HWPX 수동 분할·재열기](nr-12-n008-horizontal-merge-11d82a969.md) · [둘째 가로 병합 행 선택과 두 형식 수동 분할·늦은 잠금 거절](evidence/native-rust/nr-12-n008-lower-merged-row-win32.md) |
 | [N009](<features/08-tables.md#n009>) 표 계산식 Agent 편집·갱신 | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [정규 설치의 HWPX 갱신·HWP 차단·Undo](evidence/native-rust/nr-25-5fc25ea0-installed-n009-stored-sum.md) |
-| [N010](<features/08-tables.md#n010>) 날짜·수식 자동 채우기 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [정규 설치 월말·윤년·Undo](evidence/native-rust/nr-26-a3b1c564-installed-n010-dotted-dates.md) · [점 날짜의 단위 검증](evidence/native-rust/n010-dotted-date-fill.md) · [기존 Windows 날짜 메뉴](evidence/native-rust/nr-12-table-date-menu.md) · [Windows 수식 채우기](evidence/native-rust/nr-12-table-formula-menu.md) |
+| [N010](<features/08-tables.md#n010>) 날짜·수식 자동 채우기 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [정규 설치 월말·윤년·Undo](evidence/native-rust/nr-26-a3b1c564-installed-n010-dotted-dates.md) · [점 날짜의 단위 검증](evidence/native-rust/n010-dotted-date-fill.md) · [기존 Windows 날짜 메뉴](evidence/native-rust/nr-12-table-date-menu.md) · [Windows 수식 채우기](evidence/native-rust/nr-12-table-formula-menu.md) · [양형식 월 단위 날짜 채우기 1824, 업무·파일·TSF 보호와 저장 재열기](evidence/native-rust/nr-12-n010-month-fill-agent.md) |
 
 ### 쪽·구역·용지·배경
 

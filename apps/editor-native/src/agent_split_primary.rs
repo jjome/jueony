@@ -547,6 +547,55 @@ mod tests {
     }
 
     #[test]
+    fn n004_duplicate_text_in_plain_merged_sibling_keeps_its_paragraph() {
+        let (mut editor, merged, owner) = split_primary_fixture();
+        let second = CellParagraph { paragraph: 1, ..owner };
+        let neighbor = CellParagraph { row: 1, ..owner };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let seed = editor.encode_document(merged, format).unwrap();
+            let version = editor.open_document(&seed).unwrap();
+            let version = editor.replace_merged_primary_paragraph(version, second, "둘째", "둘 셀").unwrap();
+            let original = editor.encode_document(version, format).unwrap();
+            let version = editor.open_document(&original).unwrap();
+            let before = editor.page_layout(version, 0..1).unwrap();
+            let shapes = |editor: &Jueony, version| {
+                [owner, second].map(|cell| editor.merged_primary_paragraph_shape_ids(version, cell).unwrap())
+            };
+            let expected_shapes = shapes(&editor, version);
+            let range = "둘 ".len().."둘 셀".len();
+            let propose = |editor: &Jueony| {
+                let target = ReplacePrimaryTarget::capture(editor, version, 0, owner, format, second.paragraph, range.clone()).unwrap();
+                target.propose(editor, version, 0, Some(owner), format,
+                    &[ReplacePrimaryCall { slot: 0, replacement: "칸".into() }]).unwrap()
+            };
+            let (declined, comparison) = propose(&editor);
+            assert!(comparison.before.contains("2번째 문단") && comparison.before.ends_with("셀"));
+            drop(declined);
+            let (misdirected, _) = propose(&editor);
+            let covered = CellParagraph { column: 1, ..owner };
+            assert_eq!(misdirected.approve().apply(&mut editor, version, 0, covered, format),
+                Err(AgentEditError::ChangedContext));
+            assert_eq!(editor.encode_document(version, format).unwrap(), original);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            let (review, _) = propose(&editor);
+            let changed = review.approve().apply(&mut editor, version, 0, owner, format).unwrap();
+            let bytes = editor.encode_document(changed, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(reopened, owner), Ok("주 셀"));
+            assert_eq!(editor.merged_primary_paragraph(reopened, second), Ok("둘 칸"));
+            assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));
+            assert_eq!(shapes(&editor, reopened), expected_shapes);
+            let layout = editor.page_layout(reopened, 0..1).unwrap();
+            assert_eq!(layout.pages[0].merged_cells, before.pages[0].merged_cells);
+            assert_eq!(layout.pages[0].table_cells, before.pages[0].table_cells);
+            let undo = editor.undo(changed).unwrap();
+            assert_eq!(editor.encode_document(undo, format).unwrap(), original);
+            assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+
+    #[test]
     fn n004_replace_primary_distinguishes_owners_and_rejects_reshaped_targets() {
         let (mut editor, merged, cell) = split_primary_fixture();
         let covered = CellParagraph { column: 1, ..cell };

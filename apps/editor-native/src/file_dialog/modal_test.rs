@@ -39,6 +39,7 @@ thread_local! {
     pub(crate) static WORKSPACE_FIRST_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORKSPACE_FIRST_SAVE_RESULT: Cell<Option<Option<PathBuf>>> = const { Cell::new(None) };
     pub(crate) static PASSWORD_FILTER_EXPECTED: Cell<Option<DocumentFormat>> = const { Cell::new(None) };
+    pub(crate) static AFTER_PASSWORD_COPY_SELECTION: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_OPEN_STAGE: Cell<&'static str> = const { Cell::new("idle") };
     pub(crate) static DOCUMENT_OPEN_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };

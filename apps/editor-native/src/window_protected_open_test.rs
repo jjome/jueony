@@ -1,5 +1,15 @@
 use super::*;
-use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE}};
+use crate::{
+    file_dialog::modal_test::{
+        AFTER_PASSWORD_COPY_SELECTION, DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE,
+        FORM_SAVE_REQUEST, PASSWORD_FILTER_EXPECTED,
+    },
+    model_dialog::{
+        KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_EDIT_COPY, PROTECTED_EDIT_EXPECTED,
+        PROTECTED_EDIT_REPLACEMENT, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS,
+        PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE,
+    },
+};
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -12,11 +22,12 @@ use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
-enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview(u32) }
+enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview(u32), EditCopy { wrong: bool } }
 
 enum Step {
     Password(PasswordAction),
     Preview { number: u32, replace: bool },
+    CopyReplacement { expected: Option<&'static str> },
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -28,7 +39,11 @@ impl Step {
             Self::Password(PasswordAction::Correct) => "password-correct",
             Self::Password(PasswordAction::Replace) => "password-replace",
             Self::Password(PasswordAction::Preview(_)) => "password-preview",
+            Self::Password(PasswordAction::EditCopy { wrong: true }) => "copy-password-wrong",
+            Self::Password(PasswordAction::EditCopy { wrong: false }) => "copy-password-correct",
             Self::Preview { .. } => "preview-window",
+            Self::CopyReplacement { expected: None } => "copy-edit-cancel",
+            Self::CopyReplacement { expected: Some(_) } => "copy-edit-confirm",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
             Self::Message { .. } => "error-message",
@@ -120,6 +135,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     let title = match probe.step {
         Step::Password(_) => "보호 문서 정보".to_owned(),
         Step::Preview { number, .. } => format!("{number}쪽 텍스트 미리보기"),
+        Step::CopyReplacement { .. } => "보호 문서의 사본 편집".to_owned(),
         Step::Message { title, .. } => (*title).to_owned(),
     };
     if control_text(dialog) != title { return true.into(); }
@@ -141,6 +157,13 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             }
             probe.response_control = Some(surface);
             probe.observation.expected_content = true;
+        }
+        Step::CopyReplacement { .. } => {
+            let replacement_fields = [PROTECTED_EDIT_EXPECTED, PROTECTED_EDIT_REPLACEMENT].into_iter()
+                .all(|id| unsafe { GetDlgItem(Some(dialog), i32::from(id)) }.ok()
+                    .is_some_and(|field| has_class(field, "Edit") && unsafe { GetWindowTextLengthW(field) } == 0));
+            probe.observation.expected_content = replacement_fields && !probe.observation.password_edit;
+            if !probe.observation.expected_content { return true.into(); }
         }
         Step::Message { expected, button, .. } => {
             // A MessageBox can legitimately reuse a numeric ID from a different template.
@@ -215,7 +238,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 if matches!(action, PasswordAction::Cancel) {
                     IDCANCEL.0
                 } else {
-                    let byte = if matches!(action, PasswordAction::Wrong) { b'b' } else { b'a' };
+                    let byte = if matches!(action, PasswordAction::Wrong | PasswordAction::EditCopy { wrong: true }) {
+                        b'b'
+                    } else {
+                        b'a'
+                    };
                     let mut input = Zeroizing::new([u16::from(byte); 17]);
                     input[16] = 0;
                     driver.valid &= unsafe {
@@ -230,6 +257,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                             driver.valid = false;
                         }
                     }
+                    if matches!(action, PasswordAction::EditCopy { .. }) {
+                        let choice = unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_EDIT_COPY)) }.ok()?;
+                        driver.valid &= has_class(choice, "Button");
+                        unsafe { SendMessageW(choice, BM_SETCHECK, Some(WPARAM(1)), None); }
+                    }
                     IDOK.0
                 }
             }
@@ -239,6 +271,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     fs::rename(&path, &moved).and_then(|()| fs::copy(moved, path)).is_ok()
                 });
                 0
+            }
+            Step::CopyReplacement { expected: None } => IDCANCEL.0,
+            Step::CopyReplacement { expected: Some(expected) } => {
+                for (id, value) in [(PROTECTED_EDIT_EXPECTED, *expected), (PROTECTED_EDIT_REPLACEMENT, "편집 𐐷")] {
+                    let text = Zeroizing::new(value.encode_utf16().chain([0]).collect::<Vec<_>>());
+                    driver.valid &= unsafe { SetDlgItemTextW(dialog, i32::from(id), PCWSTR(text.as_ptr())).is_ok() };
+                }
+                IDOK.0
             }
             Step::Message { button, .. } => *button,
         };
@@ -323,7 +363,21 @@ fn native_protected_selected_page_hwpx() {
     on_worker_desktop("native_protected_selected_page_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "", Some(2)));
 }
 
+#[test]
+fn native_protected_edit_copy_hwp() {
+    on_worker_desktop("native_protected_edit_copy_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true));
+}
+
+#[test]
+fn native_protected_edit_copy_hwpx() {
+    on_worker_desktop("native_protected_edit_copy_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true));
+}
+
 fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>) {
+    exercise_case(format, extension, expected_summary, preview_page, false);
+}
+
+fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, edit_copy: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
     let protected = scratch.path().join(format!("protected.{extension}"));
@@ -339,7 +393,8 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
             paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
             bytes: 0..0,
         },
-        replacement: if preview_page == Some(2) { "첫째본문둘째본문" } else { "보호 미리보기" },
+        replacement: if edit_copy { "보호 미리보기 보호" }
+            else if preview_page == Some(2) { "첫째본문둘째본문" } else { "보호 미리보기" },
     }).unwrap();
     let with_text = if preview_page == Some(2) {
         let split = editor.insert_page_break(with_text, jueony_editor_native::TextPosition {
@@ -388,6 +443,73 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
         let restored = store.read(&draft_id).unwrap().unwrap().restore(&mut restored_editor).unwrap();
         assert_eq!(restored_editor.paragraph(restored, jueony_editor_native::Paragraph { section: 0, index: 0 }).unwrap(), "한");
     };
+
+    if edit_copy {
+        let run = |steps| open_menu(hwnd, protected.clone(), steps, None);
+        let copy_password = || Step::Password(PasswordAction::EditCopy { wrong: false });
+        let replace = || Step::CopyReplacement { expected: Some("미리보기") };
+        let error = |expected| Step::Message { title: "Jueony", expected, button: IDOK.0 };
+        let pick = |path: &std::path::Path, cancel| {
+            PASSWORD_FILTER_EXPECTED.set(Some(format));
+            FORM_SAVE_REQUEST.set(Some((path.to_owned(), cancel)));
+        };
+        let assert_picker_finished = || {
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert!(PASSWORD_FILTER_EXPECTED.take().is_none());
+            assert!(AFTER_PASSWORD_COPY_SELECTION.take().is_none());
+        };
+        let rejected = scratch.path().join(format!("rejected.{extension}"));
+        for steps in [
+            vec![Step::Password(PasswordAction::EditCopy { wrong: true }), error("암호를 확인할 수 없거나")],
+            vec![copy_password(), Step::CopyReplacement { expected: None }],
+            vec![copy_password(), Step::CopyReplacement { expected: Some("보호") }, error("정확히 한 번")],
+        ] {
+            // Leave the actual Shell request queued so an unexpected picker cannot wait on input.
+            pick(&rejected, true);
+            run(steps);
+            assert_eq!(FORM_SAVE_REQUEST.take(), Some((rejected.clone(), true)));
+            assert_eq!(PASSWORD_FILTER_EXPECTED.take(), Some(format));
+            assert!(!rejected.exists());
+            assert_preserved();
+        }
+        pick(&rejected, true);
+        run(vec![copy_password(), replace()]);
+        assert_picker_finished();
+        assert!(!rejected.exists());
+        assert_preserved();
+
+        let saved = scratch.path().join(format!("edited.{extension}"));
+        pick(&saved, false);
+        run(vec![copy_password(), replace()]);
+        assert_picker_finished();
+        let bytes = fs::read(&saved).unwrap();
+        let wire = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+        let page = rhwp_wrap::password_protected_first_page(&bytes, wire, &*password).unwrap();
+        let text: String = page.text.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "보호 편집 𐐷 보호");
+        assert_preserved();
+
+        pick(&rejected, false);
+        let (original_path, moved_path) = (protected.clone(), displaced.clone());
+        AFTER_PASSWORD_COPY_SELECTION.set(Some(Box::new(move || {
+            eprintln!("protected-open stage=copy-save-returned");
+            fs::rename(&original_path, &moved_path)
+                .and_then(|()| fs::copy(&moved_path, &original_path)).unwrap();
+        })));
+        run(vec![copy_password(), replace(), error("선택한 보호 문서가 변경되었습니다")]);
+        assert_picker_finished();
+        assert!(!rejected.exists());
+        assert_eq!(fs::read(displaced).unwrap(), cipher);
+        assert_eq!(fs::read(saved).unwrap(), bytes);
+        assert_preserved();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        return;
+    }
 
     if let Some(number) = preview_page {
         if number == 2 {

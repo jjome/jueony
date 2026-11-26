@@ -50,9 +50,9 @@ pub(crate) const OPEN_PASSWORD: u16 = 114;
 pub(crate) const PROTECTED_PREVIEW_CHOICE: u16 = 115;
 pub(crate) const PROTECTED_PREVIEW_SURFACE: u16 = 116;
 pub(crate) const PROTECTED_PREVIEW_NUMBER: u16 = 117;
-const PROTECTED_EDIT_COPY: u16 = 118;
-const PROTECTED_EDIT_EXPECTED: u16 = 119;
-const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
+pub(crate) const PROTECTED_EDIT_COPY: u16 = 118;
+pub(crate) const PROTECTED_EDIT_EXPECTED: u16 = 119;
+pub(crate) const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
 
 #[cfg(test)]
 thread_local! {

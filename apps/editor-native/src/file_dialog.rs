@@ -291,7 +291,14 @@ pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<
     let dialog = configured_output_dialog(&filters, 1, extension, w!("암호 사본 저장"))?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     modal_test::assert_password_save_filter(&dialog, &filters, extension);
-    show_new_document_dialog(&dialog, owner)
+    let selected = show_new_document_dialog(&dialog, owner)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if selected.is_some() {
+        if let Some(after_selection) = modal_test::AFTER_PASSWORD_COPY_SELECTION.take() {
+            after_selection();
+        }
+    }
+    Ok(selected)
 }
 
 fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

@@ -17,6 +17,7 @@ pub(crate) struct LayoutAuditTarget {
     tab: Option<u64>,
     request: LayoutAuditRequest,
     environment: Option<LayoutAuditEnvironment>,
+    body: Option<jueony_editor_native::TextRange>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -27,6 +28,10 @@ pub(crate) struct LayoutAuditEnvironment {
 }
 
 impl LayoutAuditTarget {
+    pub(crate) fn bind_body(&mut self, body: jueony_editor_native::TextRange) {
+        self.body = Some(body);
+    }
+
     pub(crate) fn bind_environment(&mut self, environment: LayoutAuditEnvironment) {
         self.environment = Some(environment);
     }
@@ -39,6 +44,7 @@ impl LayoutAuditTarget {
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 thread_local! {
     pub(crate) static MODEL_LAYOUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MODEL_LAYOUT_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, PartialEq)]
@@ -100,11 +106,14 @@ impl Preview {
         let prompt = format!(
             "현재 표시 쪽의 표 셀 넘침 경고와 숫자 주소·좌표만 전송합니다. 개선 방향을 줄바꿈 없이 1,024자 이내의 일반 텍스트로 제안하세요. 도구 호출이나 문서 수정은 요청하지 않습니다.\n\n{metadata}"
         );
-        Ok((LayoutAuditTarget { tab, request, environment: None }, prompt))
+        Ok((LayoutAuditTarget { tab, request, environment: None, body: None }, prompt))
     }
 
     pub(crate) fn model_layout_audit_is_current(&self, tab: Option<u64>, target: &LayoutAuditTarget) -> bool {
         target.tab == tab && self.check_layout_audit_request(&target.request).is_ok()
+            && target.body.as_ref().is_none_or(|body| {
+                self.local_read_selection().is_some_and(|(_, current)| &current == body)
+            })
     }
 
     pub(crate) fn capture_agent_layout_audit(&self, pages: Range<u32>) -> Result<LayoutAuditRequest, DocumentError> {

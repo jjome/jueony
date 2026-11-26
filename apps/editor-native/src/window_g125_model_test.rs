@@ -12,6 +12,7 @@ thread_local! {
     static APPROVE: Cell<bool> = const { Cell::new(false) };
     static DIALOGS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static SHOWN_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static BODY_APPROVE: Cell<bool> = const { Cell::new(true) };
 }
 
 fn warning_description(metadata: &Value) -> String {
@@ -26,6 +27,7 @@ unsafe extern "system" fn answer_layout_dialog(owner: HWND, _: u32, _: usize, _:
     let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
     let (confirm, response) = DIALOGS.get();
     let button = match String::from_utf16_lossy(&title[..len]).as_str() {
+        "배치 점검의 선택 본문 읽기 승인" => if BODY_APPROVE.get() { IDOK } else { IDCANCEL },
         "표 넘침 제안 확인" => {
             DIALOGS.set((confirm + 1, response));
             if APPROVE.get() { IDYES } else { IDNO }
@@ -40,6 +42,148 @@ unsafe extern "system" fn answer_layout_dialog(owner: HWND, _: u32, _: usize, _:
         _ => return,
     };
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n031_combined_body_and_layout_requires_exact_dual_approval() {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use crate::preview::agent_layout_audit::{MODEL_LAYOUT_BODY_READS, MODEL_LAYOUT_SCANS};
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentError, DocumentSourceLocation,
+        ReplaceCellText, TableSpanEdit, TextPosition, view_preferences::StoredBodySelection};
+
+    on_test_desktop("N031CombinedObservation", |_| {
+        const BODY: &str = "PRIVATE_LEFT🧩PRIVATE_RIGHT";
+        const RESULT: &str = "승인한 선택 본문과 셀 배치를 확인했습니다.";
+        let scratch = tempfile::tempdir().unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("prompt-only.json");
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+
+        let mut author = jueony_editor_native::open();
+        let at = |index| TextPosition { paragraph: Paragraph { section: 0, index }, byte: 0 };
+        let blank = author.create_document().unwrap();
+        let version = author.paste_body(blank, at(0), at(0), &format!("\n\n{BODY}")).unwrap().version;
+        let version = author.insert_table(version, at(0), 1, 2).unwrap();
+        let after = author.insert_page_break(version, at(1)).unwrap();
+        let mut version = author.insert_table(after.version, after.caret, 1, 2).unwrap();
+        let tables: Vec<_> = (0..8).filter_map(|index| author.tables(version, at(index).paragraph).ok()?.first().copied()).collect();
+        assert_eq!(tables.len(), 2);
+        for table in tables {
+            let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            version = author.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: "한",
+            }).unwrap().version;
+            version = author.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+        }
+        let hwpx = fixture::narrow_one_table(&author.encode_document(version, DocumentFormat::Hwpx).unwrap(), 1);
+        let version = author.open_document(&hwpx).unwrap();
+        let hwp = author.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let paragraph = author.source_locations(version).unwrap().find_map(|location| match location {
+            DocumentSourceLocation::Body(paragraph) if author.paragraph(version, paragraph) == Ok(BODY) => Some(paragraph),
+            _ => None,
+        }).unwrap();
+        let prefix = "PRIVATE_LEFT".len();
+        let at = |byte| TextPosition { paragraph, byte };
+        assert_eq!(author.caret_rect(version, at(prefix)).unwrap().page_index, 1);
+        for (format, extension, original) in [(DocumentFormat::Hwp, "hwp", &hwp), (DocumentFormat::Hwpx, "hwpx", &hwpx)] {
+            let path = scratch.path().join(format!("combined.{extension}"));
+            std::fs::write(&path, original).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let fingerprint = state.preview.borrow().view_source().unwrap().1;
+            let doc = state.preview.borrow().document_version();
+            let select = |end| {
+                let selection = StoredBodySelection::capture(fingerprint, at(prefix), at(end),
+                    |paragraph| author.paragraph(version, paragraph).ok()).unwrap();
+                state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+            };
+            for case in ["body-cancel", "send-cancel", "policy", "selection", "page", "cancel", "fake", "duplicate", "success"] {
+                select(prefix + "🧩".len());
+                assert!(state.preview.borrow().layout_body_selection().is_some(), "{format:?}/{case}");
+                let scans = MODEL_LAYOUT_SCANS.get();
+                let reads = MODEL_LAYOUT_BODY_READS.get();
+                let invoke = || menu(owner, MenuCommand::ModelCombinedLayoutAudit);
+                BODY_APPROVE.set(case != "body-cancel");
+                APPROVE.set(true);
+                DIALOGS.set((0, 0));
+                SHOWN_TEXT.take();
+                let timer = unsafe { SetTimer(Some(owner), 769, 20, Some(answer_layout_dialog)) };
+                assert_ne!(timer, 0);
+                set_institutional_policy_fixture((case == "policy").then(|| policy.clone().into_os_string()));
+                if matches!(case, "body-cancel" | "send-cancel" | "policy") {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
+                    match case {
+                        "body-cancel" => invoke(),
+                        "send-cancel" => decline_network_review(owner, provider, model, invoke),
+                        _ => with_review_driver(owner, provider, Some(model), None, None, invoke),
+                    }
+                    assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    OPENAI_WIRE.take();
+                } else {
+                    let part = json!({"type":"message","role":"assistant","status":"completed",
+                        "content":[{"type":"output_text","text":RESULT}]});
+                    let output = match case {
+                        "fake" => json!([{"type":"function_call","name":"replace_body_text","arguments":"{}"}]),
+                        "duplicate" => json!([part.clone(), part]),
+                        _ => json!([part]),
+                    };
+                    let (release, gate) = mpsc::channel();
+                    let response = json!({"status":"completed","output":output}).to_string().into_bytes();
+                    let (port, wire, server) = openai_server_with_response_gate(response, false, Some(gate));
+                    OPENAI_WIRE.set(Some(port));
+                    with_review_driver(owner, provider, Some(model), None, None, invoke);
+                    let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                    assert!(payload.get("tools").is_none());
+                    let prompt = payload["input"].as_str().unwrap();
+                    assert!(!prompt.contains("PRIVATE_LEFT") && !prompt.contains("PRIVATE_RIGHT"));
+                    let metadata: Value = serde_json::from_str(prompt.split_once("\n\n").unwrap().1).unwrap();
+                    assert_eq!(metadata["selected_body"], "🧩");
+                    assert_eq!(metadata["page_index"], 1);
+                    assert_eq!(metadata["warnings"].as_array().unwrap().len(), 1);
+                    if case == "selection" { select(prefix); }
+                    if case == "page" { menu(owner, MenuCommand::PreviousPage); }
+                    if case == "cancel" { assert!(state.model_session.cancel_request()); }
+                    release.send(()).unwrap();
+                    server.join().unwrap();
+                    wait_for_worker(state);
+                    let id = state.model_session.test_worker().unwrap().id;
+                    unsafe {
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                    }
+                }
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert_eq!(DIALOGS.get(), if case == "success" { (1, 1) } else { (0, 0) });
+                assert_eq!(SHOWN_TEXT.take().as_deref(), (case == "success").then_some(RESULT));
+                assert_eq!(MODEL_LAYOUT_SCANS.get(), scans + 1);
+                assert_eq!(MODEL_LAYOUT_BODY_READS.get(), reads + usize::from(case != "body-cancel"));
+                assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                assert_eq!(state.preview.borrow().document_version(), doc);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&path).unwrap(), *original);
+                eprintln!("{format:?}/{case}: exactly one layout scan, no repeat or edit");
+            }
+            state.close_active_tab(owner);
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
 }
 
 #[test]

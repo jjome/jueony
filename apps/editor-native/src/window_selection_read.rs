@@ -39,6 +39,16 @@ impl WindowState {
         show(hwnd, w!("본문 읽기 제안 재계획"), "공급자가 일시적으로 응답하지 못했습니다 (503). 같은 선택 범위로 한 번만 다시 요청할까요?")
     }
 
+    pub(super) fn approve_layout_body_read(
+        &self, hwnd: HWND,
+    ) -> Option<jueony_editor_native::selection_read::ApprovedSelectionRead> {
+        let (review, description) = self.preview.borrow().review_local_selection_read()?;
+        if description.contains('\0') {
+            return None;
+        }
+        review.respond(show(hwnd, w!("배치 점검의 선택 본문 읽기 승인"), &description))
+    }
+
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

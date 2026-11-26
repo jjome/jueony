@@ -75,6 +75,25 @@ pub(crate) fn restore_history_copy<E>(
     Ok(target.file.path)
 }
 
+/// A selected password-protected input, bound to its original file identity and bytes.
+#[cfg(windows)]
+pub struct ProtectedFileOpen(FileBinding);
+
+#[cfg(windows)]
+impl ProtectedFileOpen {
+    pub(crate) fn prepare(path: PathBuf) -> Result<Option<Self>, FileError> {
+        let (source, bytes) = FileBinding::open_existing(path)?;
+        Ok(rhwp_wrap::is_password_protected(&bytes).then_some(Self(source)))
+    }
+
+    /// Authenticates the same file selected before the password prompt.
+    pub fn authenticate(self, password: &[u8]) -> Result<ProtectedFileReadSession, FileError> {
+        let source = self.0;
+        let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        ProtectedFileReadSession::from_bound(source, &bytes, password)
+    }
+}
+
 /// Authenticated metadata for an exact protected source file.
 ///
 /// This session owns no editing document or plaintext body data.
@@ -87,13 +106,17 @@ pub struct ProtectedFileReadSession {
 #[cfg(windows)]
 impl ProtectedFileReadSession {
     pub(crate) fn open(path: PathBuf, password: &[u8]) -> Result<Self, FileError> {
-        use rhwp_wrap::OpenDocumentError;
         let (source, bytes) = FileBinding::open_existing(path)?;
+        Self::from_bound(source, &bytes, password)
+    }
+
+    fn from_bound(source: FileBinding, bytes: &[u8], password: &[u8]) -> Result<Self, FileError> {
+        use rhwp_wrap::OpenDocumentError;
         let format = match source.format() {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        let page_count = rhwp_wrap::password_protected_page_count(&bytes, format, password)
+        let page_count = rhwp_wrap::password_protected_page_count(bytes, format, password)
             .map_err(|error| match error {
                 OpenDocumentError::ProtectedDocument | OpenDocumentError::OpenFailed =>
                     FileError::Document(DocumentError::ProtectedDocument),

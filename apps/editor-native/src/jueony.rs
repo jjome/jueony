@@ -213,6 +213,14 @@ impl Jueony {
         self.host.open_file(path)
     }
 
+    /// Checks whether a selected file requires a password and preserves the exact input identity.
+    #[cfg(windows)]
+    pub fn prepare_protected_file_open(
+        &self, path: PathBuf,
+    ) -> Result<Option<crate::ProtectedFileOpen>, FileError> {
+        crate::ProtectedFileOpen::prepare(path)
+    }
+
     /// Opens an authenticated protected file in a separate, metadata-only session.
     #[cfg(windows)]
     pub fn open_protected_file(

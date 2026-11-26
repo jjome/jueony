@@ -1309,6 +1309,11 @@ pub fn verify_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<(
     verify_password_protected_copy(bytes, DocumentFormat::Hwpx, password)
 }
 
+/// Detects the password-required parser result for native HWP and HWPX.
+pub fn is_password_protected(bytes: &[u8]) -> bool {
+    rhwp::is_password_protected(bytes)
+}
+
 /// Authenticates a password-protected file and reads only its page count.
 pub fn password_protected_page_count(
     bytes: &[u8], format: DocumentFormat, password: &[u8],

@@ -5446,6 +5446,12 @@ impl Preview {
         self.editor.view_source(self.version)
     }
 
+    pub(crate) fn prepare_protected_file_open(
+        &self, path: PathBuf,
+    ) -> Result<Option<jueony_editor_native::ProtectedFileOpen>, FileError> {
+        self.editor.prepare_protected_file_open(path)
+    }
+
     pub(crate) fn write_password_copy(
         &self, target: PathBuf, password: &[u8], confirmation: &[u8],
     ) -> Result<(), FileError> {

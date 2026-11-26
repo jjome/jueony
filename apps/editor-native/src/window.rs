@@ -4705,10 +4705,40 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
-        if !self.confirm_document_change(hwnd) {
-            return;
+        let protected = self.preview.borrow().prepare_protected_file_open(path.clone());
+        match protected {
+            Ok(Some(selected)) => self.show_protected_file_metadata(hwnd, selected),
+            Ok(None) if self.confirm_document_change(hwnd) => self.open_document_path(hwnd, path),
+            Ok(None) => {}
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
-        self.open_document_path(hwnd, path);
+    }
+
+    fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
+        let password = match crate::model_dialog::collect_open_password(hwnd) {
+            Ok(Some(password)) => password,
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
+        };
+        let session = selected.authenticate(password.as_slice());
+        drop(password);
+        let session = match session {
+            Ok(session) => session,
+            Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
+                return show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let pages = match session.page_count() {
+            Ok(pages) => pages,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let format = match session.format() {
+            jueony_editor_native::DocumentFormat::Hwp => "HWP",
+            jueony_editor_native::DocumentFormat::Hwpx => "HWPX",
+        };
+        let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
+            .encode_utf16().chain([0]).collect();
+        unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
     }
 
     fn open_chat_history(&self, hwnd: HWND) {

@@ -1108,6 +1108,11 @@ pub(super) fn verify_password_protected_copy(
     reopen_password_protected_copy(bytes, format, password).map(|_| ())
 }
 
+pub(super) fn is_password_protected(bytes: &[u8]) -> bool {
+    matches!(detect_format(bytes), FileFormat::Hwp | FileFormat::Hwpx)
+        && matches!(parse_document_with_metadata(bytes), Err(ParseError::EncryptedDocument))
+}
+
 pub(super) fn password_protected_page_count(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<u32, OpenDocumentError> {

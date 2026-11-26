@@ -1238,7 +1238,11 @@ impl WindowState {
                     };
                     let before = active(store);
                     let result = show_workspace_dialog(hwnd, store);
-                    if active(store) != before { self.candidate_workspace_changed(hwnd); }
+                    if active(store) != before {
+                        self.preview.borrow_mut().clear_rectangle_triple_focus();
+                        self.candidate_workspace_changed(hwnd);
+                        invalidate(hwnd);
+                    }
                     result
                 }));
             match result {
@@ -3891,6 +3895,7 @@ impl WindowState {
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
+                    selected_rectangle_triple: preview.rectangle_triple_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
@@ -3959,7 +3964,8 @@ impl WindowState {
         }
         let extend = input.0 & MK_CONTROL != 0;
         let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
-            preview.begin_rectangle_pair_drag(x, y, extend)
+            preview.begin_rectangle_triple_drag(x, y, extend)
+                .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
                 .or_else(|| preview.begin_text_drag(x, y))
         }) else {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {

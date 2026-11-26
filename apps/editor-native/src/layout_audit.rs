@@ -375,7 +375,7 @@ mod tests {
     fn rect(x: f64, y: f64, width: f64, height: f64) -> PageRect { PageRect { x, y, width, height } }
 
     fn empty_page() -> DocumentPage {
-        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
+        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
             table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new() }
     }
 

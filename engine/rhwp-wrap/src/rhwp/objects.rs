@@ -21,6 +21,7 @@ mod rectangle_fragment_probe;
 pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),
     Pair([PageBasicRectangle; 2]),
+    Triple([PageBasicRectangle; 3]),
 }
 
 pub(super) fn preview_basic_rectangles(
@@ -39,6 +40,7 @@ pub(super) fn preview_basic_rectangles(
             }
             Some(BasicRectangles::Pair(pair))
         }
+        [_, _, _] => project_basic_rectangle_triple(core, root, section, clip, &candidates).map(BasicRectangles::Triple),
         _ => None,
     }
 }
@@ -67,7 +69,13 @@ fn basic_rectangle_candidates(root: &RenderNode, page: Rect) -> Option<(usize, R
 
 fn preview_basic_rectangle_triple(core: &DocumentCore, root: &RenderNode) -> Option<[PageBasicRectangle; 3]> {
     let (section, clip, candidates) = basic_rectangle_candidates(root, page_rect(root.bbox))?;
-    let [first, second, third] = candidates.as_slice() else { return None };
+    project_basic_rectangle_triple(core, root, section, clip, &candidates)
+}
+
+fn project_basic_rectangle_triple(
+    core: &DocumentCore, root: &RenderNode, section: usize, clip: Rect, candidates: &[&RenderNode],
+) -> Option<[PageBasicRectangle; 3]> {
+    let [first, second, third] = candidates else { return None };
     let project = |node: &RenderNode| {
         let projected = project_basic_rectangle(core, root, section, node, clip)?;
         let host = body_paragraph(core, projected.owner.anchor)?;
@@ -582,6 +590,7 @@ mod tests {
                 assert_eq!(page.basic_rectangle_pair.is_some(), count == 2, "{format:?}/{count}");
                 let triple = document.basic_rectangle_triple(0).unwrap();
                 assert_eq!(triple.is_some(), count == 3, "{format:?}/{count}");
+                assert_eq!(page.basic_rectangle_triple, triple.map(|result| result.rectangles));
                 assert_eq!(document.basic_rectangle_triple(projection.total_pages), Err(LayoutDocumentError::InvalidPageRange));
                 assert_eq!(document.encode(format).unwrap(), before);
                 let Some(triple) = triple else { continue };

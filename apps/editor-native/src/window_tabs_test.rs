@@ -4666,6 +4666,46 @@ fn native_page_agent_approval_rejects_other_tab_during_review() {
 }
 
 #[test]
+fn n015_rectangle_triple_ctrl_click_tracks_order_without_edit_focus() {
+    on_worker_desktop("n015_rectangle_triple_ctrl_click_tracks_order_without_edit_focus", || {
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/direct-body-rectangle-triple.hwpx")).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, name) in [(DocumentFormat::Hwp, "triple.hwp"), (DocumentFormat::Hwpx, "triple.hwpx")] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let [first, second, third] = state.preview.borrow().page().unwrap().basic_rectangle_triple.unwrap();
+            picture_boundary_click(&window, third.bounds, false);
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [Some(third.owner), None, None]);
+            picture_boundary_click(&window, first.bounds, true);
+            picture_boundary_click(&window, second.bounds, true);
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [
+                Some(third.owner), Some(first.owner), Some(second.owner),
+            ]);
+            assert!(state.visible_selected_rectangle(hwnd, &state.preview.borrow()).is_none());
+            assert_eq!(state.preview.borrow().rectangle_pair_highlights(), [None; 2]);
+            picture_boundary_click(&window, first.bounds, true);
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [Some(third.owner), Some(second.owner), None]);
+            assert!(state.create_document_tab(hwnd, None));
+            state.change_tab_during_test_prompt(hwnd);
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [None; 3]);
+            state.close_active_tab(hwnd);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
 fn n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus() {
     on_worker_desktop("n015_rectangle_pair_ctrl_click_order_reopens_without_single_edit_focus", || {
         use jueony_editor_native::{DocumentFormat, open};

@@ -453,6 +453,7 @@ pub struct DocumentPage {
     /// Paint data only. Selection must also validate the active page, owner, and viewport.
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
+    pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

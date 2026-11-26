@@ -138,7 +138,7 @@ impl Preview {
                 && self.selection.anchor() == Some(hint.anchor)
                 && self.page().is_some_and(|page| page.index == hint.rect.page_index)
                 && self.cell_focus.is_none() && self.cell_view.is_none() && self.merged_cell.is_none()
-                && self.rectangle_focus.is_none() && self.rectangle_pair_focus.is_none()
+                && !self.has_rectangle_focus()
                 && self.picture_focus.is_none() && self.equation_focus.is_none() && self.text_box_focus.is_none()
         })
     }
@@ -244,7 +244,7 @@ impl Preview {
 
     fn body_edge_has_focus(&self) -> bool {
         !(self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
-            || self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some()
+            || self.has_rectangle_focus()
             || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some())
     }
 

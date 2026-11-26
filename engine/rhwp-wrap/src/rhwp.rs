@@ -888,10 +888,11 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let rectangles = include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten();
-        let (basic_rectangle, basic_rectangle_pair) = match rectangles {
-            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None),
-            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair)),
-            None => (None, None),
+        let (basic_rectangle, basic_rectangle_pair, basic_rectangle_triple) = match rectangles {
+            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None, None),
+            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair), None),
+            Some(objects::BasicRectangles::Triple(triple)) => (None, None, Some(triple)),
+            None => (None, None, None),
         };
         let mut page = Page {
             png_background: self.project_png_background(index, &tree.root),
@@ -927,7 +928,7 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
-            basic_rectangle, basic_rectangle_pair,
+            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple,
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);

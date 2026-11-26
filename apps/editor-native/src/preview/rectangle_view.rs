@@ -5,6 +5,54 @@ use jueony_editor_native::view_preferences::{
 use jueony_editor_native::TextPosition;
 
 impl Preview {
+    pub(crate) fn begin_rectangle_triple_drag(
+        &mut self, x: f64, y: f64, extend: bool,
+    ) -> Option<super::TextDrag> {
+        let page = self.page()?;
+        let index = page.index;
+        let rectangles = page.basic_rectangle_triple?;
+        let hit = rectangles.iter().rposition(|rectangle| rectangle.hits(x, y))?;
+        let mut selected = self.rectangle_triple_focus.as_ref()
+            .filter(|(version, page, _)| extend && *version == self.version && *page == index)
+            .map_or_else(Vec::new, |(_, _, selected)| selected.clone());
+        if let Some(position) = selected.iter().position(|&selection| selection == hit) {
+            selected.remove(position);
+        } else {
+            selected.push(hit);
+        }
+        let caret = TextPosition { paragraph: rectangles[hit].owner.anchor, byte: 0 };
+        self.set_pointer_selection(caret, caret)?;
+        if !selected.is_empty() {
+            self.rectangle_triple_focus = Some((self.version, index, selected));
+        }
+        Some(super::TextDrag { version: self.version, anchor: super::PointerPosition::Picture })
+    }
+
+    pub(crate) fn rectangle_triple_highlights(&self) -> [Option<jueony_editor_native::BodyObjectAddress>; 3] {
+        let mut highlights = [None; 3];
+        let Some((version, index, selected)) = &self.rectangle_triple_focus else { return highlights };
+        let Some(rectangles) = self.page().filter(|page| page.index == *index && self.version == *version)
+            .and_then(|page| page.basic_rectangle_triple) else { return highlights };
+        for (slot, &selection) in highlights.iter_mut().zip(selected) {
+            *slot = Some(rectangles[selection].owner);
+        }
+        highlights
+    }
+
+    pub(crate) fn clear_rectangle_triple_focus(&mut self) {
+        self.rectangle_triple_focus = None;
+    }
+
+    pub(crate) fn has_rectangle_focus(&self) -> bool {
+        self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some() || self.has_rectangle_triple_focus()
+    }
+
+    pub(crate) fn has_rectangle_triple_focus(&self) -> bool {
+        self.rectangle_triple_focus.as_ref().is_some_and(|(version, index, _)| {
+            self.version == *version && self.page().is_some_and(|page| page.index == *index)
+        })
+    }
+
     pub(crate) fn capture_rectangle_view(
         &self, fingerprint: CellDocumentFingerprint,
     ) -> Option<StoredRectangleSelection> {

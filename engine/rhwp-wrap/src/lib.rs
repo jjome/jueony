@@ -692,6 +692,7 @@ pub struct Page {
     /// Paint data for one verified, unobscured body rectangle on this page.
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
+    pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -5,7 +5,7 @@ impl Preview {
     pub(crate) fn can_paste_choice(&self) -> bool {
         !self.cell_has_focus() && !self.cell_view_active() && !self.has_body_span()
             && !self.block_selection_active() && self.picture_focus.is_none()
-            && self.rectangle_focus.is_none() && self.rectangle_pair_focus.is_none()
+            && !self.has_rectangle_focus()
             && self.equation_focus.is_none() && self.text_box_focus.is_none() && self.merged_cell.is_none()
             && self.pending_high_surrogate.is_none() && self.selected_bytes().is_ok()
             && self.editor.check_document_edit_policy(self.version).is_ok()

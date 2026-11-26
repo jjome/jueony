@@ -166,6 +166,7 @@ pub struct Preview {
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
+    rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
@@ -357,6 +358,7 @@ impl Preview {
             picture_focus: None,
             equation_focus: None,
             rectangle_pair_focus: None,
+            rectangle_triple_focus: None,
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
@@ -1969,7 +1971,7 @@ impl Preview {
     }
 
     fn unselected_body_page_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
-        if self.block_selection_active() || self.picture_focus.is_some() || (self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some())
+        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
         {
             return Err(DocumentError::InvalidRange);
@@ -1991,7 +1993,7 @@ impl Preview {
             .ok_or(DocumentError::StaleVersion)?;
         if displayed.pictures.len() != 1 || displayed.pictures[0].owner != Some(owner)
             || !displayed.tables.is_empty() || !displayed.text_boxes.is_empty() || !displayed.equations.is_empty()
-            || displayed.basic_rectangle.is_some() || displayed.basic_rectangle_pair.is_some()
+            || displayed.basic_rectangle.is_some() || displayed.basic_rectangle_pair.is_some() || displayed.basic_rectangle_triple.is_some()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -2277,7 +2279,7 @@ impl Preview {
     }
 
     pub(crate) fn agent_body_insert_position(&self) -> Result<(DocumentVersion, TextPosition), AgentEditError> {
-        if self.block_selection_active() || self.picture_focus.is_some() || (self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some())
+        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {
@@ -2860,6 +2862,7 @@ impl Preview {
     pub(crate) fn clear_rectangle_focus(&mut self) {
         self.rectangle_focus = None;
         self.rectangle_pair_focus = None;
+        self.clear_rectangle_triple_focus();
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
@@ -3817,7 +3820,7 @@ impl Preview {
     }
 
     pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
-        if self.block_selection_active() || self.picture_focus.is_some() || (self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some())
+        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {
@@ -4717,7 +4720,7 @@ impl Preview {
             self.apply_edit(result);
             return Ok(());
         }
-        if self.picture_focus.is_some() || (self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some()) || self.text_box_focus.is_some()
+        if self.picture_focus.is_some() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
         {
             return Err(ClipboardError::UnsupportedTarget);
@@ -4856,7 +4859,7 @@ impl Preview {
     }
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
-        if self.has_read_only_body_span() {
+        if self.has_read_only_body_span() || self.has_rectangle_triple_focus() {
             return Err(ClipboardError::UnsupportedTarget);
         }
         if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()

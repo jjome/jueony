@@ -31,8 +31,7 @@ impl Preview {
         self.merged_cell = None;
         self.picture_focus = None;
         self.equation_focus = None;
-        self.rectangle_focus = None;
-        self.rectangle_pair_focus = None;
+        self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.draft_text_box = None;
         self.cell_search = None;

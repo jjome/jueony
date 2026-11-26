@@ -2013,6 +2013,18 @@ fn n014_reverse_selection_in_the_saved_second_text_box_paragraph() {
 #[test]
 fn n014_middle_text_box_selection_reopens_only_for_its_owner() {
     on_caption_desktop("n014_middle_text_box_selection_reopens_only_for_its_owner", || {
+        exercise_three_paragraph_text_box_selection(false);
+    });
+}
+
+#[test]
+fn n014_first_text_box_selection_reopens_only_for_its_owner() {
+    on_caption_desktop("n014_first_text_box_selection_reopens_only_for_its_owner", || {
+        exercise_three_paragraph_text_box_selection(true);
+    });
+}
+
+fn exercise_three_paragraph_text_box_selection(first: bool) {
         use jueony_editor_native::{BodyObjectStory, workspaces::WorkspaceCommand};
         use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
         let root = tempfile::tempdir().unwrap();
@@ -2047,8 +2059,13 @@ fn n014_middle_text_box_selection_reopens_only_for_its_owner() {
         let source = writer.open_document(&fixture).unwrap();
         let before_middle = "가😀다\r\n";
         let acp = before_middle.encode_utf16().count();
-        let reverse = (acp + "나😀".encode_utf16().count(), acp);
-        let byte_reverse = (before_middle.len() + "나😀".len(), before_middle.len());
+        let (reverse, byte_reverse) = if first {
+            (("가😀".encode_utf16().count(), 0), ("가😀".len(), 0))
+        } else {
+            ((acp + "나😀".encode_utf16().count(), acp),
+                (before_middle.len() + "나😀".len(), before_middle.len()))
+        };
+        let cross = (acp + 1, 0);
         let joined = format!("{before_middle}나😀끝\r\n마지막");
 
         for (format, extension, _) in text_box_fixtures() {
@@ -2065,7 +2082,7 @@ fn n014_middle_text_box_selection_reopens_only_for_its_owner() {
             assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
             let owner = select_text_box_item(&window, *target);
             let saved = |window: &Window, address| window.state.open_text_box_selection(true, address, &joined).unwrap().range;
-            assert_eq!(two_paragraph_modal(&window, Some((reverse.0, 0)), true), Some((reverse.0, 0)));
+            assert_eq!(two_paragraph_modal(&window, Some(cross), true), Some(cross));
             assert_eq!(saved(&window, owner), None);
             assert_eq!(two_paragraph_modal(&window, Some(reverse), false), Some(reverse));
             assert_eq!(saved(&window, owner), None);
@@ -2091,7 +2108,6 @@ fn n014_middle_text_box_selection_reopens_only_for_its_owner() {
             }
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
-    });
 }
 
 fn two_paragraph_modal(window: &Window, input: Option<(usize, usize)>, accept: bool) -> Option<(usize, usize)> {

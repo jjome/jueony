@@ -16,10 +16,32 @@ pub struct TextBoxView {
 }
 
 impl TextBoxView {
+    /// Validates a directed selection in the read-only two- or three-paragraph projection.
+    pub fn paragraph_range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        let (anchor, focus) = range;
+        if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
+            return false;
+        }
+        let Some((first, tail)) = text.split_once("\r\n") else { return false };
+        let middle = first.len() + 2;
+        let Some((second, third)) = tail.split_once("\r\n") else {
+            return anchor != first.len() + 1 && focus != first.len() + 1;
+        };
+        if first.is_empty() || second.is_empty() || third.is_empty() || third.contains("\r\n") {
+            return false;
+        }
+        let first_range = 0..=first.len();
+        let middle_range = middle..=middle + second.len();
+        [first_range, middle_range].into_iter().any(|paragraph| {
+            paragraph.contains(&anchor) && paragraph.contains(&focus)
+        })
+    }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),
     ) -> Option<Self> {
-        if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1) {
+        if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
+            || (text.contains("\r\n") && !Self::paragraph_range_is_valid(text, range))
+        {
             return None;
         }
         Some(Self {
@@ -124,6 +146,61 @@ impl ViewPreferencesStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textbox_paragraph_view_preserves_schema_one_and_rejects_mixed_contexts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "문단 보기" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let path = root.path().join("text-box.hwpx");
+        std::fs::write(&path, b"original").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(b"original").unwrap();
+        let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 };
+        let two = "가😀다\r\n나";
+        let three = "가😀다\r\n나😀끝\r\n마지막";
+        let legacy_range = (two.len(), 3);
+        let legacy = serde_json::json!({
+            "schema": 1,
+            "selection": {
+                "fingerprint": fingerprint,
+                "text": DocumentContentFingerprint::of(two.as_bytes()),
+                "section": 0, "paragraph": 0, "control": 2,
+                "anchor": legacy_range.0, "focus": legacy_range.1
+            }
+        });
+        let snapshot_file = store.text_box_selection_path(true);
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        std::fs::write(&snapshot_file, &bytes).unwrap();
+        let previous = store.load_text_box_selection(true).unwrap();
+        let selected = previous.selection.unwrap();
+        assert_eq!(selected.restore(fingerprint, owner, two), Some(legacy_range));
+        assert_eq!(selected.restore(fingerprint, owner, three), None);
+        assert_eq!(std::fs::read(&snapshot_file).unwrap(), bytes);
+
+        let first = (7, 0);
+        let middle_start = "가😀다\r\n".len();
+        let middle = (middle_start + "나😀".len(), middle_start);
+        let third_start = "가😀다\r\n나😀끝\r\n".len();
+        for range in [(middle.0, first.1), (third_start, third_start), (4, 0), (middle_start - 1, 0)] {
+            assert!(TextBoxView::capture(fingerprint, owner, three, range).is_none(), "{range:?}");
+        }
+        assert!(TextBoxView::capture(fingerprint, owner, three, middle).is_some());
+        let first_view = TextBoxView::capture(fingerprint, owner, three, first).unwrap();
+        store.save_text_box_selection(true, &previous, first_view).unwrap();
+        let published: serde_json::Value = serde_json::from_slice(&std::fs::read(&snapshot_file).unwrap()).unwrap();
+        assert_eq!(published["schema"], serde_json::json!(1));
+        let saved = store.load_text_box_selection(true).unwrap().selection.unwrap();
+        assert_eq!(saved.restore(fingerprint, owner, three), Some(first));
+        assert_eq!(saved.restore(fingerprint, owner, two), None);
+        assert_eq!(saved.restore(fingerprint, BodyObjectAddress { control: 3, ..owner }, three), None);
+        std::fs::write(&path, b"changed").unwrap();
+        let changed = store.cell_document_fingerprint(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.restore(changed, owner, three), None);
+        assert_eq!(std::fs::read(path).unwrap(), b"changed");
+        assert!(store.load_text_box_view().unwrap().selection.is_none());
+    }
 
     #[test]
     fn textbox_view_uses_exact_owner_text_file_and_workspace() {

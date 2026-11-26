@@ -123,19 +123,12 @@ pub(crate) fn edit_text_box(
 pub(crate) fn view_text_box_paragraph_selection(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
-    let Some((first, tail)) = text.split_once("\r\n") else { return Err(StoryDialogError::InvalidText) };
-    let start = first.len() + 2;
-    let (lines, middle) = match tail.split_once("\r\n") {
-        None => (2, None),
-        Some((second, third)) if !second.is_empty() && !third.contains("\r\n") => {
-            (3, Some(start..=start + second.len()))
-        }
-        _ => return Err(StoryDialogError::InvalidText),
-    };
-    let valid = |(anchor, focus): (usize, usize)| [anchor, focus].into_iter().all(|at| {
-        text.is_char_boundary(at) && at != first.len() + 1
-            && middle.as_ref().is_none_or(|range| range.contains(&at))
-    });
+    use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
+    if !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let lines = if text.splitn(3, "\r\n").count() == 3 { 3 } else { 2 };
+    let valid = |range| TextBoxView::paragraph_range_is_valid(text, range);
     let (confirmed, units) = show_native_text(
         owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, initial.filter(|&range| valid(range)), SelectionCapture::Paragraphs(lines), None, true,

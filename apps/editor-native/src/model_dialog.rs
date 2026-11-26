@@ -222,6 +222,13 @@ pub(crate) fn confirm_cell_macro_edit(
     confirm_text_change(owner, "표 셀 반복 치환 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_section_tabs_macro(
+    owner: HWND, section: usize, before: jueony_editor_native::PageLength, after: jueony_editor_native::PageLength,
+) -> Result<bool, ModelDialogError> {
+    let describe = |spacing: jueony_editor_native::PageLength| format!("구역 {} · 기본 탭 간격 {} HWPUNIT", section + 1, spacing.0);
+    confirm_text_change(owner, "구역 기본 탭 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_section_macro_edit(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange,
 ) -> Result<bool, ModelDialogError> {

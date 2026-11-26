@@ -56,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -2765,5 +2765,166 @@ fn section_background_recording_rolls_back_when_publication_fails() {
             assert_eq!(current().1, before.1);
             set_macro_test_input(None);
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn section_default_tabs_macro_records_replays_and_rolls_back() {
+    use jueony_editor_native::{PageLength, TextPosition,
+        workspaces::{FolderRelativePath, WorkspaceMutations}};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+
+    on_test_desktop("SectionTabsMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records_dir = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&records_dir).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let current = || window.state.preview.borrow().current_section_tabs().unwrap();
+        let undo = || window.state.preview.borrow_mut().restore_history(false);
+        let run = |record, input: Option<&str>, approval: Option<bool>| {
+            set_macro_test_input(input);
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 668 } else { 669 })]);
+            if record { steps.push_back(("구역 기본 탭 간격", IDOK.0 as usize)); }
+            if let Some(allowed) = approval {
+                steps.push_back(("구역 기본 탭 기록 확인", if allowed { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let other = Paragraph { section: 1, index: 0 };
+        let at = TextPosition { paragraph: first, byte: "가\t".len() };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext }).unwrap() else { panic!("workspace creation") };
+            let root = scratch.path().join(ext);
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let name = "기본 탭";
+            store.save(workspace, name, "원본", "변경").unwrap();
+            let source = root.join(format!("tabs-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let original = editor.open_document(&bytes).unwrap();
+            let original_layout = editor.page_layout(original, 0..2).unwrap();
+            let original_x = editor.caret_rect(original, at).unwrap().x;
+            let neighbor = editor.section_default_tab_spacing(original, 1).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let before = current();
+            assert_eq!(before.1, 0);
+            let goal = PageLength(6500);
+            let first_selection = {
+                let preview = window.state.preview.borrow();
+                let fingerprint = preview.view_source().unwrap().1;
+                (fingerprint, preview.capture_view_selection(fingerprint).unwrap())
+            };
+            let second = TextPosition { paragraph: other, byte: 0 };
+            let second_selection = jueony_editor_native::view_preferences::StoredBodySelection::capture(
+                first_selection.0, second, second, |paragraph| editor.paragraph(original, paragraph).ok(),
+            ).unwrap();
+
+            run(true, Some(&before.2.0.to_string()), None);
+            run(true, Some("6500"), Some(false));
+            assert_eq!(current(), before);
+
+            let owner = window.hwnd;
+            let fingerprint = first_selection.0;
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                let mut preview = state.preview.borrow_mut();
+                preview.restore_view_selection(fingerprint, second_selection);
+                assert_eq!(preview.current_section_tabs().unwrap().1, 1);
+            })));
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current().1, 1);
+            window.state.preview.borrow_mut().restore_view_selection(first_selection.0, first_selection.1);
+            assert_eq!(current(), before);
+
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current(), before);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("original"), &source).unwrap();
+
+            let profile = profiles.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            })));
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current(), before);
+            workspaces = WorkspaceStore::open(&profiles).unwrap();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+            let workspace_root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+            let protect = || WorkspaceMutations::for_workspace(&workspace_root, &profiles, workspace).unwrap();
+            let (path, directory) = (workspace_root.clone(), profiles.clone());
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceMutations::for_workspace(&path, &directory, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), true).unwrap();
+            })));
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current(), before);
+            protect().protect_directory(&FolderRelativePath::root(), false).unwrap();
+
+            let service = std::rc::Rc::new(window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
+            let during_review = service.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || assert!(during_review.start().unwrap()))));
+            run(true, Some("6500"), Some(true));
+            assert!(window.state.tsf_is_composing());
+            service.end().unwrap();
+            assert_eq!(current(), before);
+
+            let gate = records_dir.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+            run(true, Some("6500"), Some(true));
+            drop(blocker);
+            assert_eq!(current(), before);
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+            undo();
+            assert_eq!(current(), before);
+
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current().0.revision, before.0.revision + 1);
+            assert_eq!(current().2, goal);
+            let records = records_dir.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let published = std::fs::read(&records).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 21);
+            let output = scratch.path().join(format!("tabs-approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.section_default_tab_spacing(reopened, 0), Ok(goal));
+            assert_eq!(editor.section_default_tab_spacing(reopened, 1), Ok(neighbor));
+            assert_eq!(editor.paragraph_tabs(reopened, other), editor.paragraph_tabs(original, other));
+            assert_eq!(editor.page_layout(reopened, 0..2).unwrap().pages[1], original_layout.pages[1]);
+            assert!(editor.caret_rect(reopened, at).unwrap().x > original_x + 20.0);
+            for paragraph in [first, other] {
+                assert_eq!(editor.paragraph(reopened, paragraph), editor.paragraph(original, paragraph));
+            }
+            undo();
+            assert_eq!(current().2, before.2);
+            let undone = current();
+            undo();
+            assert_eq!(current(), undone);
+
+            run(true, Some("6500"), Some(true));
+            assert_eq!(current().2, goal);
+            assert_eq!(std::fs::read(&records).unwrap(), published);
+            undo();
+            run(false, None, Some(true));
+            assert_eq!(current().2, goal);
+            assert_eq!(std::fs::read(&records).unwrap(), published);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+        set_macro_test_input(None);
     });
 }

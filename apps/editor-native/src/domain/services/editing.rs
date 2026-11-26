@@ -2029,6 +2029,13 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_default_tab_spacing(&document.document, section)
     }
 
+    pub(crate) fn set_section_default_tab_spacing_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        spacing: crate::PageLength, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| engine.set_section_default_tab_spacing(doc, section, spacing), publish)
+    }
+
     pub(crate) fn set_section_default_tab_spacing(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

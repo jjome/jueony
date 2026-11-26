@@ -2114,6 +2114,13 @@ impl Jueony {
     }
 
     /// Changes the default tab interval in one undoable edit.
+    pub(crate) fn set_section_default_tab_spacing_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_default_tab_spacing_with_recording(version, section, spacing, publish)
+    }
+
     pub fn set_section_default_tab_spacing(
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

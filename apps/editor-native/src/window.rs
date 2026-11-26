@@ -5463,6 +5463,54 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "배경을 바꾸고 업무에 기록했습니다." } else { "구역 배경 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecordSectionTabs(index) | MacroLibraryAction::RunSectionTabs(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordSectionTabs(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
+                    let captured = self.preview.borrow().current_section_tabs()
+                        .map_err(|_| "현재 구역의 기본 탭 간격을 읽을 수 없습니다.")?;
+                    let request = if record {
+                        let Some(input) = crate::story_dialog::edit_single_line(hwnd, "구역 기본 탭 간격",
+                            "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string())? else { return Ok(None) };
+                        let spacing = input.trim().parse::<u32>().ok().filter(|value| (10..=999_900).contains(value))
+                            .ok_or("탭 간격을 10–999900 사이의 정수로 입력하세요.")?;
+                        let spacing = jueony_editor_native::PageLength(spacing);
+                        if spacing == captured.2 {
+                            return Ok(Some("구역 기본 탭 간격을 유지했습니다."));
+                        }
+                        Ok(spacing)
+                    } else {
+                        Err(saved.as_ref().ok_or("이 정의에 저장된 구역 기본 탭 기록이 없습니다.")?)
+                    };
+                    let proposal = self.preview.borrow().preview_section_tabs_macro(captured, request)
+                        .map_err(|_| "현재 구역 및 기존 기본 탭 간격을 확인하세요.")?;
+                    let (before, after) = proposal.review();
+                    if !crate::model_dialog::confirm_section_tabs_macro(hwnd, captured.1, before, after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("구역이나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.save_reviewed_recording(definition, saved.as_ref(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_section_tabs_macro(captured, proposal.approve(), publish)
+                        .map_err(|_| "승인한 기본 탭 간격을 적용하지 못했습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 기본 탭 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "기본 탭 간격을 바꾸고 업무에 기록했습니다." } else { "기본 탭 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordSection(index) | MacroLibraryAction::RunSection(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

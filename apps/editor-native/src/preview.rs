@@ -732,6 +732,40 @@ impl Preview {
         Ok((self.version, section, self.editor.section_default_tab_spacing(self.version, section)?))
     }
 
+    pub(crate) fn preview_section_tabs_macro(
+        &self, captured: (DocumentVersion, usize, PageLength), request: Result<PageLength, &DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionTabsProposal, ReplayError> {
+        if self.current_section_tabs().ok() != Some(captured) {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        match request {
+            Ok(spacing) => jueony_editor_native::macro_replay::SectionTabsProposal::preview(&self.editor, captured.0, captured.1, spacing),
+            Err(recipe) => recipe.preview_recorded_section_tabs(&self.editor, captured.0, captured.1),
+        }
+    }
+
+    pub(crate) fn apply_section_tabs_macro<P>(
+        &mut self, captured: (DocumentVersion, usize, PageLength),
+        approved: jueony_editor_native::macro_replay::ApprovedSectionTabs,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
+        if self.current_section_tabs().ok() != Some(captured) || approved.section() != captured.1 {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        let updated = match publish {
+            Some(publish) => match approved.record(&mut self.editor, captured.0, publish)? {
+                Ok(version) => version,
+                Err(error) => return Ok(Err(error)),
+            },
+            None => approved.apply(&mut self.editor, captured.0)?,
+        };
+        if updated != captured.0 {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(Ok(()))
+    }
+
     pub(crate) fn apply_section_tabs(
         &mut self, captured: (DocumentVersion, usize, PageLength), spacing: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

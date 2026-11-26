@@ -1,0 +1,95 @@
+use super::{BTreeMap, Command, DocumentMacro, ReplayError, check_approval, document_error};
+use crate::{DocumentVersion, Jueony, PageLength};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct SectionTabsChange {
+    section: usize,
+    before: PageLength,
+    after: PageLength,
+}
+
+impl SectionTabsChange {
+    pub(super) fn valid(self) -> bool {
+        self.before != self.after && (10..=999_900).contains(&self.after.0)
+    }
+}
+
+pub struct SectionTabsProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: SectionTabsChange,
+}
+
+impl SectionTabsProposal {
+    pub fn preview(editor: &Jueony, version: DocumentVersion, section: usize, after: PageLength) -> Result<Self, ReplayError> {
+        let before = editor.section_default_tab_spacing(version, section)
+            .map_err(document_error).map_err(ReplayError::Recipe)?;
+        let change = SectionTabsChange { section, before, after };
+        if !change.valid() {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        Ok(Self { owner: editor.host_identity(), version, change })
+    }
+
+    pub fn review(&self) -> (PageLength, PageLength) {
+        (self.change.before, self.change.after)
+    }
+
+    pub fn approve(self) -> ApprovedSectionTabs {
+        ApprovedSectionTabs(self)
+    }
+}
+
+pub struct ApprovedSectionTabs(SectionTabsProposal);
+
+impl ApprovedSectionTabs {
+    pub fn section(&self) -> usize {
+        self.0.change.section
+    }
+
+    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let change = self.0.change;
+        if editor.section_default_tab_spacing(version, change.section)
+            .map_err(document_error).map_err(ReplayError::Recipe)? != change.before
+        {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        Ok(())
+    }
+
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version)?;
+        let change = self.0.change;
+        editor.set_section_default_tab_spacing(version, change.section, change.after)
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        self.check(editor, version)?;
+        let change = self.0.change;
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetSectionTabs(change)] };
+        editor.set_section_default_tab_spacing_with_recording(version, change.section, change.after, || publish(&recipe))
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+impl DocumentMacro {
+    pub fn preview_recorded_section_tabs(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<SectionTabsProposal, ReplayError> {
+        let [Command::SetSectionTabs(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionTabs);
+        };
+        let proposal = SectionTabsProposal::preview(editor, version, section, change.after)?;
+        if !self.variables.is_empty() || proposal.change != *change {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        Ok(proposal)
+    }
+}

@@ -1689,6 +1689,14 @@ impl Host {
         self.editing.set_section_page_border_policy(document, version, section, settings)
     }
 
+    pub(crate) fn set_section_default_tab_spacing_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_default_tab_spacing_with_recording(doc, version, section, spacing, publish)
+    }
+
     pub(crate) fn set_section_default_tab_spacing(
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

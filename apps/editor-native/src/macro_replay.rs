@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[path = "section_tabs_recording.rs"]
+mod section_tabs_recording;
+pub use section_tabs_recording::{ApprovedSectionTabs, SectionTabsProposal};
+use section_tabs_recording::SectionTabsChange;
 #[path = "cell_bold_recording.rs"]
 mod cell_bold_recording;
 pub use cell_bold_recording::{ApprovedCellBold, CellBoldProposal};
@@ -38,6 +42,7 @@ pub enum ReplayError {
     ChangedSectionPageSetup,
     ChangedSectionBackground,
     ChangedMasterPosition,
+    ChangedSectionTabs,
     ChangedAlignmentTarget,
     ChangedParagraphStyle,
     InvalidTableSize,
@@ -72,6 +77,7 @@ enum Command {
     },
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
+    SetSectionTabs(SectionTabsChange),
     SetSectionBackground(SectionBackgroundChange),
     SetMasterPosition(MasterPositionChange),
     CenterParagraph(CenterParagraphRecipe),
@@ -1246,6 +1252,7 @@ impl DocumentMacro {
         self.commands.iter().map(|command| match command {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
+            Command::SetSectionTabs(_) => 21,
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
@@ -1349,6 +1356,7 @@ impl DocumentMacro {
                         .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
+                Command::SetSectionTabs(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
@@ -1428,6 +1436,7 @@ impl DocumentMacro {
                         .map_err(ReplayError::Recipe)?.version
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
+                Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,

@@ -88,9 +88,13 @@ impl Reviewed {
 
     pub fn paragraph_count(&self) -> usize { self.paragraphs.len() }
 
-    pub fn losses(&self) -> Vec<String> {
-        let generic = if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES };
-        let mut losses: Vec<_> = generic.iter().map(|loss| (*loss).to_owned()).collect();
+    pub fn losses(&self) -> &'static [&'static str] {
+        if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES }
+    }
+
+    /// Review notices for this source, including any detected numbering loss.
+    pub fn detailed_losses(&self) -> Vec<String> {
+        let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
         if self.numbered_body_paragraphs > 0 {
             losses.push(format!(
                 "Explicit list numbering on {} top-level body paragraph(s) will be omitted; paragraph text remains.",
@@ -104,7 +108,7 @@ impl Reviewed {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
             "paragraph_count": self.paragraphs.len(), "explicitly_numbered_body_paragraphs": self.numbered_body_paragraphs,
-            "losses": self.losses(),
+            "losses": self.detailed_losses(),
         })
     }
 }
@@ -325,7 +329,9 @@ fn reports_only_explicit_nonzero_top_level_list_ids() {
         hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1,
     };
     assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
-    assert!(review.losses().iter().any(|loss| loss.contains("on 1 top-level")));
+    let generic: &'static [&'static str] = review.losses();
+    assert_eq!(generic, TEXT_LOSSES);
+    assert!(review.detailed_losses().iter().any(|loss| loss.contains("on 1 top-level")));
     review.numbered_body_paragraphs = 0;
-    assert_eq!(review.losses().len(), TEXT_LOSSES.len());
+    assert_eq!(review.detailed_losses(), TEXT_LOSSES);
 }

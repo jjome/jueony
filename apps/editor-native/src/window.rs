@@ -4438,7 +4438,7 @@ impl WindowState {
             let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
                 return Ok(None);
             };
-            let losses = review.losses().join("\n");
+            let losses = review.detailed_losses().join("\n");
             let message = format!(
                 "원본: {}\n새 HWPX 사본: {}\n본문 문단: {}\n원본 SHA-256: {}\n\n{}\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
                 source.display(), target.display(), review.paragraph_count(), review.source_hash(), losses,

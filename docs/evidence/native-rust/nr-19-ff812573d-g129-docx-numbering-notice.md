@@ -11,3 +11,9 @@
 70fe7d0a7의 번호 감지 함수, Reviewed::losses/report 및 기존 표적을 그대로 추출해 기존 Windows GNU roxmltree·serde_json 캐시로 소형 하네스만 링크했다. reports_only_explicit_nonzero_top_level_list_ids가 통과했다. 두 번째 표적은 실제 합성 numbered.docx에서 word/document.xml을 읽어 같은 함수에 전달했다. 결과 JSON의 본문 2개, 명시 번호 1개와 새 번호 손실 고지 문구를 단언했다. 두 표적 모두 통과했다.
 
 작업트리 build/g129-loss-ff812573d의 numbering-review-harness.rs, numbered.xml 및 numbering-review-test.log가 원시 근거다. 재실행은 numbering-review-harness.exe --test-threads=1 --nocapture. 로그 SHA-256 6a677940cc604efdd690dfaae3020b25280bf72f2658aa9a8dc722f333b5c320. 하네스는 합성 XML에서 Reviewed 값을 직접 조립했다. 정규 Reviewed::load, 새 CLI 바이너리와 GUI는 링크하거나 실행하지 않았다.
+
+## 공개 API 호환성 및 실제 로드
+
+Reviewed::losses는 기존 &'static [&'static str]와 일반 고지를 복원했다. 상세 고지는 detailed_losses에서 제공하며 GUI 검토 창과 report만 사용한다. 공개 API 반환 타입과 일반 고지를 단언하도록 목록 표적을 갱신했다.
+
+기존 Windows GNU ZIP·roxmltree·SHA·JSON 캐시에 실제 Reviewed::load와 Word XML 읽기 소스를 포함한 소형 하네스를 링크했다. 기존 합성 numbered.docx ZIP을 실제로 열고 검토 해시, 본문 2개, 번호 1개, 상세 JSON 및 원본 바이트 불변을 확인했다. 갱신한 목록 표적과 실제 로드 표적 모두 통과했다. 하네스와 로그는 build/g129-loss-ff812573d의 numbering-public-api-harness.rs와 numbering-public-api-test.log다. 실행은 numbering-public-api-harness.exe --test-threads=1 --nocapture. 로그 SHA-256 8b63919e3a193aefeadb4d413ec01ec33bb2c98e2b2b007edbe6f505a340143a. 정규 CLI·GUI 전체 링크 및 실제 창 실행은 미실행이다.

@@ -1,4 +1,4 @@
-use crate::{CharacterFormat, DocumentError, FileError, FontWeight, FormatBodyText};
+use crate::{CharacterFormat, DocumentError, FileError, FontSlant, FontWeight, FormatBodyText};
 use crate::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, ReplaceText, TextPosition, TextRange, open};
 use crate::temporary_references::{extract_paragraphs, with_docx_body};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,7 +57,7 @@ pub struct Reviewed {
     table: Option<PlainTable>,
     numbered_body_paragraphs: usize,
     numbering: Option<NumberingPlan>,
-    direct_bold: Vec<std::ops::Range<usize>>,
+    direct_formats: Vec<(std::ops::Range<usize>, CharacterFormat)>,
 }
 
 enum NumberingPlan {
@@ -69,7 +69,7 @@ impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let (mut paragraphs, table, numbered_body_paragraphs, mut numbering, direct_bold) = with_docx_body(&bytes, |body, ns| {
+        let (mut paragraphs, table, numbered_body_paragraphs, mut numbering, direct_formats) = with_docx_body(&bytes, |body, ns| {
             let paragraphs = extract_paragraphs(body, ns)?;
             let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
                 plain_table(body, ns, paragraphs.len())
@@ -78,11 +78,11 @@ impl Reviewed {
             };
             let prefix = ((1..=MAX_PARAGRAPHS).contains(&paragraphs.len()) && paragraphs.iter().all(|text| !text.trim().is_empty()))
                 .then(|| numbering_plan(&bytes, body, ns, paragraphs.len())).flatten();
-            let direct_bold = match paragraphs.as_slice() {
-                [text] if text.chars().count() <= 256 => direct_bold_ranges(body, ns, text).unwrap_or_default(),
+            let direct_formats = match paragraphs.as_slice() {
+                [text] if text.chars().count() <= 256 => direct_format_ranges(body, ns, text).unwrap_or_default(),
                 _ => Vec::new(),
             };
-            Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix, direct_bold))
+            Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix, direct_formats))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
         if let Some(NumberingPlan::Nested(labels)) = &numbering {
@@ -114,7 +114,7 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, numbering, direct_bold })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, numbering, direct_formats })
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
@@ -145,15 +145,26 @@ impl Reviewed {
                 self.numbered_body_paragraphs,
             ));
         }
-        if !self.direct_bold.is_empty() {
-            let notice = if self.direct_bold.as_slice() == [0..self.paragraphs[0].len()] {
+        if self.has_direct_bold() {
+            let notice = if self.direct_formats.len() == 1 && self.direct_formats[0].0 == (0..self.paragraphs[0].len()) {
                 "Explicit bold on the entire body run is retained; other formatting is omitted."
             } else {
                 "Explicit bold on supported body runs is retained; other formatting is omitted."
             };
             losses.push(notice.to_owned());
         }
+        if self.has_direct_italic() {
+            losses.push("Explicit italic on supported body runs is retained; other formatting is omitted.".to_owned());
+        }
         losses
+    }
+
+    fn has_direct_bold(&self) -> bool {
+        self.direct_formats.iter().any(|(_, format)| format.weight == Some(FontWeight::Bold))
+    }
+
+    fn has_direct_italic(&self) -> bool {
+        self.direct_formats.iter().any(|(_, format)| format.slant == Some(FontSlant::Italic))
     }
 
     pub fn report(&self) -> Value {
@@ -161,7 +172,8 @@ impl Reviewed {
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
             "paragraph_count": self.paragraphs.len(), "explicitly_numbered_body_paragraphs": self.numbered_body_paragraphs,
             "preserved_decimal_prefix": match self.numbering { Some(NumberingPlan::Flat(start)) => Some(start), _ => None },
-            "preserved_direct_bold": !self.direct_bold.is_empty(),
+            "preserved_direct_bold": self.has_direct_bold(),
+            "preserved_direct_italic": self.has_direct_italic(),
             "losses": self.detailed_losses(),
         })
     }
@@ -282,24 +294,34 @@ fn nested_labels(levels: &[u8], parent_start: u32, child_start: u32) -> Option<V
     }).collect()
 }
 
-fn direct_bold_ranges(body: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+fn direct_format_ranges(body: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<(std::ops::Range<usize>, CharacterFormat)>> {
     let paragraph = exact_children(body, ns, &["p"], &["sectPr"])?[0];
     let mut rest = text;
     let mut ranges = Vec::new();
     for run in paragraph.children().filter(roxmltree::Node::is_element) {
         if !run.has_tag_name((ns, "r")) { return None; }
-        let (node, bold) = if let Some(fields) = exact_children(run, ns, &["t"], &[]) {
-            (fields[0], false)
+        let (node, format) = if let Some(fields) = exact_children(run, ns, &["t"], &[]) {
+            (fields[0], CharacterFormat::default())
         } else {
             let fields = exact_children(run, ns, &["rPr", "t"], &[])?;
-            let style = exact_children(fields[0], ns, &["b"], &[])?[0];
-            if style.children().any(|node| node.is_element())
-                || !style.attributes().all(|attribute| attribute.namespace() == Some(ns) && attribute.name() == "val")
-                || !matches!(style.attribute((ns, "val")), None | Some("1" | "true"))
-            {
-                return None;
+            let mut format = CharacterFormat::default();
+            for style in fields[0].children().filter(roxmltree::Node::is_element) {
+                if style.children().any(|node| node.is_element())
+                    || !style.attributes().all(|attribute| attribute.namespace() == Some(ns) && attribute.name() == "val")
+                    || !matches!(style.attribute((ns, "val")), None | Some("1" | "true"))
+                {
+                    return None;
+                }
+                if style.has_tag_name((ns, "b")) && format.weight.is_none() {
+                    format.weight = Some(FontWeight::Bold);
+                } else if style.has_tag_name((ns, "i")) && format.slant.is_none() {
+                    format.slant = Some(FontSlant::Italic);
+                } else {
+                    return None;
+                }
             }
-            (fields[1], true)
+            if format == CharacterFormat::default() { return None; }
+            (fields[1], format)
         };
         if node.children().any(|node| node.is_element()) { return None; }
         let start = text.len() - rest.len();
@@ -307,7 +329,7 @@ fn direct_bold_ranges(body: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Op
             rest = rest.strip_prefix(fragment)?;
         }
         let end = text.len() - rest.len();
-        if bold && start != end { ranges.push(start..end); }
+        if format != CharacterFormat::default() && start != end { ranges.push((start..end, format)); }
     }
     rest.is_empty().then_some(ranges)
 }
@@ -522,16 +544,16 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
         }).map_err(DocxCopyError::Edit)?;
         position.byte = text.len();
     }
-    if !reviewed.direct_bold.is_empty() {
+    if !reviewed.direct_formats.is_empty() {
         let stored = editor.paragraph(version, position.paragraph).map_err(DocxCopyError::Edit)?;
         if stored != reviewed.paragraphs[0] {
             return Err(DocxCopyError::Import("The saved body differs from the approved formatting ranges."));
         }
-        for bytes in &reviewed.direct_bold {
+        for (bytes, format) in &reviewed.direct_formats {
             version = editor.set_body_character_format(FormatBodyText {
                 version,
                 range: TextRange { paragraph: position.paragraph, bytes: bytes.clone() },
-                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+                format: *format,
             }).map_err(DocxCopyError::Edit)?;
         }
     }
@@ -551,7 +573,7 @@ fn reports_only_explicit_nonzero_top_level_list_ids() {
         </w:body>"#).unwrap();
     assert_eq!(numbered_body_paragraphs(xml.root_element(), "urn:word"), 1);
     let mut review = Reviewed {
-        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, numbering: None, direct_bold: Vec::new(),
+        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, numbering: None, direct_formats: Vec::new(),
     };
     assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
     let generic: &'static [&'static str] = review.losses();

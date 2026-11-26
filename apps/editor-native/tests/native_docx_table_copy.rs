@@ -326,8 +326,8 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
 }
 
 #[test]
-fn direct_bold_runs_reopen_without_changing_text_or_approval() {
-    use jueony_editor_native::{FontWeight, TextPosition};
+fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
+    use jueony_editor_native::{FontSlant, FontWeight, TextPosition};
 
     let scratch = tempfile::tempdir().unwrap();
     use FontWeight::{Bold, Regular};
@@ -335,10 +335,14 @@ fn direct_bold_runs_reopen_without_changing_text_or_approval() {
     for (name, runs, text, expected) in [
         ("bold", run("<w:rPr><w:b/></w:rPr>", "가😀나"), "가😀나", &[Bold, Bold, Bold][..]),
         ("disabled", run(r#"<w:rPr><w:b w:val="0"/></w:rPr>"#, "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
-        ("mixed", run("<w:rPr><w:b/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
+        ("combined", run("<w:rPr><w:b/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Bold, Bold, Bold][..]),
+        ("italic-range", [run("", "가"), run(r#"<w:rPr><w:i w:val="true"/></w:rPr>"#, "😀나"), run("", "다")].concat(),
+            "가😀나다", &[Regular, Regular, Regular, Regular][..]),
+        ("duplicate-italic", run("<w:rPr><w:i/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
+        ("complex-italic", run("<w:rPr><w:iCs/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
         ("alternating", [run("", "가"), run("<w:rPr><w:b/></w:rPr>", "😀나"), run("", "다"), run(r#"<w:rPr><w:b w:val="true"/></w:rPr>"#, "라")].concat(),
             "가😀나다라", &[Regular, Bold, Bold, Regular, Bold][..]),
-        ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run("<w:rPr><w:i/></w:rPr>", "나")].concat(),
+        ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run(r#"<w:rPr><w:i/><w:u w:val="single"/></w:rPr>"#, "나")].concat(),
             "😀나", &[Regular, Regular][..]),
     ] {
         let source = scratch.path().join(format!("{name}.docx"));
@@ -354,6 +358,9 @@ fn direct_bold_runs_reopen_without_changing_text_or_approval() {
         let bytes = zip.finish().unwrap().into_inner();
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
+        let italic = matches!(name, "combined" | "italic-range");
+        assert_eq!(review.report()["preserved_direct_italic"], italic);
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit italic")), italic);
         assert_eq!(review.report()["preserved_direct_bold"], expected.contains(&Bold));
         assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), expected.contains(&Bold));
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
@@ -363,8 +370,15 @@ fn direct_bold_runs_reopen_without_changing_text_or_approval() {
         let version = editor.open_file(target.clone()).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
         assert_eq!(editor.paragraph(version, paragraph).unwrap(), text);
-        for ((byte, _), &weight) in text.char_indices().zip(expected) {
-            assert_eq!(editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight, weight);
+        for (index, ((byte, _), &weight)) in text.char_indices().zip(expected).enumerate() {
+            let format = editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap();
+            assert_eq!(format.weight, weight);
+            let slant = if name == "combined" || (name == "italic-range" && (1..=2).contains(&index)) {
+                FontSlant::Italic
+            } else {
+                FontSlant::Upright
+            };
+            assert_eq!(format.slant, slant);
         }
         let before = fs::read(&target).unwrap();
         assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));

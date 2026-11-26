@@ -864,10 +864,20 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
 
 #[test]
 fn native_g110_delete_reverse_unicode_selection_preserves_source_and_one_undo() {
+    check_g110_selection_delete::<false>();
+}
+
+#[test]
+fn native_g110_ctrl_t_deletes_only_focused_body_selection() {
+    check_g110_selection_delete::<true>();
+}
+
+fn check_g110_selection_delete<const CTRL_T: bool>() {
     on_test_desktop("G110DeleteSelection", |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
+        if CTRL_T { state.enable_document_tabs(hwnd).unwrap(); }
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = open();
@@ -892,7 +902,23 @@ fn native_g110_delete_reverse_unicode_selection_preserves_source_and_one_undo() 
             };
             let selected = current();
             assert_eq!((selected.1, selected.2), ("앞".len(), Some("앞한🙂A".len())));
-            key(&window, VK_DELETE.0, false);
+            if CTRL_T {
+                let tab = state.active_document_tab();
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::NewTab as usize)), None); }
+                assert_ne!(state.active_document_tab(), tab, "explicit New Tab menu bypasses selection deletion");
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+                assert_eq!(state.active_document_tab(), tab);
+                assert_eq!(current(), selected);
+                state.file_prompt.set(true);
+                key(&window, VK_T.0, true);
+                state.file_prompt.set(false);
+                assert_eq!(current(), selected);
+                assert_eq!(state.active_document_tab(), tab);
+                key(&window, VK_T.0, true);
+                assert_eq!(state.active_document_tab(), tab);
+            } else {
+                key(&window, VK_DELETE.0, false);
+            }
             let deleted = current();
             assert_eq!((deleted.0.as_str(), deleted.1, deleted.2), ("앞뒤", "앞".len(), None));
             assert_eq!(deleted.3.revision, selected.3.revision + 1);
@@ -907,6 +933,14 @@ fn native_g110_delete_reverse_unicode_selection_preserves_source_and_one_undo() 
             key(&window, VK_Y.0, true);
             assert_eq!(current().0, "앞뒤");
             assert_eq!(std::fs::read(source).unwrap(), bytes);
+            if CTRL_T {
+                let original_tab = state.active_document_tab();
+                key(&window, VK_T.0, true);
+                assert_ne!(state.active_document_tab(), original_tab, "collapsed caret still opens a tab");
+                assert!(state.preview.borrow().file_path().is_none());
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+                assert_eq!(state.active_document_tab(), original_tab);
+            }
         }
     });
 }

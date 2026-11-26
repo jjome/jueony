@@ -5886,6 +5886,24 @@ impl Preview {
         true
     }
 
+    pub(crate) fn has_ctrl_t_body_selection(&self) -> bool {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
+            || self.picture_focus.is_some() || self.has_rectangle_focus() || self.equation_focus.is_some()
+            || self.text_box_focus.is_some() || self.has_read_only_body_span()
+        {
+            return false;
+        }
+        if self.has_body_span() {
+            return self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version)
+                && self.selection.span(self.caret).ok().flatten().is_some_and(|span| {
+                    self.editor.body_span_plain_text(self.version, span.start, span.end).is_ok()
+                });
+        }
+        self.selected_bytes().ok().flatten().is_some_and(|range| !range.is_empty())
+            && self.editor.editable_body_addresses_in_section(self.version, self.caret.paragraph.section)
+                .is_ok_and(|mut paragraphs| paragraphs.any(|paragraph| paragraph == self.caret.paragraph))
+    }
+
     pub fn delete(&mut self) {
         self.cancel_pending_input();
         if self.exit_empty_block_selection() {

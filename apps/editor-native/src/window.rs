@@ -4394,6 +4394,24 @@ impl WindowState {
             }
             return true;
         }
+        if key == VK_T.0 && control && !shift && !pressed(VK_MENU.0)
+            && unsafe { GetFocus() } == hwnd
+            && self.preview.try_borrow().is_ok_and(|preview| preview.has_ctrl_t_body_selection())
+        {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_body_format_shortcut(hwnd, |preview| {
+                    if unsafe { GetFocus() } == hwnd && !self.tsf_is_composing()
+                        && self.document_protection.get() == document_tab_session::TabProtection::Unprotected
+                        && window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                            == document_tab_session::TabProtection::Unprotected
+                        && preview.has_ctrl_t_body_selection()
+                    {
+                        preview.delete();
+                    }
+                });
+            }
+            return true;
+        }
         if let Some(command) = file_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_file_command(hwnd, command);

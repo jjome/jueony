@@ -196,8 +196,15 @@ pub(super) fn preview_text_box(
         && matches!(text_box.paragraphs.as_slice(), [first, last]
             if !first.text.is_empty()
                 && plain_text_box_paragraph(first) && plain_text_box_paragraph(last));
+    let restorable_middle_paragraph = plain_rectangle && text_box.paragraphs.len() == 3
+        && text_box.paragraphs.iter().all(|paragraph| {
+            !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph)
+        });
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
-    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds, restorable_selection, restorable_second_paragraph })
+    Some(PageTextBox {
+        owner: BodyObjectAddress { anchor, control }, bounds,
+        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
+    })
 }
 
 fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {

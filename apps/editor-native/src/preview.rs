@@ -1277,15 +1277,26 @@ impl Preview {
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
-    pub(crate) fn selected_two_paragraph_text_box(&self) -> Option<(SelectedCaptionEdit, String)> {
+    pub(crate) fn selected_text_box_paragraphs(&self) -> Option<(SelectedCaptionEdit, String)> {
         let capture = self.selected_text_box_for_edit().ok()?;
-        if capture.paragraph != 1 || !self.saved_text_box_view_matches(&capture) {
+        let page = self.page()?;
+        let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
+        let item = matching.next()?;
+        if matching.next().is_some() || !match capture.paragraph {
+            1 => item.restorable_second_paragraph,
+            2 => item.restorable_middle_paragraph,
+            _ => false,
+        } {
             return None;
         }
-        let first = self.editor.body_object_text(
-            self.version, capture.owner, BodyObjectStory::TextBox, 0,
-        ).ok()?;
-        let displayed = format!("{first}\r\n{}", capture.original);
+        let mut displayed = String::new();
+        for paragraph in 0..capture.paragraph {
+            displayed.push_str(self.editor.body_object_text(
+                self.version, capture.owner, BodyObjectStory::TextBox, paragraph,
+            ).ok()?);
+            displayed.push_str("\r\n");
+        }
+        displayed.push_str(&capture.original);
         Some((capture, displayed))
     }
 

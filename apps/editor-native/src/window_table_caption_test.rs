@@ -2010,6 +2010,90 @@ fn n014_reverse_selection_in_the_saved_second_text_box_paragraph() {
     });
 }
 
+#[test]
+fn n014_middle_text_box_selection_reopens_only_for_its_owner() {
+    on_caption_desktop("n014_middle_text_box_selection_reopens_only_for_its_owner", || {
+        use jueony_editor_native::{BodyObjectStory, workspaces::WorkspaceCommand};
+        use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "글상자 가운데 문단" }).unwrap();
+        let fixture = rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            let ends: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText"))
+                .map(|drawing| drawing.descendants().find(|node| node.has_tag_name("p")).unwrap().range().end)
+                .collect();
+            assert_eq!(ends.len(), 2);
+            let paragraph = |text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+            let added = paragraph("나😀끝") + &paragraph("마지막");
+            for end in ends.into_iter().rev() {
+                xml.insert_str(end, &added);
+            }
+            xml
+        });
+        let open = |path: &std::path::Path| {
+            let mut quit = MSG::default();
+            let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };
+            let window = Window::create().unwrap();
+            window.state.enable_document_tabs(window.hwnd).unwrap();
+            window.state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+            window.state.open_document_path(window.hwnd, path.to_owned());
+            window.draw_initial_frame().unwrap();
+            window
+        };
+        let mut writer = jueony_editor_native::open();
+        let source = writer.open_document(&fixture).unwrap();
+        let before_middle = "가😀다\r\n";
+        let acp = before_middle.encode_utf16().count();
+        let reverse = (acp + "나😀".encode_utf16().count(), acp);
+        let byte_reverse = (before_middle.len() + "나😀".len(), before_middle.len());
+        let joined = format!("{before_middle}나😀끝\r\n마지막");
+
+        for (format, extension, _) in text_box_fixtures() {
+            let bytes = writer.encode_document(source, format).unwrap();
+            let path = root.path().join(format!("middle.{extension}"));
+            std::fs::write(&path, &bytes).unwrap();
+            let window = open(&path);
+            let (page, boxes) = {
+                let preview = window.state.preview.borrow();
+                let page = preview.page().unwrap();
+                (page.index, page.text_boxes.clone())
+            };
+            let [target, sibling] = boxes.as_slice() else { panic!("expected exactly two boxes") };
+            assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
+            let owner = select_text_box_item(&window, *target);
+            let saved = |window: &Window, address| window.state.open_text_box_selection(true, address, &joined).unwrap().range;
+            assert_eq!(two_paragraph_modal(&window, Some((reverse.0, 0)), true), Some((reverse.0, 0)));
+            assert_eq!(saved(&window, owner), None);
+            assert_eq!(two_paragraph_modal(&window, Some(reverse), false), Some(reverse));
+            assert_eq!(saved(&window, owner), None);
+            assert_eq!(two_paragraph_modal(&window, Some(reverse), true), Some(reverse));
+            assert_eq!(saved(&window, owner), Some(byte_reverse));
+            drop(window);
+
+            let window = open(&path);
+            let sibling_owner = select_text_box_item(&window, *sibling);
+            assert_eq!(saved(&window, sibling_owner), None);
+            assert_eq!(select_text_box_item(&window, *target), owner);
+            assert_eq!(two_paragraph_modal(&window, None, false), Some(reverse));
+            let before_undo = window.state.preview.borrow().text_snapshot().unwrap().version;
+            command(window.hwnd, MenuCommand::Undo);
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.page().unwrap().index, page);
+            assert_eq!(preview.text_snapshot().unwrap().version, before_undo);
+            let reopened = writer.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            for address in [owner, sibling_owner] {
+                for (paragraph, text) in ["가😀다", "나😀끝", "마지막"].into_iter().enumerate() {
+                    assert_eq!(writer.body_object_text(reopened, address, BodyObjectStory::TextBox, paragraph), Ok(text));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
 fn two_paragraph_modal(window: &Window, input: Option<(usize, usize)>, accept: bool) -> Option<(usize, usize)> {
     drive_two_paragraph_modal(window, input, accept, None)
 }
@@ -2048,7 +2132,11 @@ fn drive_two_paragraph_modal(
         unsafe {
             SendMessageW(edit, EM_GETSEL, Some(WPARAM((&raw mut start) as usize)), Some(LPARAM((&raw mut end) as isize)));
         }
-        OBSERVED.set(Some(crate::story_dialog::two_paragraph_direction(edit, start as usize, end as usize)));
+        use windows::Win32::UI::Controls::EM_GETLINECOUNT;
+        let lines = unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0;
+        OBSERVED.set(Some(crate::story_dialog::paragraph_selection_direction(
+            edit, start as usize, end as usize, u8::try_from(lines).unwrap(),
+        )));
         if let Some(change) = BEFORE_CONFIRM.take() { change(owner); }
         let decision = if CONFIRM.get() { IDOK } else { windows::Win32::UI::WindowsAndMessaging::IDCANCEL };
         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(decision.0 as usize)), None); }
@@ -2146,7 +2234,7 @@ fn exercise_saved_second_text_box_paragraph(
                 .find(|item| item.owner != owner).copied().unwrap();
             select_text_box_item(&window, sibling);
             assert_eq!(textbox_p_range(&window, None, false), (0, 0));
-            assert!(window.state.preview.borrow().selected_two_paragraph_text_box().is_none());
+            assert!(window.state.preview.borrow().selected_text_box_paragraphs().is_none());
             assert_eq!(window.state.open_text_box_selection(true, sibling.owner, &joined).unwrap().range, None);
         }
         assert_eq!(select(&window), owner);

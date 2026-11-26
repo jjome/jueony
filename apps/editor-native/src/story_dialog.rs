@@ -120,14 +120,25 @@ pub(crate) fn edit_text_box(
     Ok((edited, range))
 }
 
-pub(crate) fn view_two_text_box_paragraphs(
+pub(crate) fn view_text_box_paragraph_selection(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
-    let Some((first, _)) = text.split_once("\r\n") else { return Err(StoryDialogError::InvalidText) };
-    let valid = |(anchor, focus): (usize, usize)| anchor != first.len() + 1 && focus != first.len() + 1;
+    let Some((first, tail)) = text.split_once("\r\n") else { return Err(StoryDialogError::InvalidText) };
+    let start = first.len() + 2;
+    let (lines, middle) = match tail.split_once("\r\n") {
+        None => (2, None),
+        Some((second, third)) if !second.is_empty() && !third.contains("\r\n") => {
+            (3, Some(start..=start + second.len()))
+        }
+        _ => return Err(StoryDialogError::InvalidText),
+    };
+    let valid = |(anchor, focus): (usize, usize)| [anchor, focus].into_iter().all(|at| {
+        text.is_char_boundary(at) && at != first.len() + 1
+            && middle.as_ref().is_none_or(|range| range.contains(&at))
+    });
     let (confirmed, units) = show_native_text(
-        owner, "글상자 두 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
-        text, true, initial.filter(|&range| valid(range)), SelectionCapture::TwoParagraphs, None, true,
+        owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, initial.filter(|&range| valid(range)), SelectionCapture::Paragraphs(lines), None, true,
     )?;
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
@@ -137,7 +148,7 @@ enum SelectionCapture {
     Off,
     Original,
     Edited,
-    TwoParagraphs,
+    Paragraphs(u8),
 }
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
@@ -195,7 +206,7 @@ fn show_native_text(
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(StoryDialogError::InvalidOwner);
     }
-    if (!read_only || capture == SelectionCapture::TwoParagraphs)
+    if (!read_only || matches!(capture, SelectionCapture::Paragraphs(_)))
         && !(if multiline { valid_multiline_text(original) } else { valid_text(original) }) {
         return Err(StoryDialogError::InvalidText);
     }
@@ -262,8 +273,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
                 let _ = unsafe { SetFocus(Some(edit)) };
-                if state.is_some_and(|state| state.capture == SelectionCapture::TwoParagraphs)
-                    && visible_two_paragraph_endpoints(edit, anchor, focus).is_none()
+                if let Some(SelectionCapture::Paragraphs(lines)) = state.map(|state| state.capture)
+                    && visible_paragraph_endpoints(edit, anchor, focus, lines).is_none()
                 {
                     return 1;
                 }
@@ -308,7 +319,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         return 0;
     }
     if let Some(state) = state {
-        if state.capture == SelectionCapture::TwoParagraphs {
+        if matches!(state.capture, SelectionCapture::Paragraphs(_)) {
             remember_selection(window, state);
             state.applied.replace(Some(String::new()));
             let _ = unsafe { EndDialog(window, APPLY as isize) };
@@ -383,7 +394,7 @@ unsafe extern "system" fn selection_edit_proc(
 
 fn remember_directed_selection(edit: HWND, state: &DialogState) {
     let units = unsafe { GetWindowTextLengthW(edit) } as usize;
-    if matches!(state.capture, SelectionCapture::Original | SelectionCapture::TwoParagraphs) {
+    if matches!(state.capture, SelectionCapture::Original | SelectionCapture::Paragraphs(_)) {
         // Other story selections are only reusable against the original text.
         let mut text = vec![0; state.initial.len()];
         if units + 1 != text.len() || unsafe { GetWindowTextW(edit, &mut text) } as usize != units
@@ -394,8 +405,8 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
         }
     }
     let (start, end) = edit_selection(edit);
-    if state.capture == SelectionCapture::TwoParagraphs {
-        state.directed_selection.set(two_paragraph_direction(edit, start, end));
+    if let SelectionCapture::Paragraphs(lines) = state.capture {
+        state.directed_selection.set(paragraph_selection_direction(edit, start, end, lines));
         return;
     }
     if start == end {
@@ -424,10 +435,10 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
     });
 }
 
-fn visible_two_paragraph_endpoints(edit: HWND, start: usize, end: usize) -> Option<(POINT, POINT)> {
+fn visible_paragraph_endpoints(edit: HWND, start: usize, end: usize, lines: u8) -> Option<(POINT, POINT)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_GETRECT};
-    if unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0 != 2 {
+    if unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0 != isize::from(lines) {
         return None;
     }
     let mut bounds = RECT::default();
@@ -441,8 +452,8 @@ fn visible_two_paragraph_endpoints(edit: HWND, start: usize, end: usize) -> Opti
     Some((position(start)?, position(end)?))
 }
 
-pub(super) fn two_paragraph_direction(edit: HWND, start: usize, end: usize) -> Option<(usize, usize)> {
-    let (first, last) = visible_two_paragraph_endpoints(edit, start, end)?;
+pub(super) fn paragraph_selection_direction(edit: HWND, start: usize, end: usize, lines: u8) -> Option<(usize, usize)> {
+    let (first, last) = visible_paragraph_endpoints(edit, start, end, lines)?;
     let mut caret = POINT::default();
     unsafe { GetCaretPos(&mut caret) }.ok()?;
     let same = |point: POINT| (point.x, point.y) == (caret.x, caret.y);

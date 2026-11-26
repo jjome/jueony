@@ -500,6 +500,7 @@ pub struct PageTextBox {
     pub bounds: PageRect,
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
+    pub restorable_middle_paragraph: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

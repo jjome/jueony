@@ -167,15 +167,15 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let Some((capture, text)) = self.preview.borrow().selected_two_paragraph_text_box() else {
-            return self.set_notice(hwnd, "평문 두 문단이 있는 본문 글상자를 선택하세요.");
+        let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {
+            return self.set_notice(hwnd, "평문 두 문단 또는 세 문단이 있는 본문 글상자를 선택하세요.");
         };
         let tab = self.active_document_tab();
         let owner = self.preview.borrow().story_view_owner();
         let opened = self.open_text_box_selection(true, capture.owner(), &text);
         let initial = opened.as_ref().and_then(|value| value.range);
         self.file_prompt.set(true);
-        let result = crate::story_dialog::view_two_text_box_paragraphs(hwnd, &text, initial);
+        let result = crate::story_dialog::view_text_box_paragraph_selection(hwnd, &text, initial);
         self.file_prompt.set(false);
         let range = match result {
             Ok(Some(range)) => range,
@@ -185,7 +185,7 @@ impl WindowState {
         let preview = self.preview.borrow();
         let address = capture.owner();
         if tab != self.active_document_tab() || !Arc::ptr_eq(&owner, &preview.story_view_owner())
-            || !preview.selected_two_paragraph_text_box()
+            || !preview.selected_text_box_paragraphs()
                 .is_some_and(|(current, displayed)| current == capture && displayed == text)
         {
             return;

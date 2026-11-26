@@ -1,3 +1,4 @@
+use super::activity_record::{ActivityRecord, MAX_ACTIVITY_PER_THREAD};
 use super::work_root::WorkspaceRoot;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -62,11 +63,15 @@ pub struct ChatThread {
     id: ThreadId,
     title: String,
     messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<ActivityRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_settings: Option<ChatModelSettings>,
 }
 
 impl ChatThread {
+    pub fn activity(&self) -> &[ActivityRecord] { &self.activity }
+
     pub fn id(&self) -> ThreadId {
         self.id
     }
@@ -173,6 +178,8 @@ pub enum WorkspaceChange {
 pub enum WorkspaceError {
     InvalidLabel,
     InvalidMessage,
+    InvalidActivity,
+    ActivityConflict,
     InactiveChat,
     UnknownWorkspace,
     ThreadNotInWorkspace,
@@ -257,6 +264,31 @@ impl WorkspaceState {
                 Ok(WorkspaceChange::Updated)
             }
         }
+    }
+
+    pub(super) fn has_activity(&self) -> bool {
+        self.workspaces.iter().any(|workspace| workspace.threads.iter().any(|thread| !thread.activity.is_empty()))
+    }
+
+    pub(super) fn append_activity(
+        &mut self, workspace: WorkspaceId, thread: ThreadId, record: ActivityRecord,
+    ) -> Result<WorkspaceChange, WorkspaceError> {
+        if self.active_workspace != Some(workspace) {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        let workspace = self.workspace_mut(workspace)?;
+        if workspace.active_thread != thread {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        let thread = find_thread(workspace, thread)?;
+        if let Some(previous) = thread.activity.iter().find(|entry| entry.run == record.run) {
+            return if previous == &record { Ok(WorkspaceChange::Unchanged) } else { Err(WorkspaceError::ActivityConflict) };
+        }
+        if thread.activity.len() >= MAX_ACTIVITY_PER_THREAD {
+            return Err(WorkspaceError::LimitReached);
+        }
+        thread.activity.push(record);
+        Ok(WorkspaceChange::Updated)
     }
 
     pub(super) fn append_exchange(
@@ -384,7 +416,7 @@ impl WorkspaceState {
             id: workspace,
             name: name.to_owned(),
             active_thread: thread,
-            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), model_settings: None }],
+            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None }],
             linked_folders: Vec::new(),
             linked_reference_files: Vec::new(),
             work_root: None,
@@ -402,7 +434,7 @@ impl WorkspaceState {
         }
         let id = ThreadId(self.reserve_ids(1)?);
         let workspace = self.workspace_mut(workspace)?;
-        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new(), model_settings: None });
+        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None });
         workspace.active_thread = id;
         Ok(WorkspaceChange::ThreadCreated(id))
     }
@@ -438,8 +470,11 @@ impl WorkspaceState {
                 && workspace.threads.len() <= MAX_THREADS_PER_WORKSPACE
                 && workspace.threads.iter().any(|thread| thread.id == workspace.active_thread)
                 && workspace.threads.iter().all(|thread| {
+                    let mut activity_ids = HashSet::new();
                     add_id(thread.id.0)
                         && checked_name(&thread.title).is_ok()
+                        && thread.activity.len() <= MAX_ACTIVITY_PER_THREAD
+                        && thread.activity.iter().all(|entry| entry.is_valid() && activity_ids.insert(entry.run))
                         && thread.messages.len() <= MAX_MESSAGES_PER_THREAD
                         && thread.messages.iter().all(|message| valid_message(&message.text))
                         && thread.model_settings.as_ref().is_none_or(|settings| settings.belongs_to(workspace.id, thread.id))

@@ -261,6 +261,65 @@ mod tests {
     }
 
     #[test]
+    fn break_in_middle_section_preserves_adjacent_story_owners_and_paper() {
+        use crate::{HeaderFooterKind, PageOrientation};
+
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let core = &mut source.inner.core;
+        core.insert_text_native(0, 0, 0, "앞구역왼쪽오른쪽뒤구역").unwrap();
+        core.insert_section_break_native(0, 0, "앞구역".chars().count()).unwrap();
+        core.insert_section_break_native(1, 0, "왼쪽오른쪽".chars().count()).unwrap();
+        let mut letter = source.section_page_setup(1).unwrap();
+        letter.paper_width = PageLength(61_200);
+        letter.paper_height = PageLength(79_200);
+        letter.orientation = PageOrientation::Landscape;
+        assert_eq!(source.set_section_page_setup(1, letter), Ok(true));
+        for (section, header, text) in [(0, true, "앞 머리말"), (2, false, "뒤 꼬리말")] {
+            let core = &mut source.inner.core;
+            core.create_header_footer_native(section, header, 0).unwrap();
+            core.insert_text_in_header_footer_native(section, header, 0, 0, 0, text).unwrap();
+        }
+
+        let at = TextPosition { paragraph: BodyParagraph { section: 1, paragraph: 0 }, byte: "왼쪽".len() };
+        let right = TextPosition { paragraph: BodyParagraph { section: 1, paragraph: 1 }, byte: 0 };
+        let following = TextPosition { paragraph: BodyParagraph { section: 2, paragraph: 0 }, byte: 0 };
+        for (format, bytes) in FORMATS.into_iter().zip(encode_both(&source)) {
+            let mut live = open_document(&bytes).unwrap();
+            let before = live.layout(PageRange(0..3)).unwrap();
+            assert_eq!(before.total_pages, 3);
+            let paper = [0, 1, 2].map(|section| live.section_page_setup(section).unwrap());
+            let header = live.page_header_footer(0, HeaderFooterKind::Header).unwrap().unwrap();
+            let footer = live.page_header_footer(2, HeaderFooterKind::Footer).unwrap().unwrap();
+            assert_eq!(header.anchor.section, 0);
+            assert_eq!(footer.anchor.section, 2);
+            let checkpoint = live.checkpoint().unwrap();
+            assert_eq!(live.insert_page_break(at).unwrap().insertion_end, Some(right));
+            let reopened = open_document(&live.encode(format).unwrap()).unwrap();
+            for document in [&live, &reopened] {
+                let after = document.layout(PageRange(0..4)).unwrap();
+                assert_eq!(after.total_pages, 4, "{format:?}");
+                assert_eq!(document.caret_rect(at).unwrap().page_index, 1);
+                assert_eq!(document.caret_rect(right).unwrap().page_index, 2);
+                assert_eq!(document.caret_rect(following).unwrap().page_index, 3);
+                assert_eq!([0, 1, 2].map(|section| document.section_page_setup(section).unwrap()), paper);
+                assert_eq!(after.pages[1].size, before.pages[1].size);
+                assert_eq!(after.pages[2].size, before.pages[1].size);
+                assert_eq!(after.pages[0], before.pages[0]);
+                let mut shifted = after.pages[3].clone();
+                shifted.index = before.pages[2].index;
+                assert_eq!(shifted, before.pages[2]);
+                assert_eq!(document.page_header_footer(0, HeaderFooterKind::Header), Ok(Some(header)));
+                assert_eq!(document.page_header_footer(2, HeaderFooterKind::Header), Ok(Some(header)));
+                assert_eq!(document.page_header_footer(3, HeaderFooterKind::Footer), Ok(Some(footer)));
+                assert_eq!(document.header_footer_text(header), Ok("앞 머리말"));
+                assert_eq!(document.header_footer_text(footer), Ok("뒤 꼬리말"));
+            }
+            live.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(live.layout(PageRange(0..3)).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn blank_paragraph_end_and_existing_page_break_follow_ctrl_enter_semantics() {
         for format in FORMATS {
             let blank = new_document(NewDocument::default()).unwrap();

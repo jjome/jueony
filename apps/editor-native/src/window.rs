@@ -237,6 +237,7 @@ enum FileCommand {
     OpenRecent(usize),
     Save,
     SaveNew,
+    SavePasswordCopy,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -870,6 +871,7 @@ impl WindowState {
             MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -4308,6 +4310,11 @@ impl WindowState {
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        if command == FileCommand::SavePasswordCopy && !self.tsf.try_borrow().is_ok_and(|tsf| {
+            tsf.as_ref().is_none_or(|tsf| !tsf.lock_is_active() && tsf.document_change_ready())
+        }) {
+            return;
+        }
         if command == FileCommand::Close {
             self.cancel_agent_review();
         }
@@ -4328,6 +4335,7 @@ impl WindowState {
             FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
+            FileCommand::SavePasswordCopy => self.save_password_copy(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),

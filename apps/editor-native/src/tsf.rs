@@ -274,6 +274,10 @@ impl TsfSession {
     pub fn document_change_ready(&self) -> bool {
         !self.state.await_commit.get() && !self.state.locks.borrow().has_pending() && !self.is_composing()
     }
+
+    pub(crate) fn composition_generation(&self) -> u64 {
+        self.state.composition_generation.get()
+    }
 }
 
 impl Drop for TsfSession {
@@ -338,6 +342,7 @@ struct StoreState {
     locks: RefCell<Locks>,
     sink: RefCell<Option<AdvisedSink>>,
     await_commit: Cell<bool>,
+    composition_generation: Cell<u64>,
     posted: Cell<bool>,
     geometry_changed: Cell<bool>,
     selection_restored: Cell<bool>,
@@ -353,6 +358,7 @@ impl StoreState {
             locks: RefCell::new(Locks::default()),
             sink: RefCell::new(None),
             await_commit: Cell::new(false),
+            composition_generation: Cell::new(0),
             posted: Cell::new(false),
             geometry_changed: Cell::new(false),
             selection_restored: Cell::new(false),
@@ -731,7 +737,11 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     fn OnStartComposition(&self, _view: Ref<ITfCompositionView>) -> Result<BOOL> {
         self.state.wake()?;
         self.state.redraw.set(true);
-        Ok(BOOL::from(self.state.projection.borrow_mut().begin_composition()))
+        let started = self.state.projection.borrow_mut().begin_composition();
+        if started {
+            self.state.composition_generation.set(self.state.composition_generation.get().wrapping_add(1));
+        }
+        Ok(BOOL::from(started))
     }
 
     fn OnUpdateComposition(&self, _view: Ref<ITfCompositionView>, _new_range: Ref<ITfRange>) -> Result<()> {

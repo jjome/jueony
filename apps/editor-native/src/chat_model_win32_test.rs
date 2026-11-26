@@ -28,6 +28,58 @@ thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
 }
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(crate) fn with_copy_password_driver<T>(owner: HWND, mismatch: bool, invoke: impl FnOnce() -> T) -> T {
+    thread_local! {
+        static COPY_DRIVER: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+        static COPY_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        if COPY_DEADLINE.get().is_some_and(|deadline| Instant::now() >= deadline) {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                PostQuitMessage(1);
+            }
+            return;
+        }
+        let Ok(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if popup == owner || unsafe { GetWindow(popup, GW_OWNER) }.ok() != Some(owner)
+            || unsafe { GetDlgItem(Some(popup), i32::from(PASSWORD_CONFIRMATION)) }.is_err()
+        {
+            return;
+        }
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        let mismatch = COPY_DRIVER.get().0;
+        let first = Zeroizing::new([u16::from(b'a'); 17]);
+        let mut first = first;
+        first[16] = 0;
+        let mut second = Zeroizing::new(*first);
+        if mismatch { second[0] = u16::from(b'b'); }
+        unsafe {
+            let _ = SetDlgItemTextW(popup, i32::from(KEY), PCWSTR(first.as_ptr()));
+            let _ = SetDlgItemTextW(popup, i32::from(PASSWORD_CONFIRMATION), PCWSTR(second.as_ptr()));
+            SendMessageW(popup, WM_COMMAND, Some(WPARAM(usize::from(ACTION))), None);
+        }
+        // A mismatch must leave the owned dialog open and show its validation message.
+        let rejected = if mismatch {
+            let visible = unsafe { GetDlgItem(Some(popup), i32::from(INPUT_ERROR)) }.ok()
+                .is_some_and(|label| unsafe { GetWindowTextLengthW(label) } > 0);
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(usize::from(CANCEL))), None); }
+            visible
+        } else { false };
+        COPY_DRIVER.set((mismatch, rejected));
+    }
+    COPY_DRIVER.set((mismatch, false));
+    COPY_DEADLINE.set(Some(Instant::now() + Duration::from_secs(15)));
+    let timer = unsafe { SetTimer(Some(owner), 130, 20, Some(drive)) };
+    assert_ne!(timer, 0);
+    let result = invoke();
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    COPY_DEADLINE.set(None);
+    assert_eq!(COPY_DRIVER.get().1, mismatch);
+    result
+}
+
 unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
     DRIVER.with_borrow_mut(|driver| {
         let Some(driver) = driver else { return };

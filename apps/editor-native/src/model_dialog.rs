@@ -44,6 +44,8 @@ const EDIT_BEFORE: u16 = 108;
 const EDIT_AFTER: u16 = 109;
 const COMPARISON_TARGET: u16 = 110;
 const LOCAL_PORT: u16 = 111;
+const PASSWORD_CONFIRMATION: u16 = 112;
+const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 
@@ -75,6 +77,16 @@ impl fmt::Display for ModelDialogError {
 }
 
 impl std::error::Error for ModelDialogError {}
+
+pub(crate) fn collect_copy_password(
+    owner: HWND,
+) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
+    let state = DialogState::new(Stage::CopyPassword);
+    if !run_dialog(owner, &state, "암호 사본 저장", 120, &COPY_PASSWORD_CONTROLS)? {
+        return Ok(None);
+    }
+    state.copy_passwords.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
+}
 
 pub(crate) struct ApprovedModelRequest {
     pub(crate) selection: ModelSelection,
@@ -560,6 +572,7 @@ enum Stage<'a> {
     AgentEdit { before: &'a str, after: &'a str },
     Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
     Response { model: &'a str, text: &'a str },
+    CopyPassword,
 }
 
 struct DialogState<'a> {
@@ -569,6 +582,7 @@ struct DialogState<'a> {
     comparison_target: Cell<Option<usize>>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
+    copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -581,7 +595,7 @@ struct PromptKeys {
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
         Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
-            failure: Cell::new(None), prompt_keys: Cell::default() }
+            failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None) }
     }
 }
 
@@ -683,6 +697,13 @@ unsafe extern "system" fn dialog_proc(
             state.comparison_target.set(Some(index));
         }
         Stage::Response { .. } => return 0,
+        Stage::CopyPassword => match read_copy_passwords(window) {
+            Ok(passwords) => *state.copy_passwords.borrow_mut() = Some(passwords),
+            Err(error) => {
+                show_input_failure(window, state, error);
+                return 1;
+            }
+        },
     }
     finish_dialog(window, ACTION as isize);
     1
@@ -816,6 +837,10 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             display_text(window, model, text, MAX_RESPONSE_UNITS)?;
             verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
             verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;
+        }
+        Stage::CopyPassword => {
+            limit(window, KEY, MAX_COPY_PASSWORD_UNITS + 1);
+            limit(window, PASSWORD_CONFIRMATION, MAX_COPY_PASSWORD_UNITS + 1);
         }
     }
     Ok(())
@@ -960,6 +985,30 @@ fn read_text(window: HWND, id: u16, maximum: usize) -> Result<String, TextFailur
     String::from_utf16(&read_units(window, id, maximum)?).map_err(|_| TextFailure::Invalid)
 }
 
+fn read_copy_passwords(window: HWND) -> Result<[Zeroizing<Vec<u8>>; 2], InputFailure> {
+    let read_password = |id| {
+        let hint = "1~256 UTF-16 단위의 암호를 입력하세요.";
+        let units = read_units(window, id, MAX_COPY_PASSWORD_UNITS)
+            .map_err(|error| error.for_field(id, hint))?;
+        if units.is_empty() {
+            return Err(InputFailure::Field(id, hint));
+        }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(units.len() * 3));
+        let mut encoded = Zeroizing::new([0; 4]);
+        for scalar in char::decode_utf16(units.iter().copied()) {
+            let scalar = scalar.map_err(|_| InputFailure::Field(id, hint))?;
+            bytes.extend_from_slice(scalar.encode_utf8(&mut *encoded).as_bytes());
+        }
+        Ok(bytes)
+    };
+    let password = read_password(KEY)?;
+    let confirmation = read_password(PASSWORD_CONFIRMATION)?;
+    if *password != *confirmation {
+        return Err(InputFailure::Field(PASSWORD_CONFIRMATION, "두 암호가 일치해야 합니다."));
+    }
+    Ok([password, confirmation])
+}
+
 fn set_text(window: HWND, id: u16, text: &str) -> Result<(), ModelDialogError> {
     let utf16: Vec<_> = text.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(utf16.as_ptr())) }.map_err(native_error)
@@ -979,9 +1028,11 @@ fn limit(window: HWND, id: u16, maximum: usize) {
 }
 
 fn clear_key(window: HWND) {
-    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(KEY)) } {
-        let _ = unsafe { SetDlgItemTextW(window, i32::from(KEY), w!("")) };
-        unsafe { SendMessageW(control, EM_EMPTYUNDOBUFFER, None, None) };
+    for id in [KEY, PASSWORD_CONFIRMATION] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { SetDlgItemTextW(window, i32::from(id), w!("")) };
+            unsafe { SendMessageW(control, EM_EMPTYUNDOBUFFER, None, None) };
+        }
     }
 }
 
@@ -1021,6 +1072,16 @@ struct Control {
 const fn control(id: u16, class: u16, geometry: [u16; 4], style: u32, text: &'static str) -> Control {
     Control { id, class, geometry, style, text }
 }
+
+const COPY_PASSWORD_CONTROLS: [Control; 7] = [
+    control(CANCEL, BUTTON, [296, 96, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "사본 암호"),
+    control(KEY, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(LABEL, STATIC, [12, 46, 354, 11], 0, "암호 확인"),
+    control(PASSWORD_CONFIRMATION, EDIT, [12, 59, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(INPUT_ERROR, STATIC, [12, 78, 354, 12], 0, ""),
+    control(ACTION, BUTTON, [218, 96, 70, 15], WS_TABSTOP.0, "저장 위치 선택"),
+];
 
 const INPUT_CONTROLS: [Control; 10] = [
     control(CANCEL, BUTTON, [296, 203, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),

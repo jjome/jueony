@@ -51,6 +51,15 @@ pub(super) struct DocumentFileSession<'a> {
     binding: &'a RefCell<Option<DocumentViewBinding>>,
 }
 
+pub(super) struct PasswordCopyCapture {
+    tab: Option<crate::document_tabs::DocumentTabId>,
+    tab_generation: u64,
+    owner: Arc<()>,
+    version: DocumentVersion,
+    source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+    composition: Option<u64>,
+}
+
 impl WindowState {
     pub(super) fn document_file_session(&self) -> DocumentFileSession<'_> {
         DocumentFileSession {
@@ -59,6 +68,67 @@ impl WindowState {
             startup_view: &self.startup_view,
             profile: &self.view_profile,
             binding: &self.document_view,
+        }
+    }
+
+    pub(super) fn capture_password_copy(&self) -> std::result::Result<PasswordCopyCapture, FileError> {
+        let tsf = self.tsf.try_borrow().map_err(|_| FileError::ExternalChange)?;
+        if tsf.as_ref().is_some_and(|tsf| tsf.lock_is_active() || !tsf.document_change_ready()) {
+            return Err(FileError::ExternalChange);
+        }
+        let preview = self.preview.borrow();
+        if preview.preferred_format() != DocumentFormat::Hwpx {
+            return Err(FileError::FormatMismatch);
+        }
+        Ok(PasswordCopyCapture {
+            tab: self.active_document_tab(),
+            tab_generation: self.manual_model_tab_epoch.get(),
+            owner: preview.story_view_owner(),
+            version: preview.document_version(),
+            source: preview.view_source()?,
+            composition: tsf.as_ref().map(|tsf| tsf.composition_generation()),
+        })
+    }
+
+    pub(super) fn password_copy_capture_is_current(&self, before: &PasswordCopyCapture) -> bool {
+        self.capture_password_copy().is_ok_and(|current| before.tab == current.tab
+            && before.tab_generation == current.tab_generation
+            && Arc::ptr_eq(&before.owner, &current.owner)
+            && before.version == current.version
+            && before.source == current.source
+            && before.composition == current.composition)
+    }
+
+    pub(super) fn save_password_copy(&self, hwnd: HWND) {
+        let before = match self.capture_password_copy() {
+            Ok(before) => before,
+            Err(FileError::NoFileBinding | FileError::FormatMismatch) => {
+                return show_file_error(hwnd, "암호 사본을 만들려면 저장된 HWPX 문서를 여세요.");
+            }
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let [password, confirmation] = match crate::model_dialog::collect_copy_password(hwnd) {
+            Ok(Some(passwords)) => passwords,
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "암호 입력 대화상자를 열거나 입력을 확인할 수 없습니다."),
+        };
+        let changed = "암호 사본 저장 중 문서, 탭 또는 입력 상태가 변경되었습니다. 다시 시도하세요.";
+        if !self.password_copy_capture_is_current(&before) {
+            return show_file_error(hwnd, changed);
+        }
+        let target = match file_dialog::save_password_hwpx_copy(hwnd) {
+            Ok(Some(target)) => target,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if !self.password_copy_capture_is_current(&before) {
+            return show_file_error(hwnd, changed);
+        }
+        let result = self.document_file_session().publish_password_copy(&target, password.as_slice(), confirmation.as_slice());
+        drop((password, confirmation));
+        match result {
+            Ok(()) => self.set_notice(hwnd, "별도 HWPX 암호 사본을 저장했습니다."),
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
     }
 
@@ -292,11 +362,28 @@ impl DocumentFileSession<'_> {
     fn with_save_policy(
         &self, path: &Path, new_file: bool,
     ) -> std::result::Result<(), FileError> {
-        use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let save = |path: &Path| {
             let mut preview = self.preview.borrow_mut();
             if new_file { preview.save_new_file(path.to_owned()) } else { preview.save_file() }
         };
+        self.with_file_policy(path, new_file, save, |target, directory, owner| {
+            self.preview.borrow_mut().save_workspace_file(target, directory, owner)
+        })
+    }
+
+    pub(super) fn publish_password_copy(&self, path: &Path, password: &[u8], confirmation: &[u8]) -> std::result::Result<(), FileError> {
+        let publish = |target: &Path| self.preview.borrow().write_password_copy(target.to_owned(), password, confirmation);
+        self.with_file_policy(path, true, publish, |target, _, _| {
+            publish(&target.ok_or(FileError::InvalidTarget)?)
+        })
+    }
+
+    fn with_file_policy(
+        &self, path: &Path, new_file: bool,
+        save: impl FnOnce(&Path) -> std::result::Result<(), FileError>,
+        save_workspace: impl FnOnce(Option<PathBuf>, &Path, WorkspaceId) -> std::result::Result<(), FileError>,
+    ) -> std::result::Result<(), FileError> {
+        use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let denied = |_| FileError::PermissionDenied;
         let directory = if let Some(directory) = super::workspace_session_fixture() {
             Some(directory)
@@ -334,12 +421,12 @@ impl DocumentFileSession<'_> {
         if new_file {
             let ticket = service.prepare_copy(relative).map_err(|_| FileError::PermissionDenied)?;
             service.commit_copy(ticket, |target| {
-                Ok(self.preview.borrow_mut().save_workspace_file(Some(target.to_owned()), &directory, owner))
+                Ok(save_workspace(Some(target.to_owned()), &directory, owner))
             }).map_err(|_| FileError::PermissionDenied)?
         } else {
             let ticket = service.prepare_edit(relative).map_err(|_| FileError::PermissionDenied)?;
             service.commit_existing(ticket, || {
-                Ok(self.preview.borrow_mut().save_workspace_file(None, &directory, owner))
+                Ok(save_workspace(None, &directory, owner))
             }).map_err(|_| FileError::PermissionDenied)?
         }
     }

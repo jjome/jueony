@@ -29,6 +29,8 @@ const MAX_KEY_BYTES: usize = 4096;
 const MAX_FILE_BYTES: usize = 64 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CredentialError {
@@ -59,6 +61,7 @@ impl std::error::Error for CredentialError {}
 
 pub struct CredentialStore {
     directory: PathBuf,
+    _directory_handle: File,
 }
 
 impl CredentialStore {
@@ -67,7 +70,12 @@ impl CredentialStore {
         if !directory.is_absolute() {
             return Err(CredentialError::InvalidDirectory);
         }
-        let metadata = fs::symlink_metadata(directory).map_err(file_error)?;
+        // Pin the final app-owned entry while this store is in use. Omitting
+        // delete sharing prevents replacement of the directory beneath its slots.
+        let directory_handle = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(directory).map_err(file_error)?;
+        let metadata = directory_handle.metadata().map_err(file_error)?;
         if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(CredentialError::InvalidDirectory);
         }
@@ -75,7 +83,7 @@ impl CredentialStore {
         if !directory.is_dir() {
             return Err(CredentialError::InvalidDirectory);
         }
-        Ok(Self { directory })
+        Ok(Self { directory, _directory_handle: directory_handle })
     }
 
     /// Publishes ciphertext only, after testing decryption from the staged file.
@@ -369,6 +377,30 @@ mod tests {
         assert!(store.delete(claude).unwrap());
         assert!(store.get(claude).unwrap().is_none());
         assert_eq!(fs::read(openai_file).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn active_store_keeps_slots_in_the_opened_directory() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("profile");
+        let moved = scratch.path().join("retired-profile");
+        fs::create_dir(&original).unwrap();
+        let provider = ProviderId::AnthropicMessages;
+        let key = ApiKey::new("synthetic-directory-continuity".to_owned()).unwrap();
+        let store = CredentialStore::open(&original).unwrap();
+        store.set(provider, &key).unwrap();
+        assert!(fs::rename(&original, &moved).is_err());
+        assert!(!moved.exists());
+        assert_eq!(store.get(provider).unwrap().unwrap().expose(), key.expose());
+        assert!(store.get(PROVIDER).unwrap().is_none());
+        drop(store);
+
+        fs::rename(&original, &moved).unwrap();
+        fs::create_dir(&original).unwrap();
+        assert!(CredentialStore::open(&original).unwrap().get(provider).unwrap().is_none());
+        let original_store = CredentialStore::open(&moved).unwrap();
+        assert!(original_store.delete(provider).unwrap());
+        assert!(original_store.get(provider).unwrap().is_none());
     }
 
     #[test]

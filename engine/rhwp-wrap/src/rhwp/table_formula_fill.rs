@@ -11,6 +11,35 @@ mod stored_sum_probe {
     use crate::{BodyParagraph, CellTextRange, DocumentFormat, NewDocument, PageRange};
     use ::rhwp::model::raw_provenance::record_digest;
 
+    fn hwp_sum_records(bytes: &[u8], command: &str, displayed: &str) -> (Vec<u8>, Vec<u8>) {
+        use ::rhwp::parser::{cfb_reader::CfbReader, record::Record, tags};
+        let mut reader = CfbReader::open(bytes).unwrap();
+        let header = reader.read_file_header().unwrap();
+        let section = reader.read_body_text_section(0, header[36] & 1 != 0, false).unwrap();
+        let records = Record::read_all(&section).unwrap();
+        let formulas = records.iter().filter(|record| record.tag_id == tags::HWPTAG_CTRL_HEADER
+            && record.data.starts_with(&tags::FIELD_FORMULA.to_le_bytes())).collect::<Vec<_>>();
+        let [formula] = formulas.as_slice() else { panic!("expected one raw formula control") };
+        let command_bytes = command.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        let command_end = 11 + command_bytes.len();
+        assert_eq!(u16::from_le_bytes(formula.data[9..11].try_into().unwrap()) as usize,
+            command_bytes.len() / 2);
+        assert_eq!(&formula.data[11..command_end], command_bytes);
+        let control = [&formula.data[..9], &formula.data[command_end..]].concat();
+        let begin = [0x03, 0x00, b'u', b'm', b'f', b'%'];
+        let paragraphs = records.iter().filter(|record| record.tag_id == tags::HWPTAG_PARA_TEXT
+            && record.data.starts_with(&begin)).collect::<Vec<_>>();
+        let [paragraph] = paragraphs.as_slice() else { panic!("expected one formula text record") };
+        let displayed = displayed.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        let text_end = 16 + displayed.len();
+        assert_eq!(&paragraph.data[16..text_end], displayed);
+        let end = &paragraph.data[text_end..text_end + 16];
+        assert_eq!(&end[..6], &[0x04, 0x00, b'u', b'm', b'f', formula.data[8]]);
+        assert_eq!(&end[14..], &[0x04, 0x00]);
+        let markers = [&paragraph.data[..16], &paragraph.data[text_end..]].concat();
+        (control, markers)
+    }
+
     #[test]
     fn n009_stored_sum_accepts_one_direct_cell_without_widening_the_grammar() {
         for expression in ["=SUM(A2)", "=SUM(AA12)", "=SUM(A1:A2)"] {
@@ -79,6 +108,9 @@ mod stored_sum_probe {
             let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
             assert_eq!(document.stored_table_formula(cell(0, 1)), Some(sum));
             document.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "20").unwrap();
+            // Start from stored bytes with a stale cached result, as the product would.
+            let original = document.encode(format).unwrap();
+            let mut document = EngineDocument::open(&original).unwrap();
             let before = read(&document);
             assert_eq!(before.4, "3");
             assert_eq!(document.core.page_count(), 1);
@@ -90,6 +122,23 @@ mod stored_sum_probe {
             assert_eq!(preview["value"], "21");
             assert_eq!(preview["dependentChanges"], serde_json::json!([]));
             assert_eq!(read(&document), before);
+            let raw_original = if format == DocumentFormat::Hwp {
+                let records = hwp_sum_records(&original, &before.3, &before.4);
+                let noop = document.encode(format).unwrap();
+                assert_eq!(hwp_sum_records(&noop, &before.3, &before.4), records);
+                assert!(document.preview_stored_sum_refresh(cell(0, 1)).is_none());
+                let approved = crate::StoredSumRefresh {
+                    field_id: before.1, expression: sum.to_owned(), command: before.3.clone(),
+                    stored: before.4.clone(), calculated: "21".into(),
+                };
+                assert_eq!(document.apply_stored_sum_refresh(cell(0, 1), &approved),
+                    Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.encode(format).unwrap(), noop);
+                Some(records)
+            } else {
+                assert_eq!(document.preview_stored_sum_refresh(cell(0, 1)).unwrap().calculated, "21");
+                None
+            };
             assert!(document.core.update_table_formula_field(0, 0, table.control, before.0, before.1,
                 "stale", sum, "%.0f").is_err());
             assert_eq!(read(&document), before);
@@ -105,7 +154,13 @@ mod stored_sum_probe {
             assert_eq!(after.4, "21");
             assert_eq!(after.5, before.5);
             assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
-            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let updated = document.encode(format).unwrap();
+            if let Some(records) = raw_original {
+                assert_eq!(hwp_sum_records(&updated, &after.3, &after.4), records);
+                assert_eq!(hwp_sum_records(&original, &before.3, &before.4), records);
+                println!("HWP raw CTRL_HEADER outside command and full begin/end slots retained");
+            }
+            let reopened = EngineDocument::open(&updated).unwrap();
             let saved = read(&reopened);
             if format == DocumentFormat::Hwp {
                 let metadata = |source: &EngineDocument| {

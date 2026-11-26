@@ -7,6 +7,19 @@ use std::path::{Path, PathBuf};
 #[path = "pdf_file.rs"]
 pub(crate) mod pdf_file;
 
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+type SaveReadbackObserver = Box<dyn FnOnce(&Path)>;
+
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    static NEXT_SAVE_READBACK: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+pub fn observe_next_save_readback(observer: impl FnOnce(&Path) + 'static) {
+    NEXT_SAVE_READBACK.with_borrow_mut(|slot| assert!(slot.replace(Box::new(observer)).is_none()));
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileError {
     Document(DocumentError),
@@ -189,6 +202,8 @@ impl ProtectedCopyEditSession {
         write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
     ) -> Result<(), FileError> {
         self.check_revision(revision)?;
+        self.source.file.check_write_outcome()
+            .map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
         let bytes = self.reauthenticated_encrypted_bytes(password)?;
         // The writer checks the original baseline again before replacing it.
         // Holding a no-delete source handle here would block the replacement itself.
@@ -386,6 +401,13 @@ impl FileBinding {
     }
 
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
+        #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+        if let Some(observer) = NEXT_SAVE_READBACK.with_borrow_mut(Option::take) {
+            let path = self.file.path.clone();
+            return self.save_then(version, bytes, |file, bytes| {
+                file.write_with_before_readback(bytes, || observer(&path))
+            }, |_, _| ()).map(|(receipt, ())| receipt);
+        }
         self.save_then(version, bytes, DocumentFile::write, |_, _| ())
             .map(|(receipt, ())| receipt)
     }
@@ -500,9 +522,23 @@ fn protected_original_save_preserves_or_reports_uncertain_commit_in_both_formats
         assert_eq!(session.revision(), revision);
         drop(writer_lock);
         assert_body(second);
-        assert_eq!(session.save_original(revision, &*password), Err(FileError::ExternalChange));
+        let published = fs::read(&path).unwrap();
+        assert_eq!(session.save_original(revision - 1, &*password), Err(FileError::Document(DocumentError::StaleVersion)));
+        for _ in 0..2 {
+            assert_eq!(session.save_original_with(revision, &*password, |_, _| panic!("retry must not publish")),
+                Err(FileError::OutcomeUnknown));
+        }
+        let copy = directory.join(format!("copy.{extension}"));
+        assert_eq!(session.save_new_copy(revision, copy.clone(), &*password), Err(FileError::ExternalChange));
+        assert!(!copy.exists());
+        assert_eq!(fs::read(&path).unwrap(), published);
 
         let mut session = reopen();
+        assert_eq!(session.save_new_copy(0, copy.clone(), &*password), Ok(copy.clone()));
+        let copied = fs::read(&copy).unwrap();
+        let page = rhwp_wrap::password_protected_first_page(&copied, format, &*password).unwrap();
+        assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), second);
+        assert_eq!(fs::read(&path).unwrap(), published);
         let third = "재열기 후 저장";
         let revision = session.replace_confirmed_body_range(
             0, crate::TextRange { paragraph, bytes: 0..second.len() }, second, third,

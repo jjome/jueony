@@ -76,6 +76,8 @@ pub use contracts::{CellCharacterFormat, CellVerticalAlignment, DocumentError, D
 pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+pub use file_storage::observe_next_save_readback;
 #[cfg(windows)]
 pub use file_storage::{PasswordCopyError, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]

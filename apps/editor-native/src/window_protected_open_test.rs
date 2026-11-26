@@ -346,18 +346,71 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
 fn open_menu(owner: HWND, path: PathBuf, steps: Vec<Step>, replacement: Option<(PathBuf, PathBuf)>) {
     DOCUMENT_OPEN_STAGE.set("requested");
     DOCUMENT_OPEN_REQUEST.set(Some(path));
+    with_file_modals(owner, steps, replacement, || command(owner, MenuCommand::Open));
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    assert_eq!(DOCUMENT_OPEN_STAGE.replace("idle"), "shell-returned");
+}
+
+fn with_file_modals(owner: HWND, steps: Vec<Step>, replacement: Option<(PathBuf, PathBuf)>, invoke: impl FnOnce()) {
     DRIVER.replace(Some(Driver {
         steps: steps.into(), deadline: Instant::now() + Duration::from_secs(20),
         replacement, valid: true, last: ModalObservation::default(),
     }));
     let timer = unsafe { SetTimer(Some(owner), 131, 25, Some(drive)) };
     assert_ne!(timer, 0);
-    command(owner, MenuCommand::Open);
+    invoke();
     let _ = unsafe { KillTimer(Some(owner), timer) };
     let completed = DRIVER.take().unwrap();
     assert!(completed.steps.is_empty() && completed.valid && completed.replacement.is_none());
-    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
-    assert_eq!(DOCUMENT_OPEN_STAGE.replace("idle"), "shell-returned");
+}
+
+#[test]
+fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
+    on_worker_desktop("n032_bound_save_retry_reports_unknown_in_native_hwnd", || {
+        use std::{cell::RefCell, os::windows::fs::OpenOptionsExt, rc::Rc};
+        use jueony_editor_native::{FileError, Paragraph, observe_next_save_readback, open};
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for ext in ["hwp", "hwpx"] {
+            let path = scratch.path().join(format!("source.{ext}"));
+            let copy = scratch.path().join(format!("safe-copy.{ext}"));
+            let mut editor = open();
+            let initial = editor.create_document().unwrap();
+            editor.save_new_file(initial, path.clone()).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), None); }
+            let dirty = state.preview.borrow().dirty_version().unwrap();
+            let lock = Rc::new(RefCell::new(None));
+            let retained = lock.clone();
+            let expected = path.clone();
+            observe_next_save_readback(move |path| {
+                assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+                *retained.borrow_mut() = Some(fs::OpenOptions::new().write(true).share_mode(7).open(path).unwrap());
+            });
+            let save_with_notice = || {
+                let steps = vec![Step::Message { title: "Jueony", expected: "저장 결과를 확인할 수 없습니다.", button: IDOK.0 }];
+                with_file_modals(hwnd, steps, None, || assert!(!state.save_file(hwnd, false)));
+            };
+            save_with_notice();
+            assert!(lock.borrow_mut().take().is_some());
+            let bytes = fs::read(&path).unwrap();
+            save_with_notice();
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(state.document_file_session().save(None).err(), Some(FileError::OutcomeUnknown));
+            assert!(state.document_file_session().save(Some(copy.clone())).is_ok());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let reopened = editor.open_file(path).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("A"));
+            editor.save_document(reopened).unwrap();
+            let copied = editor.open_file(copy).unwrap();
+            assert_eq!(editor.paragraph(copied, paragraph), Ok("A"));
+        }
+    });
 }
 
 #[test]

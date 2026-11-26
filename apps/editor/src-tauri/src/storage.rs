@@ -329,13 +329,21 @@ impl DocumentFile {
         self.write_with(bytes, Write::write_all)
     }
 
+    pub(crate) fn check_write_outcome(&self) -> io::Result<()> {
+        if self.unverified_commit {
+            return Err(io::Error::other(UnverifiedDocumentCommit));
+        }
+        Ok(())
+    }
+
     fn write_with(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         self.write_with_observer(bytes, write, || {})
     }
 
-    #[cfg(all(test, windows))]
+    #[cfg(windows)]
+    #[allow(dead_code)]
     pub(crate) fn write_with_before_readback(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
         self.write_with_observer(bytes, Write::write_all, observe)
     }
@@ -344,9 +352,7 @@ impl DocumentFile {
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
         before_readback: impl FnOnce(),
     ) -> io::Result<()> {
-        if self.unverified_commit {
-            return Err(io::Error::other(UnverifiedDocumentCommit));
-        }
+        self.check_write_outcome()?;
         validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }

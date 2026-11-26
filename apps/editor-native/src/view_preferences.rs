@@ -55,18 +55,14 @@ impl StoredPictureSelection {
         fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         owner: BodyPictureAddress,
     ) -> Result<Self, ViewPreferencesError> {
-        let document = editor.picture_document(version).map_err(|_| ViewPreferencesError::DocumentChanged)?;
-        let picture = document.body_png_picture(rhwp_wrap::PictureAddress {
-            anchor: rhwp_wrap::BodyParagraph { section: owner.section as usize, paragraph: owner.paragraph as usize },
+        let address = crate::BodyObjectAddress {
+            anchor: crate::Paragraph { section: owner.section as usize, index: owner.paragraph as usize },
             control: owner.control as usize,
-        }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
-        if !picture.inline {
-            return Err(ViewPreferencesError::InvalidEntry);
-        }
-        Ok(Self {
-            fingerprint, owner, asset: DocumentContentFingerprint::of(&picture.png),
-            width: picture.width.0, height: picture.height.0,
-        })
+        };
+        let (asset, width, height) = editor.inline_png_view_stamp(version, address)
+            .map_err(|_| ViewPreferencesError::DocumentChanged)?
+            .ok_or(ViewPreferencesError::InvalidEntry)?;
+        Ok(Self { fingerprint, owner, asset, width: width.0, height: height.0 })
     }
 
     pub fn restore(

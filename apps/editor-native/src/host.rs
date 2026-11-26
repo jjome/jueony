@@ -95,6 +95,13 @@ impl Host {
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
         Ok(self.current_document(version)?.engine_document())
     }
+
+    #[cfg(windows)]
+    pub(crate) fn inline_png_view_stamp(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
+        Ok(crate::adapters::RhwpWrap::inline_png_view_stamp(self.picture_document(version)?, owner))
+    }
     #[cfg(windows)]
     pub(crate) fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {
         self.current_document(version)?.engine_document()

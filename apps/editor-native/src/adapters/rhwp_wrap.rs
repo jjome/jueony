@@ -21,6 +21,20 @@ pub(crate) struct RhwpWrap;
 
 #[cfg(windows)]
 impl RhwpWrap {
+    pub(crate) fn inline_png_view_stamp(
+        document: &Document, owner: BodyObjectAddress,
+    ) -> Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)> {
+        let picture = document.body_png_picture(picture_address(owner)).ok()?;
+        if !picture.inline {
+            return None;
+        }
+        Some((
+            crate::view_preferences::DocumentContentFingerprint::of(&picture.png),
+            PageLength(picture.width.0),
+            PageLength(picture.height.0),
+        ))
+    }
+
     pub(crate) fn stored_paragraph_style_basics(
         document: &Document, id: u8,
     ) -> Result<crate::ParagraphStyleBasics, DocumentError> {

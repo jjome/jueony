@@ -186,6 +186,13 @@ impl Jueony {
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
         self.host.picture_document(version)
     }
+
+    #[cfg(windows)]
+    pub(crate) fn inline_png_view_stamp(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
+        self.host.inline_png_view_stamp(version, owner)
+    }
     pub(crate) fn host_identity(&self) -> Arc<()> {
         Arc::clone(&self.identity)
     }

@@ -69,7 +69,7 @@ impl PositionedNestedCaptionReview {
 
 impl NestedWordReview {
     pub(crate) fn description(&self) -> String {
-        format!("{}\n리비전 {}\n\n기존 단어: {}\n바꿀 단어: {}", self.target.location(),
+        format!("{}\n리비전 {}\n\n기존 단어: {}\n바꿀 단어: {}", self.target.word_location(),
             self.target.version.revision, self.source, self.replacement)
     }
 
@@ -95,6 +95,22 @@ impl NestedTableReadTarget {
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1)
     }
+
+    fn word_location(&self) -> String {
+        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
+        format!("{}\n본문 표 컨트롤 위치 {} · 중첩 표 컨트롤 위치 {}",
+            self.location(), parent.control + 1, cell.control + 1)
+    }
+}
+
+fn exact_nested_word_match(
+    matches: impl IntoIterator<Item = NestedCellTextMatch>, address: &NestedCellAddress,
+    bytes: std::ops::Range<usize>,
+) -> Option<NestedCellTextMatch> {
+    let mut matching = matches.into_iter()
+        .filter(|item| item.address() == address && item.bytes() == bytes);
+    let found = matching.next()?;
+    matching.next().is_none().then_some(found)
 }
 
 impl Preview {
@@ -204,9 +220,8 @@ impl Preview {
             return Err(DocumentError::InvalidRange);
         }
         let matches = self.editor.find_nested_cell_text(target.version, source)?;
-        let found = matches.matches.into_iter().find(|found| {
-            found.address() == &target.address && found.bytes() == (0..source.len())
-        }).ok_or(DocumentError::Unsupported)?;
+        let found = exact_nested_word_match(matches.matches, &target.address, 0..source.len())
+            .ok_or(DocumentError::Unsupported)?;
         Ok(NestedWordReview {
             target, found, source: source.to_owned(), replacement: replacement.to_owned(),
         })
@@ -234,9 +249,8 @@ impl Preview {
         preflight_document(
             &self.editor, target.version, format,
             |copy, version| {
-                let candidate = copy.find_nested_cell_text(version, &source)
-                    .map_err(AgentEditError::Engine)?.matches.into_iter()
-                    .find(|candidate| candidate.address() == address && candidate.bytes() == found.bytes())
+                let matches = copy.find_nested_cell_text(version, &source).map_err(AgentEditError::Engine)?;
+                let candidate = exact_nested_word_match(matches.matches, address, found.bytes())
                     .ok_or(AgentEditError::PreflightReadback)?;
                 let edited = copy.replace_nested_cell_match(candidate, &source, &replacement)
                     .map_err(AgentEditError::Engine)?;
@@ -521,7 +535,7 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice());
     }
 
-    fn equal_words_in_distinct_parents() -> Vec<u8> {
+    fn equal_words_in_nested_tables(same_parent: bool) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
 
         let seed = include_bytes!("../../tests/fixtures/g132-nested-span.hwpx");
@@ -544,7 +558,11 @@ mod tests {
                 let twin = twin.replace("폭기준", "보호기준");
                 let neighbor = "<hp:t>이웃셀</hp:t>";
                 assert_eq!(xml.matches(neighbor).count(), 1);
-                let xml = xml.replace(neighbor, &format!("{twin}{neighbor}"));
+                if same_parent {
+                    xml.insert_str(end, &twin);
+                } else {
+                    xml = xml.replace(neighbor, &format!("{twin}{neighbor}"));
+                }
                 output.write_all(xml.as_bytes()).unwrap();
             } else {
                 std::io::copy(&mut entry, &mut output).unwrap();
@@ -554,12 +572,45 @@ mod tests {
     }
 
     #[test]
+    fn n006_word_review_distinguishes_sibling_controls_in_one_parent_paragraph() {
+        let mut editor = jueony_editor_native::open();
+        let bytes = equal_words_in_nested_tables(true);
+        let version = editor.open_document(&bytes).unwrap();
+        let source = "왼쪽";
+        let found = editor.find_nested_cell_text(version, source).unwrap().matches;
+        let [first, second] = found.as_slice() else { panic!("expected two whole-cell matches") };
+        assert_eq!((first.address().path.len(), second.address().path.len()), (2, 2));
+        let address = second.address().clone();
+        assert_eq!(first.address().anchor, address.anchor);
+        assert_eq!(first.address().path[0], address.path[0]);
+        assert_ne!(first.address().path[1].control, address.path[1].control);
+        let mut leaf = address.path[1];
+        leaf.control = first.address().path[1].control;
+        assert_eq!(first.address().path[1], leaf);
+        let review = |matched: &NestedCellTextMatch| NestedWordReview {
+            target: NestedTableReadTarget {
+                editor: editor.review_identity(),
+                workspace: serde_json::from_str("1").unwrap(),
+                thread: serde_json::from_str("1").unwrap(),
+                version, page: 0, address: matched.address().clone(),
+            },
+            found: matched.clone(), source: source.to_owned(), replacement: "가쪽".into(),
+        };
+        assert_eq!(review(first).target.description(), review(second).target.description());
+        assert_ne!(review(first).description(), review(second).description());
+        assert_eq!(exact_nested_word_match(found.iter().cloned(), &address, 0..source.len()).as_ref(), Some(second));
+        assert!(exact_nested_word_match([first.clone(), first.clone()], &address, 0..source.len()).is_none());
+        assert!(exact_nested_word_match([second.clone(), second.clone()], &address, 0..source.len()).is_none());
+        assert!(exact_nested_word_match(found.iter().cloned(), &address, 0..1).is_none());
+    }
+
+    #[test]
     fn n006_equal_words_in_distinct_parents_keep_approval_bound_in_both_formats() {
         use jueony_editor_native::{DocumentFormat, open};
 
         let folder = tempfile::tempdir().unwrap();
         let mut reader = open();
-        let seed = reader.open_document(&equal_words_in_distinct_parents()).unwrap();
+        let seed = reader.open_document(&equal_words_in_nested_tables(false)).unwrap();
         let workspace = serde_json::from_str("1").unwrap();
         let thread = serde_json::from_str("1").unwrap();
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {

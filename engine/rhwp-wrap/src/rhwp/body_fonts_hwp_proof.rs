@@ -45,9 +45,20 @@ fn expected_doc_info(
     let face_at = insertion_after_contiguous(&records, tags::HWPTAG_FACE_NAME,
         faces.iter().sum(), faces[..=language].iter().sum())?;
     let shape_at = insertion_after_contiguous(&records, tags::HWPTAG_CHAR_SHAPE, shape_count, shape_count)?;
+    let shape_start = shape_at - shape_count;
+    // The typed writer emits binary data, faces, borders, then character shapes.
+    if face_end > shape_start || records.iter().enumerate().any(|(index, record)| {
+        match record.tag_id {
+            tags::HWPTAG_BIN_DATA => index >= face_start,
+            tags::HWPTAG_BORDER_FILL => !(face_end..shape_start).contains(&index),
+            _ => false,
+        }
+    }) {
+        return None;
+    }
     let mut mappings = records.iter_mut().enumerate().filter(|(_, record)| record.tag_id == tags::HWPTAG_ID_MAPPINGS);
     let (mapping_at, mapping) = mappings.next()?;
-    if mapping.level != 0 || mapping_at >= face_at || face_at > shape_at || mappings.next().is_some() {
+    if mapping.level != 0 || mapping_at >= face_start || mappings.next().is_some() {
         return None;
     }
     for (slot, count) in faces.iter().copied().enumerate() {
@@ -175,7 +186,14 @@ fn g113_hwp_doc_info_oracle_preserves_opaque_records_and_language_order() {
     records[1].data = mappings;
     assert_eq!(write_records(&records), raw);
 
+    // Moving the first face past the border leaves all eight faces contiguous.
     records.swap(2, 10);
-    let misplaced = write_records(&records);
-    assert!(expected_doc_info(&misplaced, &faces, 1, 2, b"new-face", Some(b"new-shape")).is_none());
+    let border_before_faces = write_records(&records);
+    assert!(expected_doc_info(&border_before_faces, &faces, 1, 2, b"new-face", Some(b"new-shape")).is_none());
+    records.swap(2, 10);
+
+    // An opaque record may follow the shape block but cannot split the face block.
+    records.swap(5, 13);
+    let opaque_between_faces = write_records(&records);
+    assert!(expected_doc_info(&opaque_between_faces, &faces, 1, 2, b"new-face", Some(b"new-shape")).is_none());
 }

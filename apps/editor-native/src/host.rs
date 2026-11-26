@@ -2115,7 +2115,7 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn final_two_line_paste_with_recording<E>(
         &mut self, version: DocumentVersion, caret: TextPosition, lines: [&str; 2],
-        evidence: &rhwp_wrap::FinalTwoLinePasteEvidence, publish: impl FnOnce() -> Result<(), E>,
+        evidence: &crate::adapters::FinalTwoLineEvidence, publish: impl FnOnce() -> Result<(), E>,
     ) -> Result<Result<DocumentVersion, E>, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.final_two_line_paste_with_recording(doc, version, caret, lines, evidence, publish)

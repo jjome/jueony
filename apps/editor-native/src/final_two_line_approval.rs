@@ -1,3 +1,4 @@
+use crate::adapters::FinalTwoLineEvidence;
 use crate::macro_store::{MacroStore, MacroStoreError};
 use crate::macro_store::final_two_line::{FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording};
 use super::{DocumentError, DocumentFormat, DocumentVersion, Jueony, TextPosition};
@@ -22,7 +23,7 @@ pub struct FinalTwoLineReview {
     source: (PathBuf, DocumentContentFingerprint),
     content: [u8; 32],
     lines: [String; 2],
-    evidence: rhwp_wrap::FinalTwoLinePasteEvidence,
+    evidence: FinalTwoLineEvidence,
 }
 
 pub struct ApprovedFinalTwoLinePaste(FinalTwoLineReview);
@@ -35,23 +36,7 @@ impl FinalTwoLineReview {
         let source = editor.view_source(target.version).map_err(|_| DocumentError::InvalidDocument)?;
         let bytes = editor.encode_document(target.version, format)?;
         let content = Sha256::digest(&bytes).into();
-        let mut copy = rhwp_wrap::open_document(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
-        let caret = rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph {
-                section: target.caret.paragraph.section,
-                paragraph: target.caret.paragraph.index,
-            },
-            byte: target.caret.byte,
-        };
-        let evidence = copy.review_final_two_line_paste(caret, lines).map_err(|_| DocumentError::Unsupported)?;
-        copy.paste_body(caret, caret, &lines).map_err(|_| DocumentError::EngineFailure)?;
-        let copy_format = match format {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let encoded = copy.encode(copy_format).map_err(|_| DocumentError::ContentLoss)?;
-        let reopened = rhwp_wrap::open_document(&encoded).map_err(|_| DocumentError::InvalidDocument)?;
-        reopened.verify_final_two_line_paste(&evidence).map_err(|_| DocumentError::EngineFailure)?;
+        let evidence = FinalTwoLineEvidence::review_copy(&bytes, format, target.caret, lines)?;
         Ok(Self { owner: editor.host_identity(), target, format, source, content, lines: lines.map(str::to_owned), evidence })
     }
 

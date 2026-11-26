@@ -19,6 +19,42 @@ use std::ops::Range;
 
 pub(crate) struct RhwpWrap;
 
+#[cfg(windows)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct FinalTwoLineEvidence(rhwp_wrap::FinalTwoLinePasteEvidence);
+
+#[cfg(windows)]
+impl FinalTwoLineEvidence {
+    pub(crate) fn review_copy(bytes: &[u8], format: DocumentFormat, at: TextPosition, lines: [&str; 2])
+        -> Result<Self, DocumentError>
+    {
+        let mut copy = rhwp_wrap::open_document(bytes).map_err(|_| DocumentError::InvalidDocument)?;
+        let caret = engine_position(at);
+        let evidence = Self(copy.review_final_two_line_paste(caret, lines).map_err(|_| DocumentError::Unsupported)?);
+        copy.paste_body(caret, caret, &lines).map_err(|_| DocumentError::EngineFailure)?;
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let encoded = copy.encode(format).map_err(|_| DocumentError::ContentLoss)?;
+        let reopened = rhwp_wrap::open_document(&encoded).map_err(|_| DocumentError::InvalidDocument)?;
+        evidence.verify(&reopened)?;
+        Ok(evidence)
+    }
+
+    pub(crate) fn source_style(&self) -> (&str, &str, &str, Option<bool>) {
+        self.0.source_style()
+    }
+
+    pub(crate) fn resolved_format(&self) -> [u8; 32] {
+        self.0.resolved_format()
+    }
+
+    pub(crate) fn verify(&self, document: &Document) -> Result<(), DocumentError> {
+        document.verify_final_two_line_paste(&self.0).map_err(|_| DocumentError::EngineFailure)
+    }
+}
+
 fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
     BodyParagraph {
         section: paragraph.section,

@@ -3435,12 +3435,12 @@ fn recorded_edit_rolls_back_post_paste_validation_error() {
 impl Editing<crate::adapters::RhwpWrap> {
     pub(crate) fn final_two_line_paste_with_recording<E>(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion,
-        caret: TextPosition, lines: [&str; 2], evidence: &rhwp_wrap::FinalTwoLinePasteEvidence,
+        caret: TextPosition, lines: [&str; 2], evidence: &crate::adapters::FinalTwoLineEvidence,
         publish: impl FnOnce() -> Result<(), E>,
     ) -> Result<Result<DocumentVersion, E>, DocumentError> {
         self.publish_recorded_edit(doc, version, |engine, document| {
             let (_, changed) = engine.paste_body(document, caret, caret, &lines)?;
-            document.verify_final_two_line_paste(evidence).map_err(|_| DocumentError::EngineFailure)?;
+            evidence.verify(document)?;
             Ok(changed)
         }, publish)
     }

@@ -1468,6 +1468,40 @@ impl Preview {
         Ok(SelectedCaptionEdit { version: self.version, owner, paragraph, original: original.to_owned() })
     }
 
+    pub(crate) fn first_table_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let last = self.selected_caption_for_edit()?;
+        if self.picture_focus.is_some() || self.selected_direct_table() != Some(last.owner) || last.paragraph != 1 {
+            return Err(DocumentError::Unsupported);
+        }
+        let original = self.editor.body_object_text(self.version, last.owner, BodyObjectStory::Caption, 0)?;
+        if original.is_empty() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(SelectedCaptionEdit { paragraph: 0, original: original.to_owned(), ..last })
+    }
+
+    pub(crate) fn apply_first_table_caption_character(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        if self.first_table_caption_for_edit().ok().as_ref() != Some(&capture) {
+            return Err(DocumentError::StaleVersion);
+        }
+        if capture.original != edited {
+            let (range, replacement) = story_difference(&capture.original, edited);
+            let mut previous = capture.original[range].chars();
+            let mut next = replacement.chars();
+            let (Some(previous_character), Some(next_character)) = (previous.next(), next.next()) else {
+                return Err(DocumentError::InvalidRange);
+            };
+            if previous.next().is_some() || next.next().is_some()
+                || previous_character.len_utf16() != next_character.len_utf16() || next_character.is_control()
+            {
+                return Err(DocumentError::InvalidRange);
+            }
+        }
+        self.apply_selected_caption_text(capture, edited)
+    }
+
     pub(crate) fn apply_selected_caption_text(
         &mut self, capture: SelectedCaptionEdit, edited: &str,
     ) -> Result<bool, DocumentError> {

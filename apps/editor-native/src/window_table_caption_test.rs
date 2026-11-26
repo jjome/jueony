@@ -47,6 +47,66 @@ fn native_selected_table_caption_modal_recovers_both_formats() {
 }
 
 #[test]
+fn b079_first_table_caption_menu_edits_only_the_first_paragraph() {
+    on_caption_desktop("b079_first_table_caption_menu_edits_only_the_first_paragraph", || {
+        let fixture = rewrite_object_stories_section(|mut xml| {
+            let caption = xml.find("<hp:caption ").unwrap();
+            let start = caption + xml[caption..].find("<hp:run ").unwrap();
+            let end = start + xml[start..].find("</hp:run>").unwrap() + "</hp:run>".len();
+            xml.replace_range(start..end, r#"<hp:run charPrIDRef="0"><hp:t>표 1</hp:t></hp:run>"#);
+            xml
+        });
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let seed = editor.open_document(&fixture).unwrap();
+            let anchor = Paragraph { section: 0, index: 1 };
+            let table = editor.tables(seed, anchor).unwrap()[0];
+            let owner = BodyObjectAddress { anchor, control: table.control };
+            let original = editor.encode_document(seed, format).unwrap();
+            let baseline = editor.open_document(&original).unwrap();
+            let canonical = editor.encode_document(baseline, format).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join(format!("first-caption.{ext}"));
+            std::fs::write(&input, &original).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.open_document_path(hwnd, input.clone());
+            window.draw_initial_frame().unwrap();
+            let (point, _, _) = point_for(&window, table);
+            let send = || command(hwnd, MenuCommand::EditFirstTableCaption);
+            let version = state.preview.borrow().document_version();
+            send();
+            assert!(state.preview.borrow().is_current_version(version));
+            click(hwnd, point);
+            assert_eq!(state.preview.borrow().first_table_caption_for_edit().unwrap().original, "표 1");
+            drive_object_modal(&window, Action::InspectEditableText { initial: "표 1" }, None, send);
+            drive_object_modal(&window, Action::Apply, Some("표 123"), send);
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            let before = editor.page_layout(baseline, 0..1).unwrap();
+            drive_object_modal(&window, Action::Apply, Some("표 2"), send);
+            assert_eq!(state.preview.borrow().document_version().revision, version.revision + 1);
+            let edited = scratch.path().join(format!("edited.{ext}"));
+            state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
+            let saved = editor.open_file(edited).unwrap();
+            assert_eq!(editor.body_object_text(saved, owner, BodyObjectStory::Caption, 0), Ok("표 2"));
+            assert_eq!(editor.body_object_text(saved, owner, BodyObjectStory::Caption, 1), Ok("가😀다"));
+            let after = editor.page_layout(saved, 0..1).unwrap();
+            assert_eq!(after.pages[0].tables, before.pages[0].tables);
+            command(hwnd, MenuCommand::Undo);
+            let undone = scratch.path().join(format!("undone.{ext}"));
+            state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+            assert_eq!(std::fs::read(undone).unwrap(), canonical);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
 fn native_selected_picture_caption_modal_recovers_both_formats() {
     on_caption_desktop("native_selected_picture_caption_modal_recovers_both_formats", || {
         for (format, ext, fixture) in [

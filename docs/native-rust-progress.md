@@ -565,7 +565,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [G012](<features/12-ui-and-shortcuts.md#g012>) 앱과 편집기의 중복 메뉴 통합 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | [G013](<features/12-ui-and-shortcuts.md#g013>) 채팅·문서 사이 가변 너비 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Win32 채팅 창의 너비와 재시작](evidence/native-rust/g013-chat-width-restart.md) |
-| [G014](<features/12-ui-and-shortcuts.md#g014>) 채팅 목록·폴더 트리 사이 가변 높이 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [업무 창의 연결 하위 폴더](evidence/native-rust/g014-inline-folder-children.md) |
+| [G014](<features/12-ui-and-shortcuts.md#g014>) 채팅 목록·폴더 트리 사이 가변 높이 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [업무 창의 연결 하위 폴더](evidence/native-rust/g014-inline-folder-children.md) · [업무 목록 분할 드래그·키보드·취소와 실제 창 크기 복원](evidence/native-rust/nr-16-g014-splitter-cancel.md) |
 | [G015](<features/12-ui-and-shortcuts.md#g015>) 문서 집중 보기·패널 복원 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g015-native-document-focus.md) |
 | [G016](<features/12-ui-and-shortcuts.md#g016>) 문서 탭 순환과 활성 탭 소유 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 문서 탭과 독립 상태](../apps/editor-native/.dosa/document_tabs.md) |
 | [G017](<features/12-ui-and-shortcuts.md#g017>) 채팅 Enter 전송·Shift+Enter 줄바꿈 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g017-native-prompt-keys.md) |

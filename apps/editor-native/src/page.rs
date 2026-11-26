@@ -120,6 +120,11 @@ impl View {
         self.scroll(0.0, 0.0, width, height, sheet);
     }
 
+    pub fn set_zoom_percent(&mut self, percent: ZoomPercent, width: f32, height: f32, sheet: Sheet) {
+        self.zoom = Zoom::Manual(f32::from(percent.get()) / 100.0);
+        self.scroll(0.0, 0.0, width, height, sheet);
+    }
+
     pub fn scroll(&mut self, steps_x: f32, steps_y: f32, width: f32, height: f32, sheet: Sheet) {
         let (max_x, max_y) = self.scroll_limits(width, height, sheet);
         self.scroll_x = (self.scroll_x + steps_x * SCROLL_STEP).clamp(0.0, max_x);

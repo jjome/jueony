@@ -607,7 +607,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
-        | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize
+        | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
@@ -1134,6 +1134,7 @@ impl WindowState {
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::FitWidth => self.change_view(hwnd, |view, _, _, _| *view = View::from_preference(ViewPreferences::FitWidth)),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
+            MenuCommand::SetZoomPercent => self.prompt_zoom_percent(hwnd),
             MenuCommand::SaveStartupView => self.save_startup_view(hwnd),
             MenuCommand::ExportStartupView => self.transfer_startup_view(hwnd, true),
             MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
@@ -7955,6 +7956,34 @@ impl WindowState {
         let _ = unsafe { SetWindowTextW(hwnd, text) };
         self.update_tab_name();
         invalidate(hwnd);
+    }
+
+    fn prompt_zoom_percent(&self, hwnd: HWND) {
+        use jueony_editor_native::view_preferences::ZoomPercent;
+        let Some((width, height)) = self.document_viewport(hwnd) else { return };
+        if !self.begin_file_prompt(hwnd) { return; }
+        let tab = self.active_document_tab();
+        let (version, percent) = {
+            let preview = self.preview.borrow();
+            let zoom = self.view.get().page(width, height, preview.sheet()).zoom;
+            (preview.document_version(), (zoom * 100.0).round().clamp(15.0, 300.0) as u16)
+        };
+        let answer = crate::story_dialog::edit_single_line(hwnd, "확대율 지정", "확대율을 15~300 사이의 정수로 입력하세요.", &percent.to_string());
+        self.end_file_prompt(hwnd);
+        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            return;
+        }
+        match answer {
+            Ok(Some(value)) => {
+                if let Some(percent) = value.trim().parse::<u16>().ok().and_then(ZoomPercent::new) {
+                    self.change_view(hwnd, |view, width, height, sheet| view.set_zoom_percent(percent, width, height, sheet));
+                } else {
+                    self.set_notice(hwnd, "확대율은 15~300 사이의 정수여야 합니다.");
+                }
+            }
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "확대율 입력 창을 열 수 없습니다."),
+        }
     }
 
     fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {

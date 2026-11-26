@@ -306,6 +306,7 @@ pub(crate) enum MenuCommand {
     SplitTableAtRow = 1781,
     SubdivideBodyCell = 1780,
     FitWidth = 1760,
+    SetZoomPercent = 1860,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -506,6 +507,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::FitWidth, w!("폭 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
+        (MenuCommand::SetZoomPercent, w!("확대율 지정…")),
         (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
         (MenuCommand::ExportStartupView, w!("시작 보기 백업")),

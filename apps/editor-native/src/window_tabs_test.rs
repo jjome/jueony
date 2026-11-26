@@ -1985,6 +1985,54 @@ fn g025_percent(value: u16) -> ViewPreferences {
 }
 
 #[test]
+fn s015_native_zoom_menu_accepts_exact_percent_and_preserves_cancel() {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, IDOK, SetDlgItemTextW};
+
+    unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("확대율 지정")) }) else { return };
+        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
+        let (text, button) = match timer {
+            1861 => (w!("173"), IDOK),
+            1862 => (w!("301"), IDOK),
+            _ => (w!("15"), IDCANCEL),
+        };
+        unsafe {
+            if SetDlgItemTextW(dialog, 610, text).is_err() { return; }
+            let _ = KillTimer(Some(owner), timer);
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+        }
+    }
+
+    on_worker_desktop("s015_native_zoom_menu_accepts_exact_percent_and_preserves_cancel", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        for (extension, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("zoom.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile.clone());
+            state.open_document_path(hwnd, path.clone());
+            command(hwnd, MenuCommand::FitWidth);
+            let version = state.preview.borrow().document_version();
+            for timer in [1861, 1862, 1863] {
+                assert_ne!(unsafe { SetTimer(Some(hwnd), timer, 15, Some(answer)) }, 0);
+                command(hwnd, MenuCommand::SetZoomPercent);
+                assert!(unsafe { KillTimer(Some(hwnd), timer) }.is_err());
+                g025_assert_geometry(state, g025_percent(173));
+                assert_eq!(state.preview.borrow().document_version(), version);
+            }
+            command(hwnd, MenuCommand::FitPage);
+            g025_assert_geometry(state, ViewPreferences::FitPage);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
 fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
     on_worker_desktop("s014_s015_native_zoom_limits_and_corrupt_document_view", || {
         use jueony_editor_native::workspaces::WorkspaceCommand;

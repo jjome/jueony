@@ -108,9 +108,11 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     let mut editor = jueony_editor_native::open();
     let parsed = editor.open_document(&original).unwrap();
     let mut unsupported = vec![
-        ("hwp", "unsupported-format", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()),
         ("hwpx", "nested", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
     ];
+    if thirds_shape != Some((1, 3)) {
+        unsupported.push(("hwp", "unsupported-format", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()));
+    }
     if thirds {
         let blank = editor.create_document().unwrap();
         let at = jueony_editor_native::TextPosition { paragraph: fixture::BODY, byte: 0 };

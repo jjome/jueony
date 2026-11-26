@@ -67,7 +67,7 @@ impl WindowState {
             == TabProtection::Unprotected
     }
 
-    fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {
+    pub(super) fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {
         use std::io;
         let profile = match super::workspace_session_fixture() {
             Some(directory) => Some(directory),

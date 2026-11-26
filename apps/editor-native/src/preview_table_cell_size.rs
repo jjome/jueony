@@ -28,6 +28,7 @@ pub(crate) type PreparedRowHeight = (crate::document_tabs::DocumentTabId, TableC
 pub(crate) type PreparedCellWidth = (TableCellTarget, crate::agent_review::agent_cell_width::CellWidthReview, crate::agent_review::AgentReviewText);
 
 pub(crate) struct PreparedSimpleRow {
+    pub(crate) repeated_workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,
     pub(crate) tab: Option<crate::document_tabs::DocumentTabId>,
     pub(crate) target: TableCellTarget,
     pub(crate) review: crate::agent_review::agent_simple_row::SimpleRowReview,
@@ -70,7 +71,10 @@ fn agent_join_context(target: &TableCellTarget, next: TableAddress, format: Docu
 }
 
 impl Preview {
-    pub(crate) fn prepare_agent_simple_row(&self, tab: Option<crate::document_tabs::DocumentTabId>)
+    pub(crate) fn prepare_agent_simple_row(
+        &self, tab: Option<crate::document_tabs::DocumentTabId>,
+        insertion: crate::agent_review::agent_simple_row::RowInsertion,
+    )
         -> Result<PreparedSimpleRow, crate::agent_review::AgentEditError>
     {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_row::SimpleRowReview};
@@ -78,9 +82,9 @@ impl Preview {
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut comparison) = SimpleRowReview::prepare(&self.editor, selection)?;
+        let (review, mut comparison) = SimpleRowReview::prepare(&self.editor, selection, insertion)?;
         comparison.before = format!("{name}\r\n{}", comparison.before);
-        Ok(PreparedSimpleRow { tab, target, review, comparison })
+        Ok(PreparedSimpleRow { tab, target, review, comparison, repeated_workspace: None })
     }
 
     pub(crate) fn apply_agent_simple_row(&mut self, prepared: PreparedSimpleRow) -> Result<bool, DocumentError> {

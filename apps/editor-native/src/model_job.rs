@@ -79,6 +79,7 @@ pub(crate) enum OpenAiEditRequest {
     Rename(crate::agent_review::RenameBookmarkTarget),
     Delete(crate::agent_review::DeleteBookmarkTarget),
     SplitPrimary(crate::agent_review::SplitPrimaryTarget),
+    RepeatedBodyRow(crate::preview::table_cell_size::PreparedSimpleRow),
     SimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     EmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
@@ -130,6 +131,7 @@ impl OpenAiEditRequest {
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
             Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
             Self::SplitPrimary(_) => "현재 선택한 병합 주 셀의 분할을 제안하세요.",
+            Self::RepeatedBodyRow(_) => OpenAiResponses::REPEATED_BODY_ROW_PROMPT,
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
@@ -299,6 +301,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiBookmarkDelete(target)),
                 OpenAiEditRequest::SplitPrimary(target) => provider.generate_split_primary(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSplitPrimary(target)),
+                OpenAiEditRequest::RepeatedBodyRow(target) => provider.generate_repeated_body_row(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSimpleRow(target)),
                 OpenAiEditRequest::SimpleRow(target) => provider.generate_simple_row(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),
                 OpenAiEditRequest::EmptyRowDelete(target) => provider.generate_empty_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)

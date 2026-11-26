@@ -1957,6 +1957,13 @@ impl Document {
         self.inner.insert_simple_table_row(table, index)
     }
 
+    /// Inserts a blank row before the first body row of a one-page 4×2 repeat-title table.
+    pub fn insert_repeated_first_body_row(
+        &mut self, table: TableAddress, index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_repeated_first_body_row(table, index)
+    }
+
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
     pub fn insert_table_column(

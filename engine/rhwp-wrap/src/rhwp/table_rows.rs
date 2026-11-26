@@ -485,6 +485,18 @@ impl EngineDocument {
         self.insert_table_row_checked(address, index, true)
     }
 
+    pub(crate) fn insert_repeated_first_body_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        if self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
+            || !self.is_repeated_first_body_row(address, index, table)
+        {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        self.insert_table_row_checked(address, index, true)
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         address: TableAddress,

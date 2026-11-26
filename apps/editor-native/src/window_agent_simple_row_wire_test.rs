@@ -9,254 +9,365 @@ const PROMPT: &str = "로컬에서 지정한 빈 행 삽입을 제안하세요."
 
 #[test]
 fn native_openai_a035_simple_row_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_a035_simple_row_menu", || {
-        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
-        let window = Window::create().unwrap();
-        let owner = window.hwnd;
-        let state = &window.state;
-        state.enable_document_tabs(owner).unwrap();
-        unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
-        let work = scratch.path().join("work");
-        std::fs::create_dir(&work).unwrap();
-        let protected_profile = scratch.path().join("protected-profile");
-        std::fs::create_dir(&protected_profile).unwrap();
-        let mut store = WorkspaceStore::open(&protected_profile).unwrap();
-        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 보호" }).unwrap();
-        let workspace = store.state().active_workspace().unwrap();
-        store.set_work_root(workspace, Some(&work)).unwrap();
-        let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
-        let mutations = WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap();
-        let (fallback, _) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
-        state.last_provider.set(ProviderId::OpenAiResponses);
-        state.model_preferences.borrow_mut().push(ModelPreferences {
-            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
-            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
-        });
-        let policy = scratch.path().join("policy.json");
-        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
-        std::fs::write(&policy, json!({"version":1,"rules":[{
-            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
-        }]}).to_string()).unwrap();
-        let mut editor = jueony_editor_native::open();
-        let parsed = editor.open_document(&fixture::fixture(3500, false)).unwrap();
-        let seed_table = editor.tables(parsed, fixture::BODY).unwrap()[0];
-        let parsed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
-            version: parsed,
-            range: jueony_editor_native::CellTextRange {
-                paragraph: jueony_editor_native::CellParagraph { table: seed_table, row: 1, column: 1, paragraph: 0 },
-                bytes: 0..0,
-            },
-            replacement: "아래 이웃",
-        }).unwrap().version;
-        for (case, format, ext) in [
-            ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
-            ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("revision", DocumentFormat::Hwpx, "hwpx"),
-            ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
-            ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
-            ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
-            ("deny", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
-            ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
-            ("readonly", DocumentFormat::Hwp, "hwp"), ("readonly-late", DocumentFormat::Hwp, "hwp"),
-            ("workspace-late", DocumentFormat::Hwp, "hwp"), ("identity", DocumentFormat::Hwp, "hwp"),
-            ("protected-cell", DocumentFormat::Hwp, "hwp"), ("locked-table", DocumentFormat::Hwp, "hwp"),
-            ("readonly", DocumentFormat::Hwpx, "hwpx"), ("readonly-late", DocumentFormat::Hwpx, "hwpx"),
-            ("workspace-late", DocumentFormat::Hwpx, "hwpx"), ("identity", DocumentFormat::Hwpx, "hwpx"),
-            ("protected-cell", DocumentFormat::Hwpx, "hwpx"), ("locked-table", DocumentFormat::Hwpx, "hwpx"),
-        ] {
-            let grid_protected = matches!(case, "protected-cell" | "locked-table");
-            let original = if grid_protected {
-                let bytes = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
-                let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
-                    else { fixture::set_first_grid_flag(&bytes, "tbl", "lock") };
-                let mut probe = jueony_editor_native::open();
-                let source = probe.open_document(&fixture).unwrap();
-                let encoded = if format == DocumentFormat::Hwp { probe.encode_document(source, format).unwrap() } else { fixture };
-                let version = probe.open_document(&encoded).unwrap();
-                let table = probe.tables(version, fixture::BODY).unwrap()[0];
-                let layout = probe.page_layout(version, 0..1).unwrap();
-                assert!(probe.insert_simple_table_row(version, table, 1).is_err());
-                assert!(probe.undo(version).is_err());
-                assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
-                encoded
-            } else {
-                editor.encode_document(parsed, format).unwrap()
-            };
-            let name = format!("{case}.{ext}");
-            let path = work.join(&name);
-            std::fs::write(&path, &original).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
-            window_tabs_test::click_table_cell(&window, 0, u16::from(grid_protected), false);
-            let command = MenuCommand::ModelInsertSimpleRow;
-            let invoke = || menu(owner, command);
-            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
-            let before = stamp();
-            let permissions = std::fs::metadata(&path).unwrap().permissions();
-            let set_readonly = || {
-                let mut readonly = permissions.clone();
-                readonly.set_readonly(true);
-                std::fs::set_permissions(&path, readonly).unwrap();
-            };
-            if case == "readonly" || grid_protected {
-                if case == "readonly" {
-                    set_readonly();
-                    assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab()),
-                        Err(crate::agent_review::AgentEditError::ProtectedRange)));
-                }
-                invoke();
-                assert!(!state.model_session.has_request());
-                menu(owner, MenuCommand::Undo);
-                assert_eq!(stamp(), before);
-                assert_eq!(std::fs::read(&path).unwrap(), original);
-                if case == "readonly" { std::fs::set_permissions(&path, permissions.clone()).unwrap(); }
-                println!("{ext}/{case}: rejected before transmission and preserved original and Undo");
-                continue;
+    window_tabs_test::on_worker_desktop("native_openai_a035_simple_row_menu", || run_row_menu(None));
+}
+
+#[test]
+fn native_openai_n007_first_body_row_menu_hwpx() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwpx", || run_row_menu(Some(DocumentFormat::Hwpx)));
+}
+
+#[test]
+fn native_openai_n007_first_body_row_menu_hwp() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwp", || run_row_menu(Some(DocumentFormat::Hwp)));
+}
+
+fn run_row_menu(repeated_format: Option<DocumentFormat>) {
+    let repeated = repeated_format.is_some();
+    use jueony_editor_native::{TablePageBreak, TablePagination};
+    let (command, tool, prompt, selected_row) = if repeated {
+        (MenuCommand::ModelInsertRepeatedBodyRow, "insert_repeated_table_first_body_row",
+         "반복 제목 표의 첫 본문 행 앞에 빈 행 삽입을 제안하세요.", 2)
+    } else {
+        (MenuCommand::ModelInsertSimpleRow, TOOL, PROMPT, 0)
+    };
+    let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(owner).unwrap();
+    unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+    let scratch = tempfile::tempdir().unwrap();
+    let work = scratch.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let protected_profile = scratch.path().join("protected-profile");
+    std::fs::create_dir(&protected_profile).unwrap();
+    let mut store = WorkspaceStore::open(&protected_profile).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 보호" }).unwrap();
+    let workspace = store.state().active_workspace().unwrap();
+    store.set_work_root(workspace, Some(&work)).unwrap();
+    if repeated {
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        let model = ModelSelection::openai(MODEL.into()).unwrap();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(model)).unwrap();
+    }
+    let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+    let mutations = WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap();
+    let (fallback, _) = mpsc::channel();
+    let profile = if repeated { protected_profile.clone() } else { scratch.path().to_owned() };
+    FIXTURE.set(Some(Fixture { directory: profile, port: SyntheticPort(fallback), pdf_tool: None }));
+    state.last_provider.set(ProviderId::OpenAiResponses);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let policy = scratch.path().join("policy.json");
+    let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+    }]}).to_string()).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let parsed = if repeated {
+        use jueony_editor_native::{PageLength, Paragraph, TextPosition};
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let created = editor.insert_table_with_width(blank, at, 4, 2, PageLength(18000)).unwrap();
+        let mut version = created.version;
+        for (row, column, text) in [(0, 0, "한😀"), (1, 1, "제목 둘"), (2, 0, "본문 첫 행"), (3, 0, "본문 끝")] {
+            version = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+                version,
+                range: jueony_editor_native::CellTextRange {
+                    paragraph: jueony_editor_native::CellParagraph { table: created.table, row, column, paragraph: 0 },
+                    bytes: 0..0,
+                },
+                replacement: text,
+            }).unwrap().version;
+        }
+        editor.set_table_pagination(version, created.table, heading).unwrap()
+    } else {
+        editor.open_document(&fixture::fixture(3500, false)).unwrap()
+    };
+    let seed_table = editor.tables(parsed, fixture::BODY).unwrap()[0];
+    let parsed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+        version: parsed,
+        range: jueony_editor_native::CellTextRange {
+            paragraph: jueony_editor_native::CellParagraph { table: seed_table, row: if repeated { 2 } else { 1 }, column: 1, paragraph: 0 },
+            bytes: 0..0,
+        },
+        replacement: "아래 이웃",
+    }).unwrap().version;
+    let simple_cases = [
+        ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
+        ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("revision", DocumentFormat::Hwpx, "hwpx"),
+        ("address", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
+        ("stale", DocumentFormat::Hwpx, "hwpx"), ("decline", DocumentFormat::Hwpx, "hwpx"),
+        ("tab", DocumentFormat::Hwpx, "hwpx"), ("apply", DocumentFormat::Hwpx, "hwpx"),
+        ("deny", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
+        ("decline", DocumentFormat::Hwp, "hwp"), ("apply", DocumentFormat::Hwp, "hwp"),
+        ("readonly", DocumentFormat::Hwp, "hwp"), ("readonly-late", DocumentFormat::Hwp, "hwp"),
+        ("workspace-late", DocumentFormat::Hwp, "hwp"), ("identity", DocumentFormat::Hwp, "hwp"),
+        ("protected-cell", DocumentFormat::Hwp, "hwp"), ("locked-table", DocumentFormat::Hwp, "hwp"),
+        ("readonly", DocumentFormat::Hwpx, "hwpx"), ("readonly-late", DocumentFormat::Hwpx, "hwpx"),
+        ("workspace-late", DocumentFormat::Hwpx, "hwpx"), ("identity", DocumentFormat::Hwpx, "hwpx"),
+        ("protected-cell", DocumentFormat::Hwpx, "hwpx"), ("locked-table", DocumentFormat::Hwpx, "hwpx"),
+    ];
+    let repeated_cases = repeated_format.into_iter().flat_map(|format| {
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        ["deny", "wrong-boundary", "later-body", "slot", "coordinates", "duplicate", "stale", "tab",
+         "workspace-switch", "file-lock", "identity", "decline", "apply", "tsf"].into_iter().map(move |case| (case, format, ext))
+    });
+    let cases: Vec<_> = if repeated { repeated_cases.collect() } else { simple_cases.to_vec() };
+    for (case, format, ext) in cases {
+        let grid_protected = matches!(case, "protected-cell" | "locked-table");
+        let original = if grid_protected {
+            let bytes = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
+            let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
+                else { fixture::set_first_grid_flag(&bytes, "tbl", "lock") };
+            let mut probe = jueony_editor_native::open();
+            let source = probe.open_document(&fixture).unwrap();
+            let encoded = if format == DocumentFormat::Hwp { probe.encode_document(source, format).unwrap() } else { fixture };
+            let version = probe.open_document(&encoded).unwrap();
+            let table = probe.tables(version, fixture::BODY).unwrap()[0];
+            let layout = probe.page_layout(version, 0..1).unwrap();
+            assert!(probe.insert_simple_table_row(version, table, 1).is_err());
+            assert!(probe.undo(version).is_err());
+            assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
+            encoded
+        } else {
+            editor.encode_document(parsed, format).unwrap()
+        };
+        let name = format!("{case}.{ext}");
+        let path = work.join(&name);
+        std::fs::write(&path, &original).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        let row = match case { "wrong-boundary" => 1, "later-body" => 3, _ => selected_row };
+        window_tabs_test::click_table_cell(&window, row, u16::from(grid_protected), false);
+        let invoke = || menu(owner, command);
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = stamp();
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        let set_readonly = || {
+            let mut readonly = permissions.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(&path, readonly).unwrap();
+        };
+        if matches!(case, "readonly" | "wrong-boundary" | "later-body") || grid_protected {
+            if case == "readonly" {
+                set_readonly();
+                assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
+                    Err(crate::agent_review::AgentEditError::ProtectedRange)));
             }
-            if case == "deny" {
-                decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
-                assert!(!state.model_session.has_request());
-                assert_eq!(stamp(), before);
-                continue;
+            invoke();
+            assert!(!state.model_session.has_request());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            if case == "readonly" { std::fs::set_permissions(&path, permissions.clone()).unwrap(); }
+            println!("{ext}/{case}: rejected before transmission and preserved original and Undo");
+            continue;
+        }
+        if case == "deny" {
+            if repeated {
+                let prepared = state.preview.borrow().prepare_agent_simple_row(
+                    state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTableBodyRow,
+                );
+                assert!(prepared.is_ok(), "{ext}: local preparation failed: {:?}", prepared.err());
             }
-            if case == "policy" {
-                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-                listener.set_nonblocking(true).unwrap();
-                let port = listener.local_addr().unwrap().port();
-                OPENAI_WIRE.set(Some(port));
-                set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
-                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
-                set_institutional_policy_fixture(None);
-                assert_eq!(OPENAI_WIRE.take(), Some(port));
-                assert!(listener.accept().is_err());
-                assert!(!state.model_session.has_request());
-                assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
-                assert_eq!(stamp(), before);
-                continue;
-            }
-            let args = match case { "coordinates" => json!({"slot":0,"row":1}), "address" => json!({"slot":0,"address":{"section":0,"control":0}}), _ => json!({"slot":0}) };
-            let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
-            let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
-            let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
-            let (release, gate) = mpsc::channel();
-            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+            assert!(!state.model_session.has_request());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            if repeated { println!("{ext}/{case}: declined transmission, original and Undo preserved"); }
+            continue;
+        }
+        if case == "policy" {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
             OPENAI_WIRE.set(Some(port));
-            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
             with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
             set_institutional_policy_fixture(None);
-            assert!(state.model_session.has_request());
-            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
-            if case == "stale" {
-                window_tabs_test::click_table_cell(&window, 0, 1, false);
-            }
-            if case == "tab" {
-                let replacement = scratch.path().join("another-document.hwpx");
-                std::fs::write(&replacement, &original).unwrap();
-                assert!(state.create_document_tab(owner, Some(replacement)));
-            }
-            if case == "revision" {
-                assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
-            }
-            if case == "readonly-late" { set_readonly(); }
-            let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
-            if case == "workspace-late" {
-                mutations.protect_file(&relative, true).unwrap();
-                FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory.clone_from(&protected_profile));
-                assert!(!state.active_document_allows_cell_edit());
-            }
-            if case == "identity" {
-                let displaced = scratch.path().join(format!("displaced.{ext}"));
-                std::fs::rename(&path, &displaced).unwrap();
-                std::fs::copy(displaced, &path).unwrap();
-            }
-            let active = stamp();
-            release.send(()).unwrap();
-            server.join().unwrap();
-            wait_for_worker(state);
-            let worker = state.model_session.test_worker().unwrap().id;
-            assert_eq!(sent["input"], PROMPT);
-            assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
-            assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
-            assert_eq!(sent["tools"][0]["parameters"], json!({
-                "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
-                "required":["slot"],"additionalProperties":false
-            }));
-            if matches!(case, "duplicate" | "coordinates" | "address") {
-                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-                assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
-                assert_eq!(stamp(), before);
-                continue;
-            }
-            let apply = matches!(case, "apply" | "readonly-late" | "identity");
-            let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late");
-            REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
-            assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            assert_eq!(OPENAI_WIRE.take(), Some(port));
+            assert!(listener.accept().is_err());
+            assert!(!state.model_session.has_request());
+            assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
+            assert_eq!(stamp(), before);
+            continue;
+        }
+        let args = match case { "slot" => json!({"slot":1}), "coordinates" => json!({"slot":0,"row":1}), "address" => json!({"slot":0,"address":{"section":0,"control":0}}), _ => json!({"slot":0}) };
+        let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":tool,"arguments":args.to_string()});
+        let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
+        let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
+        let (release, gate) = mpsc::channel();
+        let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+        OPENAI_WIRE.set(Some(port));
+        set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+        set_institutional_policy_fixture(None);
+        assert!(state.model_session.has_request());
+        let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+        if case == "stale" {
+            window_tabs_test::click_table_cell(&window, selected_row, 1, false);
+        }
+        if case == "tab" {
+            let replacement = scratch.path().join(format!("another-document.{ext}"));
+            std::fs::write(&replacement, &original).unwrap();
+            assert!(state.create_document_tab(owner, Some(replacement)));
+        }
+        if case == "revision" {
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+        }
+        if case == "readonly-late" { set_readonly(); }
+        let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
+        if case == "workspace-late" {
+            mutations.protect_file(&relative, true).unwrap();
+            FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory.clone_from(&protected_profile));
+            assert!(!state.active_document_allows_cell_edit());
+        }
+        if case == "identity" {
+            let displaced = scratch.path().join(format!("displaced.{ext}"));
+            std::fs::rename(&path, &displaced).unwrap();
+            std::fs::copy(displaced, &path).unwrap();
+        }
+        if case == "workspace-switch" {
+            let mut current = WorkspaceStore::open(&protected_profile).unwrap();
+            let name = format!("합성 다른 업무 {ext}");
+            current.apply(WorkspaceCommand::CreateWorkspace { name: &name }).unwrap();
+            assert_ne!(current.state().active_workspace(), Some(workspace));
+            assert!(state.active_document_allows_cell_edit());
+        }
+        let lock = if case == "file-lock" {
+            use std::os::windows::fs::OpenOptionsExt;
+            Some(std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap())
+        } else { None };
+        let active = stamp();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        wait_for_worker(state);
+        let worker = state.model_session.test_worker().unwrap().id;
+        assert_eq!(sent["input"], prompt);
+        assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
+        assert_eq!(sent["tools"][0]["parameters"], json!({
+            "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
+            "required":["slot"],"additionalProperties":false
+        }));
+        if matches!(case, "duplicate" | "coordinates" | "address" | "slot") {
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-            unsafe { let _ = KillTimer(Some(owner), 127); }
-            assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review);
-            if skipped_review {
-                assert_eq!(stamp(), active);
-            } else {
-                let [title, old, proposed] = OBSERVED.take().unwrap();
-                assert_eq!(title, "AI 빈 행 추가 확인");
-                assert!(old.contains(&format!("{case}.{ext}")));
-                assert!(proposed.contains("바로 아래에 빈 행 하나 삽입 (2행)"));
-            }
-            if case == "apply" {
-                assert_eq!(stamp().revision, before.revision + 1);
-                let initial = editor.open_document(&original).unwrap();
-                let table = editor.tables(initial, fixture::BODY).unwrap()[0];
-                let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-                let baseline = editor.page_layout(initial, 0..1).unwrap();
-                for (phase, cells) in [("changed", 6), ("undo", 4)] {
-                    if phase == "undo" { menu(owner, MenuCommand::Undo); }
-                    let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
-                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                    let version = editor.open_file(output).unwrap();
-                    let layout = editor.page_layout(version, 0..1).unwrap();
-                    assert_eq!(layout.total_pages, 1);
-                    assert_eq!(layout.pages[0].table_cells.len(), cells);
-                    assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
-                    assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
-                    let changed = phase == "changed";
-                    let neighbor_row = if changed { 2 } else { 1 };
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
-                        row: neighbor_row, column: 1, ..cell
-                    }), Ok("아래 이웃"));
-                    if changed {
-                        for column in 0..2 {
-                            assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
-                                row: 1, column, ..cell
-                            }), Ok(""));
-                        }
-                    }
-                    for original in &baseline.pages[0].table_cells {
-                        let row = original.row + u16::from(changed && original.row > 0);
-                        let actual = layout.pages[0].table_cells.iter()
-                            .find(|cell| cell.row == row && cell.column == original.column).unwrap();
-                        assert_eq!((actual.bounds.width * 75.0).round(), (original.bounds.width * 75.0).round());
-                        assert_eq!((actual.bounds.height * 75.0).round(), (original.bounds.height * 75.0).round());
+            assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            if repeated { println!("{ext}/{case}: invalid model response, original and Undo preserved"); }
+            continue;
+        }
+        if case == "tsf" {
+            assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+        }
+        let apply = matches!(case, "apply" | "readonly-late" | "identity");
+        let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf");
+        REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+        assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+        unsafe { let _ = KillTimer(Some(owner), 127); }
+        assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review, "{ext}/{case}: {:?}", state.preview.borrow().notice());
+        if case == "tsf" {
+            let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+        }
+        drop(lock);
+        if skipped_review {
+            assert_eq!(stamp(), active);
+        } else {
+            let [title, old, proposed] = OBSERVED.take().unwrap();
+            assert_eq!(title, "AI 빈 행 추가 확인");
+            assert!(old.contains(&format!("{case}.{ext}")));
+            let expected = if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
+            assert!(proposed.contains(expected));
+        }
+        if case == "apply" {
+            assert_eq!(stamp().revision, before.revision + 1);
+            let initial = editor.open_document(&original).unwrap();
+            let table = editor.tables(initial, fixture::BODY).unwrap()[0];
+            let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let baseline = editor.page_layout(initial, 0..1).unwrap();
+            let original_cells = if repeated { 8 } else { 4 };
+            let phases = if repeated { &["changed", "undo", "redo", "restored"][..] } else { &["changed", "undo"][..] };
+            for &phase in phases {
+                match phase {
+                    "undo" | "restored" => menu(owner, MenuCommand::Undo),
+                    "redo" => menu(owner, MenuCommand::Redo),
+                    _ => {}
+                }
+                let changed = matches!(phase, "changed" | "redo");
+                let cells = original_cells + if changed { 2 } else { 0 };
+                let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let version = editor.open_file(output).unwrap();
+                let layout = editor.page_layout(version, 0..1).unwrap();
+                assert_eq!(layout.total_pages, 1);
+                assert_eq!(layout.pages[0].table_cells.len(), cells);
+                assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
+                assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
+                let insertion_row = if repeated { 2 } else { 1 };
+                let neighbor_row = insertion_row + u16::from(changed);
+                if repeated {
+                    assert_eq!(editor.table_pagination(version, table), Ok(heading));
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, column: 1, ..cell }), Ok("제목 둘"));
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row, ..cell }), Ok("본문 첫 행"));
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row + 1, ..cell }), Ok("본문 끝"));
+                }
+                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                    row: neighbor_row, column: 1, ..cell
+                }), Ok("아래 이웃"));
+                if changed {
+                    for column in 0..2 {
+                        assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                            row: insertion_row, column, ..cell
+                        }), Ok(""));
                     }
                 }
-                let undone = stamp();
-                menu(owner, MenuCommand::Undo);
-                assert_eq!(stamp(), undone);
-            } else {
-                assert_eq!(stamp(), active);
+                for original in &baseline.pages[0].table_cells {
+                    let row = original.row + u16::from(changed && original.row >= insertion_row);
+                    let actual = layout.pages[0].table_cells.iter()
+                        .find(|cell| cell.row == row && cell.column == original.column).unwrap();
+                    if repeated {
+                        assert_eq!(actual.bounds.x, original.bounds.x);
+                        if !changed || original.row < insertion_row {
+                            assert_eq!(actual.bounds.y, original.bounds.y);
+                        }
+                        let paragraph = jueony_editor_native::CellParagraph { row, column: original.column, ..cell };
+                        let previous = jueony_editor_native::CellParagraph { row: original.row, ..paragraph };
+                        assert_eq!(editor.cell_paragraph(version, paragraph), editor.cell_paragraph(initial, previous));
+                    }
+                    assert_eq!((actual.bounds.width * 75.0).round(), (original.bounds.width * 75.0).round());
+                    assert_eq!((actual.bounds.height * 75.0).round(), (original.bounds.height * 75.0).round());
+                }
             }
-            if matches!(case, "readonly-late" | "identity" | "workspace-late") {
-                menu(owner, MenuCommand::Undo);
-                assert_eq!(stamp(), before);
-                assert!(!state.preview.borrow().has_unsaved_changes());
-                println!("{ext}/{case}: rejected stale approval with original and Undo retained");
-            }
-            if case == "readonly-late" { std::fs::set_permissions(&path, permissions).unwrap(); }
-            if case == "workspace-late" {
-                FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = scratch.path().to_owned());
-                mutations.protect_file(&relative, false).unwrap();
-            }
-            assert!(std::fs::read(path).unwrap() == original);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+        } else {
+            assert_eq!(stamp(), active);
         }
-        FIXTURE.take();
-    });
+        if matches!(case, "readonly-late" | "identity" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf" | "decline") {
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            println!("{ext}/{case}: no edit and original and Undo retained");
+        }
+        if case == "readonly-late" { std::fs::set_permissions(&path, permissions).unwrap(); }
+        if case == "workspace-late" {
+            FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = scratch.path().to_owned());
+            mutations.protect_file(&relative, false).unwrap();
+        }
+        if case == "workspace-switch" {
+            WorkspaceStore::open(&protected_profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        }
+        assert!(std::fs::read(path).unwrap() == original);
+        if repeated { println!("{ext}/{case}: passed"); }
+    }
+    FIXTURE.take();
 }

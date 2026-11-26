@@ -15,7 +15,18 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct RepeatedRowWorkspace(Option<(
+    std::path::PathBuf, Option<jueony_editor_native::workspaces::WorkspaceId>, u64,
+)>);
+
 impl WindowState {
+    pub(super) fn repeated_row_workspace(&self) -> std::io::Result<RepeatedRowWorkspace> {
+        self.tab_protection_store().map(|store| RepeatedRowWorkspace(store.map(|store| {
+            (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())
+        })))
+    }
+
     pub(super) fn review_local_paragraph_tabs(&self, hwnd: HWND) {
         use super::window_paragraph_tabs::{format_tabs, parse_tabs};
 
@@ -227,6 +238,11 @@ impl WindowState {
     }
 
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
+        if let Some(workspace) = &prepared.repeated_workspace {
+            if self.tsf_is_composing() || !self.repeated_row_workspace().is_ok_and(|current| current == *workspace) {
+                return false;
+            }
+        }
         self.active_document_tab() == prepared.tab
             && self.active_document_allows_cell_edit()
             && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()

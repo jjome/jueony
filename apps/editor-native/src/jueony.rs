@@ -1460,6 +1460,13 @@ impl Jueony {
         self.host.insert_simple_table_row(version, table, row)
     }
 
+    /// Inserts a blank row before the first body row of a repeat-title table.
+    pub fn insert_repeated_first_body_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        self.host.insert_repeated_first_body_row(version, table, row)
+    }
+
     pub(crate) fn insert_simple_table_row_with_recording<P>(
         &mut self, version: DocumentVersion, table: TableAddress, row: u16,
         publish: impl FnOnce() -> Result<(), P>,

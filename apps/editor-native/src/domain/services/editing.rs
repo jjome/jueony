@@ -1346,6 +1346,18 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn insert_repeated_first_body_row(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, dimensions) = self.record_change(document, |engine, document| {
+            engine.insert_repeated_first_body_row(document, table, row)
+        })?;
+        Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
+    }
+
     pub(crate) fn insert_simple_table_row_with_recording<P>(
         &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, row: u16,
         publish: impl FnOnce() -> Result<(), P>,

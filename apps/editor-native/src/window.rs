@@ -99,7 +99,7 @@ mod window_body_indent_test;
 #[path = "window_body_spacing_test.rs"]
 mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
-mod window_agent_review;
+pub(crate) mod window_agent_review;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
@@ -355,6 +355,7 @@ enum ModelCommand {
     CellPadding,
     RowHeight,
     CellWidth,
+    InsertRepeatedBodyRow,
     InsertSimpleRow,
     DeleteEmptyRow,
     DeleteEmptyColumn,
@@ -1050,6 +1051,7 @@ impl WindowState {
             MenuCommand::ModelPageHide => self.run_model_command(hwnd, ModelCommand::PageHide, None),
             MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
+            MenuCommand::ModelInsertRepeatedBodyRow => self.run_model_command(hwnd, ModelCommand::InsertRepeatedBodyRow, None),
             MenuCommand::ModelInsertSimpleRow => self.run_model_command(hwnd, ModelCommand::InsertSimpleRow, None),
             MenuCommand::ModelDeleteEmptyRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyRow, None),
             MenuCommand::ModelDeleteEmptyColumn => self.run_model_command(hwnd, ModelCommand::DeleteEmptyColumn, None),
@@ -1327,7 +1329,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1389,7 +1391,7 @@ impl WindowState {
         let header_footer_alignment = command == ModelCommand::HeaderFooterAlignment;
         let master_line = matches!(command, ModelCommand::MasterLine { .. });
         let solid_background = command == ModelCommand::SolidBackground;
-        let simple_row = command == ModelCommand::InsertSimpleRow;
+        let simple_row = matches!(command, ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow);
         let empty_row_delete = command == ModelCommand::DeleteEmptyRow;
         let empty_column_delete = command == ModelCommand::DeleteEmptyColumn;
         let simple_column = command == ModelCommand::InsertSimpleColumn;
@@ -1413,7 +1415,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1667,11 +1669,33 @@ impl WindowState {
                 let preview = self.preview.borrow();
                 match command {
                     ModelCommand::SplitPrimary => preview.capture_agent_split_primary().map(OpenAiEditRequest::SplitPrimary),
-                    ModelCommand::InsertSimpleRow | ModelCommand::InsertSimpleColumn
+                    ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertSimpleColumn
                     | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteEmptyColumn
                         if !self.active_document_allows_cell_edit() =>
                         Err(crate::agent_review::AgentEditError::ProtectedRange),
-                    ModelCommand::InsertSimpleRow => preview.prepare_agent_simple_row(self.active_document_tab()).map(OpenAiEditRequest::SimpleRow),
+                    ModelCommand::InsertSimpleRow => preview.prepare_agent_simple_row(
+                        self.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection,
+                    ).map(OpenAiEditRequest::SimpleRow),
+                    ModelCommand::InsertRepeatedBodyRow => {
+                        if self.tsf_is_composing() {
+                            drop(preview);
+                            return self.set_notice(hwnd, "문자 조합을 마친 뒤 첫 본문 행 추가를 제안하세요.");
+                        }
+                        let Some(tab) = self.active_document_tab() else {
+                            drop(preview);
+                            return self.set_notice(hwnd, "첫 본문 행을 추가할 문서 탭을 선택하세요.");
+                        };
+                        let Ok(workspace) = self.repeated_row_workspace() else {
+                            drop(preview);
+                            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+                        };
+                        preview.prepare_agent_simple_row(
+                            Some(tab), crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTableBodyRow,
+                        ).map(|mut prepared| {
+                            prepared.repeated_workspace = Some(workspace);
+                            OpenAiEditRequest::RepeatedBodyRow(prepared)
+                        })
+                    },
                     ModelCommand::DeleteEmptyRow => preview.prepare_agent_empty_row_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyRowDelete),
                     ModelCommand::DeleteEmptyColumn => preview.prepare_agent_empty_column_delete(self.active_document_tab()).map(OpenAiEditRequest::EmptyColumnDelete),
                     ModelCommand::InsertSimpleColumn => preview.prepare_agent_simple_column(self.active_document_tab()).map(OpenAiEditRequest::SimpleColumn),
@@ -2039,7 +2063,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if let Some(OpenAiEditRequest::SimpleRow(prepared)) = &openai_edit {
+        if let Some(OpenAiEditRequest::SimpleRow(prepared) | OpenAiEditRequest::RepeatedBodyRow(prepared)) = &openai_edit {
             if !self.simple_row_target_is_current(prepared) {
                 return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
             }

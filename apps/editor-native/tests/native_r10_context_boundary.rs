@@ -411,6 +411,11 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
 
         let outside = TextRange { paragraph: PARAGRAPH, bytes: 0.."동일한".len() };
         let same_in_other_section = TextRange { paragraph: second, bytes: short.bytes.clone() };
+        // The read-only menu constructs this context with an empty edit grant.
+        let mut read_only = ApprovedDocumentContext::from_user_approval(&editor, version, vec![]).unwrap();
+        assert_eq!(read_only.read(&editor, PARAGRAPH, 0, 3).unwrap().text, "동일한");
+        assert_eq!(read_only.check_edit(&editor, &short), Err(ContextError::OutsideEditScope));
+
         let mut short_context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![short.clone()]).unwrap();
         assert_eq!(short_context.read(&editor, PARAGRAPH, 0, 3).unwrap().text, "동일한");
         assert_eq!(short_context.check_edit(&editor, &short), Ok(()));

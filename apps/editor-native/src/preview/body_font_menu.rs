@@ -197,6 +197,8 @@ pub(crate) fn choose_declaration<Id: Copy + Into<u16>>(
         return Ok(None);
     }
     let popup = build_popup(declarations, current)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    DECLARATION_POPUP_ANCHOR.set(Some((window, screen_x, screen_y)));
     let choice = unsafe {
         TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
     }.0;
@@ -204,6 +206,11 @@ pub(crate) fn choose_declaration<Id: Copy + Into<u16>>(
         let command: u16 = (*id).into();
         (i32::from(command) + 1 == choice).then_some(*id)
     }))
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static DECLARATION_POPUP_ANCHOR: std::cell::Cell<Option<(HWND, i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 
 fn menu_title(index: usize, id: u16, name: &str) -> String {

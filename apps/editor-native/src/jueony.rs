@@ -2024,6 +2024,19 @@ impl Jueony {
         self.host.change_nested_top_caption_hangul_end(version, page, address, source, replacement)
     }
 
+    pub(crate) fn nested_bottom_caption_evidence(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.host.nested_bottom_caption_evidence(version, page, address)
+    }
+
+    pub(crate) fn record_nested_bottom_caption_end<P>(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.record_nested_bottom_caption_end(version, address, source, replacement, publish)
+    }
+
     pub(crate) fn nested_top_caption_evidence(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {

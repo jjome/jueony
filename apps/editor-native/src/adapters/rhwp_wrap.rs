@@ -1420,6 +1420,48 @@ impl DocumentEngine for RhwpWrap {
         document.change_nested_top_caption_hangul_end(page, &engine_nested_cell(address), source, replacement).map_err(edit_error)
     }
 
+    fn nested_bottom_caption_evidence(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        use sha2::{Digest, Sha256};
+        let proof = document.nested_bottom_caption_evidence(page, &engine_nested_cell(address)).map_err(edit_error)?;
+        let mut digest = Sha256::new();
+        digest.update(b"jueony/nested-bottom-caption/1\0");
+        let mut owner = |owner: &rhwp_wrap::ProjectedTableOwner| {
+            digest.update((owner.anchor.section as u64).to_le_bytes());
+            digest.update((owner.anchor.paragraph as u64).to_le_bytes());
+            digest.update((owner.ancestors.len() as u64).to_le_bytes());
+            for step in &owner.ancestors {
+                for value in [step.control, step.cell, step.paragraph] {
+                    digest.update((value as u64).to_le_bytes());
+                }
+            }
+            digest.update((owner.control as u64).to_le_bytes());
+        };
+        owner(&proof.owner);
+        for cell in &proof.cells { owner(&cell.owner); }
+        digest.update((proof.cells.len() as u64).to_le_bytes());
+        for cell in &proof.cells {
+            digest.update((cell.model_cell as u64).to_le_bytes());
+            for value in [cell.rows.start, cell.rows.end, cell.columns.start, cell.columns.end] {
+                digest.update(value.to_le_bytes());
+            }
+            for value in cell.bounds { digest.update(value.to_le_bytes()); }
+        }
+        digest.update(proof.resolved_format);
+        digest.update(proof.caption_width.to_le_bytes());
+        digest.update(proof.caption_max_width.to_le_bytes());
+        digest.update(proof.caption_spacing.to_le_bytes());
+        for value in [proof.run.x, proof.run.y, proof.run.width, proof.run.height, proof.run.baseline] {
+            digest.update(value.to_le_bytes());
+        }
+        let format = match proof.format {
+            rhwp_wrap::DocumentFormat::Hwp => DocumentFormat::Hwp,
+            rhwp_wrap::DocumentFormat::Hwpx => DocumentFormat::Hwpx,
+        };
+        Ok((format, proof.text, digest.finalize().into()))
+    }
+
     fn nested_top_caption_evidence_for_mode(
         &self, document: &Document, page: u32, address: &crate::NestedCellAddress, hangul: bool,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {

@@ -433,6 +433,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn nested_bottom_caption_evidence(
+        &self, _: &Self::Document, _: u32, _: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn nested_top_caption_evidence(
         &self, document: &Self::Document, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {

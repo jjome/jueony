@@ -369,10 +369,11 @@ pub(crate) fn confirm_master_line_macro(
 }
 
 pub(crate) fn confirm_nested_caption_macro(
-    owner: HWND, file: &std::path::Path, target: &str, (before, after): (&str, &str),
+    owner: HWND, file: &std::path::Path, target: &str, (before, after): (&str, &str), bottom: bool,
 ) -> Result<bool, ModelDialogError> {
     let before = format!("{}\n{target}\n{before}", file.display());
-    confirm_text_change(owner, "중첩 표 위쪽 캡션 기록 확인", &before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+    let title = if bottom { "중첩 표 아래쪽 캡션 기록 확인" } else { "중첩 표 위쪽 캡션 기록 확인" };
+    confirm_text_change(owner, title, &before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_table_row_break_macro(

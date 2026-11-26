@@ -90,6 +90,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn nested_bottom_caption_evidence(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    ) -> Result<(crate::DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.engine.nested_bottom_caption_evidence(&doc.document, page, address)
+    }
+
     pub(crate) fn nested_top_caption_evidence(
         &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress, hangul: bool,
     ) -> Result<(crate::DocumentFormat, String, [u8; 32]), DocumentError> {

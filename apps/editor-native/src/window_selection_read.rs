@@ -514,6 +514,15 @@ mod tests {
 
     #[test]
     fn native_n038_records_and_replays_split_top_caption() {
+        exercise_caption_macro(false);
+    }
+
+    #[test]
+    fn native_n038_records_and_replays_spaced_bottom_caption() {
+        exercise_caption_macro(true);
+    }
+
+    fn exercise_caption_macro(bottom: bool) {
         mod fixture {
             include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
         }
@@ -523,7 +532,7 @@ mod tests {
         use std::{collections::VecDeque, os::windows::fs::OpenOptionsExt};
         use windows::Win32::UI::WindowsAndMessaging::IDOK;
 
-        on_test_desktop("N038CaptionMacro", |_| {
+        fn exercise(bottom: bool) {
             let scratch = tempfile::tempdir().unwrap();
             MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -536,11 +545,16 @@ mod tests {
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
             let run = |record: bool, approval: Option<bool>| {
-                set_macro_test_input(record.then_some("Nested 🍎proofx"));
-                let mut steps = VecDeque::from([("저장된 반복 치환", 1826)]);
-                if record { steps.push_back(("위쪽 캡션 끝 글자 기록", IDOK.0 as usize)); }
+                let (action, input, review, after) = if bottom {
+                    (1834, "아래쪽 캡션 끝 글자 기록", "중첩 표 아래쪽 캡션 기록 확인", "Nested proofx")
+                } else {
+                    (1826, "위쪽 캡션 끝 글자 기록", "중첩 표 위쪽 캡션 기록 확인", "Nested 🍎proofx")
+                };
+                set_macro_test_input(record.then_some(after));
+                let mut steps = VecDeque::from([("저장된 반복 치환", action)]);
+                if record { steps.push_back((input, IDOK.0 as usize)); }
                 if let Some(accepted) = approval {
-                    steps.push_back(("중첩 표 위쪽 캡션 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+                    steps.push_back((review, if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
                 }
                 run_macro_steps(&window, steps, None, true);
             };
@@ -561,7 +575,16 @@ mod tests {
                 }
             };
             let mut reader = jueony_editor_native::open();
-            let fixture = reader.open_document(&fixture::nested_top_emoji_caption()).unwrap();
+            let fixture = if bottom { fixture::nested_spaced_bottom_caption() } else { fixture::nested_top_emoji_caption() };
+            let fixture = reader.open_document(&fixture).unwrap();
+            let read_caption = |reader: &jueony_editor_native::Jueony, version, address: &jueony_editor_native::NestedCellAddress| {
+                if bottom {
+                    reader.read_positioned_nested_caption(version, 0, address,
+                        jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Bottom))
+                } else {
+                    reader.read_nested_top_caption_for_end_edit(version, 0, address)
+                }.map(str::to_owned)
+            };
             let stamp = || window.state.preview.borrow().document_version();
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 workspaces.apply(WorkspaceCommand::CreateWorkspace { name: ext }).unwrap();
@@ -613,9 +636,11 @@ mod tests {
                 let recipe = store.load_recording(workspace, "캡션 기록").unwrap().unwrap();
                 let source_copy = reader.open_document(&bytes).unwrap();
                 let other_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
-                assert!(recipe.preview_recorded_nested_caption(&reader, source_copy, 0, &address, other_format).is_err());
+                let replay = if bottom { jueony_editor_native::macro_replay::DocumentMacro::preview_recorded_bottom_caption }
+                    else { jueony_editor_native::macro_replay::DocumentMacro::preview_recorded_nested_caption };
+                assert!(replay(&recipe, &reader, source_copy, 0, &address, other_format).is_err());
                 let mut forged: serde_json::Value = serde_json::from_slice(&recorded).unwrap();
-                assert_eq!(forged["schema"], 26);
+                assert_eq!(forged["schema"], if bottom { 28 } else { 26 });
                 let evidence = &mut forged["definitions"][0]["recipe"]["commands"][0]["evidence"][0];
                 *evidence = serde_json::json!(evidence.as_u64().unwrap() ^ 1);
                 std::fs::write(&recorded_path, serde_json::to_vec(&forged).unwrap()).unwrap();
@@ -642,12 +667,12 @@ mod tests {
                 let output = scratch.path().join(format!("after.{ext}"));
                 window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let reopened = reader.open_file(output).unwrap();
-                assert_eq!(reader.read_nested_top_caption_for_end_edit(reopened, 0, &address), Ok("Nested 🍎proofx"));
+                assert_eq!(read_caption(&reader, reopened, &address).unwrap(), if bottom { "Nested proofx" } else { "Nested 🍎proofx" });
                 window.state.preview.borrow_mut().restore_history(false);
                 let output = scratch.path().join(format!("undo.{ext}"));
                 window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let reopened = reader.open_file(output).unwrap();
-                assert_eq!(reader.read_nested_top_caption_for_end_edit(reopened, 0, &address), Ok("Nested 🍎proof"));
+                assert_eq!(read_caption(&reader, reopened, &address).unwrap(), if bottom { "Nested proof" } else { "Nested 🍎proof" });
                 let undone = stamp();
                 window.state.preview.borrow_mut().restore_history(false);
                 assert_eq!(stamp(), undone);
@@ -657,7 +682,12 @@ mod tests {
                 assert!(!window.state.model_session.has_request());
             }
             set_macro_test_input(None);
-        });
+        }
+        if bottom {
+            on_test_desktop("N038BottomCaptionMacro", |_| exercise(true));
+        } else {
+            on_test_desktop("N038CaptionMacro", |_| exercise(false));
+        }
     }
 
     #[test]

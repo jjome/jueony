@@ -377,12 +377,14 @@ impl Preview {
 
     pub(crate) fn preview_nested_caption_macro(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
-        request: Result<String, &jueony_editor_native::macro_replay::DocumentMacro>,
+        request: Result<String, &jueony_editor_native::macro_replay::DocumentMacro>, bottom: bool,
     ) -> Result<jueony_editor_native::macro_replay::NestedCaptionProposal, jueony_editor_native::macro_replay::ReplayError> {
         use jueony_editor_native::macro_replay::{NestedCaptionProposal, ReplayError};
         self.read_nested_table_target(target, workspace, thread).map_err(|_| ReplayError::ChangedNestedCaption)?;
         let format = self.preferred_format();
         match request {
+            Ok(replacement) if bottom => NestedCaptionProposal::preview_bottom(&self.editor, target.version, target.page, &target.address, format, replacement),
+            Err(recipe) if bottom => recipe.preview_recorded_bottom_caption(&self.editor, target.version, target.page, &target.address, format),
             Ok(replacement) => NestedCaptionProposal::preview(&self.editor, target.version, target.page, &target.address, format, replacement),
             Err(recipe) => recipe.preview_recorded_nested_caption(&self.editor, target.version, target.page, &target.address, format),
         }

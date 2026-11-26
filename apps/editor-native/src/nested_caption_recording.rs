@@ -26,12 +26,25 @@ fn replay_error(error: DocumentError) -> ReplayError {
     ReplayError::Recipe(document_error(error))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CaptionMode { TopAscii, TopHangul, BottomAscii }
+
+impl CaptionMode {
+    fn edit(self) -> fn(&mut Jueony, DocumentVersion, u32, &NestedCellAddress, &str, &str) -> Result<DocumentVersion, DocumentError> {
+        match self {
+            Self::TopAscii => Jueony::change_nested_top_caption_end,
+            Self::TopHangul => Jueony::change_nested_top_caption_hangul_end,
+            Self::BottomAscii => Jueony::change_nested_bottom_caption_end,
+        }
+    }
+}
+
 pub struct NestedCaptionProposal {
     owner: Arc<()>,
     version: DocumentVersion,
     address: NestedCellAddress,
     change: NestedCaptionChange,
-    hangul: bool,
+    mode: CaptionMode,
 }
 
 impl NestedCaptionProposal {
@@ -39,18 +52,29 @@ impl NestedCaptionProposal {
         editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress,
         format: DocumentFormat, after: String,
     ) -> Result<Self, ReplayError> {
-        let hangul = crate::supports_nested_hangul_caption_text(&after);
-        Self::preview_mode(editor, version, page, address, format, after, hangul)
+        let mode = if crate::supports_nested_hangul_caption_text(&after) { CaptionMode::TopHangul } else { CaptionMode::TopAscii };
+        Self::preview_mode(editor, version, page, address, format, after, mode)
+    }
+
+    pub fn preview_bottom(
+        editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress,
+        format: DocumentFormat, after: String,
+    ) -> Result<Self, ReplayError> {
+        Self::preview_mode(editor, version, page, address, format, after, CaptionMode::BottomAscii)
     }
 
     fn preview_mode(
         editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress,
-        format: DocumentFormat, after: String, hangul: bool,
+        format: DocumentFormat, after: String, mode: CaptionMode,
     ) -> Result<Self, ReplayError> {
-        let read = if hangul { Jueony::nested_top_hangul_caption_evidence } else { Jueony::nested_top_caption_evidence };
+        let read = match mode {
+            CaptionMode::TopAscii => Jueony::nested_top_caption_evidence,
+            CaptionMode::TopHangul => Jueony::nested_top_hangul_caption_evidence,
+            CaptionMode::BottomAscii => Jueony::nested_bottom_caption_evidence,
+        };
         let (actual, before, evidence) = read(editor, version, page, address).map_err(replay_error)?;
         let change = NestedCaptionChange { hwpx: format == DocumentFormat::Hwpx, before, after, evidence };
-        if actual != format || !change.valid(hangul) {
+        if actual != format || !change.valid(mode == CaptionMode::TopHangul) {
             return Err(ReplayError::ChangedNestedCaption);
         }
         let bytes = editor.encode_document(version, format).map_err(replay_error)?;
@@ -61,9 +85,9 @@ impl NestedCaptionProposal {
         {
             return Err(ReplayError::ChangedNestedCaption);
         }
-        let edit = if hangul { Jueony::change_nested_top_caption_hangul_end } else { Jueony::change_nested_top_caption_end };
+        let edit = mode.edit();
         edit(&mut copy, copied, page, address, &change.before, &change.after).map_err(replay_error)?;
-        Ok(Self { owner: editor.host_identity(), version, address: address.clone(), change, hangul })
+        Ok(Self { owner: editor.host_identity(), version, address: address.clone(), change, mode })
     }
 
     pub fn review(&self) -> (&str, &str) {
@@ -86,19 +110,26 @@ impl ApprovedNestedCaption {
         if address != &self.0.address { return Err(ReplayError::ChangedNestedCaption); }
         crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
-        let hangul = self.0.hangul;
+        let mode = self.0.mode;
         match publish {
             Some(publish) => {
                 let recipe = DocumentMacro {
-                    variables: BTreeMap::new(), commands: vec![if hangul { Command::NestedTopHangulCaptionEnd(change.clone()) }
-                        else { Command::NestedTopCaptionEnd(change.clone()) }],
+                    variables: BTreeMap::new(), commands: vec![match mode {
+                        CaptionMode::TopAscii => Command::NestedTopCaptionEnd(change.clone()),
+                        CaptionMode::TopHangul => Command::NestedTopHangulCaptionEnd(change.clone()),
+                        CaptionMode::BottomAscii => Command::NestedBottomCaptionEnd(change.clone()),
+                    }],
                 };
-                let record = if hangul { Jueony::record_nested_top_hangul_caption_end } else { Jueony::record_nested_top_caption_end };
+                let record = match mode {
+                    CaptionMode::TopAscii => Jueony::record_nested_top_caption_end,
+                    CaptionMode::TopHangul => Jueony::record_nested_top_hangul_caption_end,
+                    CaptionMode::BottomAscii => Jueony::record_nested_bottom_caption_end,
+                };
                 record(editor, version, address, &change.before, &change.after, || publish(&recipe))
                     .map_err(replay_error)
             }
             None => {
-                let edit = if hangul { Jueony::change_nested_top_caption_hangul_end } else { Jueony::change_nested_top_caption_end };
+                let edit = mode.edit();
                 edit(editor, version, 0, address, &change.before, &change.after).map(Ok).map_err(replay_error)
             }
         }
@@ -109,15 +140,29 @@ impl DocumentMacro {
     pub fn preview_recorded_nested_caption(
         &self, editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress, format: DocumentFormat,
     ) -> Result<NestedCaptionProposal, ReplayError> {
-        let (change, hangul) = match self.commands.as_slice() {
-            [Command::NestedTopCaptionEnd(change)] => (change, false),
-            [Command::NestedTopHangulCaptionEnd(change)] => (change, true),
+        self.preview_recorded_caption_mode(editor, version, page, address, format, false)
+    }
+
+    pub fn preview_recorded_bottom_caption(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress, format: DocumentFormat,
+    ) -> Result<NestedCaptionProposal, ReplayError> {
+        self.preview_recorded_caption_mode(editor, version, page, address, format, true)
+    }
+
+    fn preview_recorded_caption_mode(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, address: &NestedCellAddress, format: DocumentFormat,
+        bottom: bool,
+    ) -> Result<NestedCaptionProposal, ReplayError> {
+        let (change, mode) = match (bottom, self.commands.as_slice()) {
+            (false, [Command::NestedTopCaptionEnd(change)]) => (change, CaptionMode::TopAscii),
+            (false, [Command::NestedTopHangulCaptionEnd(change)]) => (change, CaptionMode::TopHangul),
+            (true, [Command::NestedBottomCaptionEnd(change)]) => (change, CaptionMode::BottomAscii),
             _ => return Err(ReplayError::ChangedNestedCaption),
         };
         if !self.variables.is_empty() || change.hwpx != (format == DocumentFormat::Hwpx) {
             return Err(ReplayError::ChangedNestedCaption);
         }
-        let proposal = NestedCaptionProposal::preview_mode(editor, version, page, address, format, change.after.clone(), hangul)?;
+        let proposal = NestedCaptionProposal::preview_mode(editor, version, page, address, format, change.after.clone(), mode)?;
         if proposal.change != *change { return Err(ReplayError::ChangedNestedCaption); }
         Ok(proposal)
     }

@@ -2168,7 +2168,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 },
                 bounds: page_rect(item.bounds),
                 restorable_selection: item.restorable_selection,
-                restorable_empty_last_paragraph: item.restorable_empty_last_paragraph,
+                restorable_second_paragraph: item.restorable_second_paragraph,
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

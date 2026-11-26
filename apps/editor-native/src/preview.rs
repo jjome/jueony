@@ -1204,11 +1204,11 @@ impl Preview {
         if captured.paragraph == 0 {
             return self.text_box_view_matches(captured);
         }
-        captured.paragraph == 1 && captured.original.is_empty()
+        captured.paragraph == 1
             && self.page().is_some_and(|page| {
                 let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
                 matches!((matching.next(), matching.next()),
-                    (Some(item), None) if item.restorable_empty_last_paragraph)
+                    (Some(item), None) if item.restorable_second_paragraph)
             })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }

@@ -1971,98 +1971,142 @@ fn textbox_view_restores_in_a_new_process_in_both_formats() {
 #[test]
 fn n014_empty_last_text_box_paragraph_restores_for_the_exact_saved_document() {
     on_caption_desktop("n014_empty_last_text_box_paragraph_restores_for_the_exact_saved_document", || {
-        use jueony_editor_native::{BodyObjectStory, ReplaceBodyObjectText, workspaces::WorkspaceCommand};
-        use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
-        let root = tempfile::tempdir().unwrap();
-        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
-        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
-            .apply(WorkspaceCommand::CreateWorkspace { name: "빈 글상자 문단 보기" }).unwrap();
-        let fixture = rewrite_object_stories_section(|mut xml| {
-            let empty = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p>"#;
-            let document = roxmltree::Document::parse(&xml).unwrap();
-            let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
-            let paragraph = drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap();
-            let end = paragraph.range().end;
-            xml.insert_str(end, empty);
-            xml
-        });
-        let open = |path: &std::path::Path| {
-            // Dropping the previous test window quits its pump. Each new HWND
-            // opens a modal loop on this same isolated test thread.
-            let mut quit = MSG::default();
-            let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };
-            let window = Window::create().unwrap();
-            let state = &window.state;
-            state.enable_document_tabs(window.hwnd).unwrap();
-            state.load_view_profile(profile.clone());
-            let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
-            state.open_document_path(window.hwnd, path.to_owned());
-            window.draw_initial_frame().unwrap();
-            window
-        };
-        let mut editor = jueony_editor_native::open();
-        for (format, ext, _) in text_box_fixtures() {
-            let version = editor.open_document(&fixture).unwrap();
-            let bytes = editor.encode_document(version, format).unwrap();
-            let path = root.path().join(format!("empty-last.{ext}"));
-            std::fs::write(&path, &bytes).unwrap();
-            let select = |window: &Window| {
-                let item = window.state.preview.borrow().page().unwrap().text_boxes[0];
-                assert!(item.restorable_empty_last_paragraph && !item.restorable_selection, "{item:?}");
-                let owner = select_text_box_item(window, item);
-                let preview = window.state.preview.borrow();
-                let capture = preview.selected_text_box_for_edit().unwrap();
-                assert!(capture.original.is_empty());
-                assert!(preview.saved_text_box_view_matches(&capture));
-                assert!(!preview.text_box_view_matches(&capture));
-                owner
-            };
-            let window = open(&path);
-            let owner = select(&window);
-            let reopened = editor.open_document(&bytes).unwrap();
-            assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok("가😀다"));
-            assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 1), Ok(""));
-            let current = window.state.preview.borrow().page_with_version().unwrap().0;
-            let saved_range = |window: &Window| window.state.open_text_box_view(owner, "").unwrap().range;
-            assert_eq!(saved_range(&window), None);
-            assert_eq!(textbox_p_range(&window, Some((0, 0)), false), (0, 0));
-            assert_eq!(saved_range(&window), None);
-            assert_eq!(textbox_p_range(&window, Some((0, 0)), true), (0, 0));
-            assert_eq!(saved_range(&window), Some((0, 0)));
-            let other_owner = BodyObjectAddress { control: owner.control + 1, ..owner };
-            assert_eq!(window.state.open_text_box_view(other_owner, "").unwrap().range, None);
-            assert_eq!(window.state.preview.borrow().page_with_version().unwrap().0, current);
-            println!("{ext}: accepted empty paragraph caret without a document edit");
-            drop(window);
-
-            let window = open(&path);
-            assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
-            assert_eq!(select(&window), owner);
-            assert_eq!(saved_range(&window), Some((0, 0)));
-            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
-            drop(window);
-
-            let other = root.path().join(format!("different-document.{ext}"));
-            std::fs::write(&other, &bytes).unwrap();
-            let window = open(&other);
-            assert_eq!(select(&window), owner);
-            assert_eq!(saved_range(&window), None);
-            drop(window);
-
-            let version = editor.open_document(&bytes).unwrap();
-            let version = editor.replace_body_object_text(ReplaceBodyObjectText {
-                version, owner, story: BodyObjectStory::TextBox, paragraph: 0, bytes: 0..0, replacement: "새",
-            }).unwrap();
-            let changed = editor.encode_document(version, format).unwrap();
-            std::fs::write(&path, &changed).unwrap();
-            let window = open(&path);
-            assert_eq!(select(&window), owner);
-            assert_eq!(saved_range(&window), None);
-            assert_eq!(std::fs::read(&path).unwrap(), changed);
-            println!("{ext}: empty last paragraph, exact saved caret, cancel, window recreation and stale source");
-        }
+        exercise_saved_second_text_box_paragraph("", (0, 0), (0, 0));
     });
+}
+
+#[test]
+fn n014_reverse_selection_in_the_saved_second_text_box_paragraph() {
+    on_caption_desktop("n014_reverse_selection_in_the_saved_second_text_box_paragraph", || {
+        exercise_saved_second_text_box_paragraph("나😀끝", (3, 0), (7, 0));
+    });
+}
+
+fn exercise_saved_second_text_box_paragraph(
+    text: &str, utf16: (usize, usize), bytes_range: (usize, usize),
+) {
+    use jueony_editor_native::{BodyObjectStory, ReplaceBodyObjectText, workspaces::WorkspaceCommand};
+    use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
+    let root = tempfile::tempdir().unwrap();
+    let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+    WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+        .apply(WorkspaceCommand::CreateWorkspace { name: "빈 글상자 문단 보기" }).unwrap();
+    let seed = if text.is_empty() { text_box_fixtures()[1].2.to_vec() } else { twin_text_box_fixture() };
+    let fixture = rewrite_object_stories_section_from(&seed, |mut xml| {
+        let second = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
+        let paragraph = drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap();
+        let end = paragraph.range().end;
+        xml.insert_str(end, &second);
+        xml
+    });
+    let open = |path: &std::path::Path| {
+        // Dropping the previous test window quits its pump. Each new HWND
+        // opens a modal loop on this same isolated test thread.
+        let mut quit = MSG::default();
+        let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        state.load_view_profile(profile.clone());
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        state.open_document_path(window.hwnd, path.to_owned());
+        window.draw_initial_frame().unwrap();
+        window
+    };
+    let mut editor = jueony_editor_native::open();
+    for (format, ext, _) in text_box_fixtures() {
+        let version = editor.open_document(&fixture).unwrap();
+        let bytes = editor.encode_document(version, format).unwrap();
+        let path = root.path().join(format!("empty-last.{ext}"));
+        std::fs::write(&path, &bytes).unwrap();
+        let select = |window: &Window| {
+            let item = window.state.preview.borrow().page().unwrap().text_boxes[0];
+            assert!(item.restorable_second_paragraph && !item.restorable_selection, "{item:?}");
+            let owner = select_text_box_item(window, item);
+            let preview = window.state.preview.borrow();
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!(capture.original, text);
+            assert!(preview.saved_text_box_view_matches(&capture));
+            assert!(!preview.text_box_view_matches(&capture));
+            owner
+        };
+        let window = open(&path);
+        let owner = select(&window);
+        let reopened = editor.open_document(&bytes).unwrap();
+        assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok("가😀다"));
+        assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 1), Ok(text));
+        let current = window.state.preview.borrow().page_with_version().unwrap().0;
+        let saved_range = |window: &Window| window.state.open_text_box_view(owner, text).unwrap().range;
+        assert_eq!(saved_range(&window), None);
+        assert_eq!(textbox_p_range(&window, Some(utf16), false), utf16);
+        assert_eq!(saved_range(&window), None);
+        assert_eq!(textbox_p_range(&window, Some(utf16), true), utf16);
+        assert_eq!(saved_range(&window), Some(bytes_range));
+        let other_owner = BodyObjectAddress { control: owner.control + 1, ..owner };
+        assert_eq!(window.state.open_text_box_view(other_owner, text).unwrap().range, None);
+        assert_eq!(window.state.preview.borrow().page_with_version().unwrap().0, current);
+        drop(window);
+
+        let window = open(&path);
+        assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+        if !text.is_empty() {
+            let sibling = window.state.preview.borrow().page().unwrap().text_boxes.iter()
+                .find(|item| item.owner != owner).copied().unwrap();
+            select_text_box_item(&window, sibling);
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+        }
+        assert_eq!(select(&window), owner);
+        assert_eq!(saved_range(&window), Some(bytes_range));
+        assert_eq!(textbox_p_range(&window, None, false), utf16);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        drop(window);
+
+        let other = root.path().join(format!("different-document.{ext}"));
+        std::fs::write(&other, &bytes).unwrap();
+        let window = open(&other);
+        assert_eq!(select(&window), owner);
+        assert_eq!(saved_range(&window), None);
+        drop(window);
+
+        let version = editor.open_document(&bytes).unwrap();
+        let version = editor.replace_body_object_text(ReplaceBodyObjectText {
+            version, owner, story: BodyObjectStory::TextBox, paragraph: 0, bytes: 0..0, replacement: "새",
+        }).unwrap();
+        let changed = editor.encode_document(version, format).unwrap();
+        std::fs::write(&path, &changed).unwrap();
+        let window = open(&path);
+        assert_eq!(select(&window), owner);
+        assert_eq!(saved_range(&window), None);
+        assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+        assert_eq!(textbox_p_range(&window, Some(utf16), true), utf16);
+        assert_eq!(saved_range(&window), Some(bytes_range));
+        assert_eq!(std::fs::read(&path).unwrap(), changed);
+        drop(window);
+        if !text.is_empty() {
+            let locked_fixture = rewrite_object_stories_section_from(&fixture, |xml| {
+                let document = roxmltree::Document::parse(&xml).unwrap();
+                let rectangle = document.descendants().find(|node| node.tag_name().name() == "rect").unwrap();
+                let lock = rectangle.attribute_node("lock").unwrap().range_value();
+                let mut xml = xml;
+                xml.replace_range(lock, "1");
+                xml
+            });
+            let version = editor.open_document(&locked_fixture).unwrap();
+            let locked = editor.encode_document(version, format).unwrap();
+            std::fs::write(&path, &locked).unwrap();
+            let window = open(&path);
+            let item = window.state.preview.borrow().page().unwrap().text_boxes.iter()
+                .find(|item| item.owner == owner).copied().unwrap();
+            assert!(!item.restorable_second_paragraph);
+            assert_eq!(select_text_box_item(&window, item), owner);
+            assert_eq!(textbox_p_range(&window, Some(utf16), true), utf16);
+            assert_eq!(saved_range(&window), None);
+            assert_eq!(std::fs::read(&path).unwrap(), locked);
+        }
+        println!("{ext}: UTF-16 {utf16:?}, cancel, owner, window recreation and new fingerprint");
+    }
 }
 
 #[test]

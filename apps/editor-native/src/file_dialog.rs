@@ -65,7 +65,11 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     let dialog = configured_open_dialog()?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(path) = modal_test::DOCUMENT_OPEN_REQUEST.take() {
-        return Ok(modal_test::drive_form_save(&dialog, owner, &path, false));
+        modal_test::DOCUMENT_OPEN_STAGE.set("shell-showing");
+        let selected = modal_test::drive_form_save(&dialog, owner, &path, false);
+        assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-accepted");
+        modal_test::DOCUMENT_OPEN_STAGE.set("shell-returned");
+        return Ok(selected);
     }
     selected_path(&dialog, owner)
 }

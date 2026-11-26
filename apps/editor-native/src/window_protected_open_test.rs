@@ -1,10 +1,11 @@
 use super::*;
-use crate::{file_dialog::modal_test::DOCUMENT_OPEN_REQUEST, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD}};
+use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD}};
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ES_PASSWORD, GetDlgItem, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GW_CHILD, GW_ENABLEDPOPUP, GW_HWNDNEXT, GW_OWNER, GWL_STYLE, IDCANCEL, IDOK, SetDlgItemTextW,
+    ES_PASSWORD, EnumThreadWindows, GetClassNameW, GetDlgItem, GetWindow, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    GW_CHILD, GW_HWNDNEXT, GW_OWNER, GWL_STYLE, IDCANCEL, IDOK, SetDlgItemTextW,
 };
 use zeroize::Zeroizing;
 
@@ -16,11 +17,42 @@ enum Step {
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
+impl Step {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Password(PasswordAction::Cancel) => "password-cancel",
+            Self::Password(PasswordAction::Wrong) => "password-wrong",
+            Self::Password(PasswordAction::Correct) => "password-correct",
+            Self::Password(PasswordAction::Replace) => "password-replace",
+            Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
+            Self::Message { title: "보호 문서 정보", .. } => "metadata",
+            Self::Message { .. } => "error-message",
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+struct ModalObservation {
+    owned: bool,
+    class: bool,
+    title: bool,
+    expected_control: bool,
+    expected_content: bool,
+}
+
+struct ModalProbe<'a> {
+    owner: HWND,
+    step: &'a Step,
+    dialog: Option<HWND>,
+    observation: ModalObservation,
+}
+
 struct Driver {
     steps: VecDeque<Step>,
     deadline: Instant,
     replacement: Option<(PathBuf, PathBuf)>,
     valid: bool,
+    last: ModalObservation,
 }
 
 thread_local! {
@@ -33,21 +65,74 @@ fn control_text(hwnd: HWND) -> String {
     String::from_utf16_lossy(&text[..length])
 }
 
+fn has_class(hwnd: HWND, expected: &str) -> bool {
+    let mut class = [0u16; 32];
+    let length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    class[..length].iter().copied().eq(expected.encode_utf16())
+}
+
+unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows::core::BOOL {
+    let probe = unsafe { &mut *(context.0 as *mut ModalProbe<'_>) };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) {
+        return true.into();
+    }
+    probe.observation.owned = true;
+    if !has_class(dialog, "#32770") { return true.into(); }
+    probe.observation.class = true;
+    let title = match probe.step {
+        Step::Password(_) => "보호 문서 정보",
+        Step::Message { title, .. } => *title,
+    };
+    if control_text(dialog) != title { return true.into(); }
+    probe.observation.title = true;
+    let password = unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.ok();
+    match probe.step {
+        Step::Password(_) => {
+            let Some(field) = password else { return true.into() };
+            if !has_class(field, "Edit") { return true.into(); }
+            probe.observation.expected_control = true;
+        }
+        Step::Message { expected, button, .. } => {
+            if password.is_some() || unsafe { GetDlgItem(Some(dialog), *button) }.is_err() {
+                return true.into();
+            }
+            probe.observation.expected_control = true;
+            let mut child = unsafe { GetWindow(dialog, GW_CHILD) };
+            let mut matched = false;
+            while let Ok(control) = child {
+                if has_class(control, "Static") {
+                    matched |= control_text(control).replace('\r', "").contains(*expected);
+                }
+                child = unsafe { GetWindow(control, GW_HWNDNEXT) };
+            }
+            if !matched { return true.into(); }
+        }
+    }
+    probe.observation.expected_content = true;
+    probe.dialog = Some(dialog);
+    false.into()
+}
+
 unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     let response = DRIVER.with_borrow_mut(|slot| {
         let driver = slot.as_mut()?;
+        let step = driver.steps.front()?;
         if Instant::now() >= driver.deadline {
-            eprintln!("protected Open test timed out waiting for its owned modal");
+            eprintln!("protected-open timeout shell={} step={} observations={:?}",
+                DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
             std::process::exit(1);
         }
-        let step = driver.steps.front()?;
-        let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok()?;
-        if dialog == owner || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
-            return None;
+        let mut probe = ModalProbe { owner, step, dialog: None, observation: ModalObservation::default() };
+        unsafe {
+            let thread = GetWindowThreadProcessId(owner, None);
+            let _ = EnumThreadWindows(thread, Some(probe_modal), LPARAM((&raw mut probe) as isize));
         }
+        driver.last = probe.observation;
+        let dialog = probe.dialog?;
+        eprintln!("protected-open modal-matched shell={} step={} observations={:?}",
+            DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
         let button = match step {
             Step::Password(action) => {
-                if control_text(dialog) != "보호 문서 정보" { return None; }
                 let field = unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.ok()?;
                 driver.valid &= unsafe {
                     GetWindowLongPtrW(field, GWL_STYLE) & ES_PASSWORD as isize != 0
@@ -73,21 +158,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     IDOK.0
                 }
             }
-            Step::Message { title, expected, button } => {
-                if control_text(dialog) != *title
-                    || unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.is_ok()
-                {
-                    return None;
-                }
-                let mut child = unsafe { GetWindow(dialog, GW_CHILD) };
-                let mut matched = false;
-                while let Ok(control) = child {
-                    matched |= control_text(control).replace('\r', "").contains(*expected);
-                    child = unsafe { GetWindow(control, GW_HWNDNEXT) };
-                }
-                if !matched { return None; }
-                *button
-            }
+            Step::Message { button, .. } => *button,
         };
         driver.steps.pop_front();
         Some((dialog, button))
@@ -102,10 +173,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
 }
 
 fn open_menu(owner: HWND, path: PathBuf, steps: Vec<Step>, replacement: Option<(PathBuf, PathBuf)>) {
+    DOCUMENT_OPEN_STAGE.set("requested");
     DOCUMENT_OPEN_REQUEST.set(Some(path));
     DRIVER.replace(Some(Driver {
         steps: steps.into(), deadline: Instant::now() + Duration::from_secs(20),
-        replacement, valid: true,
+        replacement, valid: true, last: ModalObservation::default(),
     }));
     let timer = unsafe { SetTimer(Some(owner), 131, 25, Some(drive)) };
     assert_ne!(timer, 0);
@@ -114,6 +186,7 @@ fn open_menu(owner: HWND, path: PathBuf, steps: Vec<Step>, replacement: Option<(
     let completed = DRIVER.take().unwrap();
     assert!(completed.steps.is_empty() && completed.valid && completed.replacement.is_none());
     assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    assert_eq!(DOCUMENT_OPEN_STAGE.replace("idle"), "shell-returned");
 }
 
 #[test]

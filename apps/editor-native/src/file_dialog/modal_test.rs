@@ -19,7 +19,7 @@ use windows::{
                 SHCreateItemFromParsingName,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GW_OWNER, GetDlgItem, GetWindow,
+                CreateWindowExW, DestroyWindow, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
                 GetWindowThreadProcessId, IDOK, PostMessageW, WINDOW_EX_STYLE, WM_COMMAND,
                 WS_OVERLAPPEDWINDOW,
             },
@@ -39,6 +39,7 @@ thread_local! {
     pub(crate) static WORKSPACE_FIRST_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORKSPACE_FIRST_SAVE_RESULT: Cell<Option<Option<PathBuf>>> = const { Cell::new(None) };
     pub(crate) static PASSWORD_FILTER_EXPECTED: Cell<Option<DocumentFormat>> = const { Cell::new(None) };
+    pub(crate) static DOCUMENT_OPEN_STAGE: Cell<&'static str> = const { Cell::new("idle") };
     pub(crate) static DOCUMENT_OPEN_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORK_IMPORT_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
@@ -265,6 +266,17 @@ impl IFileDialogEvents_Impl for Driver_Impl {
             return Err(Error::new(E_FAIL, "unexpected modal window owner"));
         }
         #[cfg(feature = "native-isolated-desktop-tests")]
+        if DOCUMENT_OPEN_STAGE.get() == "shell-showing" {
+            let mut class = [0u16; 32];
+            let mut title = [0u16; 32];
+            let class_length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+            let title_length = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
+            let class_matches = class[..class_length].iter().copied().eq("#32770".encode_utf16());
+            let title_matches = title[..title_length].iter().copied().eq("문서 열기".encode_utf16());
+            eprintln!("protected-open shell-owner=true class-match={class_matches} title-match={title_matches}");
+            DOCUMENT_OPEN_STAGE.set(if class_matches && title_matches { "shell-owned" } else { "shell-window-mismatch" });
+        }
+        #[cfg(feature = "native-isolated-desktop-tests")]
         if let Some(opened) = REFERENCE_PICKER_OPENED.take() {
             opened();
         }
@@ -286,6 +298,8 @@ impl IFileDialogEvents_Impl for Driver_Impl {
 
     fn OnFileOk(&self, _: Ref<IFileDialog>) -> WinResult<()> {
         self.file_accepted.set(true);
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if DOCUMENT_OPEN_STAGE.get() == "shell-owned" { DOCUMENT_OPEN_STAGE.set("shell-accepted"); }
         Ok(())
     }
 

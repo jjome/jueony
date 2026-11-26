@@ -29,6 +29,7 @@ const PICTURE_STATE_SCHEMA: u32 = 4;
 const STORY_STATE_SCHEMA: u32 = 5;
 const RECTANGLE_STATE_SCHEMA: u32 = 6;
 const RECTANGLE_PAIR_STATE_SCHEMA: u32 = 7;
+const RECTANGLE_TRIPLE_STATE_SCHEMA: u32 = 8;
 
 /// A direct body paragraph and the index of its inline picture control.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -314,14 +315,21 @@ impl VersionedViewPreferences {
     pub fn rectangle_selection(&self) -> Option<rectangle_view::StoredRectangleSelection> {
         match self.current.as_ref()?.rectangle_selection? {
             rectangle_view::StoredRectangleView::Single(selection) => Some(selection),
-            rectangle_view::StoredRectangleView::Pair(_) => None,
+            _ => None,
         }
     }
 
     pub fn rectangle_pair(&self) -> Option<rectangle_view::StoredRectanglePair> {
         match self.current.as_ref()?.rectangle_selection? {
             rectangle_view::StoredRectangleView::Pair(selection) => Some(selection),
-            rectangle_view::StoredRectangleView::Single(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn rectangle_triple(&self) -> Option<rectangle_view::StoredRectangleTriple> {
+        match self.current.as_ref()?.rectangle_selection? {
+            rectangle_view::StoredRectangleView::Triple(selection) => Some(selection),
+            _ => None,
         }
     }
 
@@ -802,6 +810,20 @@ impl ViewPreferencesStore {
             Some(rectangle_view::StoredRectangleView::Pair(selection)))
     }
 
+    pub fn save_document_rectangle_triple(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: rectangle_view::StoredRectangleTriple,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document || !selection.has_distinct_owners() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if selection.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, None, None,
+            Some(rectangle_view::StoredRectangleView::Triple(selection)))
+    }
+
     fn save_state(
         &self,
         expected: &VersionedViewPreferences,
@@ -831,7 +853,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Pair(_))) {
+        let schema = if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Triple(_))) {
+            RECTANGLE_TRIPLE_STATE_SCHEMA
+        } else if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Pair(_))) {
             RECTANGLE_PAIR_STATE_SCHEMA
         } else if rectangle_selection.is_some() {
             RECTANGLE_STATE_SCHEMA
@@ -1006,7 +1030,8 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 picture_selection: None, story_selection: None, rectangle_selection: None,
             })
         }
-        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | STORY_STATE_SCHEMA | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA if document => {
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | STORY_STATE_SCHEMA
+        | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
@@ -1019,6 +1044,8 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Pair(selection)), RECTANGLE_PAIR_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() && selection.has_distinct_owners() => {},
+                (None, None, None, Some(rectangle_view::StoredRectangleView::Triple(selection)), RECTANGLE_TRIPLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() && selection.has_distinct_owners() => {},
                 _ => return Err(ViewPreferencesError::CorruptSnapshot),
             }

@@ -498,6 +498,7 @@ pub struct PageTextBox {
     pub owner: BodyObjectAddress,
     pub bounds: PageRect,
     pub restorable_selection: bool,
+    pub restorable_empty_last_paragraph: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

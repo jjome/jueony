@@ -4344,7 +4344,7 @@ impl WindowState {
             return self.set_notice(hwnd, "편집할 본문 글상자를 선택하세요.");
         };
         let owner = self.preview.borrow().story_view_owner();
-        let can_restore = self.preview.borrow().text_box_view_matches(&capture);
+        let can_restore = self.preview.borrow().saved_text_box_view_matches(&capture);
         let opened = can_restore.then(|| self.open_text_box_view(capture.owner(), &capture.original)).flatten();
         let initial_range = opened.as_ref().and_then(|view| view.range)
             .or_else(|| self.preview.borrow().draft_text_box_range(&capture));
@@ -4361,7 +4361,7 @@ impl WindowState {
         let Some(edited) = edited else { return };
         if edited == capture.original
             && let (Some(opened), Some(range)) = (opened, range)
-            && self.preview.borrow().text_box_view_matches(&capture)
+            && self.preview.borrow().saved_text_box_view_matches(&capture)
         {
             self.persist_text_box_view(opened, capture.owner(), &capture.original, range);
         }

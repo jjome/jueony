@@ -1200,6 +1200,19 @@ impl Preview {
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
+    pub(crate) fn saved_text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
+        if captured.paragraph == 0 {
+            return self.text_box_view_matches(captured);
+        }
+        captured.paragraph == 1 && captured.original.is_empty()
+            && self.page().is_some_and(|page| {
+                let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
+                matches!((matching.next(), matching.next()),
+                    (Some(item), None) if item.restorable_empty_last_paragraph)
+            })
+            && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
+    }
+
     fn page_has_unique_restorable_text_box(&self, owner: BodyObjectAddress) -> bool {
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|text_box| text_box.owner == owner);

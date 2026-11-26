@@ -156,15 +156,20 @@ pub(super) fn preview_text_box(
     let drawing = &rectangle.drawing;
     let text_box = drawing.text_box.as_ref()?;
     let component = &drawing.shape_attr;
-    let restorable_selection = matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+    let plain_rectangle = matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
         && !rectangle.common.locked && drawing.caption.is_none()
         && component.group_level == 0 && component.rotation_angle == 0
         && !component.horz_flip && !component.vert_flip
         && component.render_sx == 1.0 && component.render_sy == 1.0
-        && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4]
+        && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4];
+    let restorable_selection = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [paragraph] if plain_text_box_paragraph(paragraph));
+    let restorable_empty_last_paragraph = plain_rectangle
+        && matches!(text_box.paragraphs.as_slice(), [first, last]
+            if !first.text.is_empty() && last.text.is_empty()
+                && plain_text_box_paragraph(first) && plain_text_box_paragraph(last));
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
-    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds, restorable_selection })
+    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds, restorable_selection, restorable_empty_last_paragraph })
 }
 
 fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {

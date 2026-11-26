@@ -29,3 +29,28 @@
 | R01 공개 저장 | r01-save-ownership-probe.rs, 후보 빌드 영수증의 앱 rlib로 별도 HWP·HWPX 합성 소비자 실행 |
 
 기존 일관 257 Cargo 캐시에서 Windows GNU release cargo check --locked --offline --jobs 1 --target x86_64-pc-windows-gnu --bin jueony-editor-native와 격리 구성 --tests --features native-isolated-desktop-tests,model-loopback-tests를 준비했다. 모든 실행기 PowerShell 구문 검사를 통과했다. #14 독립 HWND와 다음 후보 결정을 확인한 뒤 실제 실행한다. 타입·컴파일·링크·--list·HWND·라이브러리·R01 소비자 실행은 이 준비 시점에 미실행이다.
+
+## 22차 완성 후보 실제 결과
+
+준비 후보에 8ac97dadeec8ca6e8e9a5c77d320dcf9306747a8 및 30c4be2f99f2cd7a08e150372fe78c1b2259ee02를 순서대로 적용했다. 고정 e68099db21d128e3252a5968cf49c39c706e5c6a, 트리 38d041fcbe4736cc8764b959a6ebbcdea6078723. 공식 257패치 ccf528d99a449241 및 엔진·잠금·메뉴 입력은 준비본과 같다. HWND 게이트에서 타 격리 앱 0개를 확인했다. Windows GNU 일반·격리 cargo check 및 단일 앱 릴리스 프로필 링크가 각각 종료 0. 저메모리 옵션 opt-level 0, debug 0, LTO 비활성, 링커 한 스레드와 기존 잠긴 오프라인 Cargo 그래프를 사용했다. 링크 시작 가용 물리 3,740,549,120바이트, 커밋 여유 32,087,179,264바이트, 경합 컴파일러 0.
+
+실제 --list 843개 중 정확 HWND 7개를 별도 폐기 프로세스로 실행했다. 통과 6, 실패 1, 미등록·시간 초과 0. 이력 복원, 기존 정확 비교 이동, 두 과거 버전 비교, 두 업무 재연결·해제, N032, N021은 통과했다. approval_submission_history_jumps_to_exact_budget_cell_in_both_formats는 종료 101. 최초 실패는 window_history_pair_test.rs:86:13의 소유 이력 모달 드라이버 완료 단언이며 상태줄은 Some("문서를 저장했습니다.")였다. verified와 남은 단계의 어느 조건이 어긋났는지는 로그에 없다. 새 명명 결과의 2행 2열 이동과 양형식 전체 검증은 미입증이다. 기존 비교 이동 시험 결과와 분리한다.
+
+별도 비GUI document_history:: 두 표적 모두 통과했다. 21차 OS 33이 발생했던 양형식 이력 바이트 비교 및 native_workspace_history를 각각 1개씩 실행했다. R01 독립 공개 소비자는 정확 후보의 앱 rlib로 작은 링크를 생성했고 HWP·HWPX 각각 다른 편집기 버전·과거 버전 거절과 정상 저장 영수증·재열기를 통과했다. 기존 207개와 준비본 기록 8개를 합친 보존 대상 215개의 SHA-256은 주·비GUI 실행 전후 모두 같았다.
+
+| build/nr26/batch22-final 산출물 | SHA-256 |
+| --- | --- |
+| product.tar | 09695305c833d6298a61fcbc094e728ecc5d4ca431c333f55d5192e2a8f97bd6 |
+| isolated-app-tests.exe | b8d4fb387508afe694ba0cd2e15a3756c656f40af37c991a4fa52ea7430ce4b4 |
+| type-regular.log | ddea56b6eb9e0ad15a0774316539c4074704585b407a369ba605e1ada404a1bf |
+| type-isolated.log | f0d02c5583f51c6004a5be9a7a65d6cbebf8ae3487217aef5a8c3a9dc4b7d964 |
+| cargo-test.jsonl | 926cc97b5fecec3f6364730fe7dcf3c79f6eafd09395c71269e103fd0390d076 |
+| hwnd-driver.log | d38e9865f4df84d6a01715b0bc2b3e9f54f2477f86a597ea85b1001f2b397629 |
+| test-list.log | aece7f01a6d5e05692134e11de0d4c1d8a63c93fae48e823bf74d010756c7a8c |
+| 새 결재 제출본 표적 stderr | 4cbe690ab988b53d5a6441dc300e8f1487046f0fdcdbfbc5f25fa79c26357076 |
+| optional-lib.exe | 101daf13c658220963a6cf38c63fcbc0bc181024e7e1014f07713f2d5fdad1e8 |
+| 이력 저장·비교 로그 | e86e1aa0016e142a4a90bd4cc1d9075184e381fa9d8a9494c855106ab7d2011a / 204b838626334b03e592b0a71258bde8cdfc0723d40e387c9572004f6f57156d |
+| R01 EXE·stdout | 0f3cce92d08a5870a4a6ae134181352dd3b752d277191e24d7b8fbe4b8ce61c5 / 408b985202c33b5136aef74654758d5eeb1042b636433babcc6ca53b2776d56b |
+| preserved-before / after / after-optional | fb4ed4d8cb5f0fccbc45ad231c96c40ca55c52be62ec08803fac16f6d707b088 |
+
+G039 머리말과 참고 갱신 방문 수, 정규 설치, 한글 2024, 물리 장치와 외부 서비스는 미실행이다.

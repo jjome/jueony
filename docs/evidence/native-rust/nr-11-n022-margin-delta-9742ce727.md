@@ -10,3 +10,5 @@
 cargo test --offline --locked -j 1 --manifest-path apps/editor-native/Cargo.toml --features native-isolated-desktop-tests --bin jueony-editor-native -- g021_paragraph_measure_keys_roundtrip_and_preserve_input_target --nocapture
 cargo test --offline --locked -j 1 --manifest-path apps/editor-native/Cargo.toml --features native-isolated-desktop-tests --bin jueony-editor-native -- n022_margin_chords_preserve_table_cell_and_body --nocapture
 ```
+
+G020 소비자 표적 `g020_default_style_shortcut_roundtrips`도 기존 +200 검사를 Ctrl+F7로 실행하도록 수정했다. 이 표적에서 양쪽 여백, 여백만 되돌리는 Undo, 이어지는 스타일 Undo/Redo 기대값은 그대로다. 전체 앱 소스의 F7/F8 참조에서 Ctrl+Alt 오른쪽 여백과 Ctrl+Shift+F7 참고 자료 포커스는 별개 경로임을 확인했다. 위 두 표적과 G020 표적은 #17 통합 실행 대기다.

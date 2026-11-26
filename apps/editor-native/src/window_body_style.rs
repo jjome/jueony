@@ -1359,7 +1359,7 @@ mod tests {
 
     #[test]
     fn g020_default_style_shortcut_roundtrips() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_F8};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_F7};
 
         const KEYS: [(u8, &str); 10] = [
             (b'1', "바탕글"), (b'2', "본문"), (b'3', "개요 1"), (b'4', "개요 2"), (b'5', "개요 3"),
@@ -1456,7 +1456,7 @@ mod tests {
                     read("applied", *expected, geometry);
                     if key == b'2' {
                         assert_ne!(geometry.margin_left, initial_geometry.margin_left);
-                        shortcut(state, hwnd, VK_F8.0, true, false);
+                        shortcut(state, hwnd, VK_F7.0, true, false);
                         assert_eq!(revision().revision, applied.revision + 1);
                         let mut adjusted = geometry;
                         adjusted.margin_left += 200;

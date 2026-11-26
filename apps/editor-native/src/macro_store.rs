@@ -204,6 +204,15 @@ impl MacroStore {
         }
         let bytes = snapshot_bytes(source)?.ok_or(MacroStoreError::InvalidEntry)?;
         let entries = decode_snapshot(Some(&bytes), workspace)?;
+        // Serde also accepts positional arrays for structs. The public export
+        // accepts only named definition fields, like the workspace export.
+        let document: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| MacroStoreError::CorruptSnapshot)?;
+        if !document.get("definitions").and_then(serde_json::Value::as_array)
+            .is_some_and(|definitions| definitions.iter().all(serde_json::Value::is_object))
+        {
+            return Err(MacroStoreError::CorruptSnapshot);
+        }
         Ok(MacroDefinitionImport {
             workspace,
             digest: <sha2::Sha256 as sha2::Digest>::digest(&bytes).into(),

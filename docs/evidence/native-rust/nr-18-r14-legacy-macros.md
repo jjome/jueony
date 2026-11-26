@@ -15,3 +15,16 @@ Windows GNU 대상에서 `cargo test --offline --locked --lib -- macro_store:: v
 `f2aabe7b`의 혼합 재시작 회귀는 같은 임시 프로필에서 업무 CLI 가져오기, 업무별 매크로 가져오기, 시작 보기 가져오기를 진행한다. 지원 범위를 벗어난 세 버전과 기존 업무 대상 덮어쓰기를 거절한 뒤 모듈 파일과 합성 익스포트의 바이트를 대조한다. 새 테스트 프로세스가 실제 HWP·HWPX를 다시 열어 활성 업무와 채팅, 업무별 정의, 시작 보기, 문서별 역방향 선택 및 다른 업무의 선택 격리를 검사한다.
 
 Windows GNU에서 `cargo test --offline --locked --test native_workspace_import` 4건이 통과했다. 로그는 `build/rhwp-wrap/nr18-r14-mixed-restart.log`에 있다. 실사용 프로필과 자격증명 이전은 이 로컬 마감 범위 밖이다.
+
+## 명명된 필드를 요구하는 v1 매크로 내보내기
+
+기준 `027363e845ceb965328bae931298ebaabd658e34`. 업무·채팅 어댑터는 배열로 인코딩된 레코드를 이미 거절한다. 구형 매크로 정의의 Serde 역직렬화에는 객체 외에 위치 배열을 받는 경로가 있었다. 따라서 이름이 같은 정의의 올바른 v1 객체를 위치 배열로 바꾼 입력도 비어 있는 업무 정의 슬롯에 게시 가능한 미리 보기로 취급될 수 있었다. 현재 업무 스냅샷과 기존 정의 파일을 덮는 경로는 소스 검토에서 확인되지 않았다.
+
+매크로 가져오기 어댑터가 `definitions` 내부에 명명된 필드를 가진 객체만 허용한다. 기존 버전·업무·중복 필드 검사는 원본 바이트로 실행한다. 추가한 회귀는 잘못된 배열의 미리 보기·가져오기 거절, 원본 바이트, 대상과 잠금 미생성을 확인한 뒤 정상 승인·재가져오기 거절 및 이웃 업무·보기 파일 보존을 검사한다.
+
+이번 차수에는 소스 검토, `git diff --check`, 기존 `scripts/Test-NativeWorkspaceExport.ps1` 구문 검사만 실행했다. Cargo와 신규 링크가 가능한 순번에 고정 오프라인 환경에서 아래 순서로 실행한다. 두 표적 모두 합성 프로필을 사용한다.
+
+```powershell
+cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib legacy_definition_preview_is_read_only_and_import_is_workspace_scoped
+cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --test native_workspace_import
+```

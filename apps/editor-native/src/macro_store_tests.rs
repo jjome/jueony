@@ -44,6 +44,15 @@ fn legacy_definition_preview_is_read_only_and_import_is_workspace_scoped() {
     assert!(matches!(MacroStore::preview_definition_export(&source, other), Err(MacroStoreError::CorruptSnapshot)));
     fs::write(&source, b"{").unwrap();
     assert!(matches!(MacroStore::preview_definition_export(&source, first), Err(MacroStoreError::CorruptSnapshot)));
+    let mut positional = data.clone();
+    positional["definitions"] = json!([["합성 정의", "원문", "덮어쓸 값"]]);
+    let positional = serde_json::to_vec(&positional).unwrap();
+    fs::write(&source, &positional).unwrap();
+    assert!(matches!(MacroStore::preview_definition_export(&source, first), Err(MacroStoreError::CorruptSnapshot)));
+    assert!(matches!(store.import_definition_export(&source, first, &selected), Err(MacroStoreError::CorruptSnapshot)));
+    assert!(!target.exists());
+    assert!(!store.workspace_path(first, "lock").unwrap().exists());
+    assert_eq!(fs::read(&source).unwrap(), positional);
     let mut future = data.clone();
     future["schema"] = json!(99);
     fs::write(&source, serde_json::to_vec(&future).unwrap()).unwrap();

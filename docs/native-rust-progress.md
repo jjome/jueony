@@ -573,7 +573,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [N019](<features/12-ui-and-shortcuts.md#n019>) 한글의 모든 리본·빠른 메뉴·문맥 메뉴 비교 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N020](<features/12-ui-and-shortcuts.md#n020>) 한글 대화상자 활성화 오류 재현·해결 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N021](<features/12-ui-and-shortcuts.md#n021>) 본문/표/특수 영역 전체 단축키 매트릭스 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 선택·클립보드·두벌식](evidence/native-rust/nr-04-selection-clipboard-windows.md) · [쪽 번호 위·아래 가운데의 모델·렌더·재열기](evidence/native-rust/nr-16-n021-page-number-e90a43db.md) · [기존 Ctrl+N과 연속 키 충돌 재현](evidence/native-rust/nr-16-n021-page-number-win32-keys-e90a43db.md) · [쪽 번호 위치 1822 Win32와 양형식 재열기·Undo](evidence/native-rust/nr-16-n021-page-number-menu-5e64fbeb.md) · [셀 미주 Alt+V에 필요한 입력·선택 소유권 경계](evidence/native-rust/nr-16-n021-cell-endnote-save-as-a43f8bb4.md) |
-| [N023](<features/12-ui-and-shortcuts.md#n023>) 큰 DPI·배율·좁은 화면 전체 환경 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) · [시뮬레이션 고DPI·좁은 실제 HWND의 본문 캐럿과 탭 복원](evidence/native-rust/nr-16-n023-dpi-caret-eadc51a4.md) |
+| [N023](<features/12-ui-and-shortcuts.md#n023>) 큰 DPI·배율·좁은 화면 전체 환경 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) · [시뮬레이션 고DPI·좁은 실제 HWND의 본문 캐럿과 탭 복원](evidence/native-rust/nr-16-n023-dpi-caret-eadc51a4.md) · [고DPI·좁은 실제 HWND의 문단 스타일 팝업 앵커·취소](evidence/native-rust/nr-16-n023-dpi-style-popup-b19a59da.md) |
 
 ### 상태 저장·환경·선택 복원
 

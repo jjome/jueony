@@ -593,6 +593,35 @@ fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
     }
 }
 
+fn independent_section_selection_menu(command: MenuCommand) -> bool {
+    use MenuCommand::*;
+    matches!(command,
+        New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
+        | ExportPdf | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize
+        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView
+        | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
+        | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
+        | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
+        | PreviousEndnote | NextEndnote | AuditCells | CompareBody
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn section_selection_keeps_independent_menu_commands_available() {
+    use MenuCommand::*;
+    assert_eq!(SavePasswordCopy as u16, 1851);
+    for command in [SavePasswordCopy, WorkspaceNavigationPane, WorkspaceChatPane, DocumentFocusView,
+        Print, PrintOrdered, PrintTwoUp, PrintFourUp, PrintPreview, Find, NextPage, FitWidth]
+    {
+        assert!(independent_section_selection_menu(command), "{command:?}");
+    }
+    for command in [Cut, Paste, PasteBodyPageText, ParagraphSpacingAfter, Bold, Replace] {
+        assert!(!independent_section_selection_menu(command), "{command:?}");
+    }
+}
+
 fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
     match (control, shift, key) {
         (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
@@ -865,6 +894,7 @@ unsafe extern "system" fn window_proc(
 impl WindowState {
     fn menu_command(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
         if let Some(index) = recent_menu_index(wparam, lparam) {
+            self.release_read_only_section_selection(hwnd);
             self.run_file_command(hwnd, FileCommand::OpenRecent(index));
             return true;
         }
@@ -874,15 +904,11 @@ impl WindowState {
         }
         let Ok(read_only) = self.preview.try_borrow().map(|preview| preview.has_read_only_body_span())
             else { return true };
-        if read_only && !matches!(command,
-            MenuCommand::Copy | MenuCommand::New | MenuCommand::Open | MenuCommand::NewTab
-            | MenuCommand::OpenInNewTab | MenuCommand::CloseTab | MenuCommand::Close
-            | MenuCommand::Save | MenuCommand::SaveAs | MenuCommand::Find
-            | MenuCommand::PreviousPage | MenuCommand::NextPage | MenuCommand::FitPage
-            | MenuCommand::FitWidth | MenuCommand::ActualSize | MenuCommand::PrintPreview
-            | MenuCommand::ExportPdf)
-        {
-            return true;
+        if read_only && command != MenuCommand::Copy {
+            if !independent_section_selection_menu(command) {
+                return true;
+            }
+            self.release_read_only_section_selection(hwnd);
         }
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
@@ -3896,6 +3922,15 @@ impl WindowState {
         }
     }
 
+    fn release_read_only_section_selection(&self, hwnd: HWND) {
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            if preview.has_read_only_body_span() {
+                preview.cancel_read_only_body_span();
+                invalidate(hwnd);
+            }
+        }
+    }
+
     fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
         if !self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
             return false;
@@ -3905,13 +3940,24 @@ impl WindowState {
         let shift = pressed(VK_SHIFT.0);
         if key == VK_ESCAPE.0 {
             self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
-        } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
-            || key == VK_PRIOR.0 || key == VK_NEXT.0
-            || key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0
-            || (control && (key == VK_C.0 || key == VK_TAB.0 || body_selection_edge_key(key, shift).is_some()))
+        } else if self.reference_focus_key(WM_KEYDOWN, input)
+            || workspace_shortcut(key, control, shift)
+            || matches!(find_shortcut(key, control, shift), Some(FindDialogMode::Find))
+            || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control == shift)
+            || (control && matches!(key, 0x30 | 0x31))
+            || (control && [VK_OEM_PLUS.0, VK_ADD.0, VK_OEM_MINUS.0, VK_SUBTRACT.0].contains(&key))
             || matches!(file_shortcut(key, control, shift),
                 Some(FileCommand::Save | FileCommand::SaveNew | FileCommand::Open | FileCommand::New
-                    | FileCommand::NewTab | FileCommand::OpenInNewTab | FileCommand::CloseTab | FileCommand::Close))
+                    | FileCommand::NewTab | FileCommand::OpenInNewTab | FileCommand::CloseTab | FileCommand::Close
+                    | FileCommand::ExportPdf | FileCommand::Print(_)))
+        {
+            if flags.0 & PREVIOUS_KEY_STATE == 0 {
+                self.release_read_only_section_selection(hwnd);
+                self.key(hwnd, input, flags);
+            }
+        } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
+            || key == VK_PRIOR.0 || key == VK_NEXT.0
+            || (control && (key == VK_C.0 || key == VK_TAB.0 || body_selection_edge_key(key, shift).is_some()))
         {
             self.key(hwnd, input, flags);
         }

@@ -71,6 +71,11 @@ fn native_g110_cross_section_edges_are_read_only() {
             }
             press(VK_DELETE.0, false, false);
             press(VK_B.0, true, false);
+            press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0, true, false);
+            press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F7.0, true, false);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Paste as usize)), None) };
+            assert!(window.state.preview.borrow().has_read_only_body_span());
+            assert_eq!(window.state.preview.borrow().tsf_text_snapshot().unwrap().version, revision);
             press(VK_RIGHT.0, false, false);
             assert!(!window.state.preview.borrow().has_read_only_body_span());
             press(VK_HOME.0, true, true);
@@ -86,6 +91,10 @@ fn native_g110_cross_section_edges_are_read_only() {
             click(&window, witness.caret_rect(model, at(0, 0)).unwrap());
             assert!(!window.state.preview.borrow().has_read_only_body_span());
             press(VK_END.0, true, true);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::PreviousPage as usize)), None) };
+            assert!(!window.state.preview.borrow().has_read_only_body_span());
+            assert_eq!(window.state.preview.borrow().page().unwrap().index, 1);
+            press(VK_HOME.0, true, true);
             assert!(window.state.preview.borrow().has_read_only_body_span());
             let composition = window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
             assert!(composition.start().unwrap());

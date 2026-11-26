@@ -1620,6 +1620,48 @@ impl WindowState {
         }
     }
 
+    fn select_active_tab_reference(
+        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>, version: DocumentVersion,
+    ) -> std::result::Result<Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>> {
+        let capture = |store: &mut WorkspaceStore, workspace, revision, folder, relative: &_| {
+            let Some(active_tab) = self.active_document_tab() else { return Ok(None) };
+            let preview = self.preview.borrow();
+            if Some(active_tab) != tab || !preview.is_current_version(version) {
+                return Err(std::io::Error::other("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다."));
+            }
+            let belongs_to_workspace = self.png_tab_scope.borrow().get(&active_tab)
+                .is_some_and(|stamp| stamp.workspace == Some(workspace) && stamp.document == version.document);
+            if !belongs_to_workspace {
+                return Ok(None);
+            }
+            let Some(path) = preview.file_path() else { return Ok(None) };
+            jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
+                store, workspace, revision, folder, relative, active_tab.get(),
+                preview.reference_editor(), version, path,
+            )
+        };
+        open_reference_source_with_tab(hwnd, Some(&capture))
+    }
+
+    fn approve_reference_request(
+        &self, hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
+    ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
+        let SelectedReference::OpenTab { snapshot, citation } = source else {
+            return approve_reference_request(hwnd, store, source, model);
+        };
+        if !matches!(model.provider(), ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_)) {
+            return Err("열린 문서 인용을 지원하는 모델을 선택하세요.".into());
+        }
+        let review = snapshot.review(model, citation)?;
+        let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
+        let tab = self.active_document_tab().ok_or("참고 자료를 선택한 탭이 닫혔습니다.")?;
+        let preview = self.preview.borrow();
+        let data = snapshot.consume_approval(
+            approved, store, tab.get(), preview.reference_editor(), preview.document_version(), model,
+        )?;
+        Ok(Some(ModelReferenceData::from_approved(data)))
+    }
+
     fn start_local_model_request(&self, hwnd: HWND) {
         use jueony_editor_native::model_runtime::ChatModelApproval;
 
@@ -1640,24 +1682,7 @@ impl WindowState {
                 w!("로컬 AI 참고 자료"), MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         };
         let source = if choice == IDYES {
-            let capture = |store: &mut WorkspaceStore, workspace, revision, folder, relative: &_| {
-                let Some(active_tab) = self.active_document_tab() else { return Ok(None) };
-                let preview = self.preview.borrow();
-                if Some(active_tab) != tab || !preview.is_current_version(version) {
-                    return Err(std::io::Error::other("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다."));
-                }
-                let belongs_to_workspace = self.png_tab_scope.borrow().get(&active_tab)
-                    .is_some_and(|stamp| stamp.workspace == Some(workspace) && stamp.document == version.document);
-                if !belongs_to_workspace {
-                    return Ok(None);
-                }
-                let Some(path) = preview.file_path() else { return Ok(None) };
-                jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
-                    store, workspace, revision, folder, relative, active_tab.get(),
-                    preview.reference_editor(), version, path,
-                )
-            };
-            match open_reference_source_with_tab(hwnd, Some(&capture)) {
+            match self.select_active_tab_reference(hwnd, tab, version) {
                 Ok(Some(source)) => Some(source),
                 Ok(None) => return,
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -1677,21 +1702,7 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let references = if let Some((mut store, source)) = source {
-            let result = if let SelectedReference::OpenTab { snapshot, citation } = &source {
-                (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
-                    let review = snapshot.review(&selection, citation)?;
-                    let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
-                    let tab = self.active_document_tab().ok_or("참고 자료를 선택한 탭이 닫혔습니다.")?;
-                    let preview = self.preview.borrow();
-                    let data = snapshot.consume_approval(
-                        approved, &mut store, tab.get(), preview.reference_editor(), preview.document_version(), &selection,
-                    )?;
-                    Ok(Some(ModelReferenceData::from_approved(data)))
-                })()
-            } else {
-                approve_reference_request(hwnd, &mut store, &source, &selection)
-            };
-            match result {
+            match self.approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
                 Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -1807,8 +1818,26 @@ impl WindowState {
                 }
             }
         };
+        let fallback = self.last_provider.get();
+        let reference_chat = if command == ModelCommand::WithReference {
+            match WorkspaceSession::model_context(workspace_session_fixture()) {
+                Ok(chat) => chat,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else {
+            None
+        };
         let source = if command == ModelCommand::WithReference || citation_rewrite {
-            match open_reference_source(hwnd) {
+            let use_open_tab = reference_chat.as_ref().is_some_and(|chat| {
+                chat.preferred_model(provider, fallback).0 == ProviderId::OpenAiResponses
+            });
+            let choice = if use_open_tab {
+                let version = self.preview.borrow().document_version();
+                self.select_active_tab_reference(hwnd, citation_tab, version)
+            } else {
+                open_reference_source(hwnd)
+            };
+            match choice {
                 Ok(Some(mut source)) => {
                     if citation_rewrite {
                         match &mut source.1 {
@@ -1831,11 +1860,14 @@ impl WindowState {
         } else {
             None
         };
-        let mut chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
-            Ok(chat) => chat,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        let mut chat = if matches!(source.as_ref(), Some((_, SelectedReference::OpenTab { .. }))) {
+            reference_chat
+        } else {
+            match WorkspaceSession::model_context(workspace_session_fixture()) {
+                Ok(chat) => chat,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
         };
-        let fallback = self.last_provider.get();
         let (provider, chat_model) = chat.as_ref().map_or_else(
             || (provider.unwrap_or(fallback), None),
             |chat| chat.preferred_model(provider, fallback),
@@ -2725,7 +2757,7 @@ impl WindowState {
         };
         let mut citation_source = None;
         let references = if let Some((mut store, source)) = source {
-            match approve_reference_request(hwnd, &mut store, &source, &selection) {
+            match self.approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => {
                     if citation_rewrite {
                         use crate::reference_citation_edit::CitationEditSource;
@@ -7533,7 +7565,7 @@ fn approve_reference_request(
     use crate::reference_approval::{review_native, review_temporary};
 
     match source {
-        SelectedReference::OpenTab { .. } => Err("열린 문서의 인용은 현재 로컬 채팅에서만 확인할 수 있습니다.".into()),
+        SelectedReference::OpenTab { .. } => Err("열린 문서 인용의 탭을 확인할 수 없습니다.".into()),
         SelectedReference::Native(source) => review_native(store, source, model, |review| {
             confirm_reference_transfer(hwnd, review)
         }),

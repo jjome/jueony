@@ -8,6 +8,87 @@ mod pdf;
 mod word;
 
 #[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn native_openai_reference_uses_only_the_approved_open_tab_excerpt() {
+    on_test_desktop("OpenAiOpenedReference", |_| {
+        use serde_json::{Value, json};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store
+            .apply(WorkspaceCommand::CreateWorkspace { name: "합성 열린 문서" }).unwrap()
+        else { panic!("workspace") };
+        store.attach_folder(workspace, &linked).unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        let model = ModelSelection::openai("synthetic-open-reference".into()).unwrap();
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(model.clone())).unwrap();
+
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let saved = editor.paste_body(blank, at, at, "SAVED-101 PRIVATE-NEIGHBOR").unwrap().version;
+        let bytes = editor.encode_document(saved, DocumentFormat::Hwpx).unwrap();
+        let path = linked.join("active.hwpx");
+        std::fs::write(&path, &bytes).unwrap();
+        let (sent, observed) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-303");
+        let live = state.preview.borrow().dirty_version().unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.name().into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let review = pdf_driver::Scenario {
+            files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+            insufficient_status: None, needle: "LIVE-303", label: "active.hwpx",
+            location: "1구역 본문 1번째 문단", excluded: &["SAVED-101", "PRIVATE-NEIGHBOR"],
+        };
+        let search = pdf_driver::Scenario { label: "열린 문서", ..review };
+        let wire = std::rc::Rc::new(RefCell::new(None));
+        let delivered = wire.clone();
+        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+            pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
+                pdf_driver::drive_reference(owner, search, move || {
+                    delivered.replace(Some(queue_openai_reference_response()));
+                    true
+                }, || menu(owner, MenuCommand::ModelWithReference))
+            })
+        });
+        assert_eq!(visited, 3);
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        let (received, server) = wire.take().unwrap();
+        let request: Value = serde_json::from_slice(&received.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        server.join().unwrap();
+        assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
+        assert!(request.get("tools").is_none());
+        assert_eq!(request["input"][0]["role"], "user");
+        let content = request["input"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["text"], "합성 질문");
+        assert_eq!(serde_json::from_str::<Value>(content[1]["text"].as_str().unwrap()).unwrap(), json!({
+            "type": "jueony_reference_data", "citations": [{
+                "label": "active.hwpx", "location": {"kind":"body","section":0,"paragraph":0},
+                "bytes": {"start":0,"end":8}, "excerpt": "LIVE-303"
+            }]
+        }));
+        assert!(observed.try_recv().is_err());
+        assert!(state.preview.borrow().is_current_version(live));
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        FIXTURE.take();
+    });
+}
+
+#[test]
 #[ignore = "requires isolated Win32 desktop and trusted local pdftotext"]
 fn native_version_conflict_and_insufficient_evidence() {
     on_test_desktop("ReferenceEvidence", |_| exercise_evidence());

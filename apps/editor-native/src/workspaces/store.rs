@@ -152,6 +152,29 @@ impl WorkspaceStore {
         &self.directory
     }
 
+    /// Profile-wide view of the workspace manager.
+    pub fn workspace_dialog_split(&self) -> Option<u16> {
+        self.state.workspace_dialog_split().ok().flatten()
+    }
+
+    pub fn save_workspace_dialog_split(&mut self, share: u16) -> Result<(), WorkspaceStoreError> {
+        if share > 1000 {
+            return Err(WorkspaceStoreError::InvalidEntry);
+        }
+        // Keep a first-run profile eligible for the legacy workspace import.
+        if self.snapshot_bytes.is_none() {
+            return Ok(());
+        }
+        self.update_snapshot(false, |next| {
+            let previous = next.workspace_dialog_split().map_err(|()| WorkspaceStoreError::CorruptSnapshot)?;
+            if previous == Some(share) {
+                return Ok(((), false));
+            }
+            next.set_workspace_dialog_split(share);
+            Ok(((), true))
+        })
+    }
+
     pub fn refresh(&mut self) -> Result<(), WorkspaceStoreError> {
         let (state, snapshot_bytes) = load_snapshot(&self.directory.join(SNAPSHOT_FILE))?;
         self.state = state;
@@ -449,6 +472,13 @@ impl WorkspaceStore {
     fn update<T>(
         &mut self, edit: impl FnOnce(&mut WorkspaceState) -> Result<(T, bool), WorkspaceStoreError>,
     ) -> Result<T, WorkspaceStoreError> {
+        self.update_snapshot(true, edit)
+    }
+
+    fn update_snapshot<T>(
+        &mut self, advance_revision: bool,
+        edit: impl FnOnce(&mut WorkspaceState) -> Result<(T, bool), WorkspaceStoreError>,
+    ) -> Result<T, WorkspaceStoreError> {
         let _lock = self.lock_for_write()?;
         let destination = self.directory.join(SNAPSHOT_FILE);
         if load_snapshot(&destination)?.1 != self.snapshot_bytes {
@@ -457,7 +487,9 @@ impl WorkspaceStore {
         let mut next = self.state.clone();
         let (change, changed) = edit(&mut next)?;
         if changed {
-            next.advance_revision().map_err(WorkspaceStoreError::Command)?;
+            if advance_revision {
+                next.advance_revision().map_err(WorkspaceStoreError::Command)?;
+            }
             let bytes = self.publish(&destination, &next)?;
             self.state = next;
             self.snapshot_bytes = Some(bytes);

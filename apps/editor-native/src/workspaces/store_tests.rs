@@ -5,6 +5,44 @@ use serde_json::Value;
 use super::*;
 use crate::workspaces::{MessageRole, ThreadId, WorkspaceId};
 
+#[test]
+fn workspace_dialog_split_preserves_legacy_and_rejects_overwrites() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(SNAPSHOT_FILE);
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.save_workspace_dialog_split(750).unwrap();
+    assert!(!path.exists(), "a view preference must not block first-run legacy import");
+    create_workspace(&mut store, "업무");
+    let legacy = fs::read(&path).unwrap();
+    let revision = store.state().revision();
+    assert_eq!(store.workspace_dialog_split(), None);
+    assert!(!String::from_utf8_lossy(&legacy).contains("workspace_dialog_split"));
+
+    let mut stale = WorkspaceStore::open(scratch.path()).unwrap();
+    store.save_workspace_dialog_split(750).unwrap();
+    assert_eq!(store.state().revision(), revision);
+    let saved = fs::read(&path).unwrap();
+    assert!(matches!(stale.save_workspace_dialog_split(500), Err(WorkspaceStoreError::StaleState)));
+    assert!(matches!(store.save_workspace_dialog_split(1001), Err(WorkspaceStoreError::InvalidEntry)));
+    {
+        let _lock = store.lock_for_write().unwrap();
+        assert!(matches!(store.save_workspace_dialog_split(500), Err(WorkspaceStoreError::Busy)));
+    }
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(WorkspaceStore::open(scratch.path()).unwrap().workspace_dialog_split(), Some(750));
+
+    let mut invalid: Value = serde_json::from_slice(&saved).unwrap();
+    for value in [Value::Null, Value::from("broken"), Value::from(1001)] {
+        invalid["state"]["workspace_dialog_split"] = value;
+        let bytes = serde_json::to_vec(&invalid).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut reopened = WorkspaceStore::open(scratch.path()).unwrap();
+        assert_eq!(reopened.workspace_dialog_split(), None);
+        assert!(matches!(reopened.save_workspace_dialog_split(500), Err(WorkspaceStoreError::CorruptSnapshot)));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
 fn create_workspace(store: &mut WorkspaceStore, name: &str) -> WorkspaceId {
     match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
         WorkspaceChange::WorkspaceCreated(workspace) => workspace,

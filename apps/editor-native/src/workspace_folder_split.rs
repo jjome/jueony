@@ -29,11 +29,8 @@ struct Drag {
 pub(super) struct FolderSplit {
     drag: Cell<Option<Drag>>,
     share: Cell<i32>,
+    confirmed_share: Cell<i32>,
     dpi_scroll: Cell<Option<[isize; 2]>>,
-}
-
-impl Default for FolderSplit {
-    fn default() -> Self { Self { share: Cell::new(DEFAULT_SHARE), dpi_scroll: Cell::new(None), drag: Cell::new(None) } }
 }
 
 fn units(window: HWND, x: i32, y: i32) -> Result<(i32, i32)> {
@@ -70,6 +67,15 @@ impl Limits {
 }
 
 impl FolderSplit {
+    pub(super) fn new(saved_share: Option<u16>) -> Self {
+        let share = saved_share.map_or(DEFAULT_SHARE, i32::from);
+        Self { share: Cell::new(share), confirmed_share: Cell::new(share), dpi_scroll: Cell::new(None), drag: Cell::new(None) }
+    }
+
+    pub(super) fn confirmed_share(&self) -> u16 {
+        self.confirmed_share.get() as u16
+    }
+
     pub(super) fn install(&self, window: HWND) -> Result<()> {
         let grip = control(window, FOLDER_SPLITTER)?;
         if !unsafe { SetWindowSubclass(grip, Some(grip_proc), 1, self as *const Self as usize) }.as_bool() {
@@ -229,6 +235,7 @@ unsafe extern "system" fn grip_proc(
                 }
                 if message == WM_LBUTTONUP {
                     split.drag.take();
+                    split.confirmed_share.set(split.share.get());
                     let _ = unsafe { ReleaseCapture() };
                 }
                 return LRESULT(0);
@@ -256,7 +263,10 @@ unsafe extern "system" fn grip_proc(
                     _ => None,
                 };
                 if let Some(wanted) = wanted {
-                    split.adjust(window, &limits, wanted);
+                    if split.drag.get().is_none() {
+                        split.adjust(window, &limits, wanted);
+                        split.confirmed_share.set(split.share.get());
+                    }
                     return LRESULT(0);
                 }
             }

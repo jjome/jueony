@@ -136,11 +136,17 @@ pub struct WorkspaceState {
     next_id: u64,
     active_workspace: Option<WorkspaceId>,
     workspaces: Vec<Workspace>,
+    #[serde(default, deserialize_with = "present_split", skip_serializing_if = "Option::is_none")]
+    workspace_dialog_split: Option<serde_json::Value>,
+}
+
+fn present_split<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 impl Default for WorkspaceState {
     fn default() -> Self {
-        Self { revision: 0, next_id: 1, active_workspace: None, workspaces: Vec::new() }
+        Self { revision: 0, next_id: 1, active_workspace: None, workspaces: Vec::new(), workspace_dialog_split: None }
     }
 }
 
@@ -182,6 +188,16 @@ pub enum WorkspaceError {
 }
 
 impl WorkspaceState {
+    pub(super) fn workspace_dialog_split(&self) -> Result<Option<u16>, ()> {
+        self.workspace_dialog_split.as_ref().map(|value| {
+            value.as_u64().filter(|share| *share <= 1000).map(|share| share as u16).ok_or(())
+        }).transpose()
+    }
+
+    pub(super) fn set_workspace_dialog_split(&mut self, share: u16) {
+        self.workspace_dialog_split = Some(serde_json::Value::from(share));
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

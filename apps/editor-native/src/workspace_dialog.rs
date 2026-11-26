@@ -98,18 +98,25 @@ pub(crate) fn show_workspace_dialog(owner: HWND, store: &mut WorkspaceStore) -> 
         return Err(WorkspaceDialogError::InvalidOwner);
     }
     store.refresh().map_err(WorkspaceDialogError::Storage)?;
+    let split = FolderSplit::new(store.workspace_dialog_split());
+    let initial_share = split.confirmed_share();
     let state = DialogState {
         store: RefCell::new(store),
         rows: RefCell::new(Rows::default()),
         busy: Cell::new(false),
-        split: FolderSplit::default(),
+        split,
         failure: RefCell::new(None),
     };
     let template = native_template_with_style("업무 및 채팅", 309, &CONTROLS, WS_THICKFRAME.0);
     // The modal call ends before its borrowed state and template go out of scope.
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
         .map_err(WorkspaceDialogError::Windows)?;
-    finish_result(result, state.failure.into_inner()).map_err(WorkspaceDialogError::Windows)
+    finish_result(result, state.failure.into_inner()).map_err(WorkspaceDialogError::Windows)?;
+    let confirmed_share = state.split.confirmed_share();
+    if confirmed_share != initial_share {
+        state.store.into_inner().save_workspace_dialog_split(confirmed_share).map_err(WorkspaceDialogError::Storage)?;
+    }
+    Ok(())
 }
 
 /// The state and template must outlive all messages processed by the given modal procedure.
@@ -1311,15 +1318,29 @@ mod tests {
         }
         let snapshot = session.join("workspaces.json");
         let before = fs::read(&snapshot).unwrap();
-        for _ in 0..2 {
-            let driver = Driver { exercise: drive_split, attempts: Cell::new(0), result: RefCell::new(None) };
+        let revision = store.state().revision();
+        assert_eq!(store.workspace_dialog_split(), None);
+        for (exercise, share, unchanged) in [
+            (drive_split as fn(HWND) -> Result<(), String>, 0, false),
+            (commit_reopened_split, 1000, false),
+            (cancel_reopened_split, 1000, true),
+        ] {
+            let driver = Driver { exercise, attempts: Cell::new(0), result: RefCell::new(None) };
             let owner = Owner::new(&driver).unwrap();
             assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
-            show_workspace_dialog(owner.0, &mut store).unwrap();
+            let mut reopened = WorkspaceStore::open(&session).unwrap();
+            let previous = fs::read(&snapshot).unwrap();
+            show_workspace_dialog(owner.0, &mut reopened).unwrap();
             driver.result.borrow_mut().take().expect("received split commands").unwrap();
+            assert_eq!(reopened.workspace_dialog_split(), Some(share));
+            assert_eq!(reopened.state().revision(), revision);
+            if unchanged {
+                assert_eq!(fs::read(&snapshot).unwrap(), previous);
+            }
         }
-        assert_eq!(fs::read(snapshot).unwrap(), before);
-        assert_eq!(WorkspaceStore::open(&session).unwrap().state(), store.state());
+        let mut observed: serde_json::Value = serde_json::from_slice(&fs::read(snapshot).unwrap()).unwrap();
+        observed["state"].as_object_mut().unwrap().remove("workspace_dialog_split");
+        assert_eq!(observed, serde_json::from_slice::<serde_json::Value>(&before).unwrap());
 
         let sparse = scratch.path().join("sparse");
         fs::create_dir(&sparse).unwrap();
@@ -1335,6 +1356,48 @@ mod tests {
             let root = scratch.path().join(format!("합성 {index:02}"));
             assert_eq!(fs::read(root.join("원본.txt")).unwrap(), index.to_string().as_bytes());
         }
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn commit_reopened_split(dialog: HWND) -> Result<(), String> {
+        reopen_split(dialog, true)
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn cancel_reopened_split(dialog: HWND) -> Result<(), String> {
+        reopen_split(dialog, false)
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn reopen_split(dialog: HWND, commit: bool) -> Result<(), String> {
+        use windows::Win32::{Foundation::RECT, UI::{
+            Input::KeyboardAndMouse::VK_ESCAPE,
+            WindowsAndMessaging::{GetClientRect, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE},
+        }};
+        let height = |id| -> Result<i32, String> {
+            let mut rect = RECT::default();
+            let list = control(dialog, id).map_err(|error| error.to_string())?;
+            unsafe { GetClientRect(list, &mut rect) }.map_err(|error| error.to_string())?;
+            Ok(rect.bottom)
+        };
+        let before = [height(THREADS)?, height(INLINE_FOLDERS)?];
+        if (commit && before[0] >= before[1]) || (!commit && before[0] <= before[1]) {
+            return Err(format!("persisted split was not restored: {before:?}"));
+        }
+        let grip = control(dialog, FOLDER_SPLITTER).map_err(|error| error.to_string())?;
+        let send = |msg, word, data| unsafe { SendMessageW(grip, msg, Some(WPARAM(word)), Some(LPARAM(data))) };
+        send(WM_LBUTTONDOWN, 0, 0);
+        let y = if commit { 32000isize } else { -32000isize };
+        send(WM_MOUSEMOVE, 0, y << 16);
+        if commit {
+            send(WM_LBUTTONUP, 0, y << 16);
+        } else {
+            send(WM_KEYDOWN, usize::from(VK_ESCAPE.0), 0);
+            if [height(THREADS)?, height(INLINE_FOLDERS)?] != before {
+                return Err("Escape changed the reopened split".into());
+            }
+        }
+        Ok(())
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

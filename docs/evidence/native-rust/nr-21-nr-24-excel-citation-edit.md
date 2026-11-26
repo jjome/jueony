@@ -43,3 +43,21 @@ XLSX 메뉴 표적은 대상 형식마다 요청 취소, 전송 취소, 별도 �
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --lib linked_excel_c2_approval_is_scoped_to_the_workspace_generation
 ```
+
+### 33차 Windows 실행 순서
+
+각 실행 파일에서 `--exact <이름> --nocapture --test-threads=1`을 사용한다. Win32의 두 행에만 `--include-ignored`를 추가한다.
+
+| 실행 파일 | 정확 표적 | 기본 ignored |
+| --- | --- | --- |
+| `--lib` | `model_runtime::reference_data::excel_tests::linked_excel_c2_approval_is_scoped_to_the_workspace_generation` | 아니오 |
+| `--lib` | `model_runtime::reference_data::excel_tests::registered_excel_reference_preserves_selected_cell_and_rejects_old_approval` | 아니오 |
+| `--lib` | `model_runtime::reference_data::excel_tests::excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value` | 아니오 |
+| `--test native_r10_context_boundary` | `approved_excel_citation_edit_records_git_only_on_apply` | 아니오 |
+| `--test native_r10_context_boundary` | `approved_citation_body_edit_rejects_stale_source_before_mutating` | 아니오 |
+| 격리 앱 | `window::window_model_agent_test::window_citation_rewrite_test::native_openai_excel_citation_rewrite_menu` | 예 |
+| 격리 앱 | `window::window_model_agent_test::window_citation_rewrite_test::native_openai_citation_rewrite_menu` | 예 |
+
+새 표적은 저장소의 `tests/support/excel_fixture.rs`에서 `ranked_fixture("이전")`으로 합성 XLSX를 생성한다. fixture 소스 SHA-256 `d4c959db1b980da441e200f6bb7da0a0e865a416606c266b6118c728aeb6b67e`이며 대상은 `현행!C2`다. 선택 셀 메뉴와 Excel 인용 결합은 별도 범위다.
+
+후속 확인에서 후보 `b61ded9b799817453068511c346ba61fbced505a`의 Windows GNU 라이브러리 시험 소스를 공식 257패치의 기존 오프라인 캐시로 `rustc --test --emit=metadata` 검사했다. 종료 0, 경고 6건이었다. `build/rhwp-wrap/excel-c2-57d1b548/check.ps1`과 `typecheck.log`에 재현과 로그가 있다. 새 링크 없이 타입만 확인했으며 수정 후 런타임은 위 33차 큐에 남는다.

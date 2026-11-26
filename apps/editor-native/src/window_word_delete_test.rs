@@ -209,6 +209,15 @@ fn native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats()
             state.open_document_path(hwnd, path.clone());
             window.draw_initial_frame().unwrap();
             click(&window, caret(original, 7));
+            let selected = || state.preview.borrow().cell_view_overlay().0.unwrap();
+            for (key, byte) in [(VK_HOME.0, 0), (VK_END.0, "한📝한".len() as u32)] {
+                window_tabs_test::shortcut(state, hwnd, key, true, true);
+                assert_eq!(selected(), caret(original, byte));
+                assert!(!state.preview.borrow().has_body_span());
+                assert!(!state.preview.borrow().cell_view_overlay().1.is_empty());
+                assert_eq!(std::fs::read(&path).unwrap(), source);
+            }
+            click(&window, caret(original, 7));
             window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
             let snapshot = || {
                 let preview = state.preview.borrow();

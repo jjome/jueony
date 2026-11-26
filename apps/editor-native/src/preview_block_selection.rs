@@ -183,6 +183,23 @@ impl Preview {
     }
 
     pub(crate) fn extend_body_document_edge(&mut self, end: bool) {
+        if self.cell_view.is_some() {
+            let Some(focus) = self.active_cell_view() else { return };
+            if focus.path.owners().len() != 1 || focus.input_field.is_some() {
+                return;
+            }
+            let CellViewLocation::Caret { cell, paragraph, byte } = focus.location else { return };
+            let path = focus.path.clone();
+            let anchor = focus.text_anchor.unwrap_or(byte);
+            let Some((address, _)) = super::body_style_selection::nested_text_position(&path, focus.location) else { return };
+            let Ok(text) = self.editor.nested_cell_text(self.version, &address) else { return };
+            if !text.is_char_boundary(byte as usize) || !text.is_char_boundary(anchor as usize) {
+                return;
+            }
+            let Ok(boundary) = u32::try_from(if end { text.len() } else { 0 }) else { return };
+            self.set_nested_text_selection(path, CellViewLocation::Caret { cell, paragraph, byte: boundary }, anchor);
+            return;
+        }
         // A direct text cell owns this chord while its paragraph has focus.
         if let Some(cell) = self.cell_focus {
             if self.cell_view.is_some() || self.merged_cell.is_some() {

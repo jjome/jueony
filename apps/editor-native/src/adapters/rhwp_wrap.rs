@@ -1377,6 +1377,31 @@ impl DocumentEngine for RhwpWrap {
         document.change_nested_top_caption_end(page, &engine_nested_cell(address), source, replacement).map_err(edit_error)
     }
 
+    fn nested_top_caption_evidence(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        use sha2::{Digest, Sha256};
+        let evidence = document.nested_top_caption_evidence(page, &engine_nested_cell(address)).map_err(edit_error)?;
+        let [ancestor] = evidence.owner.ancestors.as_slice() else { return Err(DocumentError::Unsupported) };
+        let mut digest = Sha256::new();
+        digest.update(b"jueony/nested-top-caption/1\0");
+        for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph,
+            ancestor.control, ancestor.cell, ancestor.paragraph, evidence.owner.control]
+        {
+            digest.update((value as u64).to_le_bytes());
+        }
+        digest.update(evidence.resolved_format);
+        digest.update(evidence.caption_width.to_le_bytes());
+        digest.update(evidence.caption_max_width.to_le_bytes());
+        digest.update(evidence.caption_spacing.to_le_bytes());
+        for run in evidence.runs {
+            for value in [run.x, run.y, run.width, run.height, run.baseline] {
+                digest.update(value.to_le_bytes());
+            }
+        }
+        Ok((match evidence.format { rhwp_wrap::DocumentFormat::Hwp => DocumentFormat::Hwp, rhwp_wrap::DocumentFormat::Hwpx => DocumentFormat::Hwpx }, evidence.text, digest.finalize().into()))
+    }
+
     fn read_positioned_nested_caption<'a>(
         &self, document: &'a Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {

@@ -20,6 +20,7 @@ pub struct ProjectedTableOwner {
 /// Read-only comparison for the existing split, single-line top caption edit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NestedTopCaptionEvidence {
+    pub format: crate::DocumentFormat,
     pub owner: ProjectedTableOwner,
     pub text: String,
     pub resolved_format: [u8; 32],
@@ -304,9 +305,10 @@ impl EngineDocument {
     ) -> Result<NestedTopCaptionEvidence, crate::EditDocumentError> {
         use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
         use ::rhwp::model::style::Alignment;
-        if page != 0 || self.core.page_count() != 1 || self.opened_format.is_none() {
+        if page != 0 || self.core.page_count() != 1 {
             return Err(UnsupportedContent);
         }
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
         let text = self.read_nested_top_caption_for_end_edit(page, address)?;
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
@@ -328,7 +330,7 @@ impl EngineDocument {
         let mut runs = None;
         self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, true, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
-            owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
+            format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
             text: text.to_owned(), resolved_format, runs: runs.ok_or(UnsupportedContent)?,
             caption_width: caption.width, caption_max_width: caption.max_width,
             caption_spacing: caption.spacing,

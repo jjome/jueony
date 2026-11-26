@@ -5982,6 +5982,66 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "표 행 나눔을 바꾸고 업무에 기록했습니다." } else { "표 행 나눔 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::NestedCaptionEnd(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.as_ref().ok_or("업무 기록 저장소를 열 수 없습니다.")?;
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    let live_thread = || {
+                        let session = WorkspaceSession::existing(Some(directory.clone())).ok()??;
+                        let (current, thread) = session.active_chat()?;
+                        (current.id() == workspace).then_some(thread)
+                    };
+                    let thread = live_thread().ok_or("현재 업무의 대화를 선택하세요.")?;
+                    let tab = self.active_document_tab();
+                    let (target, file, format, before) = {
+                        let preview = self.preview.borrow();
+                        let target = preview.capture_nested_table_read(workspace, thread)
+                            .map_err(|_| "위쪽 캡션이 있는 중첩 표의 셀을 선택하세요.")?;
+                        let before = preview.read_nested_top_caption_end_target(&target, workspace, thread)
+                            .map_err(|_| "편집 가능한 위쪽 캡션 한 줄이 필요합니다.")?.to_owned();
+                        (target, preview.view_source().map_err(file_error_message)?, preview.preferred_format(), before)
+                    };
+                    let request = if let Some(recipe) = &saved {
+                        Err(recipe)
+                    } else {
+                        let Some(text) = crate::story_dialog::edit_single_line(
+                            hwnd, "위쪽 캡션 끝 글자 기록", "끝 영문자 한 글자를 추가하거나 삭제하세요.", &before,
+                        )? else { return Ok(None) };
+                        Ok(text)
+                    };
+                    let proposal = self.preview.borrow().preview_nested_caption_macro(&target, workspace, thread, request)
+                        .map_err(|_| "선택한 위쪽 캡션의 소유자·원문·서식·배치·형식을 확인하세요.")?;
+                    if !crate::model_dialog::confirm_nested_caption_macro(hwnd, &file.0, &target.description(), proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if live_thread() != Some(thread) || self.active_document_tab() != tab
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("업무·선택 또는 입력 상태가 변경되어 적용하지 않았습니다."));
+                    }
+                    let mut preview = self.preview.borrow_mut();
+                    if preview.preferred_format() != format || preview.view_source().ok().as_ref() != Some(&file)
+                        || window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                            != document_tab_session::TabProtection::Unprotected
+                    {
+                        return Ok(Some("원본 또는 보호 상태가 변경되어 적용하지 않았습니다."));
+                    }
+                    let publish = saved.is_none().then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.save_reviewed_recording(definition, None, recipe)
+                    });
+                    if preview.apply_nested_caption_macro(target, workspace, thread, proposal.approve(), publish)
+                        .map_err(|_| "선택한 캡션을 적용하지 못했습니다.")?.is_err()
+                    {
+                        return Ok(Some("업무 기록 저장 실패로 캡션 편집을 되돌렸습니다."));
+                    }
+                    self.sync_active_tsf(&mut preview);
+                    drop(preview);
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("위쪽 캡션 끝 글자 기록을 적용했습니다."))
+                }
                 MacroLibraryAction::RecordMasterLine(index) | MacroLibraryAction::RunMasterLine(index)
                 | MacroLibraryAction::RunMasterLineInstitution(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

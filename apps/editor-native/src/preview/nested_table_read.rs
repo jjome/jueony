@@ -345,6 +345,36 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn preview_nested_caption_macro(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+        request: Result<String, &jueony_editor_native::macro_replay::DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::NestedCaptionProposal, jueony_editor_native::macro_replay::ReplayError> {
+        use jueony_editor_native::macro_replay::{NestedCaptionProposal, ReplayError};
+        self.read_nested_table_target(target, workspace, thread).map_err(|_| ReplayError::ChangedNestedCaption)?;
+        let format = self.preferred_format();
+        match request {
+            Ok(replacement) => NestedCaptionProposal::preview(&self.editor, target.version, target.page, &target.address, format, replacement),
+            Err(recipe) => recipe.preview_recorded_nested_caption(&self.editor, target.version, target.page, &target.address, format),
+        }
+    }
+
+    pub(crate) fn apply_nested_caption_macro<P>(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+        approved: jueony_editor_native::macro_replay::ApprovedNestedCaption,
+        publish: Option<impl FnOnce(&jueony_editor_native::macro_replay::DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, jueony_editor_native::macro_replay::ReplayError> {
+        use jueony_editor_native::macro_replay::ReplayError;
+        self.read_nested_table_target(&target, workspace, thread).map_err(|_| ReplayError::ChangedNestedCaption)?;
+        match approved.apply(&mut self.editor, target.version, &target.address, publish)? {
+            Ok(version) => {
+                let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+                self.apply_edit(Ok(EditReceipt { version, caret }));
+                Ok(Ok(()))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
     pub(crate) fn read_positioned_nested_caption_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
         direction: jueony_editor_native::NestedCaptionDirection,

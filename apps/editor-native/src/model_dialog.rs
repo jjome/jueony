@@ -349,6 +349,13 @@ pub(crate) fn confirm_master_line_macro(
     confirm_text_change(owner, title, &describe(review.0), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_nested_caption_macro(
+    owner: HWND, file: &std::path::Path, target: &str, (before, after): (&str, &str),
+) -> Result<bool, ModelDialogError> {
+    let before = format!("{}\n{target}\n{before}", file.display());
+    confirm_text_change(owner, "중첩 표 위쪽 캡션 기록 확인", &before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_table_row_break_macro(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

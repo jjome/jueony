@@ -425,6 +425,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn nested_top_caption_evidence(
+        &self, _: &Self::Document, _: u32, _: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn change_nested_top_caption_end(
         &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
         _source: &str, _replacement: &str,

@@ -486,6 +486,154 @@ mod tests {
     }
 
     #[test]
+    fn native_n038_records_and_replays_split_top_caption() {
+        mod fixture {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
+        }
+        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+        use crate::window::window_form_copy_test::{before_macro_review_response, run_macro_steps, set_macro_test_input};
+        use jueony_editor_native::{DocumentFormat, macro_store::MacroStore, workspaces::{FolderRelativePath, WorkspaceMutations}};
+        use std::{collections::VecDeque, os::windows::fs::OpenOptionsExt};
+        use windows::Win32::UI::WindowsAndMessaging::IDOK;
+
+        on_test_desktop("N038CaptionMacro", |_| {
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let macros = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+            let store = MacroStore::open(&macros).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+            let other_workspace = workspaces.state().active_workspace().unwrap();
+            let window = Window::create().unwrap();
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let run = |record: bool, approval: Option<bool>| {
+                set_macro_test_input(record.then_some("Nested 🍎proofx"));
+                let mut steps = VecDeque::from([("저장된 반복 치환", 1826)]);
+                if record { steps.push_back(("위쪽 캡션 끝 글자 기록", IDOK.0 as usize)); }
+                if let Some(accepted) = approval {
+                    steps.push_back(("중첩 표 위쪽 캡션 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+                }
+                run_macro_steps(&window, steps, None, true);
+            };
+            let select = || {
+                let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
+                let point = {
+                    let preview = window.state.preview.borrow();
+                    let rect = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+                    let view = window.state.view.get().page(width, height, preview.sheet());
+                    let pixels = f64::from(dpi(window.hwnd)) / 96.0;
+                    let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
+                    let y = (f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * pixels;
+                    LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
+                };
+                unsafe {
+                    SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+            };
+            let mut reader = jueony_editor_native::open();
+            let fixture = reader.open_document(&fixture::nested_top_emoji_caption()).unwrap();
+            let stamp = || window.state.preview.borrow().document_version();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                workspaces.apply(WorkspaceCommand::CreateWorkspace { name: ext }).unwrap();
+                let workspace = workspaces.state().active_workspace().unwrap();
+                let root = scratch.path().join(ext);
+                std::fs::create_dir(&root).unwrap();
+                workspaces.set_work_root(workspace, Some(&root)).unwrap();
+                store.save(workspace, "캡션 기록", "old", "new").unwrap();
+                let bytes = reader.encode_document(fixture, format).unwrap();
+                let source = root.join(format!("source.{ext}"));
+                let twin = root.join(format!("other.{ext}"));
+                std::fs::write(&source, &bytes).unwrap();
+                std::fs::write(&twin, &bytes).unwrap();
+                window.state.open_document_path(window.hwnd, source.clone());
+                select();
+                let session = WorkspaceSession::existing(Some(profile.clone())).unwrap().unwrap();
+                let (_, thread) = session.active_chat().unwrap();
+                let address = window.state.preview.borrow().capture_nested_table_read(workspace, thread).unwrap().selected_address().clone();
+                let version = stamp();
+                run(true, Some(false));
+                assert_eq!(stamp(), version);
+                let late_source = source.clone();
+                before_macro_review_response(move || replace_bound_source_with_copy(&late_source).unwrap());
+                run(true, Some(true));
+                assert_eq!(stamp(), version);
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(source.with_extension(format!("{ext}.displaced")), &source).unwrap();
+                let late_profile = profile.clone();
+                before_macro_review_response(move || {
+                    WorkspaceStore::open(&late_profile).unwrap()
+                        .apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                });
+                run(true, Some(true));
+                assert_eq!(stamp(), version);
+                workspaces = WorkspaceStore::open(&profile).unwrap();
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                let gate = macros.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+                let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+                run(true, Some(true));
+                drop(blocker);
+                assert_eq!(stamp(), version);
+                assert!(store.load_recording(workspace, "캡션 기록").unwrap().is_none());
+                window.state.preview.borrow_mut().restore_history(false);
+                assert_eq!(stamp(), version);
+                run(true, Some(true));
+                assert_eq!(stamp().revision, version.revision + 1);
+                let recorded_path = macros.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+                let recorded = std::fs::read(&recorded_path).unwrap();
+                let recipe = store.load_recording(workspace, "캡션 기록").unwrap().unwrap();
+                let source_copy = reader.open_document(&bytes).unwrap();
+                let other_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+                assert!(recipe.preview_recorded_nested_caption(&reader, source_copy, 0, &address, other_format).is_err());
+                let mut forged: serde_json::Value = serde_json::from_slice(&recorded).unwrap();
+                assert_eq!(forged["schema"], 26);
+                let evidence = &mut forged["definitions"][0]["recipe"]["commands"][0]["evidence"][0];
+                *evidence = serde_json::json!(evidence.as_u64().unwrap() ^ 1);
+                std::fs::write(&recorded_path, serde_json::to_vec(&forged).unwrap()).unwrap();
+                window.state.open_document_path(window.hwnd, twin.clone());
+                select();
+                let version = stamp();
+                run(false, None);
+                assert_eq!(stamp(), version);
+                std::fs::write(&recorded_path, &recorded).unwrap();
+                run(false, Some(false));
+                assert_eq!(stamp(), version);
+                let path = workspaces.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+                let (late_path, late_profile) = (path.clone(), profile.clone());
+                before_macro_review_response(move || {
+                    WorkspaceMutations::for_workspace(&late_path, &late_profile, workspace).unwrap()
+                        .protect_directory(&FolderRelativePath::root(), true).unwrap();
+                });
+                run(false, Some(true));
+                assert_eq!(stamp(), version);
+                WorkspaceMutations::for_workspace(&path, &profile, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), false).unwrap();
+                run(false, Some(true));
+                assert_eq!(stamp().revision, version.revision + 1);
+                let output = scratch.path().join(format!("after.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = reader.open_file(output).unwrap();
+                assert_eq!(reader.read_nested_top_caption_for_end_edit(reopened, 0, &address), Ok("Nested 🍎proofx"));
+                window.state.preview.borrow_mut().restore_history(false);
+                let output = scratch.path().join(format!("undo.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = reader.open_file(output).unwrap();
+                assert_eq!(reader.read_nested_top_caption_for_end_edit(reopened, 0, &address), Ok("Nested 🍎proof"));
+                let undone = stamp();
+                window.state.preview.borrow_mut().restore_history(false);
+                assert_eq!(stamp(), undone);
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+                assert_eq!(std::fs::read(twin).unwrap(), bytes);
+                assert_eq!(std::fs::read(recorded_path).unwrap(), recorded);
+                assert!(!window.state.model_session.has_request());
+            }
+            set_macro_test_input(None);
+        });
+    }
+
+    #[test]
     fn native_n006_edits_positioned_caption_after_approval() {
         mod fixture {
             include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));

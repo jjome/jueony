@@ -2213,6 +2213,15 @@ impl<E: DocumentEngine> Editing<E> {
         }, publish)
     }
 
+    pub(crate) fn record_nested_top_caption_end<P>(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(doc, version, |engine, document| {
+            engine.change_nested_top_caption_end(document, 0, address, source, replacement)
+        }, publish)
+    }
+
     fn publish_recorded_edit<P>(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         edit: impl FnOnce(&E, &mut E::Document) -> Result<bool, DocumentError>,

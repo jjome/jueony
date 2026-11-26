@@ -56,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -191,6 +191,10 @@ pub(super) fn set_macro_test_index(index: usize) { MACRO_INDEX.set(index); }
 
 pub(super) fn set_macro_test_input(value: Option<&str>) {
     DRAFT_VALUES.set(value.map(|value| value.encode_utf16().chain([0]).collect()));
+}
+
+pub(super) fn before_macro_review_response(action: impl FnOnce() + 'static) {
+    BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(action)));
 }
 
 pub(super) fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, output: Option<(PathBuf, bool)>, pick_expected: bool) {

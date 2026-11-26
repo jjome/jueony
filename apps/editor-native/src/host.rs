@@ -1509,6 +1509,20 @@ impl Host {
         self.editing.change_nested_top_caption_end(doc, page, address, source, replacement)
     }
 
+    pub(crate) fn nested_top_caption_evidence(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.editing.nested_top_caption_evidence(self.current_document(version)?, page, address)
+    }
+
+    pub(crate) fn record_nested_top_caption_end<P>(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.record_nested_top_caption_end(doc, version, address, source, replacement, publish)
+    }
+
     pub(crate) fn read_positioned_nested_caption(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&str, DocumentError> {

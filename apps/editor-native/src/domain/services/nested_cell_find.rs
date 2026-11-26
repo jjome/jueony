@@ -70,6 +70,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn nested_top_caption_evidence(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    ) -> Result<(crate::DocumentFormat, String, [u8; 32]), DocumentError> {
+        self.engine.nested_top_caption_evidence(&doc.document, page, address)
+    }
+
     pub(crate) fn read_positioned_nested_caption<'a>(
         &self, doc: &'a EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {

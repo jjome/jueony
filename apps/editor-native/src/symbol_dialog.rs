@@ -264,6 +264,48 @@ mod tests {
     }
 
     #[test]
+    fn b090_symbol_replaces_mixed_reverse_selection_and_undoes_once() {
+        use crate::{preview::Preview, selection::Direction};
+        use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+        let original = "앞한📝A뒤";
+        let blank = editor.create_document().unwrap();
+        let version = editor.paste_body(blank, at, at, original).unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let input = scratch.path().join(format!("input.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(input.clone()).unwrap();
+            for _ in 0..4 { preview.move_horizontal(Direction::Right, false); }
+            for _ in 0..3 { preview.move_horizontal(Direction::Left, true); }
+            let before = preview.paragraph_snapshot().unwrap();
+            assert_eq!((before.caret, before.anchor), ("앞".len(), Some("앞한📝A".len())));
+            let revision = before.version.revision;
+
+            assert!(preview.insert_character('※'));
+            let after = preview.paragraph_snapshot().unwrap();
+            assert_eq!((after.text, after.caret, after.anchor, after.version.revision),
+                ("앞※뒤", "앞※".len(), None, revision + 1));
+            let output = scratch.path().join(format!("output.{ext}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞※뒤"));
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, original);
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, original);
+            preview.restore_history(true);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "앞※뒤");
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_symbol_dialog_keeps_default_cancel_and_exact_unicode_selection() {
         if env::var_os(CHILD).is_some() {

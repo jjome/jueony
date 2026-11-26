@@ -16,3 +16,7 @@
 | 보호 지연 적용 | 복원이나 편집을 준비한 뒤 직전 단계에서 `working` 상위 폴더를 제품 UI로 보호한다. 변경 거절과 기존 파일·이력 보존, 보호 밖 `allowed-copies`로의 사본 저장을 확인한다. 보호 해제 후 정확한 버전 바이트 복원과 새 이력을 확인한다. | NOT_RUN |
 
 새 스크래치 실행과 형식별 입력 검사가 통과했다. 잘못된 CLI 지문은 출력 폴더를 만들기 전에 거절했고, 기존 출력 경로 재사용을 거절한 뒤 매니페스트의 지문을 다시 확인했다. 실행 원시 로그 `build/task17/a5accd68/corpus-run.log` SHA-256 `acac0487b192e09fc4ff326f35eacc057c0f1303045bd1dacc4b8995493260eb`, 실패 경계 로그 `corpus-guards.log` SHA-256 `3c2010a91884a09f8bb9892bc7323a5b5d8c15aa2c8b683dbb1b2c30dc1624f0`. GUI·실제 제공자·장치·통합 출시 전체는 미실행이다.
+
+## 7942101f Windows 키트 입력 재검사
+
+공식 257패치 ZIP의 SHA-256 `07c6f5062f4e315c333f269ee832ba78bbcfc71f2e3c2718776956aa8e2901a3`을 확인하고 안의 문서 CLI만 별도 작업 폴더에 꺼냈다. CLI SHA-256은 `cfa1ccb51f6a81f55718e5932b6f1c821ab5dd8b78f1bc2e4eac1b16aa7438aa`이다. 위 재현 명령으로 두 형식의 표 위치와 이웃 셀, 참조 원본의 지문을 다시 확인했다. 잘못된 CLI 지문과 기존 출력 폴더는 각각 거절됐고 매니페스트는 보존됐다. `build/nr26-workspace-corpus-7942101f/fixtures/corpus.json` SHA-256은 `f4dd6ee21c9cfde7018953a6ba2e83a4aece57578cff911c87cf389ffa9d481d`이다. 결과 범위는 폐기 가능한 입력 준비와 CLI 구조 검사다. [Windows 키트](nr-25-7942101f-windows-kit.md)

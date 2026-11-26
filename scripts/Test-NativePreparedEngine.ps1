@@ -45,16 +45,29 @@ function Get-SourceInventory([string]$Directory) {
     return $files
 }
 
+function Resolve-MetadataCargo {
+    if ($Cargo) { return $Cargo }
+    if ($env:CARGO) { return $env:CARGO }
+    $project = Split-Path -Parent $PSScriptRoot
+    # Use the same pinned toolchain as Build-RhwpWrap.ps1, bypassing its rustup proxy.
+    $launcher = '.tools/rustup/toolchains/1.93.1-x86_64-pc-windows-gnu/bin/cargo.exe'
+    $local = Join-Path $project $launcher
+    if (Test-Path -LiteralPath $local -PathType Leaf) { return $local }
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git -and (Test-Path -LiteralPath (Join-Path $project '.git') -PathType Leaf)) {
+        $common = & $git.Source -C $project rev-parse --path-format=absolute --git-common-dir
+        if ($LASTEXITCODE -eq 0 -and $common) {
+            $local = Join-Path (Split-Path -Parent $common) $launcher
+            if (Test-Path -LiteralPath $local -PathType Leaf) { return $local }
+        }
+    }
+    return 'cargo'
+}
+
 function Assert-EditorEngineDependency([string]$Root) {
     $manifest = (Resolve-Path -LiteralPath "$Root/apps/editor-native/Cargo.toml").Path
     $wrapper = (Resolve-Path -LiteralPath "$Root/engine/rhwp-wrap").Path
-    $program = $Cargo
-    if (!$program) {
-        $local = Join-Path $Root '.tools/cargo/bin/cargo.exe'
-        $program = if ($env:CARGO) { $env:CARGO }
-            elseif (Test-Path -LiteralPath $local -PathType Leaf) { $local }
-            else { 'cargo' }
-    }
+    $program = Resolve-MetadataCargo
     $json = & $program metadata --offline --locked --no-deps --format-version 1 --manifest-path $manifest
     if ($LASTEXITCODE -ne 0) { throw 'Could not read editor-native Cargo dependency metadata.' }
     $metadata = $json | ConvertFrom-Json

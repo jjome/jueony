@@ -825,6 +825,7 @@ mod tests {
     #[test]
     fn n020_style_modal_routes_keys_to_the_owned_dialog_and_rechecks_context() {
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
         use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
         use std::cell::Cell;
         use windows::Win32::UI::{
@@ -834,7 +835,7 @@ mod tests {
         };
 
         #[derive(Clone, Copy)]
-        enum Choice { Cancel, Confirm, StaleTab, StaleWorkspace }
+        enum Choice { Cancel, Confirm, BlockedNewTab, StaleTab, StaleWorkspace }
 
         struct ModalCase { peer: HWND, choice: Choice, workspace: PathBuf }
         thread_local! {
@@ -874,6 +875,13 @@ mod tests {
                 let state = unsafe { pointer.as_ref() }?;
                 PHASE.set("context and modal decision");
                 match case.choice {
+                    Choice::BlockedNewTab => {
+                        let tab = state.active_document_tab();
+                        send_command(owner, MenuCommand::NewTab);
+                        if state.active_document_tab() != tab || unsafe { GetFocus() } != edit {
+                            return None;
+                        }
+                    }
                     Choice::StaleTab => state.change_tab_during_test_prompt(owner),
                     Choice::StaleWorkspace => {
                         let mut store = WorkspaceStore::open(&case.workspace).ok()?;
@@ -882,7 +890,7 @@ mod tests {
                     }
                     _ => {}
                 }
-                if matches!(case.choice, Choice::Cancel) {
+                if matches!(case.choice, Choice::Cancel | Choice::BlockedNewTab) {
                     return unsafe { PostMessageW(Some(edit), WM_KEYDOWN, WPARAM(VK_ESCAPE.0.into()), LPARAM(1)) }.ok();
                 }
                 let confirm = unsafe { GetDlgItem(Some(dialog), IDOK.0) }.ok()?;
@@ -903,6 +911,11 @@ mod tests {
         on_test_desktop("N020StyleDialogActivation", |_| {
             let scratch = tempfile::tempdir().unwrap();
             let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let settings = profile.ensure().unwrap();
+            let views = ViewPreferencesStore::open(&settings).unwrap();
+            views.save(&views.load().unwrap(), ViewPreferences::ActualSize).unwrap();
+            let settings_file = settings.join("view-preferences.json");
+            let settings_bytes = std::fs::read(&settings_file).unwrap();
             let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             WorkspaceStore::open(&directory).unwrap()
                 .apply(WorkspaceCommand::CreateWorkspace { name: "모달 합성 업무" }).unwrap();
@@ -946,6 +959,24 @@ mod tests {
                     assert_eq!(unsafe { GetFocus() }, hwnd);
                 };
                 shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                send_command(hwnd, MenuCommand::FitWidth);
+                run(Choice::BlockedNewTab);
+                assert_eq!(state.active_document_tab(), tab);
+                assert_eq!(state.view.get().preference(), ViewPreferences::FitWidth);
+                assert_eq!(version(), original);
+
+                send_command(hwnd, MenuCommand::NewTab);
+                let fresh = state.active_document_tab();
+                assert_ne!(fresh, tab);
+                assert!(state.preview.borrow().file_path().is_none());
+                assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                send_command(hwnd, MenuCommand::CloseTab);
+                assert_eq!(state.active_document_tab(), tab);
+                assert_eq!(state.preview.borrow().file_path(), Some(path.as_path()));
+                assert_eq!(state.view.get().preference(), ViewPreferences::FitWidth);
+                assert_eq!(version(), original);
+                assert_eq!(std::fs::read(&settings_file).unwrap(), settings_bytes);
                 run(Choice::Cancel);
                 assert_eq!(version(), original);
                 run(Choice::StaleWorkspace);

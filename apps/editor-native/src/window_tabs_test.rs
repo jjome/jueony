@@ -341,6 +341,41 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn closing_window_retires_its_request_before_owner_drop() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
+
+    on_worker_desktop("closing_window_retires_its_request_before_owner_drop", || {
+        let window = Window::create().unwrap();
+        let mut request_id = None;
+        let mut cancellation = None;
+        window.state.model_session.start(None, None, |id| {
+            let worker = ModelJob::shutdown_probe().unwrap();
+            request_id = Some(id);
+            cancellation = Some(worker.cancellation());
+            assert_ne!(unsafe { SetTimer(Some(window.hwnd), id, 1000, None) }, 0);
+            Ok(worker)
+        }).unwrap();
+        let request_id = request_id.unwrap();
+        let cancellation = cancellation.unwrap();
+        assert!(!cancellation.is_cancelled());
+        assert!(window.state.model_session.has_request());
+
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None) };
+        assert!(!unsafe { IsWindow(Some(window.hwnd)) }.as_bool());
+        assert!(cancellation.is_cancelled());
+        assert!(!window.state.model_session.has_request());
+        assert!(window.state.model_session.finish_current(request_id).is_none());
+        assert!(window.state.model_session.retire_request().is_none());
+        drop(window);
+        assert!(unsafe { PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+
+        let fresh = Window::create().unwrap();
+        assert!(!fresh.state.model_session.has_request());
+        assert!(fresh.state.model_session.finish_current(request_id).is_none());
+    });
+}
+
+#[test]
 fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
 

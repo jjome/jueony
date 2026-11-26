@@ -908,8 +908,10 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_NCDESTROY => {
+            if let Some(id) = state.model_session.retire_request() {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+            }
             state.cancel_agent_review();
-            state.model_session.cancel_request();
             state.close_find_dialog();
             state.detach_tsf();
             if let Ok(mut accessibility) = state.accessibility.try_borrow_mut() {

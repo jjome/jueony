@@ -145,6 +145,13 @@ impl ModelSession {
         true
     }
 
+    /// Retires the request when its window is destroyed. A queued timer can no longer complete it.
+    pub(crate) fn retire_request(&self) -> Option<usize> {
+        let request = self.request.borrow_mut().take()?;
+        request.worker.cancel();
+        Some(request.id)
+    }
+
     pub(crate) fn finish_current(&self, id: usize) -> Option<ModelCompletion> {
         let mut slot = self.request.borrow_mut();
         let ready = slot.as_ref().is_some_and(|request| request.id == id && request.worker.is_finished());

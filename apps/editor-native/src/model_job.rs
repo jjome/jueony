@@ -748,6 +748,11 @@ impl ModelJob {
         Ok(Self { cancellation, thread, candidate_dispatch: None })
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn shutdown_probe() -> io::Result<Self> {
+        Self::start(|_| Ok(ModelOutput::Text(String::new())))
+    }
+
     pub(crate) fn cancel(&self) {
         self.cancellation.cancel();
     }

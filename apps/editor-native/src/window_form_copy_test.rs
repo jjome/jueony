@@ -57,7 +57,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -2190,8 +2190,18 @@ fn native_simple_row_macro_records_replays_and_undoes() {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_simple_column_macro_records_replays_and_undoes() {
+    exercise_simple_column_macro(false);
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_left_column_macro_records_replays_and_undoes() {
+    exercise_simple_column_macro(true);
+}
+
+fn exercise_simple_column_macro(left: bool) {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
-    on_test_desktop("SimpleColumnMacro", |_| {
+    fn exercise(left: bool) {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -2221,11 +2231,11 @@ fn native_simple_column_macro_records_replays_and_undoes() {
             let run = |record, approved| {
                 MACRO_INDEX.set(usize::from(ext == "hwpx"));
                 run_macro_steps(&window, VecDeque::from([
-                    ("저장된 반복 치환", if record { 660 } else { 661 }),
+                    ("저장된 반복 치환", if record && left { 672 } else if record { 660 } else { 661 }),
                     ("표 빈 열 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize),
                 ]), None, true);
                 let (_, after) = MASTER_REVIEW.take().unwrap();
-                assert!(after.contains("2열 위치"));
+                assert!(after.contains(if left { "1열 위치에 빈 열 왼쪽 삽입" } else { "2열 위치" }));
             };
             run(true, false);
             assert_eq!(version(), before);
@@ -2258,7 +2268,12 @@ fn native_simple_column_macro_records_replays_and_undoes() {
             assert_eq!(version(), undone);
             assert_eq!(std::fs::read(source).unwrap(), bytes);
         }
-    });
+    }
+    if left {
+        on_test_desktop("LeftColumnMacro", |_| exercise(true));
+    } else {
+        on_test_desktop("SimpleColumnMacro", |_| exercise(false));
+    }
 }
 
 #[test]

@@ -1595,10 +1595,10 @@ impl Jueony {
     }
 
     pub(crate) fn insert_table_column_with_recording<P>(
-        &mut self, version: DocumentVersion, table: TableAddress, column: u16,
+        &mut self, version: DocumentVersion, table: TableAddress, column: u16, side: TableColumnSide,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
-        self.host.insert_table_column_with_recording(version, table, column, publish)
+        self.host.insert_table_column_with_recording(version, table, column, side, publish)
     }
 
     pub(crate) fn delete_empty_table_column_with_recording<P>(

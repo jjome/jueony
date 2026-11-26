@@ -1475,11 +1475,11 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn insert_table_column_with_recording<P>(
-        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, column: u16,
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, column: u16, side: TableColumnSide,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(doc, version, |engine, document| {
-            engine.insert_table_column(document, table, column, TableColumnSide::Right).map(|_| true)
+            engine.insert_table_column(document, table, column, side).map(|_| true)
         }, publish)
     }
 

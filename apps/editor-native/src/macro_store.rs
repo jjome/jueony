@@ -19,7 +19,7 @@ pub mod manual_exchange;
 mod diagnostic;
 
 const SCHEMA: u32 = 1;
-const LATEST_RECORDING_SCHEMA: u32 = 29;
+const LATEST_RECORDING_SCHEMA: u32 = 30;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;

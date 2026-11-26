@@ -7,6 +7,15 @@ use jueony_editor_native::{
 
 #[test]
 fn column_publication_rollback_preserves_grid_text_and_undo() {
+    exercise_column_publication(false);
+}
+
+#[test]
+fn left_column_recording_replays_and_preserves_legacy_shape() {
+    exercise_column_publication(true);
+}
+
+fn exercise_column_publication(left: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let store = MacroStore::open(scratch.path()).unwrap();
     let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(scratch.path()).unwrap()
@@ -24,12 +33,20 @@ fn column_publication_rollback_preserves_grid_text_and_undo() {
         let built = editor.replace_cell_text(ReplaceCellText {
             version: built, range: CellTextRange { paragraph: right, bytes: 0..0 }, replacement: "원문🙂",
         }).unwrap().version;
+        let built = editor.replace_cell_text(ReplaceCellText {
+            version: built, range: CellTextRange { paragraph: source, bytes: 0..0 }, replacement: "선택 셀",
+        }).unwrap().version;
         let path = scratch.path().join(format!("source.{ext}"));
         editor.save_new_file(built, path.clone()).unwrap();
         let original = std::fs::read(&path).unwrap();
         let open = editor.open_file(path.clone()).unwrap();
         let bytes = editor.encode_document(open, format).unwrap();
-        let review = |editor: &_| SimpleTableColumnRecipe::capture(editor, open, source, format).unwrap();
+        let review = |editor: &jueony_editor_native::Jueony| {
+            if left { SimpleTableColumnRecipe::capture_left(editor, open, source, format) }
+            else { SimpleTableColumnRecipe::capture(editor, open, source, format) }.unwrap()
+        };
+        let moved = review(&editor).approve().result_caret_column();
+        assert_eq!(moved, if left { 1 } else { 0 });
         let wrong = review(&editor).approve();
         assert!(wrong.apply(&mut editor, open, right, format).is_err());
         let denied = review(&editor).approve().apply_with_publication(&mut editor, open, source, format,
@@ -44,15 +61,36 @@ fn column_publication_rollback_preserves_grid_text_and_undo() {
         let undone = editor.undo(recorded).unwrap();
         assert_eq!(editor.encode_document(undone, format).unwrap(), bytes);
         let saved_recipe = store.load_recording(workspace, ext).unwrap().unwrap();
-        let replay = saved_recipe.preview_simple_table_column(&editor, undone, source, format).unwrap()
-            .approve().apply(&mut editor, undone, source, format).unwrap();
-        assert_eq!(replay.version.revision, undone.revision + 1);
+        let record_path = scratch.path().join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+        let record_bytes = std::fs::read(&record_path).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&record_bytes).unwrap();
+        assert_eq!(saved["schema"], if left { 30 } else { 16 });
+        let twin = scratch.path().join(format!("twin.{ext}"));
+        std::fs::write(&twin, &original).unwrap();
+        let target = editor.open_file(twin.clone()).unwrap();
+        let review = if left {
+            assert!(saved_recipe.preview_simple_table_column(&editor, target, source, format).is_err());
+            saved_recipe.preview_insert_left_table_column(&editor, target, source, format)
+        } else {
+            assert!(saved_recipe.preview_insert_left_table_column(&editor, target, source, format).is_err());
+            saved_recipe.preview_simple_table_column(&editor, target, source, format)
+        }.unwrap();
+        assert_eq!(review.review().1, if left { 0 } else { 1 });
+        let replay = review.approve().apply(&mut editor, target, source, format).unwrap();
+        assert_eq!(replay.version.revision, target.revision + 1);
         assert_eq!((replay.dimensions.rows, replay.dimensions.columns), (2, 3));
         let output = scratch.path().join(format!("approved.{ext}"));
         editor.save_new_file(replay.version, output.clone()).unwrap();
         let saved = editor.open_file(output).unwrap();
-        assert_eq!(editor.cell_paragraph(saved, right), Ok(""));
+        let (original_cell, blank_cell) = if left { (right, source) } else { (source, right) };
+        assert_eq!(editor.cell_paragraph(saved, original_cell), Ok("선택 셀"));
+        assert_eq!(editor.cell_paragraph(saved, blank_cell), Ok(""));
         assert_eq!(editor.cell_paragraph(saved, CellParagraph { column: 2, ..right }), Ok("원문🙂"));
+        let restored = editor.undo(replay.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), bytes);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(twin).unwrap(), original);
+        assert_eq!(std::fs::read(record_path).unwrap(), record_bytes);
         assert_eq!(std::fs::read(path).unwrap(), original);
     }
 }

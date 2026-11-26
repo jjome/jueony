@@ -6331,11 +6331,11 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "빈 행을 삽입하고 업무에 기록했습니다." } else { "빈 행 기록을 실행했습니다." }))
                 }
-                MacroLibraryAction::RecordSimpleColumn(index) | MacroLibraryAction::RunSimpleColumn(index)
+                MacroLibraryAction::RecordSimpleColumn(index) | MacroLibraryAction::RecordLeftColumn(index) | MacroLibraryAction::RunSimpleColumn(index)
                     | MacroLibraryAction::RecordEmptyColumnDelete(index) | MacroLibraryAction::RunEmptyColumnDelete(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
-                    let record = matches!(action, MacroLibraryAction::RecordSimpleColumn(_) | MacroLibraryAction::RecordEmptyColumnDelete(_));
+                    let record = matches!(action, MacroLibraryAction::RecordSimpleColumn(_) | MacroLibraryAction::RecordLeftColumn(_) | MacroLibraryAction::RecordEmptyColumnDelete(_));
                     let delete = matches!(action, MacroLibraryAction::RecordEmptyColumnDelete(_) | MacroLibraryAction::RunEmptyColumnDelete(_));
                     let saved = store.load_recording(workspace, definition.name())?;
                     match (record, saved.is_some()) {
@@ -6347,14 +6347,18 @@ impl WindowState {
                         .map_err(|_| "한 쪽의 단순 본문 표에서 셀을 선택하세요.")?;
                     let tab = self.active_document_tab();
                     let format = self.preview.borrow().preferred_format();
-                    let review = self.preview.borrow().review_simple_column_macro(version, cell, saved.as_ref(), delete)
+                    let left = matches!(action, MacroLibraryAction::RecordLeftColumn(_))
+                        || matches!(action, MacroLibraryAction::RunSimpleColumn(_))
+                            && saved.as_ref().is_some_and(|recipe| recipe.is_left_table_column_recording());
+                    let review = self.preview.borrow().review_simple_column_macro(version, cell, saved.as_ref(), delete, left)
                         .map_err(|_| "기록과 같은 단순 표와 삽입 위치를 확인하세요.")?;
                     let (source, column, dimensions) = review.review();
                     let table = source.table;
                     let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {} · {}행 {}열",
                         active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
                     let before = format!("{target}\n{}행 × {}열", dimensions.rows, if delete { dimensions.columns + 1 } else { dimensions.columns - 1 });
-                    let after = format!("{target}\n{}열 위치에 빈 열 {} · {}행 × {}열", u32::from(column) + 1, if delete { "삭제" } else { "삽입" }, dimensions.rows, dimensions.columns);
+                    let edit = if delete { "삭제" } else if left { "왼쪽 삽입" } else { "오른쪽 삽입" };
+                    let after = format!("{target}\n{}열 위치에 빈 열 {edit} · {}행 × {}열", u32::from(column) + 1, dimensions.rows, dimensions.columns);
                     if !crate::model_dialog::confirm_simple_column_macro(hwnd, &before, &after)? {
                         return Ok(None);
                     }
@@ -6369,8 +6373,17 @@ impl WindowState {
                     }) {
                         return Ok(Some("한글 입력이 반영된 뒤 빈 열을 다시 검토하세요."));
                     }
+                    if left && window_tabs::document_protection(&self.tab_protection_store(), self.preview.borrow().file_path())
+                        != document_tab_session::TabProtection::Unprotected
+                    {
+                        return Ok(Some("문서 보호 상태가 바뀌어 적용하지 않았습니다."));
+                    }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        if left {
+                            store.insert_recording_for_reviewed_definition(definition, recipe)
+                        } else {
+                            store.insert_recording(workspace, definition.name(), recipe)
+                        }
                     });
                     self.preview.borrow_mut().apply_simple_column_macro(version, cell, review.approve(), delete, publish)
                         .map_err(|_| "선택한 표가 바뀌었거나 빈 열 편집을 완료할 수 없습니다.")??;

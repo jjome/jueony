@@ -4431,7 +4431,7 @@ impl Preview {
     }
 
     pub(crate) fn review_simple_column_macro(
-        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>, delete: bool,
+        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>, delete: bool, left: bool,
     ) -> Result<jueony_editor_native::macro_replay::SimpleTableColumnReview, ReplayError> {
         if self.current_table_row_break_macro()? != (version, cell) {
             return Err(ReplayError::ChangedTableTarget);
@@ -4439,8 +4439,10 @@ impl Preview {
         let format = self.preferred_format();
         match saved {
             Some(recipe) if delete => recipe.preview_delete_empty_table_column_macro(&self.editor, version, cell, format),
+            Some(recipe) if left => recipe.preview_insert_left_table_column(&self.editor, version, cell, format),
             Some(recipe) => recipe.preview_simple_table_column(&self.editor, version, cell, format),
             None if delete => jueony_editor_native::macro_replay::SimpleTableColumnRecipe::capture_delete(&self.editor, version, cell, format),
+            None if left => jueony_editor_native::macro_replay::SimpleTableColumnRecipe::capture_left(&self.editor, version, cell, format),
             None => jueony_editor_native::macro_replay::SimpleTableColumnRecipe::capture(
                 &self.editor, version, cell, format,
             ),
@@ -4456,10 +4458,10 @@ impl Preview {
             return Err(ReplayError::ChangedTableTarget);
         }
         let mut caret = self.cell_focus.ok_or(ReplayError::ChangedTableTarget)?.caret;
-        if delete {
+        if delete || approved.is_left_insertion() {
             caret.paragraph.column = approved.result_caret_column();
-            caret.byte = 0;
         }
+        if delete { caret.byte = 0; }
         let format = self.preferred_format();
         let updated = match publish {
             Some(publish) => match approved.apply_with_publication(&mut self.editor, version, cell, format, publish)? {

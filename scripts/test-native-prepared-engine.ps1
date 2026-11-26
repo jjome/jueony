@@ -31,32 +31,6 @@ foreach ($root in @($reference, $prepared)) {
     New-Item -ItemType Directory -Path "$root/src" | Out-Null
     'pub struct Control;' | Set-Content -LiteralPath "$root/src/lib.rs"
 }
-$run = { & $verify -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo }
-$receipt = & $run
-if ($receipt.sourceFileCount -ne 2) { throw 'Positive control failed.' }
-'PASS: matching control'
-
-foreach ($case in @('count', 'target', 'hash', 'sourceId')) {
-    $pin = $manifest | ConvertFrom-Json
-    $expected = switch ($case) {
-        'count'  { $pin.patches = @($pin.patches | Select-Object -Skip 1); 'Engine patch count differs.' }
-        'target' { $pin.patches[0].name = 'wrong-target.patch'; 'Engine patch target differs' }
-        'hash'   { $pin.patches[0].sha256 = '0' * 64; 'Engine patch SHA-256 differs' }
-        'sourceId' { $pin.sourceId = '0' * 16; 'Prepared engine input identity differs.' }
-    }
-    $pin | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$prepared/.jueony-prepared.json"
-    Assert-Rejected $expected $run
-}
-$manifest | Set-Content -LiteralPath "$prepared/.jueony-prepared.json"
-'pub struct Replacement;' | Set-Content -LiteralPath "$prepared/src/lib.rs"
-Assert-Rejected 'Prepared source SHA-256 differs' $run
-Remove-Item -LiteralPath "$prepared/src/lib.rs"
-Assert-Rejected 'Prepared source is missing' $run
-Copy-Item -LiteralPath "$reference/src/lib.rs" -Destination "$prepared/src/lib.rs"
-'evidence' | Set-Content -LiteralPath "$prepared/src/unexpected.rs"
-Assert-Rejected 'Unexpected prepared source' $run
-Remove-Item -LiteralPath "$prepared/src/unexpected.rs"
-
 # Bind a small independent pin to the dependency fixture, without copying the real engine.
 $fixture = Join-Path $output 'dependency-fixture'
 foreach ($directory in @('apps/editor-native/src', 'engine/rhwp-wrap/src', 'engine/patches', 'scripts')) {
@@ -95,12 +69,45 @@ edition = "2024"
 rhwp-wrap = { path = "../../engine/rhwp-wrap" }
 '@
 $wrapperOnly | Set-Content -LiteralPath $editorManifest
+$metadataCargo = if ($Cargo) { $Cargo } elseif ($env:CARGO) { $env:CARGO } else { 'cargo' }
+function Update-FixtureLock {
+    & $metadataCargo generate-lockfile --offline --manifest-path $editorManifest
+    if ($LASTEXITCODE -ne 0) { throw 'Could not lock the offline dependency fixture.' }
+}
+Update-FixtureLock
 $runDependencyFixture = { & $verify -Repository $fixture -PreparedEngine $prepared -ReferenceEngine $reference -Cargo $Cargo }
 $receipt = & $runDependencyFixture
 if ($receipt.sourceId -cne $pin.sourceId -or $receipt.sourceFileCount -ne 2) {
     throw 'Wrapper-only dependency fixture failed.'
 }
 'PASS: wrapper-only editor dependency'
+$fixturePin = $pin | ConvertTo-Json -Depth 6
+$run = $runDependencyFixture
+$receipt = & $run
+if ($receipt.sourceFileCount -ne 2) { throw 'Positive control failed.' }
+'PASS: matching control'
+
+foreach ($case in @('count', 'target', 'hash', 'sourceId')) {
+    $pin = $fixturePin | ConvertFrom-Json
+    $expected = switch ($case) {
+        'count'  { $pin.patches = @($pin.patches | Select-Object -Skip 1); 'Engine patch count differs.' }
+        'target' { $pin.patches[0].name = 'wrong-target.patch'; 'Engine patch target differs' }
+        'hash'   { $pin.patches[0].sha256 = '0' * 64; 'Engine patch SHA-256 differs' }
+        'sourceId' { $pin.sourceId = '0' * 16; 'Prepared engine input identity differs.' }
+    }
+    $pin | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$prepared/.jueony-prepared.json"
+    Assert-Rejected $expected $run
+}
+$fixturePin | Set-Content -LiteralPath "$prepared/.jueony-prepared.json"
+'pub struct Replacement;' | Set-Content -LiteralPath "$prepared/src/lib.rs"
+Assert-Rejected 'Prepared source SHA-256 differs' $run
+Remove-Item -LiteralPath "$prepared/src/lib.rs"
+Assert-Rejected 'Prepared source is missing' $run
+Copy-Item -LiteralPath "$reference/src/lib.rs" -Destination "$prepared/src/lib.rs"
+'evidence' | Set-Content -LiteralPath "$prepared/src/unexpected.rs"
+Assert-Rejected 'Unexpected prepared source' $run
+Remove-Item -LiteralPath "$prepared/src/unexpected.rs"
+
 $engine = 'engine = { package = "rhwp", path = "../../../prepared" }'
 foreach ($scope in @('normal', 'build', 'dev', 'target normal', 'target build', 'target dev')) {
     $manifest = switch ($scope) {
@@ -114,4 +121,35 @@ foreach ($scope in @('normal', 'build', 'dev', 'target normal', 'target build', 
     $manifest | Set-Content -LiteralPath $editorManifest
     Assert-Rejected 'editor-native directly depends on rhwp.' $runDependencyFixture
     "PASS: aliased direct dependency in $scope scope"
+}
+
+$bridge = "$fixture/engine/bridge"
+New-Item -ItemType Directory -Path "$bridge/src" -Force | Out-Null
+'// synthetic bridge target' | Set-Content -LiteralPath "$bridge/src/lib.rs"
+$bridgePackage = "[package]`nname = 'bridge'`nversion = '0.1.0'`nedition = '2024'"
+$bridgeEditor = "$wrapperOnly`nhelper = { package = 'bridge', path = '../../engine/bridge' }"
+"$wrapperOnly`n[dev-dependencies]`ndev_helper = { package = 'bridge', path = '../../engine/bridge' }" |
+    Set-Content -LiteralPath $editorManifest
+"$bridgePackage`n[dependencies]`nfacade = { package = 'rhwp-wrap', path = '../rhwp-wrap' }" |
+    Set-Content -LiteralPath "$bridge/Cargo.toml"
+Update-FixtureLock
+$null = & $runDependencyFixture
+'PASS: aliased development bridge through the local wrapper'
+
+foreach ($scope in @('normal', 'build', 'dev', 'optional', 'target normal', 'target build', 'target dev')) {
+    $editorWithBridge = switch ($scope) {
+        'normal'       { $bridgeEditor }
+        'build'        { "$wrapperOnly`n[build-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'dev'          { "$wrapperOnly`n[dev-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'optional'     { "$wrapperOnly`nhelper = { package = 'bridge', path = '../../engine/bridge', optional = true }" }
+        'target normal'{ "$wrapperOnly`n[target.'cfg(unix)'.dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'target build' { "$wrapperOnly`n[target.'cfg(unix)'.build-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+        'target dev'   { "$wrapperOnly`n[target.'cfg(unix)'.dev-dependencies]`nhelper = { package = 'bridge', path = '../../engine/bridge' }" }
+    }
+    $editorWithBridge | Set-Content -LiteralPath $editorManifest
+    "$bridgePackage`n[target.'cfg(unix)'.dependencies]`ncore_engine = { package = 'rhwp', path = '../../../prepared' }" |
+        Set-Content -LiteralPath "$bridge/Cargo.toml"
+    Update-FixtureLock
+    Assert-Rejected 'editor-native bypasses local rhwp-wrap: jueony-editor-native -> bridge -> rhwp' $runDependencyFixture
+    "PASS: aliased transitive bypass in $scope scope"
 }

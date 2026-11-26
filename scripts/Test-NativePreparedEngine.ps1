@@ -84,9 +84,43 @@ function Assert-EditorEngineDependency([string]$Root) {
             !$_.optional -and $_.path -and [IO.Path]::GetFullPath($_.path) -eq $wrapper
     })
     if ($adapter.Count -ne 1) { throw 'Expected one unconditional local rhwp-wrap dependency in editor-native.' }
+
+    # Resolve all features without a platform filter so target-specific edges are included.
+    $json = & $program metadata --offline --locked --all-features --format-version 1 --manifest-path $manifest
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the offline editor-native Cargo dependency graph.' }
+    $graph = $json | ConvertFrom-Json
+    $canonicalWrapper = Join-Path $wrapper 'Cargo.toml'
+    $wrapperPackage = @($graph.packages | Where-Object {
+        $_.name -ceq 'rhwp-wrap' -and [IO.Path]::GetFullPath($_.manifest_path) -eq $canonicalWrapper
+    })
+    if ($wrapperPackage.Count -ne 1 -or !$graph.resolve) {
+        throw 'Expected the local rhwp-wrap in the resolved Cargo graph.'
+    }
+
+    # Removing the exact local wrapper leaves only paths that can bypass it.
+    $packages = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($package in $graph.packages) { $packages.Add($package.id, $package) }
+    $nodes = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($node in $graph.resolve.nodes) { $nodes.Add($node.id, $node) }
+    $pending = [Collections.Generic.Queue[object]]::new()
+    $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $rootId = $editor[0].id
+    $null = $visited.Add($rootId)
+    $pending.Enqueue(@{ Id = $rootId; Path = $editor[0].name })
+    while ($pending.Count) {
+        $entry = $pending.Dequeue()
+        if (!$nodes.ContainsKey($entry.Id)) { throw 'Incomplete editor-native Cargo dependency graph.' }
+        foreach ($edge in $nodes[$entry.Id].deps) {
+            if ($edge.pkg -ceq $wrapperPackage[0].id -or !$visited.Add($edge.pkg)) { continue }
+            if (!$packages.ContainsKey($edge.pkg)) { throw 'Incomplete editor-native Cargo package metadata.' }
+            $name = $packages[$edge.pkg].name
+            $path = "$($entry.Path) -> $name"
+            if ($name -ceq 'rhwp') { throw "editor-native bypasses local rhwp-wrap: $path" }
+            $pending.Enqueue(@{ Id = $edge.pkg; Path = $path })
+        }
+    }
 }
 
-Assert-EditorEngineDependency $Repository
 $prepared = (Resolve-Path -LiteralPath $PreparedEngine).Path
 $reference = (Resolve-Path -LiteralPath $ReferenceEngine).Path
 if ($prepared.TrimEnd('\', '/') -ieq $reference.TrimEnd('\', '/')) { throw 'Use an independent prepared reference.' }
@@ -109,4 +143,5 @@ foreach ($path in $expected.Keys) {
 foreach ($path in $actual.Keys) {
     if (!$expected.ContainsKey($path)) { throw "Unexpected prepared source: $path" }
 }
+Assert-EditorEngineDependency $Repository
 [pscustomobject]@{ sourceId = $sourceId; patchCount = $patches.Count; sourceFileCount = $actual.Count }

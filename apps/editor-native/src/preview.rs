@@ -3572,7 +3572,7 @@ impl Preview {
         &mut self, target: (DocumentVersion, CellTextPosition), rows: u16, columns: u16,
     ) -> Result<(), DocumentError> {
         let format = self.preferred_format();
-        if format == DocumentFormat::Hwp && !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1)) {
+        if format == DocumentFormat::Hwp && !crate::agent_review::agent_cell_subdivision::supports_hwp_subdivision(rows, columns) {
             return Err(DocumentError::Unsupported);
         }
         if self.subdivision_target_in_format(format) != Some(target) {

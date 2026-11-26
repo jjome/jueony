@@ -561,7 +561,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                 assert_eq!(stamp(), before);
             }
             println!("HWP {dimensions}/manual: unsupported Agent menu checks returned");
-            for (value, accept) in [("2x2", true), (dimensions.as_str(), false)] {
+            for (value, accept) in [("2x2", true), ("3x", true), (dimensions.as_str(), false)] {
                 assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
                 assert_eq!(stamp(), before);
             }

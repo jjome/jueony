@@ -2387,7 +2387,7 @@ impl WindowState {
                         .and_then(|tab| preview.capture_agent_repeat_titles(tab).map(|target| OpenAiEditRequest::RepeatTitles(tab, target))),
                     ModelCommand::JoinTables => preview.capture_agent_join_tables(self.active_document_tab().map(|tab| tab.get())).map(OpenAiEditRequest::JoinTables),
                     ModelCommand::Subdivision { rows, columns }
-                        if matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1)) && preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp =>
+                        if crate::agent_review::agent_cell_subdivision::supports_hwp_subdivision(rows, columns) && preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp =>
                         self.subdivision_thirds_scope().ok_or(crate::agent_review::AgentEditError::ProtectedRange)
                             .and_then(|scope| preview.capture_hwp_subdivision(scope, rows, columns).map(OpenAiEditRequest::Subdivision)),
                     ModelCommand::Subdivision { rows, columns } if matches!((rows, columns), (1, 3) | (3, 1)) => self.subdivision_thirds_scope()

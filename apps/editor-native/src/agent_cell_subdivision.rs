@@ -132,7 +132,7 @@ impl SubdivisionSelection {
     }
 
     pub(crate) fn hwp_subdivision(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
-        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1)) {
+        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !supports_hwp_subdivision(rows, columns) {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(SubdivisionTarget { selection: self, rows, columns })
@@ -159,4 +159,8 @@ impl ApprovedSubdivision {
         self.0.verify(editor, target, page)?;
         Ok((self.0.rows, self.0.columns))
     }
+}
+
+pub(crate) fn supports_hwp_subdivision(rows: u16, columns: u16) -> bool {
+    matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1))
 }

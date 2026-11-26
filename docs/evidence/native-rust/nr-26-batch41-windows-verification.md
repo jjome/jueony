@@ -10,3 +10,9 @@
 | --- | --- |
 | type-regular.log | 1d1060aab5ca941d33c3d669f9e2e1d890bf1469591d9dc820af5ba82c344a66 |
 | type-isolated.log | 2a8256bcc69d070c6e207138514fb757024c99c75c94c2ac8f4adb7150840bb1 |
+
+## G110 수정 대기 중 분리 확인
+
+두 최초 원시 로그의 오류는 동일한 G110 세 건뿐이다. 일반 로그에는 rhwp-wrap 검사 단계가 있으며, 두 로그 모두 N005 분할·ULP 또는 G113 글꼴·설정 경로에 별도 오류를 기록하지 않았다. 두 구성은 실패로 종료했으므로 이 로그만으로 개별 타입 통과를 판정할 수 없다.
+
+40차와 41차의 앱 및 래퍼 Cargo.lock·래퍼 Cargo.toml·준비 스크립트는 일치한다. 같은 공식 257 target과 프로필을 재사용할 준비가 됐다. 기본 `--lib`의 `representative_font_v1_preserves_names_without_ttf_proof_and_v2_reopens_exact_slots`와 래퍼 `--manifest-path engine/rhwp-wrap/Cargo.toml --lib`의 `g113_single_hwpx_slot_transfer_is_checkpointed_and_hwp_is_rejected`, `g113_new_ttf_declarations_and_language_references_survive_both_formats`를 `run-file.ps1`에 준비했다. N005 `hwp_subdivision_height_comparison_rejects_visible_changes`는 격리 앱 단위 시험이며 `run-hwnd.ps1`에 포함했다. 새 Cargo나 링크·런타임은 실행하지 않았다.

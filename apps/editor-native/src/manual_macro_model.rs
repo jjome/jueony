@@ -741,7 +741,7 @@ fn review_flat_cell(recipe: &DocumentMacro, editor: &Jueony, context: &ManualCon
     let mut copy = crate::open();
     let source = copy.open_document(&bytes).map_err(failure)?;
     let geometry = cell_geometry(&copy, source, cell).map_err(ManualModelError::Replay)?;
-    let properties = |editor: &Jueony, version| -> Result<_, crate::DocumentError> {
+    let properties = |editor: &Jueony, version, cell| -> Result<_, crate::DocumentError> {
         use crate::CellCharacterFormat::{Bold, FontSize, TextColor};
         Ok((editor.cell_alignment(version, cell)?, [
             editor.cell_character_format(version, cell, Bold(false))?,
@@ -749,7 +749,11 @@ fn review_flat_cell(recipe: &DocumentMacro, editor: &Jueony, context: &ManualCon
             editor.cell_character_format(version, cell, TextColor([0; 3]))?,
         ]))
     };
-    let style = properties(&copy, source).map_err(failure)?;
+    let styled_cells: Vec<_> = table.cells.iter()
+        .filter(|entry| !entry.paragraphs[0].is_empty())
+        .map(|entry| CellParagraph { row: entry.start.0, column: entry.start.1, ..cell })
+        .map(|address| properties(&copy, source, address).map(|style| (address, style)))
+        .collect::<Result<_, _>>().map_err(failure)?;
     let edited = copy.replace_cell_text(cell_request(recipe, source)?).map_err(failure)?.version;
     let saved = copy.encode_document(edited, context.format).map_err(failure)?;
     let reopened = copy.open_document(&saved).map_err(failure)?;
@@ -762,9 +766,13 @@ fn review_flat_cell(recipe: &DocumentMacro, editor: &Jueony, context: &ManualCon
             after.start == before.start && after.span == before.span && after.paragraphs == [expected]
         })
         || cell_geometry(&copy, reopened, cell).map_err(ManualModelError::Replay)? != geometry
-        || properties(&copy, reopened).map_err(failure)? != style
     {
         return Err(ManualModelError::ChangedContext);
+    }
+    for (address, style) in styled_cells {
+        if properties(&copy, reopened, address).map_err(failure)? != style {
+            return Err(ManualModelError::ChangedContext);
+        }
     }
     Ok(Sha256::digest(&bytes).into())
 }

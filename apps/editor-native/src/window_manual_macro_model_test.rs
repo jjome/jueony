@@ -764,6 +764,11 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                 let seeded = editor.replace_cell_text(ReplaceCellText {
                     version: seeded, range: CellTextRange { paragraph: CellParagraph { column: 1, ..first }, bytes: 0..0 }, replacement: "이웃",
                 }).unwrap().version;
+                let seeded = if !ROW_BREAK && !HEADING && !BOLD {
+                    let neighbor = CellParagraph { column: 1, ..first };
+                    let seeded = editor.set_cell_bold(seeded, neighbor, true).unwrap();
+                    editor.set_cell_alignment(seeded, neighbor, jueony_editor_native::ParagraphAlignment::Center).unwrap()
+                } else { seeded };
                 let original_mode = if HEADING { TablePageBreak::Row }
                     else if format == DocumentFormat::Hwp { TablePageBreak::None } else { TablePageBreak::Cell };
                 let headers = 1;
@@ -978,7 +983,13 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                     assert_eq!(cells, &original_layout.pages[0].table_cells);
                     assert_eq!(store.load_recording(workspace, name).unwrap(), store.load_recording(workspace, saved_name).unwrap());
                 }
-                assert_eq!(editor.cell_paragraph(saved_version, CellParagraph { column: 1, ..cell }), Ok("이웃"));
+                let neighbor = CellParagraph { column: 1, ..cell };
+                assert_eq!(editor.cell_paragraph(saved_version, neighbor), Ok("이웃"));
+                if !ROW_BREAK && !HEADING && !BOLD {
+                    assert_eq!(editor.cell_bold(saved_version, neighbor), Ok(true));
+                    assert_eq!(editor.cell_alignment(saved_version, neighbor),
+                        Ok(jueony_editor_native::ParagraphAlignment::Center));
+                }
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
                 menu(owner, MenuCommand::Undo);

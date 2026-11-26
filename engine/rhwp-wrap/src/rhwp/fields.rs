@@ -179,6 +179,12 @@ impl EngineDocument {
             return Err(BodyFieldError::UnsupportedContent);
         }
         let bytes = range_bytes(&owner.text, range).ok_or(BodyFieldError::UnsupportedContent)?;
+        let (offsets, count) = field_stream_offsets(
+            &owner.text, address.control, range.start_char_idx, range.end_char_idx,
+        ).ok_or(BodyFieldError::UnsupportedContent)?;
+        if owner.char_offsets != offsets || owner.char_count != count {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
         let mut fields = self.core.collect_all_fields().into_iter().filter(|info| info.field.field_id == address.field_id);
         let info = fields.next().ok_or(BodyFieldError::UnsupportedContent)?;
         if fields.next().is_some() || info.location.section_index != anchor.section || info.location.para_index != anchor.paragraph
@@ -206,11 +212,6 @@ impl EngineDocument {
         let start = range.start_char_idx;
         let old_end = range.end_char_idx;
         let new_end = start + value.chars().count();
-        let (old_offsets, old_count) = field_stream_offsets(&owner.text, address.control, start, old_end)
-            .ok_or(BodyFieldError::UnsupportedContent)?;
-        if owner.char_offsets != old_offsets || owner.char_count != old_count {
-            return Err(BodyFieldError::UnsupportedContent);
-        }
         let mut styles = character_shapes(owner).ok_or(BodyFieldError::UnsupportedContent)?;
         if owner.text[bytes.clone()] == *value {
             return Ok(false);
@@ -432,6 +433,7 @@ mod tests {
             assert_eq!(changed.name, field.name);
             assert_eq!(changed.range.bytes, start..start + "새🙂".len());
             assert_eq!(changed.value, "새🙂");
+            assert_eq!(reopened.body_field_view_text(changed.address), Ok("새🙂"));
             assert_eq!(reopened.paragraph_text(anchor).unwrap(), "가😀새🙂나다");
             assert!(reopened.replace_body_field_value(changed.address, "").unwrap());
             let emptied = open_document(&reopened.encode(storage).unwrap()).unwrap();
@@ -445,6 +447,7 @@ mod tests {
             let owner = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
             let offsets = owner.char_offsets.clone();
             owner.char_offsets[0] += 1;
+            assert_eq!(document.body_field_view_text(changed.address), Err(BodyFieldError::UnsupportedContent), "{storage:?} damaged offsets");
             assert_eq!(document.replace_body_field_value(changed.address, "기존"), Err(BodyFieldError::UnsupportedContent));
             let owner = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
             let mut malformed = offsets.clone();

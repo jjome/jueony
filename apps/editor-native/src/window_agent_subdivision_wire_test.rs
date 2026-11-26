@@ -434,6 +434,11 @@ fn native_openai_n005_hwp_3x2() {
     window_tabs_test::on_worker_desktop("native_openai_n005_hwp_3x2", || run_hwp_subdivision(3, 2));
 }
 
+#[test]
+fn native_openai_n005_hwp_3x3() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_3x3", || run_hwp_subdivision(3, 3));
+}
+
 fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
@@ -498,7 +503,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
     let initial = editor.open_document(&original).unwrap();
     let old_layout = editor.page_layout(initial, 0..1).unwrap();
-    assert_eq!(editor.subdivide_body_cell(initial, target, 3, 3), Err(jueony_editor_native::DocumentError::Unsupported));
+    assert_eq!(editor.subdivide_body_cell(initial, target, 4, 3), Err(jueony_editor_native::DocumentError::Unsupported));
     let writable = editor.open_document(&original).unwrap();
     let result = editor.subdivide_body_cell(writable, target, rows, columns);
     assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
@@ -535,13 +540,13 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let command = match (rows, columns) {
         (2, 1) => MenuCommand::ModelSubdivideTall,
         (2, 2) => MenuCommand::ModelSubdivideGrid,
-        (2, 3) | (3, 2) => MenuCommand::ModelSubdivideBoundedGrid,
+        (2, 3) | (3, 2 | 3) => MenuCommand::ModelSubdivideBoundedGrid,
         (3, 1) => MenuCommand::ModelSubdivideVerticalThirds,
         (1, 3) => MenuCommand::ModelSubdivideThirds,
         _ => MenuCommand::ModelSubdivideWide,
     };
     let invoke = || {
-        if matches!((rows, columns), (2, 3) | (3, 2)) {
+        if matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
             with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, command))
         } else {
             menu(owner, command);
@@ -584,7 +589,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
             assert!(!state.model_session.has_request());
             assert_eq!(stamp(), before);
             println!("HWP {dimensions}/manual: unsupported Agent menu checks returned");
-            for (value, accept) in [("3x3", true), ("3x", true), (dimensions.as_str(), false)] {
+            for (value, accept) in [("4x3", true), ("3x", true), (dimensions.as_str(), false)] {
                 assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
                 assert_eq!(stamp(), before);
             }

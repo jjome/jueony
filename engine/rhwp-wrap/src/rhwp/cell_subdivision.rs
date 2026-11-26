@@ -22,7 +22,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, super::Control::Table(_))).count();
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
-            || (hwp && !matches!((rows, columns), (1 | 2, 2 | 3) | (2 | 3, 1) | (3, 2))) || document.sections.len() != 1
+            || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
             || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
@@ -419,6 +419,26 @@ mod tests {
     }
 
     #[test]
+    fn square_thirds_hwp_keeps_neighbor_cells_and_round_trips() {
+        subdivision_keeps_neighbor_cells_and_round_trips(3, 3, DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn square_thirds_hwp_rejects_uneven_tracks_without_changes() {
+        for (width, height, remainder) in [(18002, 9000, (1, 0)), (18000, 9001, (0, 1))] {
+            let format = DocumentFormat::Hwp;
+            let (mut doc, address) = subdivision_seed(width, height, format);
+            let cell = &body_table(&doc.inner.core, address).unwrap().cells[0];
+            assert_eq!((cell.width % 3, cell.height % 3), remainder);
+            let before = doc.encode(format).unwrap();
+            let layout = doc.layout(PageRange(0..1)).unwrap();
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 3, 3), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
+        }
+    }
+
+    #[test]
     fn vertical_rectangular_thirds_hwp_rejects_uneven_tracks_without_changes() {
         for (width, height) in [(18002, 9000), (18000, 9001)] {
             let format = DocumentFormat::Hwp;
@@ -489,7 +509,7 @@ mod tests {
         neighbor.col = columns;
         let checkpoint = doc.checkpoint().unwrap();
         if format == DocumentFormat::Hwp {
-            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 3, 3), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 4, 3), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
             let mut short = crate::open_document(&before).unwrap();
             let section = &mut short.inner.core.document_mut().sections[0];
@@ -520,7 +540,7 @@ mod tests {
         let saved = crate::open_document(&after).unwrap();
         let table = body_table(&saved.inner.core, address).unwrap();
         assert_eq!((table.row_count, table.col_count), (rows + 1, columns + 1));
-        if format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2)) {
+        if format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
             let mut heights = vec![height / u32::from(rows); usize::from(rows)];
             heights.push(original_heights[1]);
             assert_eq!(table.get_raw_row_heights(), heights);

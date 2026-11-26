@@ -12,3 +12,19 @@
 - 기존 검증 필터 `footnote_view::tests`와 `window_footnote_test::endnote_view_win32_preserves_and_isolates_note_selection_after_restart`를 같은 후보로 실행한다.
 
 `git diff --check`와 고정 패치 지문 대조를 통과했다. 신규 Rust 테스트 컴파일·실행과 실제 HWND는 후속 Windows 슬롯에 남겼다.
+
+## 20차 실행 후속
+
+통합 후보 `ef7693531731910d5d255ce138e050c45c54635e`의 독립 라이브러리 양형식 표적은 20차에서 1건 통과했다. 같은 배치의 격리 앱 EXE SHA-256 `3266d3c9be604cf7abf94e7552d32705707ff1f82bd76d27dc696af8bf255d5e`를 실행 전후 대조했다. #02 시험이 유휴이고 관련 검사 프로세스가 없는 상태에서, 2026-11-27 00:56:30 KST에 별도 폐기 프로필로 아래 표적을 한 번 시작했다.
+
+`window::window_footnote_test::endnote_view_win32_preserves_and_isolates_note_selection_after_restart --exact --include-ignored --test-threads=1 --nocapture`
+
+종료 101. 자식 프로세스가 `window_table_caption_test.rs:1586`에서 `CreateDesktopW` 접근 거부(`0x80070005`)로 중단됐다. 미주 저장·재열기와 페이지·마커 검증에 진입하기 전이므로 제품 코드 변경 없이 실행 환경의 접근 경계를 기록한다. 다음 실행에는 새 격리 데스크톱을 만들 수 있는 기존 통합 Windows 실행 슬롯이 필요하다.
+
+로그와 명령 영수증은 전용 worktree의 `build/rhwp-wrap/n016-batch20-endnote-b564708c`에 있다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| `stdout.log` | `ecf764f8759f2a046900556d13bdefb110921801f3d380a96eab045ba302a9eb` |
+| `stderr.log` | `82fa53077aca3935bd92b4c7dceb9941f33aca229220d7ae956fcfb8fa4accaf` |
+| `receipt.json` | `487cc2c77120cf610eff05b2a25f7766fed08606eb714af5b2125bc7c14050f9` |

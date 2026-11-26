@@ -159,6 +159,9 @@ impl WindowState {
         let Some((workspace, thread)) = live_scope() else {
             return self.set_notice(hwnd, "먼저 업무와 대화를 선택하세요.");
         };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.");
+        }
         let tab = self.active_document_tab();
         let prepared = (|| {
             let preview = self.preview.borrow();
@@ -177,29 +180,43 @@ impl WindowState {
             if vertical.is_some() { "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }
             else { "한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }, &source);
         let result = match input {
-            Ok(Some(replacement)) if source != replacement && !replacement.chars().any(char::is_control)
-                && replacement.trim() == replacement
-                && source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)) =>
-            {
+            Ok(Some(replacement)) if source == replacement => Err("캡션 내용이 같습니다."),
+            Ok(Some(replacement)) if replacement.trim() != replacement
+                || replacement.chars().any(char::is_control)
+                || !source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)) =>
+                Err("캡션과 같은 길이의 한 줄을 입력하세요."),
+            Ok(Some(replacement)) => {
                 let summary = format!("{}\n{}\n{label} 캡션\n\n기존 캡션: {source}\n새 캡션: {replacement}",
                     file.0.display(), target.description());
-                show(hwnd, w!("중첩 표 캡션 편집 승인"), &summary).then_some(replacement)
+                Ok(show(hwnd, w!("중첩 표 캡션 편집 승인"), &summary).then_some(replacement))
             }
-            _ => None,
+            Ok(None) => Ok(None),
+            Err(_) => Err("캡션 입력 창을 열 수 없습니다."),
         };
         self.file_prompt.set(false);
-        let Some(replacement) = result else { return; };
+        let replacement = match result {
+            Ok(Some(replacement)) => replacement,
+            Ok(None) => return self.set_notice(hwnd, "캡션 바꾸기를 취소했습니다."),
+            Err(message) => return self.set_notice(hwnd, message),
+        };
         if live_scope() != Some((workspace, thread)) || self.active_document_tab() != tab
             || self.tsf_is_composing() || self.preview.borrow().view_source().ok().as_ref() != Some(&file)
         {
             return self.set_notice(hwnd, "업무·탭·원본이 바뀌어 적용하지 않았습니다.");
         }
         self.run_edit_key(hwnd, |preview| {
+            if super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice("수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.");
+            }
             if preview.view_source().ok().as_ref() != Some(&file) {
                 return preview.show_notice("원본 파일이 바뀌어 적용하지 않았습니다.");
             }
             match preview.apply_positioned_nested_caption(target, workspace, thread, &source, &replacement, direction) {
                 Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 바꿨습니다.")),
+                Err(jueony_editor_native::DocumentError::ProtectedDocument) =>
+                    preview.show_notice("수정 금지 상태이거나 보호 정책을 확인할 수 없습니다."),
                 Err(_) => preview.show_notice("선택이 바뀌었거나 기존 캡션 서식·배치를 보존할 수 없습니다."),
             }
         });
@@ -292,7 +309,9 @@ mod tests {
             "중첩 표 위쪽 캡션 바꾸기" | "중첩 표 아래쪽 캡션 바꾸기"
             | "중첩 표 왼쪽 캡션 바꾸기" | "중첩 표 오른쪽 캡션 바꾸기" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
-                if unsafe { SetWindowTextW(edit, w!("Nested porof")) }.is_err() { return; }
+                let replacement = if timer % 10 == 4 { w!("짧음") } else { w!("Nested porof") };
+                if unsafe { SetWindowTextW(edit, replacement) }.is_err() { return; }
+                if timer % 10 == 4 { unsafe { let _ = KillTimer(Some(owner), timer); } }
                 unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
                 return;
             }
@@ -318,6 +337,17 @@ mod tests {
                     let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
                     CHANGED.set(state.and_then(|state| state.preview.borrow().file_path().map(PathBuf::from))
                         .is_some_and(|path| replace_bound_source_with_copy(&path).is_ok()));
+                }
+                if timer % 10 == 5 {
+                    CHANGED.set(WORKSPACE.with_borrow(|path| {
+                        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+                        let directory = path.as_ref().unwrap();
+                        let store = WorkspaceStore::open(directory).unwrap();
+                        let workspace = store.state().active_workspace().unwrap();
+                        let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                        WorkspaceMutations::for_workspace(root, directory, workspace).unwrap()
+                            .protect_directory(&FolderRelativePath::root(), true).is_ok()
+                    }));
                 }
                 if timer % 10 == 1 { IDCANCEL } else { IDOK }
             }
@@ -412,15 +442,22 @@ mod tests {
         }
         on_test_desktop("N006NestedCaptionEdit", |_| {
             use jueony_editor_native::DocumentFormat;
+            use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+            use crate::profile_directory::{ProfileArea, ProfileDirectory};
             use crate::window::MenuCommand;
             let temp = tempfile::tempdir().unwrap();
-            let work = temp.path().join("workspaces");
-            std::fs::create_dir(&work).unwrap();
-            WorkspaceStore::open(&work).unwrap()
-                .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
-            WORKSPACE.set(Some(work));
+            let profile = ProfileDirectory::from_local_app_data(temp.path(), ProfileArea::ViewPreferences).unwrap();
+            let work = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let sources = temp.path().join("sources");
+            std::fs::create_dir(&sources).unwrap();
+            let mut store = WorkspaceStore::open(&work).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
+            let owner = store.state().active_workspace().unwrap();
+            store.set_work_root(owner, Some(&sources)).unwrap();
+            WORKSPACE.set(Some(work.clone()));
             let mut reader = jueony_editor_native::open();
             let window = Window::create().unwrap();
+            window.state.load_view_profile(profile);
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
             for (side, command, offset, format, ext) in [
@@ -437,10 +474,19 @@ mod tests {
                     else { fixture::nested_side_caption(side, 0, false) };
                 let seed = reader.open_document(&fixture).unwrap();
                 let bytes = reader.encode_document(seed, format).unwrap();
-                let file = temp.path().join(format!("caption-{side}.{ext}"));
+                let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                for timer in [6021, 6022, 6023] {
+                let scenarios: &[usize] = if offset < 20 { &[6021, 6023, 6024, 6025, 6022] } else { &[6021, 6022, 6023] };
+                for &timer in scenarios {
                     window.state.open_document_path(window.hwnd, file.clone());
+                    if offset < 20 && timer == 6021 {
+                        let preview_version = window.state.preview.borrow().document_version();
+                        window.state.set_notice(window.hwnd, "중첩 표 캡션을 바꿨습니다.");
+                        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
+                        let preview = window.state.preview.borrow();
+                        assert_eq!(preview.notice(), Some("저장된 문서에서 해당 방향 캡션이 보이는 중첩 표의 셀을 선택하세요."));
+                        assert_eq!(preview.document_version(), preview_version);
+                    }
                     let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
                     let point = {
                         let preview = window.state.preview.borrow();
@@ -466,18 +512,38 @@ mod tests {
                     let before = stamp();
                     CAPTION_TRACE.set(false);
                     CHANGED.set(false);
+                    window.state.set_notice(window.hwnd, "이전 작업에서 캡션을 바꿨습니다.");
                     unsafe {
                         assert_ne!(SetTimer(Some(window.hwnd), timer + offset, 15, Some(drive)), 0);
                         SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
                         let _ = KillTimer(Some(window.hwnd), timer + offset);
                     }
-                    assert!(CAPTION_TRACE.get(), "{side}/{ext}/{timer}");
-                    assert_eq!(CHANGED.get(), timer == 6023);
+                    assert_eq!(CAPTION_TRACE.get(), timer != 6024, "{side}/{ext}/{timer}");
+                    assert_eq!(CHANGED.get(), matches!(timer, 6023 | 6025));
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                     if timer != 6022 {
                         assert_eq!(stamp(), before);
+                        let expected = match timer {
+                            6021 => "캡션 바꾸기를 취소했습니다.",
+                            6023 => "업무·탭·원본이 바뀌어 적용하지 않았습니다.",
+                            6024 => "캡션과 같은 길이의 한 줄을 입력하세요.",
+                            6025 => "수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.",
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(window.state.preview.borrow().notice(), Some(expected), "{side}/{ext}/{timer}");
+                        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                        assert_eq!(stamp(), before, "{side}/{ext}/{timer} created history");
+                        if timer == 6025 {
+                            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
+                            assert_eq!(window.state.preview.borrow().notice(), Some(expected));
+                            assert_eq!(stamp(), before);
+                            let root = store.state().workspace(owner).unwrap().work_root().unwrap();
+                            WorkspaceMutations::for_workspace(root, &work, owner).unwrap()
+                                .protect_directory(&FolderRelativePath::root(), false).unwrap();
+                        }
                         continue;
                     }
+                    assert!(window.state.preview.borrow().notice().unwrap().ends_with("캡션을 바꿨습니다."));
                     assert_eq!(stamp().revision, before.revision + 1, "{ext}");
                     for (step, command, expected) in [
                         ("edit", None, "Nested porof"),
@@ -496,6 +562,7 @@ mod tests {
                     }
                 }
             }
+            println!("G018: HWP/HWPX vertical verdicts, empty undo for rejected requests, valid edit/undo/redo");
             drop(window);
             let mut quit = MSG::default();
             assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());

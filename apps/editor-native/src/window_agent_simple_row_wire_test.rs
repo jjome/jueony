@@ -97,20 +97,30 @@ fn native_openai_n007_prepend_title_xml() {
 }
 
 #[test]
-fn native_openai_n007_last_title_both_formats() {
-    window_tabs_test::on_worker_desktop("native_openai_n007_last_title_both_formats", || {
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            run_row_menu_case_with_title(Some(format), true, false, false, true);
-        }
+fn native_openai_n007_last_title_binary() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_last_title_binary", || {
+        run_row_menu_case_with_title(Some(DocumentFormat::Hwp), true, false, false, true);
     });
 }
 
 #[test]
-fn native_openai_n007_append_title_both_formats() {
-    window_tabs_test::on_worker_desktop("native_openai_n007_append_title_both_formats", || {
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            run_row_menu_case_with_title(Some(format), false, false, false, true);
-        }
+fn native_openai_n007_last_title_xml() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_last_title_xml", || {
+        run_row_menu_case_with_title(Some(DocumentFormat::Hwpx), true, false, false, true);
+    });
+}
+
+#[test]
+fn native_openai_n007_append_title_binary() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_append_title_binary", || {
+        run_row_menu_case_with_title(Some(DocumentFormat::Hwp), false, false, false, true);
+    });
+}
+
+#[test]
+fn native_openai_n007_append_title_xml() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_append_title_xml", || {
+        run_row_menu_case_with_title(Some(DocumentFormat::Hwpx), false, false, false, true);
     });
 }
 

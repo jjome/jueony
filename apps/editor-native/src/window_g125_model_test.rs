@@ -13,6 +13,7 @@ thread_local! {
     static DIALOGS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static SHOWN_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static BODY_APPROVE: Cell<bool> = const { Cell::new(true) };
+    static BUSY_DIALOGS: Cell<usize> = const { Cell::new(0) };
     static SWITCH_WORKSPACE_ON_CONFIRM: RefCell<Option<(PathBuf, WorkspaceId, WorkspaceId)>> = const { RefCell::new(None) };
     static WORKSPACE_ROUND_TRIP: Cell<bool> = const { Cell::new(false) };
 }
@@ -30,6 +31,10 @@ unsafe extern "system" fn answer_layout_dialog(owner: HWND, _: u32, _: usize, _:
     let (confirm, response) = DIALOGS.get();
     let button = match String::from_utf16_lossy(&title[..len]).as_str() {
         "배치 점검의 선택 본문 읽기 승인" => if BODY_APPROVE.get() { IDOK } else { IDCANCEL },
+        "AI 요청 취소" => {
+            BUSY_DIALOGS.set(BUSY_DIALOGS.get() + 1);
+            IDNO
+        },
         "표 넘침 제안 확인" => {
             DIALOGS.set((confirm + 1, response));
             if let Some((directory, other, original)) = SWITCH_WORKSPACE_ON_CONFIRM.take() {
@@ -132,7 +137,7 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                     |paragraph| author.paragraph(version, paragraph).ok()).unwrap();
                 state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
             };
-            for case in ["body-cancel", "send-cancel", "policy", "selection", "page", "cancel", "fake", "duplicate", "workspace-confirm", "success"] {
+            for case in ["body-cancel", "send-cancel", "policy", "selection", "page", "cancel", "fake", "duplicate", "workspace-confirm", "repeat-command", "success"] {
                 select(prefix + "🧩".len());
                 assert!(state.preview.borrow().layout_body_selection().is_some(), "{format:?}/{case}");
                 let scans = MODEL_LAYOUT_SCANS.get();
@@ -141,6 +146,7 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                 BODY_APPROVE.set(case != "body-cancel");
                 APPROVE.set(true);
                 DIALOGS.set((0, 0));
+                BUSY_DIALOGS.set(0);
                 SHOWN_TEXT.take();
                 WORKSPACE_ROUND_TRIP.set(false);
                 let timer = unsafe { SetTimer(Some(owner), 769, 20, Some(answer_layout_dialog)) };
@@ -178,6 +184,19 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                     assert_eq!(metadata["selected_body"], "🧩");
                     assert_eq!(metadata["page_index"], 1);
                     assert_eq!(metadata["warnings"].as_array().unwrap().len(), 1);
+                    if case == "repeat-command" {
+                        let id = state.model_session.test_worker().unwrap().id;
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let unused_port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(unused_port));
+                        invoke();
+                        let worker = state.model_session.test_worker().unwrap();
+                        assert_eq!(worker.id, id);
+                        assert!(!worker.finished && !worker.cancellation.is_cancelled());
+                        assert_eq!(OPENAI_WIRE.take(), Some(unused_port));
+                        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    }
                     if case == "selection" { select(prefix); }
                     if case == "page" { menu(owner, MenuCommand::PreviousPage); }
                     if case == "cancel" { assert!(state.model_session.cancel_request()); }
@@ -194,16 +213,18 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                     }
                 }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
+                let shows_response = matches!(case, "success" | "repeat-command");
                 assert_eq!(DIALOGS.get(), match case {
-                    "success" => (1, 1),
+                    "success" | "repeat-command" => (1, 1),
                     "workspace-confirm" => (1, 0),
                     _ => (0, 0),
                 });
+                assert_eq!(BUSY_DIALOGS.get(), usize::from(case == "repeat-command"));
                 assert_eq!(WORKSPACE_ROUND_TRIP.get(), case == "workspace-confirm");
                 if case == "workspace-confirm" {
                     assert_eq!(state.preview.borrow().notice(), Some("검토 대상 탭, 업무, 원본 또는 표시 쪽이 바뀌었습니다."));
                 }
-                assert_eq!(SHOWN_TEXT.take().as_deref(), (case == "success").then_some(RESULT));
+                assert_eq!(SHOWN_TEXT.take().as_deref(), shows_response.then_some(RESULT));
                 assert_eq!(MODEL_LAYOUT_SCANS.get(), scans + 1);
                 assert_eq!(MODEL_LAYOUT_BODY_READS.get(), reads + usize::from(case != "body-cancel"));
                 assert!(!state.model_session.has_request() && !state.model_session.has_review());

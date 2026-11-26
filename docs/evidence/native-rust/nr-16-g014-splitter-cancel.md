@@ -1,0 +1,25 @@
+# NR-16 G014 업무 대화상자 높이 조절
+
+기준 `9b245e5b4b8cb2ccdb32becabb8f9b41f0090112`. G014 기능 문서와 [네이티브 업무 통합 계획](../../149-native-rust-work-plan.md)을 대조했다. 업무 관리 명령에서 여는 `show_workspace_dialog`의 채팅 목록과 연결 폴더 목록은 기존 우측 열에 함께 나타난다. 연결 루트와 펼친 직속 하위 폴더도 같은 목록에 있으므로 기존 `FOLDER_SPLITTER`를 사용한다. 분할 비율은 대화상자 수명 동안 유지되고 새로 열면 기본 비율이 적용된다.
+
+구분선은 클릭 위치를 기준으로 이동한다. 제자리 클릭에 높이가 변하지 않으며 드래그 중 Escape, 취소 메시지 또는 캡처 손실에 직전 비율을 복원한다. 정상 버튼 해제는 변경을 적용한다. 좁은 창의 최소 경계에서 더 이동할 수 없는 입력은 기존 비율을 유지한다. 상하 방향키와 Home/End는 두 목록의 기존 최소 높이를 존중한다.
+
+## 재현
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --features native-isolated-desktop-tests --bin jueony-editor-native workspace_dialog::tests::workspace_folder_split_preserves_native_lists_and_sources -- --exact
+git diff --check
+```
+
+가벼운 표적은 실제 업무 창의 컨트롤 사양, 대화상자 템플릿, 입력 드라이버 및 제품 `workspace_folder_split.rs`를 기존 Windows GNU 의존성에 연결한다. `build/nr16-g014/repro.ps1`과 생성된 `probe.rs`에 진입점이 있다. 전체 편집기, 업무 저장소 및 설치판은 해당 표적에 포함하지 않는다. 가용 메모리 3GiB 이상이고 경쟁 링크가 없는 경우에만 링크한다.
+
+정확 소스의 Windows GNU 표적 메타데이터 검사와 `git diff --check`가 통과했다. `build/nr16-g014/metadata.log` SHA-256 `eabb97b065cfe6cbefdcd19d6ee0548c8d27af12dcab1aef5a1037f59e44afec`. 첫 링크 확인에서 가용 메모리 2,219,500 KiB와 경쟁 프로세스 2개가 관측됐다.
+
+실제 전용 데스크톱의 첫 표적은 드래그 이동 및 취소를 통과한 뒤 End 최소 높이에서 실패했다. 픽셀을 비율로 기록하고 다시 내림하는 과정의 오차를 확인해 끝점을 정확한 경계로 고정했다. 수정한 두 번째 실행은 최소 창 크기에서 위·아래 방향키와 Home/End 및 목록 스크롤 검사까지 통과했다. 그 뒤 제품과 다른 축소 대화상자에서 합성 DPI 전환을 보내자 목록 높이 판정이 실패했다. 따라서 가벼운 입력 표적은 현 DPI에서만 평가하며 실제 업무 창의 전체 DPI 테스트는 미검증으로 둔다.
+
+| 로그 | SHA-256 |
+| --- | --- |
+| `build/nr16-g014/first-stderr.log` | `f1b472560b589e2b6a98cceedcfde2e23d9c34aa43924966616243dec6194904` |
+| `build/nr16-g014/dpi-stub-stderr.log` | `55d4558e826a7646c73a420c9183550bb4b6efd2532d459576fcd0b1444fa571` |
+
+DPI를 제외한 표적의 타입 검사는 통과했다. 마지막 2분 링크 대기 내 모든 표본에서 경쟁 컴파일이 관측되어 이 재실행의 독립 종료 코드는 확보하지 못했다. 링크 부하 로그는 uild/nr16-g014/link-preflight.log에 있다. SHA-256은 4a0556850513580cb1b1e6fd5eb3847f5aaa36be579599c6c0c62bd9a4f74aaa다.

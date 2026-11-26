@@ -2531,6 +2531,11 @@ fn g091_directly_formatted_rectangle_restores_edit_caret_after_restart() {
     exercise_draft_text_box_process("5");
 }
 
+#[test]
+fn g091_rectangle_canvas_selection_returns_after_forced_restart() {
+    exercise_draft_text_box_process("6");
+}
+
 fn directly_formatted_draft_rectangle_fixture() -> Vec<u8> {
     rewrite_object_stories_section(|mut xml| {
         let start = xml.find("<hp:drawText ").unwrap();
@@ -2780,6 +2785,7 @@ fn draft_text_box_restart_probe() {
         }
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
+        let canvas_only = mode == "6";
         let twin = mode == "1";
         let formatted = mode == "5";
         let changes_workspace = mode == "4";
@@ -2811,6 +2817,13 @@ fn draft_text_box_restart_probe() {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
+            if canvas_only {
+                unsafe {
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+            }
             assert_ne!(unsafe { SetTimer(Some(hwnd), 0x391, 25, Some(accept)) }, 0);
             state.restore_on_startup_with(hwnd, Ok(location));
             let _ = unsafe { KillTimer(Some(hwnd), 0x391) };
@@ -2820,6 +2833,34 @@ fn draft_text_box_restart_probe() {
             let selection = state.preview.borrow().selected_text_box_for_edit().unwrap();
             assert_eq!(selection.owner(), owner);
             assert_eq!(selection.original, DRAFT_BOX_TEXT);
+            if canvas_only {
+                // The recovery prompt has closed; no story EDIT dialog has been opened
+                // in this process. Check the restored object and actual canvas input.
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                let (item, body_bounds, version) = {
+                    let preview = state.preview.borrow();
+                    let page = preview.page().unwrap();
+                    assert_eq!(page.index, 0);
+                    let [item] = page.text_boxes.as_slice() else { panic!("expected one recovered Rectangle") };
+                    assert!(item.restorable_selection && item.owner == owner);
+                    let body_bounds = page.text.iter().find(|run| run.text.contains(DRAFT_BOX_BODY.trim()))
+                        .expect("recovered body text on canvas").bounds;
+                    (*item, body_bounds, preview.document_version())
+                };
+                click(hwnd, point_for_bounds(&window, body_bounds).0);
+                assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+                assert_eq!(select_text_box_item(&window, item), owner);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, DRAFT_BOX_TEXT);
+                let source = profile_root.join(format!("source.{ext}"));
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+                assert_eq!(store.drafts().unwrap(), [id]);
+                eprintln!("{ext}: recovered Rectangle selection, canvas focus and pointer reselection; no story dialog reopened");
+                drop(window);
+                clear_quit();
+                continue;
+            }
             if later {
                 let preview = state.preview.borrow();
                 assert_eq!(preview.page().unwrap().index, page);

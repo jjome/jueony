@@ -99,6 +99,35 @@ impl Preview {
         None
     }
 
+    pub(crate) fn extend_body_line_edge(&mut self, end: bool) {
+        if let Some((target, anchor)) = self.body_line_edge(end) {
+            if self.set_body_selection(target, anchor, false).is_some() {
+                self.block_selection = None;
+            }
+        }
+    }
+
+    fn body_line_edge(&self, end: bool) -> Option<(TextPosition, TextPosition)> {
+        if self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
+            || self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some()
+            || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return None;
+        }
+        let caret = self.caret;
+        let anchor = self.selection.anchor().unwrap_or(caret);
+        if anchor.paragraph != caret.paragraph {
+            return None;
+        }
+        let page = self.page()?.index;
+        let range = self.editor.body_line_range(self.version, page, caret)?;
+        if caret != anchor && self.editor.caret_rect(self.version, anchor).ok()?.page_index != page {
+            return None;
+        }
+        let byte = if end { range.end } else { range.start };
+        Some((TextPosition { byte, ..caret }, anchor))
+    }
+
     pub(crate) fn expand_block_selection(&mut self) {
         if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()

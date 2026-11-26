@@ -2365,6 +2365,11 @@ impl Document {
         self.inner.cell_search_fragments(range)
     }
 
+    /// Resolve a verified, visible horizontal body line on the given page.
+    pub fn body_line_range(&self, page: u32, at: TextPosition) -> Option<std::ops::Range<usize>> {
+        self.inner.body_line_range(page, at)
+    }
+
     pub fn body_span_fragments(
         &self, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {

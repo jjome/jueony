@@ -28,7 +28,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F, VK_F3, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_END, VK_F, VK_F3, VK_F5, VK_H, VK_HOME, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -573,6 +573,17 @@ impl Window {
             }
             DispatchMessageW(message);
         }
+    }
+}
+
+fn body_line_edge_key(key: u16, control: bool, shift: bool) -> Option<bool> {
+    if !shift || control || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
+        return None;
+    }
+    match key {
+        key if key == VK_HOME.0 => Some(false),
+        key if key == VK_END.0 => Some(true),
+        _ => None,
     }
 }
 
@@ -3301,6 +3312,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (body_line_edge_key(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (!control && (key == VK_UP.0 || key == VK_DOWN.0) && !self.tsf_is_composing()
                     && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
@@ -3801,6 +3813,12 @@ impl WindowState {
         {
             if !self.tsf_is_composing() && self.paint_error.get().is_none() {
                 self.run_edit_key(hwnd, |preview| preview.extend_block_visual_line(key == VK_DOWN.0));
+            }
+            return true;
+        }
+        if let Some(end) = body_line_edge_key(key, control, shift) {
+            if !self.tsf_is_composing() && self.paint_error.get().is_none() {
+                self.run_edit_key(hwnd, |preview| preview.extend_body_line_edge(end));
             }
             return true;
         }

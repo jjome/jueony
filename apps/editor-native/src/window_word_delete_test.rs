@@ -495,3 +495,152 @@ fn native_ctrl_delete_does_not_inherit_a026_table_merge() {
         }
     });
 }
+
+#[test]
+fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
+    on_test_desktop("ShiftBodyLineEdges", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let second = Paragraph { section: 0, index: 1 };
+        let at = |paragraph, byte| TextPosition { paragraph, byte };
+        let text = "한🙂글 끝";
+        let pivot = "한🙂".len();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let typed = editor.paste_body(blank, at(first, 0), at(first, 0), &format!("{text}\n{text}"))
+            .unwrap().version;
+        let break_edit = editor.insert_page_break(typed, at(second, 0)).unwrap();
+        let version = break_edit.version;
+        let last = break_edit.caret.paragraph;
+        let original = editor.paragraph(version, last).unwrap();
+        assert_eq!(original, text);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let path = scratch.path().join(format!("line-edges.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            let mut witness = open();
+            let model = witness.open_file(path.clone()).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            window.draw_initial_frame().unwrap();
+            let press = |key| window_tabs_test::shortcut(state, hwnd, key, false, true);
+            let current = || {
+                let preview = state.preview.borrow();
+                let snap = preview.text_snapshot().unwrap();
+                (snap.paragraph, snap.caret, snap.anchor, snap.version, preview.page().unwrap().index)
+            };
+
+            for (page, paragraph) in [(0, first), (1, last)] {
+                if page == 1 {
+                    assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+                }
+                let rect = witness.caret_rect(model, at(paragraph, pivot)).unwrap();
+                assert_eq!(rect.page_index, page);
+                click(&window, rect);
+                let before = current();
+                assert_eq!(before, (DocumentSourceLocation::Body(paragraph), pivot, None, before.3, page));
+
+                press(VK_HOME.0);
+                assert_eq!(current(), (before.0, 0, Some(pivot), before.3, page), "{ext} page {page}");
+                press(VK_END.0);
+                assert_eq!(current(), (before.0, text.len(), Some(pivot), before.3, page), "{ext} page {page}");
+                press(VK_HOME.0);
+                let selected = current();
+                assert_eq!(selected, (before.0, 0, Some(pivot), before.3, page));
+
+                state.file_prompt.set(true);
+                press(VK_END.0);
+                state.file_prompt.set(false);
+                assert_eq!(current(), selected);
+                state.paint_error.set(Some(windows::Win32::Foundation::E_FAIL));
+                press(VK_END.0);
+                state.paint_error.set(None);
+                assert_eq!(current(), selected);
+
+                let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                assert!(service.start().unwrap());
+                press(VK_END.0);
+                assert_eq!(current(), selected);
+                service.end().unwrap();
+                state.tsf_update(hwnd);
+                key(&window, VK_Z.0, true);
+                assert_eq!(current(), selected);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("{ext} page {page}: directed Unicode range, display owner, TSF, modal, paint, Undo and source");
+            }
+
+            let wrapped_text = "한🙂글자동줄바꿈경계".repeat(320);
+            let wrapped_blank = witness.create_document().unwrap();
+            let wrapped_doc = witness.paste_body(wrapped_blank, at(first, 0), at(first, 0),
+                &format!("{wrapped_text}{}", "\n다른 문단".repeat(100))).unwrap().version;
+            let wrapped_path = scratch.path().join(format!("auto-wrap.{ext}"));
+            let wrapped_bytes = witness.encode_document(wrapped_doc, format).unwrap();
+            std::fs::write(&wrapped_path, &wrapped_bytes).unwrap();
+            let model = witness.open_file(wrapped_path.clone()).unwrap();
+            state.open_document_path(hwnd, wrapped_path.clone());
+            window.draw_initial_frame().unwrap();
+            let page_count = witness.page_layout(model, 0..1).unwrap().total_pages;
+            assert!(page_count > 1);
+            let mut line_starts = Vec::new();
+            for (byte, _) in wrapped_text.char_indices() {
+                let rect = witness.caret_rect(model, at(first, byte)).unwrap();
+                if line_starts.last().is_none_or(|&(_, y)| rect.y != y) {
+                    line_starts.push((byte, rect.y));
+                    if line_starts.len() == 3 { break; }
+                }
+            }
+            let caret_row = line_starts[1].0 + wrapped_text[line_starts[1].0..].chars().next().unwrap().len_utf8();
+            let line = witness.caret_rect(model, at(first, caret_row)).unwrap();
+            let y = line.y + line.height / 2.0;
+            let page_width = state.preview.borrow().page().unwrap().size.width;
+            let start_hit = witness.hit_test_body(model, 0, 1.0, y).unwrap().unwrap();
+            let end_hit = witness.hit_test_body(model, 0, page_width - 1.0, y).unwrap().unwrap();
+            assert_eq!(start_hit.paragraph, first);
+            assert_eq!(end_hit.paragraph, first);
+            let (start, end) = (start_hit.byte, end_hit.byte);
+            assert!(start < caret_row && caret_row < end && end < wrapped_text.len() && wrapped_text[start..end].contains('🙂'));
+            let near_start = start + wrapped_text[start..].chars().next().unwrap().len_utf8();
+            let near_end = wrapped_text[..end].char_indices().next_back().unwrap().0;
+            for (label, key, pivot, edge) in [
+                ("Home", VK_HOME.0, near_end, start),
+                ("End", VK_END.0, near_start, end),
+            ] {
+                let mut times = [0; 12];
+                for elapsed in &mut times {
+                    click(&window, witness.caret_rect(model, at(first, pivot)).unwrap());
+                    let before = current();
+                    assert_eq!(before, (DocumentSourceLocation::Body(first), pivot, None, before.3, 0));
+                    let started = std::time::Instant::now();
+                    press(key);
+                    *elapsed = started.elapsed().as_micros();
+                    assert_eq!(current(), (before.0, edge, Some(pivot), before.3, 0),
+                        "{ext}: wrapped line {start}..{end}, key={key}");
+                }
+                times.sort_unstable();
+                println!("{ext}: wrapped bytes {start}..{end}, {} scalars, {page_count} pages, Shift+{label} median/max {}/{} us",
+                    wrapped_text.chars().count(), times[6], times[11]);
+            }
+            let selected = current();
+            key(&window, VK_Z.0, true);
+            assert_eq!(current(), selected);
+            assert_eq!(std::fs::read(&wrapped_path).unwrap(), wrapped_bytes);
+
+            let blank = witness.create_document().unwrap();
+            let story = witness.insert_table(blank, at(first, 0), 2, 2).unwrap();
+            let table_file = scratch.path().join(format!("table-focus.{ext}"));
+            std::fs::write(&table_file, witness.encode_document(story, format).unwrap()).unwrap();
+            state.open_document_path(hwnd, table_file);
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            let cell = current();
+            assert!(matches!(cell.0, DocumentSourceLocation::Cell(_)));
+            press(VK_HOME.0);
+            press(VK_END.0);
+            assert_eq!(current(), cell, "{ext}: cell owner preserved");
+        }
+    });
+}

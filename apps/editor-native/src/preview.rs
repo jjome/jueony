@@ -2985,7 +2985,11 @@ impl Preview {
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
-        let page = self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index);
+        let page = if follow_caret || caret.paragraph != anchor.paragraph {
+            self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index)
+        } else {
+            None
+        };
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
             let page = page?;

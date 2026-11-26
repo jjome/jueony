@@ -457,6 +457,16 @@ impl Host {
         self.editing.restore(doc, version, direction)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn body_line_range(
+        &self, version: DocumentVersion, page: u32, at: TextPosition,
+    ) -> Option<std::ops::Range<usize>> {
+        self.current_document(version).ok()?.engine_document().body_line_range(page, rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+            byte: at.byte,
+        })
+    }
+
     pub(crate) fn body_span_fragments(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

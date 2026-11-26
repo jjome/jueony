@@ -11,3 +11,7 @@
 ```powershell
 cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native folder_manager_rejects_a_workspace_deactivated_by_another_store -- --nocapture
 ```
+
+후속 검증은 구현 커밋 `73ec5688a8e3f1e529dc65b356ce6b6f4f9665a9`에서 Windows GNU Rust 1.93.1, 고정 엔진 `2d33cc40da36477e`의 오프라인 캐시와 단일 코드 생성 단위로 실행했다. 후보의 제품 대화상자 모듈과 테스트 본문을 사용하고, 다른 대화상자 테스트를 제외한 소형 하니스에 캐시된 실제 `WorkspaceStore`를 연결했다. 제품 대화상자와 동반 모듈의 컴파일 및 독립 링크가 통과했다.
+
+`workspace_dialog::tests::folder_manager_rejects_a_workspace_deactivated_by_another_store --nocapture --test-threads=1`은 1건 통과, 실패 0건(0.13초)이었다. 모달 생성 전에 이전 업무가 거절되고, 갱신된 활성 채팅·두 폴더 연결과 JSON 바이트가 유지됐다. `build/rhwp-wrap/r06-folder-73ec5688/run.ps1` 및 `run.log`에 재현과 결과가 있다. 전체 GUI 링크와 부모 창의 실제 목록 갱신은 이번에 실행하지 않았다.

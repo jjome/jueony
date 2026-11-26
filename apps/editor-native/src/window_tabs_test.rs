@@ -3944,7 +3944,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
         state.load_view_profile(profile.clone());
         state.enable_document_tabs(hwnd).unwrap();
         state.open_document_path(hwnd, source.clone());
-        let original = state.preview.borrow().paragraph_snapshot().unwrap().text;
+        let original = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
         unsafe {
             let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             let _ = SetActiveWindow(hwnd);

@@ -203,7 +203,14 @@ fn g019_tab_switch_drains_source_commit_and_late_updates_cannot_cross_documents(
         let first = snapshot(&window);
         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::NewTab as usize)), None) };
         type_committed(&window, "둘🚀");
+        key(&window, VK_LEFT.0, false, true);
         let second = snapshot(&window);
+        let staging = || window.state.tsf.borrow().as_ref().unwrap().staging_view();
+        let second_projection = staging();
+        assert_eq!(second.selection, (3, Some(7)));
+        assert_eq!(second_projection.1.start, 1);
+        assert_eq!(second_projection.1.end, 3);
+        assert_eq!(second_projection.1.active, ActiveEnd::Start);
         // Each tab owns a different editor; local document IDs and revisions can coincide.
         assert_eq!(first.version, second.version);
         assert_ne!(first.text, second.text);
@@ -221,6 +228,7 @@ fn g019_tab_switch_drains_source_commit_and_late_updates_cannot_cross_documents(
         key(&window, VK_TAB.0, true, false);
         assert_eq!(snapshot(&window), second);
         assert!(dispatch_tsf_updates(&window) > 0);
+        assert_eq!(staging(), second_projection);
         assert_eq!(snapshot(&window), second);
         key(&window, VK_TAB.0, true, false);
         let committed = snapshot(&window);
@@ -236,6 +244,7 @@ fn g019_tab_switch_drains_source_commit_and_late_updates_cannot_cross_documents(
         let new = snapshot(&window);
         assert_ne!(new.version.document, committed.version.document);
         assert!(dispatch_tsf_updates(&window) > 0);
+
         assert_eq!(snapshot(&window), new);
         assert_eq!(window.state.tsf.borrow().as_ref().unwrap().staging_view(), (Vec::new(), Selection::caret(0)));
         println!("Ctrl+Tab drains old commit before rebinding; delayed stale-document callback cannot write to the new document");

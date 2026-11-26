@@ -20,6 +20,14 @@ mod reference_citation_edit;
 #[path = "support/excel_fixture.rs"]
 mod workbook_fixture;
 
+// These imports also carry Win32-only table fill reviews. R10 has no way to create them.
+mod window {
+    pub(crate) mod window_agent_review {
+        #[derive(Clone)]
+        pub(crate) enum RepeatedRowWorkspace {}
+    }
+}
+
 // Unrelated imported app modules refer to the UI page validator. The tested
 // WindowAgentReview::apply receives an explicit failure injector instead.
 mod preview {
@@ -33,6 +41,16 @@ mod preview {
     pub(crate) enum HeaderFooterDeletionReview {}
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum SectionColumnsReview {}
+    pub(crate) mod formula_fill_agent {
+        pub(crate) struct FormulaFillReview {
+            pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+        }
+    }
+    pub(crate) mod month_fill_agent {
+        pub(crate) struct MonthFillTarget {
+            pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+        }
+    }
     pub(crate) mod nested_table_read {
         pub(crate) enum PositionedNestedCaptionReview {}
         impl PositionedNestedCaptionReview {

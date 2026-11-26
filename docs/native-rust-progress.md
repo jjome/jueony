@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 68.7%** · 기능별 실행 작업 완료 169/246 · 부분 69
+**전체 구현 완료율 69.1%** · 기능별 실행 작업 완료 170/246 · 부분 68
 
 검증 83/246 · 부분 154 · Agent 68/121 · 부분 19
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 34/43 · 부분 9 | 11/43 · 부분 32 | 20/35 · 부분 3 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 35/43 · 부분 8 | 11/43 · 부분 32 | 20/35 · 부분 3 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -492,7 +492,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G121](<features/08-tables.md#g121>) 날짜 자동 채우기의 실행 거절·실패 보존 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-12-g121-date-fill-preservation.md) |
 | [G122](<features/08-tables.md#g122>) 표 계산 결과 자릿수·실제 셀 주소·원자적 적용 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | — | [Windows 수동 계산·승인·Undo](evidence/native-rust/nr-12-table-calculation-modal.md) · [두 형식 수동 표 계산 여섯 조합·늦은 변경 거절·Undo](evidence/native-rust/nr-12-g122-manual-calculation-source-guard.md) |
 | [G123](<features/08-tables.md#g123>) 표·셀 크기 대화상자의 오래된 대상 거절 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | — | [모달 도중 원본 교체 거절](evidence/native-rust/nr-12-g123-modal-source-change.md) · [기존 셀 크기 검증](evidence/native-rust/nr-12-g123-table-cell-size.md) · [표·셀 크기의 양형식 Windows 늦은 파일/잠금 거절](evidence/native-rust/nr-12-g123-g044-b03e1ca7.md) |
-| [G125](<features/08-tables.md#g125>) 쪽 배치와 표 셀 넘침 검사 | [NR-12](#nr-12) · [NR-19](#nr-19) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [정규 설치의 쪽별 감사·이동](evidence/native-rust/nr-12-g125-audit-entry-d593cdde.md) · [1660 승인형 읽기](evidence/native-rust/g125-agent-overflow-menu.md) · [일반 표 셀 넘침의 실제 위치와 HWND·CLI·Agent 읽기](evidence/native-rust/nr-12-g125-ordinary-cell-owner.md) · [HWP·HWPX 오른쪽 표 캡션 종이 경계 경고·이동](evidence/native-rust/nr-12-g125-right-caption-paper-boundary.md) · [본문 사각 글상자의 종이 경계·정확한 위치 이동·읽기 전용](evidence/native-rust/nr-12-g125-right-body-text-box-paper-boundary.md) · [중첩 캡션의 부모 셀·클릭·CLI 위치와 보호 검증](evidence/native-rust/nr-12-g125-right-nested-caption.md) |
+| [G125](<features/08-tables.md#g125>) 쪽 배치와 표 셀 넘침 검사 | [NR-12](#nr-12) · [NR-19](#nr-19) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [정규 설치의 쪽별 감사·이동](evidence/native-rust/nr-12-g125-audit-entry-d593cdde.md) · [1660 승인형 읽기](evidence/native-rust/g125-agent-overflow-menu.md) · [일반 표 셀 넘침의 실제 위치와 HWND·CLI·Agent 읽기](evidence/native-rust/nr-12-g125-ordinary-cell-owner.md) · [HWP·HWPX 오른쪽 표 캡션 종이 경계 경고·이동](evidence/native-rust/nr-12-g125-right-caption-paper-boundary.md) · [본문 사각 글상자의 종이 경계·정확한 위치 이동·읽기 전용](evidence/native-rust/nr-12-g125-right-body-text-box-paper-boundary.md) · [중첩 캡션의 부모 셀·클릭·CLI 위치와 보호 검증](evidence/native-rust/nr-12-g125-right-nested-caption.md) · [두 형식 반복 제목의 둘째 쪽 경고·원본 커서 유지](evidence/native-rust/nr-12-g125-repeated-title-audit.md) |
 | [G132](<features/08-tables.md#g132>) 중첩 표의 단일 행 셀 병합과 분할 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [중첩 표 재병합 경계](evidence/native-rust/nr-12-g132-repeat-merge-boundary.md) · [Windows 메뉴와 표적](evidence/native-rust/nr-12-g132-nested-span-menu.md) · [양형식 중첩 표 한 행 병합·분할과 HWP 재열기 좌표 차이](evidence/native-rust/nr-12-g132-exact-bce642348.md) · [HWP 후속 원점 이동 대조군과 편집 원복, HWPX 정상](evidence/native-rust/nr-12-g132-hwp-reopen-control-b0e0ef1d6.md) · [HWP 세션 조판과 재열기의 4 DIP 차이 원인 진단](evidence/native-rust/nr-12-g132-hwp-model-ec5c5c057.md) |
 | [N003](<features/08-tables.md#n003>) 병합 셀 기본 분할의 Agent 계약·실행 | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [일반 Windows 메뉴와 양형식 검증](evidence/native-rust/nr-21-n003-openai-split-primary-release.md) · [HWPX 불균등 높이 세로 병합·가로 병합의 승인·재열기](evidence/native-rust/nr-12-n003-unequal-grid-ccc66b169.md) |
 | [N004](<features/08-tables.md#n004>) 기존 병합 원본의 후속 Agent 셀 편집 | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [병합 대표 셀과 변경된 격자 보호](evidence/native-rust/nr-12-n004-primary-cell-ownership.md) · [수평 탭 형제 문단·캐럿을 보존하는 양형식 병합 셀 편집](evidence/native-rust/nr-12-n004-tab-sibling-090beabc1.md) · [읽기 전용 십진 번호 문단·캐럿·서식을 보존한 병합 셀 편집](evidence/native-rust/nr-12-n004-number-sibling-cd8a509b8.md) · [누름틀 형제 문단의 값·폰트·위치 보존과 승인 검증](evidence/native-rust/nr-12-n004-field-sibling-93d4a711f.md) · [누름틀 뒤 동일 길이 평문 교체의 승인·보존·재열기](evidence/native-rust/nr-12-n004-field-tail-12ff1df33.md) |

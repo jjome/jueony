@@ -32,14 +32,14 @@ impl WindowState {
             let tab_epoch = self.manual_model_tab_epoch.get();
             let (kind, mut prepared) = {
                 let preview = self.preview.borrow();
-                [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table, ManualTargetKind::InlinePng, ManualTargetKind::Rectangle, ManualTargetKind::SectionPaper, ManualTargetKind::SectionBackground, ManualTargetKind::MasterPosition].into_iter().find_map(|kind| {
+                [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table, ManualTargetKind::InlinePng, ManualTargetKind::Rectangle, ManualTargetKind::SectionPaper, ManualTargetKind::SectionBackground, ManualTargetKind::MasterPosition, ManualTargetKind::SectionTabs].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
                     preview.prepare_manual_model(&store, definition.name(), context).ok().map(|request| (kind, request))
-                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬·표 편집·인라인 PNG 크기·사각형 한 축·구역 용지·단색 배경 또는 바탕쪽 위치 기록을 선택하세요.")?
+                }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬·표 편집·인라인 PNG 크기·사각형 한 축·구역 용지·단색 배경·바탕쪽 위치 또는 구역 기본 탭 기록을 선택하세요.")?
             };
             let save_as = if save {
                 if !prepared.can_save_recording() {
-                    return Err("별도 저장은 지원되는 표 편집·인라인 PNG 크기·사각형 한 축·구역 용지·단색 배경·바탕쪽 위치 기록에서만 사용할 수 있습니다.".into());
+                    return Err("별도 저장은 지원되는 표 편집·인라인 PNG 크기·사각형 한 축·구역 용지·단색 배경·바탕쪽 위치·구역 기본 탭 기록에서만 사용할 수 있습니다.".into());
                 }
                 let Some(name) = crate::story_dialog::edit_single_line(hwnd, "AI 재생 기록 저장 대상",
                     "같은 업무의 정의 이름 또는 새 이름을 입력하세요.", "")? else { return Ok(()) };

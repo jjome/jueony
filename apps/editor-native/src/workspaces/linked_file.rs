@@ -76,18 +76,20 @@ mod tests {
     #[test]
     fn reference_selection_cannot_publish_after_workspace_round_trip() {
         let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
         let path = scratch.path().join("selected.hwpx");
         let bytes = include_bytes!("../../tests/fixtures/narrow-table.hwpx");
         std::fs::write(&path, bytes).unwrap();
-        let mut picker = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut picker = WorkspaceStore::open(&profile).unwrap();
         picker.apply(WorkspaceCommand::CreateWorkspace { name: "선택 업무" }).unwrap();
         let owner = picker.state().active_workspace().unwrap();
         let revision = picker.state().revision();
 
-        let mut writer = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut writer = WorkspaceStore::open(&profile).unwrap();
         writer.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap();
         writer.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
-        let snapshot = scratch.path().join("workspaces.json");
+        let snapshot = profile.join("workspaces.json");
         let published = std::fs::read(&snapshot).unwrap();
         picker.refresh().unwrap();
         assert_eq!(picker.state().active_workspace(), Some(owner));

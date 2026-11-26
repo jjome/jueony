@@ -341,6 +341,61 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_T, VK_W};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu};
+
+    on_worker_desktop("g012_native_file_menu_and_tab_shortcuts_share_the_document_owner", || {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let source = scratch.path().join("문서.hwpx");
+        let bytes = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&source, bytes).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let menu = unsafe { GetMenu(hwnd) };
+        let file = unsafe { GetSubMenu(menu, 0) };
+        let count = unsafe { GetMenuItemCount(Some(file)) };
+        assert!(count > 0);
+        for item in [MenuCommand::NewTab, MenuCommand::CloseTab] {
+            assert_eq!((0..count).filter(|&index| unsafe { GetMenuItemID(file, index) } == item as u32).count(), 1);
+        }
+
+        state.enable_document_tabs(hwnd).unwrap();
+        state.open_document_path(hwnd, source.clone());
+        let initial = state.active_document_tab().unwrap();
+        let version = state.preview.borrow().document_version();
+        let tab_count = || state.tabs.borrow().as_ref().unwrap().session.entries().len();
+
+        state.file_prompt.set(true);
+        command(hwnd, MenuCommand::NewTab);
+        shortcut(state, hwnd, VK_T.0, true, false);
+        assert_eq!(tab_count(), 1);
+        assert_eq!(state.active_document_tab(), Some(initial));
+        state.file_prompt.set(false);
+
+        command(hwnd, MenuCommand::NewTab);
+        assert_eq!(tab_count(), 2);
+        assert!(state.preview.borrow().file_path().is_none());
+        shortcut(state, hwnd, VK_W.0, true, false);
+        assert_eq!(tab_count(), 1);
+        assert_eq!(state.active_document_tab(), Some(initial));
+
+        shortcut(state, hwnd, VK_T.0, true, false);
+        assert_eq!(tab_count(), 2);
+        assert!(state.preview.borrow().file_path().is_none());
+        command(hwnd, MenuCommand::CloseTab);
+        assert_eq!(tab_count(), 1);
+        assert_eq!(state.active_document_tab(), Some(initial));
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn closing_window_retires_its_request_before_owner_drop() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
 

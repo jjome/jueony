@@ -553,16 +553,19 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         let before = stamp();
         let invoke = || menu(owner, command);
         let dimensions = format!("{rows}x{columns}");
+        println!("HWP {dimensions}/{case}: begin");
         if case == "manual" {
-            for unsupported in [MenuCommand::ModelSubdivideVerticalThirds, MenuCommand::ModelSubdivideBoundedGrid] {
+            for unsupported in [MenuCommand::ModelSubdivideGrid, MenuCommand::ModelSubdivideBoundedGrid] {
                 menu(owner, unsupported);
                 assert!(!state.model_session.has_request());
                 assert_eq!(stamp(), before);
             }
-            for (value, accept) in [("3x1", true), (dimensions.as_str(), false)] {
+            println!("HWP {dimensions}/manual: unsupported Agent menu checks returned");
+            for (value, accept) in [("2x2", true), (dimensions.as_str(), false)] {
                 assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
                 assert_eq!(stamp(), before);
             }
+            println!("HWP {dimensions}/manual: unsupported shape and cancellation preserved revision");
             assert!(with_grid_dimensions(owner, &dimensions, true, || menu(owner, MenuCommand::SubdivideBodyCell)));
         } else if case == "deny" {
             decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);

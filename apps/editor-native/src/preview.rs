@@ -1,5 +1,5 @@
 #[derive(Clone, Copy)]
-pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground }
+pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition }
 
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
@@ -3805,6 +3805,7 @@ impl Preview {
             ManualTargetKind::Rectangle => ManualTarget::Rectangle(self.rectangle_selection(self.selected_rectangle()?.0).ok()?),
             ManualTargetKind::SectionPaper => ManualTarget::SectionPaper(self.current_page_setup().ok()?.1),
             ManualTargetKind::SectionBackground => ManualTarget::SectionBackground(self.current_solid_background(None).ok()?.0.1.paragraph.section),
+            ManualTargetKind::MasterPosition => ManualTarget::MasterPosition((self.current_master_position().ok()?.0).1),
             ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
             ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
                 ManualTarget::Body(self.body_recording_range().ok()?),
@@ -3843,7 +3844,7 @@ impl Preview {
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
             ManualTarget::InlinePng(_) => self.refresh_picture_resize(version),
             ManualTarget::SectionPaper(_) => self.publish_page_setup(version),
-            ManualTarget::SectionBackground(_) => self.refresh_formatted_body(version),
+            ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) => self.refresh_formatted_body(version),
             ManualTarget::Rectangle(_) => {
                 self.refresh_story_page(version);
                 self.clear_rectangle_focus();

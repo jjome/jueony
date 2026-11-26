@@ -12,6 +12,7 @@ pub enum ManualTarget {
     Rectangle(crate::RectangleSelection),
     SectionPaper(usize),
     SectionBackground(usize),
+    MasterPosition(crate::TextPosition),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,6 +77,7 @@ enum Step {
     ResizeRectangleAxis { slot: u8 },
     SetSectionPageSetup { slot: u8 },
     SetSectionBackground { slot: u8 },
+    SetMasterPosition { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -104,7 +106,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_) | Command::SetMasterPosition(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -125,6 +127,7 @@ impl PreparedManualRequest {
             [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
             [Command::SetSectionPageSetup(_)] => Step::SetSectionPageSetup { slot },
             [Command::SetSectionBackground(_)] => Step::SetSectionBackground { slot },
+            [Command::SetMasterPosition(_)] => Step::SetMasterPosition { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
             _ => return Err(ManualModelError::InvalidPlan),
@@ -134,7 +137,7 @@ impl PreparedManualRequest {
                 let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
                 Some(review_flat_cell(&recipe, editor, &context, cell)?)
             }
-            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } => Some(document_fingerprint(editor, &context)?),
+            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. } => Some(document_fingerprint(editor, &context)?),
             _ => None,
         };
         let prepared = Self {
@@ -154,7 +157,7 @@ impl PreparedManualRequest {
     }
 
     pub fn can_save_recording(&self) -> bool {
-        matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_) | ManualTarget::Rectangle(_) | ManualTarget::SectionPaper(_) | ManualTarget::SectionBackground(_))
+        matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_) | ManualTarget::Rectangle(_) | ManualTarget::SectionPaper(_) | ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_))
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {
@@ -231,6 +234,14 @@ impl PreparedManualRequest {
                 }
                 Ok(())
             }
+            ManualTarget::MasterPosition(at) => {
+                self.recipe.preview_recorded_master_position(editor, current.version, at.paragraph.section)
+                    .map_err(ManualModelError::Replay)?;
+                if self.source_fingerprint != Some(document_fingerprint(editor, current)?) {
+                    return Err(ManualModelError::ChangedContext);
+                }
+                Ok(())
+            }
             ManualTarget::Body(range) => self.recipe.preview_recorded_body(editor, current.version, range.clone())
                 .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Alignment(paragraph) => self.recipe.preview_center_paragraph(editor, current.version, *paragraph)
@@ -292,6 +303,18 @@ impl ApprovedManualTransmission {
 
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
+        if let ManualTarget::MasterPosition(at) = self.0.context.target {
+            let section = at.paragraph.section;
+            let version = self.0.context.version;
+            let change = self.0.recipe.preview_recorded_master_position(editor, version, section)
+                .map_err(ManualModelError::Replay)?.review();
+            let text = editor.section_master_line(version, section)
+                .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?
+                .ok_or(ManualModelError::ChangedContext)?;
+            let describe = |position: crate::PageLength|
+                format!("구역 {} · 바탕쪽 가로 위치 {} HWPUNIT\n{text}", section + 1, position.0);
+            return Ok((describe(change.before), describe(change.after)));
+        }
         if let ManualTarget::SectionBackground(section) = self.0.context.target {
             let change = self.0.recipe.preview_recorded_background(editor, self.0.context.version, section)
                 .map_err(ManualModelError::Replay)?.review();
@@ -432,6 +455,11 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().record(editor, version, publish))
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
         }
+        if let ManualTarget::MasterPosition(at) = current.target {
+            return self.0.recipe.preview_recorded_master_position(editor, version, at.paragraph.section)
+                .and_then(|review| review.approve().apply_with_recording(editor, version, publish))
+                .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
+        }
         let ManualTarget::Table(cell) = current.target else { return Err(ManualModelError::InvalidPlan) };
         let result = match self.0.plan.steps[0] {
             Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
@@ -497,6 +525,8 @@ impl ApprovedManualReplay {
             ManualTarget::SectionPaper(section) => self.0.recipe.preview_recorded_section(editor, version, *section)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::SectionBackground(section) => self.0.recipe.preview_recorded_background(editor, version, *section)
+                .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
+            ManualTarget::MasterPosition(at) => self.0.recipe.preview_recorded_master_position(editor, version, at.paragraph.section)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => {
                 let pending = self.0.recipe.preview_recorded_body(editor, version, range.clone())

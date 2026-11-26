@@ -1217,6 +1217,69 @@ mod tests {
     }
 
     #[test]
+    fn g111_tab_close_does_not_publish_zoom_after_a_workspace_switch() {
+        use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
+
+        window_tabs_test::on_worker_desktop("g111_tab_close_does_not_publish_zoom_after_a_workspace_switch", || {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let settings = profile.ensure().unwrap();
+            let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "첫 업무".into() }).unwrap();
+            let first = workspaces.state().active_workspace().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무".into() }).unwrap();
+            let second = workspaces.state().active_workspace().unwrap();
+            let switch = |workspaces: &mut WorkspaceStore, workspace| {
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            };
+            switch(&mut workspaces, first);
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.load_view_profile(profile);
+            state.enable_document_tabs(owner).unwrap();
+            resize(owner, 1050);
+            let bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwpx");
+            let paths = ["first", "second"].map(|folder| {
+                let folder = scratch.path().join(folder);
+                std::fs::create_dir(&folder).unwrap();
+                let path = folder.join("source.hwpx");
+                std::fs::write(&path, bytes).unwrap();
+                path
+            });
+            let store = |workspace, path: &std::path::Path| {
+                ViewPreferencesStore::open_document(&settings, workspace, &path.canonicalize().unwrap()).unwrap()
+            };
+            for (index, (path, view)) in paths.iter().zip([ViewPreferences::FitWidth, ViewPreferences::ActualSize]).enumerate() {
+                if index == 1 {
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::NewTab as usize)), None); }
+                }
+                state.open_document_path(owner, path.clone());
+                state.view.set(crate::page::View::from_preference(view));
+                state.persist_document_view();
+                assert_eq!(store(first, path).load().unwrap().document_state().unwrap().view, view);
+            }
+            switch(&mut workspaces, second);
+            state.view.set(crate::page::View::from_preference(ViewPreferences::FitPage));
+            unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+            assert_eq!(state.preview.borrow().file_path(), Some(paths[0].as_path()));
+            assert_eq!(store(first, &paths[1]).load().unwrap().document_state().unwrap().view, ViewPreferences::ActualSize);
+            assert!(store(second, &paths[1]).load().unwrap().document_state().is_none());
+
+            switch(&mut workspaces, first);
+            unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::NewTab as usize)), None); }
+            state.open_document_path(owner, paths[1].clone());
+            assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+            state.view.set(crate::page::View::from_preference(ViewPreferences::FitPage));
+            unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+            assert_eq!(store(first, &paths[1]).load().unwrap().document_state().unwrap().view, ViewPreferences::FitPage);
+            assert_eq!(store(first, &paths[0]).load().unwrap().document_state().unwrap().view, ViewPreferences::FitWidth);
+            for path in paths { assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice()); }
+        });
+    }
+
+    #[test]
     fn native_document_focus_view_keeps_workspace_views_and_pdf_separate() {
         use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore, ZoomPercent};
 

@@ -513,7 +513,11 @@ impl DocumentFileSession<'_> {
         let mut binding = self.binding.borrow_mut();
         let Some(binding) = binding.as_mut() else { return };
         let preview = self.preview.borrow();
-        if preview.file_path() != Some(binding.source.as_path()) {
+        let active = self.profile.borrow().as_ref()
+            .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
+            .and_then(|directory| WorkspaceStore::open(&directory).ok())
+            .and_then(|store| store.state().active_workspace());
+        if preview.file_path() != Some(binding.source.as_path()) || active != Some(binding.workspace) {
             return;
         }
         let fingerprint = if preview.has_unsaved_changes() {
@@ -529,17 +533,6 @@ impl DocumentFileSession<'_> {
             .and_then(|fingerprint| preview.capture_rectangle_pair_view(fingerprint));
         let triple = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_triple_view(fingerprint));
-        if rectangle.is_some() || pair.is_some() || triple.is_some() || binding.snapshot.rectangle_selection().is_some()
-            || binding.snapshot.rectangle_pair().is_some() || binding.snapshot.rectangle_triple().is_some()
-        {
-            let active = self.profile.borrow().as_ref()
-                .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
-                .and_then(|directory| WorkspaceStore::open(&directory).ok())
-                .and_then(|store| store.state().active_workspace());
-            if active != Some(binding.workspace) {
-                return;
-            }
-        }
         if let Some(triple) = triple {
             match binding.store.save_document_rectangle_triple(
                 &binding.snapshot, view.preference(), view.saved_scroll(), triple,

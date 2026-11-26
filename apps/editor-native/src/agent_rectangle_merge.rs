@@ -86,9 +86,15 @@ impl RectangleMergeTarget {
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             verify_copy,
         )?;
+        let location = format!(
+            "1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열",
+            table.anchor.section + 1, table.anchor.index + 1,
+        );
         Ok((RectangleMergeReview(self), AgentReviewText {
-            before: format!("1쪽 · 1~2행 × 1~2열\n{}", words.join("\n")),
-            after: "왼쪽 위 대표 셀 하나에 네 문단을 순서대로 유지합니다.".into(),
+            before: format!("{location}\n개별 셀 4개\n{}", words.join("\n")),
+            after: format!(
+                "{location}\n병합 셀 1개 · 2행 × 2열을 차지함\n시작 위치 1행 1열 · 네 문단의 순서 유지"
+            ),
             changed: 1,
         }))
     }
@@ -183,13 +189,22 @@ mod tests {
             let before = editor.encode_document(version, format).unwrap();
             let propose = |editor: &Jueony| RectangleMergeTarget::capture(editor, ctx).unwrap().propose(editor, ctx).unwrap();
             let (review, text) = propose(&editor);
-            assert!(text.before.ends_with("AA\nAB\nBA\nBB"));
+            let location = format!("1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열",
+                owner.table.anchor.section + 1, owner.table.anchor.index + 1);
+            assert_eq!(text.before, format!("{location}\n개별 셀 4개\nAA\nAB\nBA\nBB"));
+            assert_eq!(text.after, format!(
+                "{location}\n병합 셀 1개 · 2행 × 2열을 차지함\n시작 위치 1행 1열 · 네 문단의 순서 유지"
+            ));
+            assert_eq!(text.changed, 1);
             assert_eq!(review.approve().apply(&mut editor, RectangleMergeContext { tab: 2, ..ctx }), Err(AgentEditError::ChangedContext));
             assert_eq!(editor.encode_document(version, format).unwrap(), before);
             let (review, _) = propose(&editor);
             let merged = review.approve().apply(&mut editor, ctx).unwrap();
             let page = editor.page_layout(merged, 0..1).unwrap().pages.remove(0);
-            assert_eq!(page.merged_cells.len(), 1);
+            let [merged_cell] = page.merged_cells.as_slice() else { panic!("expected one merged cell") };
+            assert_eq!((merged_cell.table, merged_cell.row, merged_cell.column), (owner.table, 0, 0));
+            assert!(!page.table_cells.iter().any(|cell| cell.table == owner.table));
+            assert!(visible_words_match(&page, merged_cell.bounds, &["AA", "AB", "BA", "BB"].map(str::to_owned)));
             assert!(page.text.iter().any(|run| run.text == "후속 본문"));
             assert!(RectangleMergeTarget::capture(&editor, RectangleMergeContext { version: merged, ..ctx }).is_err());
             let restored = editor.undo(merged).unwrap();

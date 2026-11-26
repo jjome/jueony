@@ -605,6 +605,72 @@ mod tests {
     }
 
     #[test]
+    fn n006_sibling_hwpx_render_focus_and_word_approval_keep_exact_control() {
+        let folder = tempfile::tempdir().unwrap();
+        let source_path = folder.path().join("siblings.hwpx");
+        let bytes = equal_words_in_nested_tables(true);
+        std::fs::write(&source_path, &bytes).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source_path.clone()).unwrap();
+        let original = preview.version;
+        let page = preview.page().unwrap();
+        let words: Vec<_> = page.text.iter().filter(|run| run.text == "왼쪽").map(|run| run.bounds).collect();
+        let [first, second] = words.as_slice() else {
+            panic!("same-parent HWPX must render two word witnesses on the selected page, got {words:?}");
+        };
+        let protected = page.text.iter().find(|run| run.text == "보호기준")
+            .expect("protected sibling cell must remain visible").bounds;
+        let point = |preview: &mut Preview, bounds: &jueony_editor_native::PageRect| {
+            assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some(),
+                "rendered word must be independently selectable at {bounds:?}");
+        };
+        point(&mut preview, first);
+        let first_target = preview.capture_nested_table_read(workspace, thread).unwrap();
+        let first_address = first_target.address.clone();
+        assert_eq!(preview.read_nested_table_target(&first_target, workspace, thread), Ok("왼쪽"));
+        let first_review = preview.review_nested_word(first_target, workspace, thread, "가쪽").unwrap();
+        let first_description = first_review.description();
+        let approval = first_review.respond(true).unwrap();
+
+        point(&mut preview, second);
+        let second_target = preview.capture_nested_table_read(workspace, thread).unwrap();
+        let second_address = second_target.address.clone();
+        assert_eq!(first_address.path[0], second_address.path[0]);
+        assert_ne!(first_address.path[1].control, second_address.path[1].control,
+            "two painted words must resolve to different controls");
+        assert_eq!(preview.read_nested_table_target(&second_target, workspace, thread), Ok("왼쪽"));
+        let second_review = preview.review_nested_word(second_target, workspace, thread, "가쪽").unwrap();
+        assert_ne!(first_description, second_review.description());
+        assert_eq!(preview.apply_nested_word(approval, workspace, thread), Err(DocumentError::StaleVersion));
+
+        // Derive the protected address from the second control, even when hit testing refuses it.
+        let mut protected_address = second_address.clone();
+        protected_address.path[1].row = 1;
+        assert_eq!(preview.editor.nested_cell_text(original, &protected_address), Err(DocumentError::Unsupported));
+        let _ = preview.begin_text_drag(protected.x + protected.width / 2.0, protected.y + protected.height / 2.0);
+        assert!(preview.capture_nested_table_read(workspace, thread).is_err(),
+            "protected hit must not produce a new word proposal or reuse the previous selection");
+        assert_eq!(preview.version, original);
+        assert_eq!(std::fs::read(&source_path).unwrap(), bytes);
+
+        point(&mut preview, second);
+        let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+        let approved = preview.review_nested_word(target, workspace, thread, "가쪽").unwrap().respond(true).unwrap();
+        preview.apply_nested_word(approved, workspace, thread).unwrap();
+        assert_eq!(preview.version.revision, original.revision + 1);
+        let output = folder.path().join("approved.hwpx");
+        preview.save_new_file(output.clone()).unwrap();
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_file(output).unwrap();
+        assert_eq!(reopened.nested_cell_text(saved, &first_address), Ok("왼쪽"));
+        assert_eq!(reopened.nested_cell_text(saved, &second_address), Ok("가쪽"));
+        assert_eq!(reopened.nested_cell_text(saved, &protected_address), Err(DocumentError::Unsupported));
+        assert_eq!(std::fs::read(source_path).unwrap(), bytes);
+    }
+
+    #[test]
     fn n006_equal_words_in_distinct_parents_keep_approval_bound_in_both_formats() {
         use jueony_editor_native::{DocumentFormat, open};
 

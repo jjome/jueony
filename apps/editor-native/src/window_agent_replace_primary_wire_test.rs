@@ -17,6 +17,8 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
             141 => w!("2:상단"),
             142 => w!("1:다"),
             143 => w!("1:기존"),
+            144 => w!("1:다가"),
+            145 => w!("1:다가😀"),
             _ => w!("2:둘"),
         }))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
@@ -37,6 +39,16 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_replace_primary_release_menu() {
+    run_replace_primary_wire::<false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_replace_primary_between_fields() {
+    run_replace_primary_wire::<true>();
+}
+
+fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
     on_test_desktop("OpenAiReplacePrimaryRelease", |_| {
         use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -78,6 +90,8 @@ fn native_openai_replace_primary_release_menu() {
         let fields = source.open_document(include_bytes!("../tests/fixtures/n004-merged-sibling-field.hwpx")).unwrap();
         let field_owner = source.page_layout(fields, 0..1).unwrap().pages[0].merged_cells[0].table;
         let field_owner = CellParagraph { table: field_owner, ..primary };
+        let same = source.open_document(include_bytes!("../tests/fixtures/n004-between-fields-same.hwpx")).unwrap();
+        let different = source.open_document(include_bytes!("../tests/fixtures/n004-between-fields-different.hwpx")).unwrap();
         for (format, ext, sibling, merged, primary) in [
             (DocumentFormat::Hwp, "hwp", "plain", merged, primary),
             (DocumentFormat::Hwpx, "hwpx", "plain", merged, primary),
@@ -89,21 +103,40 @@ fn native_openai_replace_primary_release_menu() {
             (DocumentFormat::Hwpx, "hwpx", "field", fields, field_owner),
             (DocumentFormat::Hwp, "hwp", "tail", fields, field_owner),
             (DocumentFormat::Hwpx, "hwpx", "tail", fields, field_owner),
+            (DocumentFormat::Hwp, "hwp", "between-same", same, field_owner),
+            (DocumentFormat::Hwpx, "hwpx", "between-same", same, field_owner),
+            (DocumentFormat::Hwp, "hwp", "between-different", different, field_owner),
+            (DocumentFormat::Hwpx, "hwpx", "between-different", different, field_owner),
         ] {
-            let field_tail = sibling == "tail";
+            let between = sibling.starts_with("between-");
+            if between != ONLY_BETWEEN {
+                continue;
+            }
+            let field_tail = sibling == "tail" || between;
             let protected_sibling = sibling != "plain";
-            let original_text = if field_tail { "다" } else if protected_sibling { "상단" } else { "둘째" };
+            let original_text = if between { "다가" } else if field_tail { "다" }
+                else if protected_sibling { "상단" } else { "둘째" };
+            let protected_suffix = match sibling {
+                "between-same" => "😀기존나다",
+                "between-different" => "😀가상나다",
+                _ => "",
+            };
             let original = source.encode_document(merged, format).unwrap();
             let readback = source.open_document(&original).unwrap();
             let original_layout = source.page_layout(readback, 0..1).unwrap();
             let target = CellParagraph { paragraph: 1, ..primary };
-            let original_shapes = source.merged_primary_paragraph_shape_ids(readback, target).unwrap();
+            let original_shapes = if between { None } else {
+                Some(source.merged_primary_paragraph_shape_ids(readback, target).unwrap())
+            };
             let blank = source.open_document(&original).unwrap();
             let blank_bytes = if protected_sibling { Vec::new() } else {
                 let blank = source.replace_merged_primary_paragraph(blank, target, original_text, "").unwrap();
                 source.encode_document(blank, format).unwrap()
             };
-            let scenarios: &[&str] = if field_tail {
+            let scenarios: &[&str] = if between {
+                &["field-range", "right-boundary", "address", "slot", "length", "utf16", "decline",
+                    "stale-selection", "late-tsf", "late-lock", "stale-source", "apply"]
+            } else if field_tail {
                 &["field-range", "address", "slot", "length", "utf16", "decline", "late-tab", "late-tsf",
                     "late-lock", "stale-source", "apply"]
             } else if matches!(sibling, "number" | "field") {
@@ -129,11 +162,12 @@ fn native_openai_replace_primary_release_menu() {
                     assert!(state.preview.borrow().capture_agent_replace_primary(0, 0.."가😀".len()).is_err());
                 }
                 let before = state.preview.borrow().document_version();
-                let timer_id = if scenario == "field-range" { 143 } else if field_tail { 142 }
+                let timer_id = if scenario == "field-range" { 143 } else if scenario == "right-boundary" { 145 }
+                    else if between { 144 } else if field_tail { 142 }
                     else if protected_sibling { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
                 let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
-                if matches!(scenario, "policy" | "blank-nonempty" | "field-range") {
+                if matches!(scenario, "policy" | "blank-nonempty" | "field-range" | "right-boundary") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
@@ -154,8 +188,11 @@ fn native_openai_replace_primary_release_menu() {
                 }
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
                 let replacement = match scenario {
+                    "length" if between => "한",
+                    "utf16" if between => "😀가",
                     "length" => "두자",
                     "utf16" => "😀",
+                    _ if between => "마바",
                     _ if field_tail => "마",
                     "decline" => "첫\u{202E}ABC🙂",
                     "short" => "새",
@@ -186,7 +223,7 @@ fn native_openai_replace_primary_release_menu() {
                 }
                 if sibling == "field" || field_tail {
                     let wire = payload.to_string();
-                    for private in ["신청자", "기존", "가😀", "상단", "Clickhere", "field_id"] {
+                    for private in ["신청자", "기존", "합성둘째", "가상", "가😀", "상단", "Clickhere", "field_id"] {
                         assert!(!wire.contains(private));
                     }
                 }
@@ -217,7 +254,8 @@ fn native_openai_replace_primary_release_menu() {
                 let [_, old, new] = OBSERVED.take().unwrap();
                 let end = if reentry { 0 } else { 6 };
                 let location = if field_tail {
-                    format!("1쪽 · 1행 1열 · 병합 주 셀 1번째 문단 · UTF-8 {}–{}", "가😀기존나".len(), "가😀기존나다".len())
+                    let start = "가😀기존나".len();
+                    format!("1쪽 · 1행 1열 · 병합 주 셀 1번째 문단 · UTF-8 {start}–{}", start + original_text.len())
                 } else {
                     format!("1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–{end}")
                 };
@@ -280,8 +318,10 @@ fn native_openai_replace_primary_release_menu() {
                         let output = scratch.path().join(format!("{scenario}-{phase}-{sibling}.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let version = reopened.open_file(output).unwrap();
-                        assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(if field_tail { "상단" } else { expected }));
-                        assert_eq!(reopened.merged_primary_paragraph_shape_ids(version, target), Ok(original_shapes));
+                        if let Some(original_shapes) = original_shapes {
+                            assert_eq!(reopened.merged_primary_paragraph(version, target), Ok(if field_tail { "상단" } else { expected }));
+                            assert_eq!(reopened.merged_primary_paragraph_shape_ids(version, target), Ok(original_shapes));
+                        }
                         if protected_sibling {
                             assert!(reopened.merged_primary_paragraph(version, primary).is_err());
                             assert_eq!(reopened.cell_paragraph(version, CellParagraph { row: 1, ..primary }), Ok("뒤🦀"));
@@ -292,13 +332,14 @@ fn native_openai_replace_primary_release_menu() {
                         let mut layout = reopened.page_layout(version, 0..1).unwrap();
                         let mut baseline = original_layout.clone();
                         let original_runs = &mut baseline.pages[0].text;
-                        let original_run_text = if field_tail { "가😀기존나다" } else { original_text };
+                        let original_run_text = if field_tail { format!("가😀기존나{original_text}{protected_suffix}") }
+                            else { original_text.to_owned() };
                         let run_index = original_runs.iter().position(|run| run.text == original_run_text).unwrap();
                         if expected.is_empty() {
                             original_runs.remove(run_index);
                         } else {
                             let original_run = &original_runs[run_index];
-                            let edited_text = if field_tail { format!("가😀기존나{expected}") } else { expected.to_owned() };
+                            let edited_text = if field_tail { format!("가😀기존나{expected}{protected_suffix}") } else { expected.to_owned() };
                             let edited = layout.pages[0].text.iter_mut().find(|run| run.text == edited_text).unwrap();
                             edited.text.clone_from(&original_run.text);
                             edited.bounds.width = original_run.bounds.width;
@@ -308,7 +349,13 @@ fn native_openai_replace_primary_release_menu() {
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(undone));
-                    if protected_sibling && !field_tail {
+                    if between {
+                        menu(owner, MenuCommand::Redo);
+                        let output = scratch.path().join(format!("{sibling}-redo.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let version = reopened.open_file(output).unwrap();
+                        assert!(reopened.find_merged_primary_field_tail(version, primary, replacement).is_ok());
+                    } else if protected_sibling && !field_tail {
                         menu(owner, MenuCommand::Redo);
                         let output = scratch.path().join(format!("{sibling}-redo.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();

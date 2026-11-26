@@ -2667,6 +2667,8 @@ mod tests {
         let host = Paragraph { section: 0, index: 0 };
         let body = Paragraph { index: 1, ..host };
         assert_eq!(reader.paragraph_style(original, body), Ok(body_style));
+        assert_eq!(reader.paragraph(original, body), Ok("독립 본문"), "input fixture, before any menu command");
+        assert_eq!(reader.paragraph(original, host), Ok(host_text), "input fixture, before any menu command");
         let before_endnote = matches!(story, G038Story::Endnote).then(|| {
             let notes = reader.body_notes(original, host).unwrap();
             let [address] = notes.as_slice() else { panic!("fixture must have one direct endnote") };

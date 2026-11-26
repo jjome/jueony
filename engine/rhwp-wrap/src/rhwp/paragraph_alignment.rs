@@ -1947,6 +1947,9 @@ mod tests {
             let input = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&input).unwrap();
             let (target, _) = reopened.inner.style_order_flat_cell_owner().unwrap();
+            let body = BodyParagraph { paragraph: 1, ..BODY };
+            assert_eq!(reopened.paragraph_text(body), Ok("독립 본문"));
+            assert_eq!(reopened.body_paragraph_style(body), Ok(body_style));
             assert_eq!(reopened.move_paragraph_style(cell_style, body_style), Ok(true));
             let section = &mut seed.inner.core.document_mut().sections[0];
             let Control::Table(table) = &mut section.paragraphs[target.table.anchor.paragraph]
@@ -1979,12 +1982,13 @@ mod tests {
             .find(|(index, _)| *index != usize::from(inherited_char)).unwrap().0 as u32;
         seed.set_next_paragraph_style(first, second).unwrap();
         seed.set_next_paragraph_style(second, first).unwrap();
-        seed.inner.core.split_paragraph_native(0, 0, 0, None).unwrap();
-        seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         seed.apply(DocumentEdit::InsertTable {
             at: TextPosition { paragraph: BODY, byte: 0 }, rows: 1, columns: 1,
         }).unwrap();
         let core = &mut seed.inner.core;
+        // Table insertion already splits off a trailing body paragraph.
+        assert_eq!(core.document().sections[0].paragraphs.len(), 2);
+        core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         let control = core.document().sections[0].paragraphs[0].controls.iter()
             .position(|node| matches!(node, Control::Table(_))).unwrap();
         core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "셀🙂직접 서식").unwrap();
@@ -2005,6 +2009,9 @@ mod tests {
         use crate::open_document;
         let (canonical, cell_style, body_style) = g038_flat_cell_fixture();
         let mut doc = open_document(&canonical.encode(format).unwrap()).unwrap();
+        let body = BodyParagraph { paragraph: 1, ..BODY };
+        assert_eq!(doc.paragraph_text(body), Ok("독립 본문"));
+        assert_eq!(doc.body_paragraph_style(body), Ok(body_style));
         let (target, id) = doc.inner.style_order_flat_cell_owner().unwrap();
         assert_eq!(id, cell_style);
         let initial = super::super::resolve_cell_paragraph(&doc.inner.core, target).unwrap();
@@ -2020,7 +2027,8 @@ mod tests {
         let cell = super::super::resolve_cell_paragraph(&reopened.inner.core, target).unwrap();
         assert_eq!(cell.paragraph.text, "셀🙂직접 서식");
         assert_eq!(cell.paragraph.char_shapes[0].char_shape_id, direct);
-        assert_eq!(reopened.body_paragraph_style(BodyParagraph { paragraph: 1, ..BODY }), Ok(cell_style));
+        assert_eq!(reopened.paragraph_text(body), Ok("독립 본문"));
+        assert_eq!(reopened.body_paragraph_style(body), Ok(cell_style));
         assert_eq!(reopened.next_paragraph_style(cell_style), Ok(Some(body_style)));
         assert_eq!(reopened.next_paragraph_style(body_style), Ok(Some(cell_style)));
         assert_eq!(reopened.inner.layout(crate::PageRange(0..1)).unwrap(), layout);

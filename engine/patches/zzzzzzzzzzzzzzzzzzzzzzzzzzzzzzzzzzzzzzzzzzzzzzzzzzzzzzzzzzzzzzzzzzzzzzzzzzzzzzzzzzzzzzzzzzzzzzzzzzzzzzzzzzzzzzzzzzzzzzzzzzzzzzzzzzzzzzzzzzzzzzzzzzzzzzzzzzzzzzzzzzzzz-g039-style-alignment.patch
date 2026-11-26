@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/style_references.rs b/src/document_core/commands/style_references.rs
-index 18b706d12..ec0ec86d7 100644
+index 18b706d12..f23c2d14e 100644
 --- a/src/document_core/commands/style_references.rs
 +++ b/src/document_core/commands/style_references.rs
-@@ -83,6 +83,75 @@ fn shape(object: &mut ShapeObject, mapping: &StyleRemap) {
+@@ -83,6 +83,72 @@ fn shape(object: &mut ShapeObject, mapping: &StyleRemap) {
      }
  }
  impl DocumentCore {
@@ -58,16 +58,13 @@ index 18b706d12..ec0ec86d7 100644
 +        resources.styles[usize::from(id)].raw_data = None;
 +        resources.raw_stream_dirty = true;
 +        for index in owners {
-+            let stored = self.document.sections[0].paragraphs[index].line_segs.clone();
-+            self.document.sections[0].paragraphs[index].para_shape_id = replacement;
-+            self.reflow_body_paragraph(0, index);
-+            let lines = &mut self.document.sections[0].paragraphs[index].line_segs;
-+            if lines.len() == stored.len()
-+                && lines.iter().zip(&stored).all(|(new, old)| new.text_start == old.text_start)
-+            {
-+                for (new, old) in lines.iter_mut().zip(&stored) {
-+                    new.vertical_pos = old.vertical_pos;
-+                }
++            let paragraph = &mut self.document.sections[0].paragraphs[index];
++            paragraph.para_shape_id = replacement;
++            // Alignment changes the placement of runs within a line. Existing
++            // stored rows fix line boundaries and page-relative coordinates.
++            // Preserve the rows and their provenance for both serializers.
++            if paragraph.line_segs.is_empty() {
++                self.reflow_body_paragraph(0, index);
 +            }
 +        }
 +        self.document.sections[0].raw_stream = None;

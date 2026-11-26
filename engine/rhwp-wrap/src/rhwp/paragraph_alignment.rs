@@ -876,16 +876,10 @@ impl EngineDocument {
             for index in owners {
                 let old = &mut expected.paragraphs[index];
                 let new = &actual.sections[0].paragraphs[index];
-                if old.line_segs.len() != new.line_segs.len()
-                    || old.line_segs.iter().zip(&new.line_segs).any(|(a, b)| {
-                        (a.text_start, a.vertical_pos, a.line_height) !=
-                        (b.text_start, b.vertical_pos, b.line_height)
-                    })
-                {
+                if old.line_segs != new.line_segs {
                     return Err(EditDocumentError::EditFailed);
                 }
                 old.para_shape_id = replacement;
-                old.line_segs.clone_from(&new.line_segs);
             }
             if document_resource_state(actual) != expected_resources
                 || section_model_digest(&copy_section_model(&actual.sections[0])) != section_model_digest(&expected)
@@ -2251,7 +2245,80 @@ mod tests {
         exercise_g039_plain_style_alignment(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g039_plain_style_alignment(format: DocumentFormat) {
+    #[test]
+    fn g039_plain_style_alignment_stored_rows_hwp() {
+        exercise_g039_stored_rows(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g039_plain_style_alignment_stored_rows_hwpx() {
+        exercise_g039_stored_rows(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_g039_stored_rows(format: DocumentFormat) {
+        let (mut seed, style, shared) = g039_style_fixture();
+        let second = BodyParagraph { paragraph: 1, ..BODY };
+        let third = BodyParagraph { paragraph: 2, ..BODY };
+        let mut setup = seed.section_page_setup(0).unwrap();
+        setup.margins.left.0 += 1000;
+        assert_eq!(seed.set_section_page_setup(0, setup), Ok(true));
+        // Author the synthetic fixture's generated geometry as stored rows. The
+        // HWPX writer deliberately omits rows flagged as runtime-only reflow.
+        for paragraph in &mut seed.core.document_mut().sections[0].paragraphs {
+            for row in &mut paragraph.line_segs {
+                row.tag &= !::rhwp::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
+            }
+        }
+
+        let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+        let inherited = &doc.core.document().sections[0].paragraphs[0];
+        assert!(!inherited.line_segs.is_empty(), "{format:?}: expected saved rows");
+        let rows = |doc: &EngineDocument| doc.core.document().sections[0].paragraphs[0]
+            .line_segs.iter().map(|row| (row.text_start, row.vertical_pos, row.line_height))
+            .collect::<Vec<_>>();
+        let other_paragraphs = |doc: &EngineDocument| {
+            let paragraphs = &doc.core.document().sections[0].paragraphs;
+            [record_digest(&paragraphs[1]), record_digest(&paragraphs[2])]
+        };
+        let original_rows = rows(&doc);
+        let original_others = other_paragraphs(&doc);
+        let original_pages = doc.core.page_count();
+        let position = crate::TextPosition { paragraph: BODY, byte: 0 };
+        let original_caret = doc.caret_rect(position).unwrap();
+        let (shape, original_alignment) = doc.plain_body_style_alignment(style).unwrap();
+        let requested = if original_alignment == ParagraphAlignment::Center {
+            ParagraphAlignment::Left
+        } else {
+            ParagraphAlignment::Center
+        };
+        let initial = doc.encode(format).unwrap();
+        let checkpoint = doc.checkpoint().unwrap();
+
+        assert_eq!(doc.set_plain_body_style_alignment(style, shape, requested), Ok(true));
+        assert_eq!(doc.body_paragraph_alignment(BODY), Ok(requested));
+        assert_eq!(rows(&doc), original_rows);
+        assert_eq!(other_paragraphs(&doc), original_others);
+        let saved = doc.encode(format).unwrap();
+        let reopened = EngineDocument::open(&saved).unwrap();
+        assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(requested));
+        assert_eq!(reopened.body_paragraph_alignment(second), Ok(ParagraphAlignment::Right));
+        assert_eq!(reopened.body_paragraph_alignment(third), Ok(original_alignment));
+        assert_eq!(reopened.body_paragraph_style(BODY), Ok(style));
+        assert_eq!(reopened.body_paragraph_style(second), Ok(style));
+        assert_eq!(reopened.body_paragraph_style(third), Ok(shared));
+        assert_eq!(reopened.plain_body_style_alignment(shared), Ok((shape, original_alignment)));
+        assert_eq!(rows(&reopened), original_rows);
+        assert_eq!(reopened.core.page_count(), original_pages);
+        let caret = reopened.caret_rect(position).unwrap();
+        assert!((caret.x - original_caret.x).abs() > 1.0);
+        assert_eq!((caret.page_index, caret.y, caret.height),
+            (original_caret.page_index, original_caret.y, original_caret.height));
+        assert_eq!(reopened.section_page_setup(0), Ok(setup));
+        doc.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(doc.encode(format).unwrap(), initial);
+    }
+
+    fn g039_style_fixture() -> (EngineDocument, u8, u8) {
         let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
         seed.core.insert_text_native(0, 0, 0, "첫째둘째셋째").unwrap();
         seed.core.split_paragraph_native(0, 0, 2, None).unwrap();
@@ -2267,6 +2334,13 @@ mod tests {
         seed.set_body_paragraph_alignment(second, ParagraphAlignment::Right).unwrap();
         // G038's shared style-owner check uses the same canonical starting point.
         let seed = EngineDocument::open(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, style, shared)
+    }
+
+    fn exercise_g039_plain_style_alignment(format: DocumentFormat) {
+        let (seed, style, shared) = g039_style_fixture();
+        let second = BodyParagraph { paragraph: 1, ..BODY };
+        let third = BodyParagraph { paragraph: 2, ..BODY };
         {
             let bytes = seed.encode(format).unwrap();
             let mut doc = EngineDocument::open(&bytes).unwrap();

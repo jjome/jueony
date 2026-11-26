@@ -804,6 +804,56 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "R08 known stale drag reproduction; run explicitly on a synthetic profile"]
+    fn native_chat_pane_width_stale_drag_reproduction() {
+        window_tabs_test::on_test_desktop("R08StaleDrag", |desktop| {
+            use windows::Win32::Foundation::HANDLE;
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as _)) }.as_bool());
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(root.to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+            let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            WorkspaceStore::open(&workspaces).unwrap()
+                .apply(WorkspaceCommand::CreateWorkspace { name: "합성 너비 검사" }).unwrap();
+            let path = profile.ensure().unwrap().join(WIDTH_FILE);
+            std::fs::write(&path, b"360\n").unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.load_view_profile(profile);
+            resize(owner, 1050);
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetActiveWindow(owner);
+                let _ = SetFocus(Some(owner));
+            }
+            menu(owner);
+            let splitter = state.chat_pane.controls.get().unwrap().splitter;
+            let send = |message, x: i16| unsafe {
+                SendMessageW(splitter, message, Some(WPARAM(1)), Some(LPARAM(x as u16 as isize)));
+            };
+            send(WM_LBUTTONDOWN, 12);
+            assert_eq!(unsafe { GetCapture() }, splitter);
+            send(WM_MOUSEMOVE, 12 - scale(70, dpi(owner)) as i16);
+            assert!(state.chat_pane.width.get() > 360);
+            let mut stage = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+            stage.write_all(b"310\n").unwrap();
+            stage.as_file().sync_all().unwrap();
+            stage.persist(&path).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"310\n");
+
+            send(WM_LBUTTONUP, 12);
+            let local = state.chat_pane.width.get();
+            let saved = std::fs::read_to_string(&path).unwrap();
+            assert!(local > 360);
+            println!("R08 HWND: peer width 310, delayed local release {local}, durable width {}", saved.trim());
+            assert_eq!(saved, "310\n", "a stale mouse capture replaced a newer durable width");
+        });
+    }
+
+    #[test]
     fn native_chat_pane_width_keyboard_mouse_and_restart() {
         window_tabs_test::on_worker_desktop(CASE, || {
             let scratch = tempfile::tempdir().unwrap();

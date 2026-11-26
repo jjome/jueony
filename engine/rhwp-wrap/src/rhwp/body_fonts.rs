@@ -286,7 +286,26 @@ mod tests {
 
     #[test]
     fn g113_single_hwpx_slot_transfer_is_checkpointed_and_hwp_is_rejected() {
-        use super::font_table_state;
+        use std::{fs, io::Write, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+        use super::{bytes_digest, document_resource_state, font_table_state, section_model_digest};
+
+        struct OriginalFile(PathBuf);
+        impl OriginalFile {
+            fn new(ext: &str, bytes: &[u8]) -> Self {
+                let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+                let path = std::env::temp_dir().join(format!("g113-{}-{nonce}.{ext}", std::process::id()));
+                let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
+                let result = Self(path);
+                file.write_all(bytes).unwrap();
+                result
+            }
+
+            fn read(&self) -> Vec<u8> { fs::read(&self.0).unwrap() }
+        }
+
+        impl Drop for OriginalFile {
+            fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+        }
 
         let mut seed = new_document(NewDocument::default()).unwrap();
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -300,14 +319,41 @@ mod tests {
         let name = "G113 Single Slot Synthetic";
         assert!(seed.inner.core.find_or_create_font_id_native(name) >= 0);
         let donor_bytes = seed.encode(DocumentFormat::Hwpx).unwrap();
-        let donor = open_document(&donor_bytes).unwrap();
+        let donor_file = OriginalFile::new("hwpx", &donor_bytes);
+        let donor = open_document(&donor_file.read()).unwrap();
         let ids = std::array::from_fn(|slot| {
             donor.font_declarations(slot).unwrap().into_iter().find(|(_, face)| face == name).unwrap().0
         });
 
         seed.inner.core.document_mut().doc_info.font_faces[6].pop().unwrap();
         let target_bytes = seed.encode(DocumentFormat::Hwpx).unwrap();
-        let mut target = open_document(&target_bytes).unwrap();
+        let target_file = OriginalFile::new("hwpx", &target_bytes);
+        let mut target = open_document(&target_file.read()).unwrap();
+        let capture = |document: &crate::Document, format| {
+            let model = document.inner.core.document();
+            let info = &model.doc_info;
+            (
+                document.encode(format).unwrap(),
+                document_resource_state(model),
+                font_table_state(&info.font_faces),
+                info.raw_stream.as_deref().map(bytes_digest),
+                info.raw_provenance.clone(),
+                model.sections.iter().map(|section| (
+                    section_model_digest(section),
+                    section.raw_stream.as_deref().map(bytes_digest),
+                    section.raw_provenance.clone(),
+                )).collect::<Vec<_>>(),
+                document.body_font_ids_at(at(0)).unwrap(),
+                document.body_font_ids_at(at(end)).unwrap(),
+                document.paragraph_text(paragraph).unwrap().to_owned(),
+            )
+        };
+        let untouched = capture(&target, DocumentFormat::Hwpx);
+        let untouched_control = open_document(&target_file.read()).unwrap();
+        assert!(untouched_control.encode(DocumentFormat::Hwpx).unwrap() == untouched.0,
+            "independent untouched opens produce different serializations");
+        println!("untouched HWPX open/encode matches external bytes: {}", untouched.0 == target_bytes);
+        let donor_before = capture(&donor, DocumentFormat::Hwpx);
         let old_faces = font_table_state(&target.inner.core.document().doc_info.font_faces);
         let original_refs = target.body_font_ids_at(at(0)).unwrap();
         let expected_id = u16::try_from(old_faces[6].len()).unwrap();
@@ -315,7 +361,9 @@ mod tests {
             TextRange { paragraph, bytes: 1..end }, &donor.inner, ids,
         ).is_err());
         assert_eq!(font_table_state(&target.inner.core.document().doc_info.font_faces), old_faces);
-        assert_eq!(target.encode(DocumentFormat::Hwpx).unwrap(), target_bytes);
+        assert!(capture(&target, DocumentFormat::Hwpx) == untouched, "rejected UTF-8 range changed the opened target");
+        assert!(target_file.read() == target_bytes, "rejected UTF-8 range changed the stored original");
+        let before_edit = capture(&target, DocumentFormat::Hwpx);
         let checkpoint = target.checkpoint().unwrap();
         assert!(target.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids).unwrap().changed);
         let after_faces = font_table_state(&target.inner.core.document().doc_info.font_faces);
@@ -330,34 +378,40 @@ mod tests {
         assert_eq!(reopened.body_font_ids_at(at(end)).unwrap(), original_refs);
         assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
         assert_eq!(font_table_state(&reopened.inner.core.document().doc_info.font_faces), after_faces);
-        assert_eq!(donor.encode(DocumentFormat::Hwpx).unwrap(), donor_bytes);
+        assert!(capture(&donor, DocumentFormat::Hwpx) == donor_before, "donor state changed");
+        assert!(donor_file.read() == donor_bytes, "donor source file changed");
         target.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(font_table_state(&target.inner.core.document().doc_info.font_faces), old_faces);
         assert_eq!(target.body_font_ids_at(at(0)).unwrap(), original_refs);
-        assert_eq!(target.encode(DocumentFormat::Hwpx).unwrap(), target_bytes);
+        assert!(capture(&target, DocumentFormat::Hwpx) == before_edit, "checkpoint did not restore the pre-edit target");
+        assert!(target_file.read() == target_bytes, "edit or checkpoint changed the stored original");
 
         let hwp_bytes = seed.encode(DocumentFormat::Hwp).unwrap();
-        let mut hwp = open_document(&hwp_bytes).unwrap();
+        let hwp_file = OriginalFile::new("hwp", &hwp_bytes);
+        let mut hwp = open_document(&hwp_file.read()).unwrap();
+        let before_hwp = capture(&hwp, DocumentFormat::Hwp);
         assert!(matches!(hwp.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
             Err(EditDocumentError::UnsupportedContent)));
-        assert_eq!(hwp.encode(DocumentFormat::Hwp).unwrap(), hwp_bytes);
+        assert!(capture(&hwp, DocumentFormat::Hwp) == before_hwp, "HWP rejection changed the opened target");
+        assert!(hwp_file.read() == hwp_bytes, "HWP rejection changed the stored original");
 
         let mut two_missing = open_document(&target_bytes).unwrap();
         two_missing.inner.core.document_mut().doc_info.font_faces[5].pop().unwrap();
-        let before_two_missing = two_missing.encode(DocumentFormat::Hwpx).unwrap();
+        let before_two_missing = capture(&two_missing, DocumentFormat::Hwpx);
         assert!(matches!(two_missing.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
             Err(EditDocumentError::UnsupportedContent)));
-        assert_eq!(two_missing.encode(DocumentFormat::Hwpx).unwrap(), before_two_missing);
+        assert!(capture(&two_missing, DocumentFormat::Hwpx) == before_two_missing, "two-slot rejection changed the opened target");
 
         let mut collision = open_document(&target_bytes).unwrap();
         collision.inner.core.document_mut().doc_info.font_faces[6].push(::rhwp::model::style::Font {
             name: name.into(), hwpx_type_origin: Some(FontTypeOrigin::Representative),
             ..Default::default()
         });
-        let before_collision = collision.encode(DocumentFormat::Hwpx).unwrap();
+        let before_collision = capture(&collision, DocumentFormat::Hwpx);
         assert!(matches!(collision.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
             Err(EditDocumentError::UnsupportedContent)));
-        assert_eq!(collision.encode(DocumentFormat::Hwpx).unwrap(), before_collision);
+        assert!(capture(&collision, DocumentFormat::Hwpx) == before_collision, "same-name REP rejection changed the opened target");
+        assert!(target_file.read() == target_bytes && donor_file.read() == donor_bytes);
     }
 
     #[test]

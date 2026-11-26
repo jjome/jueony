@@ -624,7 +624,11 @@ impl EngineDocument {
             return Ok(false);
         }
 
-        self.check_plain_style_references()?;
+        let header = match self.check_plain_style_references() {
+            Ok(()) => None,
+            Err(EditDocumentError::UnsupportedContent) => Some(self.checked_style_order_header()?),
+            Err(error) => return Err(error),
+        };
         let unsupported = EditDocumentError::UnsupportedContent;
 
         let mut order: Vec<_> = (0..count).collect();
@@ -642,19 +646,30 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = None;
+                style.raw_data = if header.is_some() && self.opened_format == Some(crate::DocumentFormat::Hwp) {
+                    Some(serialize_style(style))
+                } else {
+                    None
+                };
             }
         }
         planned.doc_info.raw_stream_dirty = true;
 
         for section in &mut planned.sections {
-            if section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
+            let header_changes = header.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
+            if header_changes || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
                 let model = copy_section_model(section);
                 if !raw_section_can_rebuild(section, &model) {
                     return Err(unsupported);
                 }
                 for paragraph in &mut section.paragraphs {
                     paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
+                }
+                if let Some((address, id)) = header {
+                    let Control::Header(story) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control] else {
+                        return Err(unsupported);
+                    };
+                    story.paragraphs[0].style_id = new_ids[usize::from(id)];
                 }
                 section.raw_stream = None;
                 section.raw_provenance = None;
@@ -663,6 +678,32 @@ impl EngineDocument {
 
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
+        if header.is_some() {
+            let failed = EditDocumentError::EditFailed;
+            let format = self.opened_format.ok_or(unsupported)?;
+            let before = self.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+            staged.inner.core.set_document(planned.clone());
+            let reopened = crate::open_document(&staged.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
+            let mut expected_readback = expected_sections.clone();
+            if format == crate::DocumentFormat::Hwp && expected_readback[0].1.is_none() {
+                use ::rhwp::model::raw_provenance::SectionSeal;
+                use ::rhwp::serializer::body_text::serialize_section;
+                // Verify the exact bytes and seal the reader must attach to
+                // the changed section; keep the live cache comparison intact.
+                let raw = bytes_digest(&serialize_section(&planned.sections[0]));
+                let model = expected_readback[0].0;
+                expected_readback[0] = (model, Some(raw), Some(SectionSeal { model_digest: model, raw_digest: raw }));
+            }
+            for (candidate, sections) in [(&staged.inner, &expected_sections), (&reopened.inner, &expected_readback)] {
+                if document_resource_state(candidate.core.document()) != expected_resources
+                    || other_section_state(candidate.core.document(), usize::MAX) != *sections
+                    || candidate.layout(crate::PageRange(0..1)).map_err(|_| failed)? != before
+                {
+                    return Err(failed);
+                }
+            }
+        }
         self.atomic_edit(move |core| {
             core.set_document(planned);
             let actual = core.document();

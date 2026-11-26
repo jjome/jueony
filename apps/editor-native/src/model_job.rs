@@ -13,6 +13,16 @@ use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+type LocalOfflineReply = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static LOCAL_OFFLINE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static LOCAL_OFFLINE_REPLY: std::cell::RefCell<Option<LocalOfflineReply>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) type BodyDraftGeneration = (jueony_editor_native::workspaces::WorkspaceId, jueony_editor_native::workspaces::ThreadId, u64);
 pub(crate) type BodyDraftContext = (BodyDraftGeneration, Option<crate::document_tabs::DocumentTabId>, jueony_editor_native::DocumentVersion);
 
@@ -616,8 +626,19 @@ impl ModelJob {
             policy_path.as_deref().map(std::path::Path::new), &request, false, references.is_some(),
         ).map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()))?;
         let selection = selection.clone();
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let offline_reply = LOCAL_OFFLINE_REPLY.take();
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let offline_only = LOCAL_OFFLINE_ONLY.get();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if let Some(reply) = offline_reply {
+                return OpenAiCompatibleLoopback::generate_offline_fixture(request, references, cancellation,
+                    REQUEST_TIMEOUT, reply).map(ModelOutput::Text);
+            }
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if offline_only { return Err(ModelFailure::InvalidResponse); }
             OpenAiCompatibleLoopback::generate(request, references, cancellation, REQUEST_TIMEOUT)
                 .map(ModelOutput::Text)
         })

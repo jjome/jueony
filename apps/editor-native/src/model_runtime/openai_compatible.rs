@@ -18,6 +18,30 @@ impl OpenAiCompatibleLoopback {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
+        let selection = request.selection;
+        Self::generate_using(request, references, cancellation, timeout,
+            |body, budget| post_loopback_json(selection, body, budget))
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[doc(hidden)]
+    pub fn generate_offline_fixture(
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        cancellation: &Cancellation,
+        timeout: Duration,
+        reply: impl FnOnce(Vec<u8>) -> Vec<u8>,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        Self::generate_using(request, references, cancellation, timeout, |body, _| Ok(reply(body)))
+    }
+
+    fn generate_using(
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        cancellation: &Cancellation,
+        timeout: Duration,
+        send: impl FnOnce(Vec<u8>, &RequestBudget<'_>) -> Result<Vec<u8>, ModelFailure>,
+    ) -> Result<GenerationOutcome, ModelFailure> {
         let provider = request.selection.provider();
         if !matches!(provider, ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err(ModelFailure::InvalidModel);
@@ -31,7 +55,7 @@ impl OpenAiCompatibleLoopback {
             "messages": [{ "role": "user", "content": request.user_message_content(references)? }],
         });
         let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_loopback_json(request.selection, body, &budget)?;
+        let response = send(body, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })

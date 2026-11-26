@@ -628,14 +628,21 @@ impl EngineDocument {
         enum Story {
             HeaderFooter(crate::HeaderFooterAddress),
             Footnote(crate::BodyNoteAddress, crate::TextPosition),
+            Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
         }
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
             Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
                 Ok((address, id)) => Some((Story::HeaderFooter(address), id)),
                 Err(EditDocumentError::UnsupportedContent) => {
-                    let (address, marker, id) = self.checked_style_order_footnote()?;
-                    Some((Story::Footnote(address, marker), id))
+                    match self.checked_style_order_footnote() {
+                        Ok((address, marker, id)) => Some((Story::Footnote(address, marker), id)),
+                        Err(EditDocumentError::UnsupportedContent) => {
+                            let (address, marker, id, page, virtual_index) = self.checked_style_order_endnote()?;
+                            Some((Story::Endnote(address, marker, page, virtual_index), id))
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
                 Err(error) => return Err(error),
             },
@@ -690,6 +697,10 @@ impl EngineDocument {
                             Control::Footnote(note) => &mut note.paragraphs[0],
                             _ => return Err(unsupported),
                         },
+                        Story::Endnote(address, ..) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
+                            Control::Endnote(note) => &mut note.paragraphs[0],
+                            _ => return Err(unsupported),
+                        },
                     };
                     target.style_id = new_ids[usize::from(id)];
                 }
@@ -703,7 +714,8 @@ impl EngineDocument {
         if let Some((owner, id)) = story {
             let failed = EditDocumentError::EditFailed;
             let format = self.opened_format.ok_or(unsupported)?;
-            let before = self.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let pages = 0..self.core.page_count();
+            let before = self.layout(crate::PageRange(pages.clone())).map_err(|_| failed)?;
             let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
             staged.inner.core.set_document(planned.clone());
             let reopened = crate::open_document(&staged.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
@@ -720,7 +732,7 @@ impl EngineDocument {
             for (candidate, sections) in [(&staged.inner, &expected_sections), (&reopened.inner, &expected_readback)] {
                 if document_resource_state(candidate.core.document()) != expected_resources
                     || other_section_state(candidate.core.document(), usize::MAX) != *sections
-                    || candidate.layout(crate::PageRange(0..1)).map_err(|_| failed)? != before
+                    || candidate.layout(crate::PageRange(pages.clone())).map_err(|_| failed)? != before
                 {
                     return Err(failed);
                 }
@@ -733,6 +745,13 @@ impl EngineDocument {
                     Story::Footnote(address, marker) => {
                         if candidate.style_order_footnote_owner().map_err(|_| failed)?
                             != (address, marker, new_ids[usize::from(id)])
+                        {
+                            return Err(failed);
+                        }
+                    }
+                    Story::Endnote(address, marker, page, virtual_index) => {
+                        if candidate.style_order_endnote_owner().map_err(|_| failed)?
+                            != (address, marker, new_ids[usize::from(id)], page, virtual_index)
                         {
                             return Err(failed);
                         }

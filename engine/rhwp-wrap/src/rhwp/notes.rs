@@ -34,6 +34,40 @@ impl EngineDocument {
         Ok((address, marker, id))
     }
 
+    pub(crate) fn checked_style_order_endnote(&self) -> Result<(BodyNoteAddress, TextPosition, u8, u32, u64), EditDocumentError> {
+        let info = self.style_order_endnote_owner()?;
+        self.checked_direct_note_style(info.0, info.1, info.2)?;
+        Ok(info)
+    }
+
+    pub(crate) fn style_order_endnote_owner(&self) -> Result<(BodyNoteAddress, TextPosition, u8, u32, u64), EditDocumentError> {
+        let [section] = self.core.document().sections.as_slice() else { return Err(UNSUPPORTED); };
+        let mut candidates = section.paragraphs.iter().enumerate().flat_map(|(paragraph, owner)| {
+            owner.controls.iter().enumerate().filter_map(move |(control, node)| {
+                matches!(node, Control::Endnote(_)).then_some(BodyNoteAddress {
+                    anchor: BodyParagraph { section: 0, paragraph }, control, paragraph: 0, kind: BodyNoteKind::Endnote,
+                })
+            })
+        });
+        let address = candidates.next().ok_or(UNSUPPORTED)?;
+        if candidates.next().is_some() { return Err(UNSUPPORTED); }
+        let marker = self.body_note_return_position(address).map_err(|_| UNSUPPORTED)?;
+        let style = note_paragraph(&self.core, address).map_err(|_| UNSUPPORTED)?.style_id;
+        // Native pagination resolves the original direct body control; a text
+        // match or a virtual index alone does not establish ownership.
+        let raw = self.core.get_note_edit_info_native(0, address.anchor.paragraph, address.control).map_err(|_| UNSUPPORTED)?;
+        let owner: serde_json::Value = serde_json::from_str(&raw).map_err(|_| UNSUPPORTED)?;
+        let page = owner["pageNum"].as_u64().and_then(|page| u32::try_from(page).ok()).ok_or(UNSUPPORTED)?;
+        let virtual_index = owner["virtualParaIndex"].as_u64().ok_or(UNSUPPORTED)?;
+        if owner["ok"].as_bool() != Some(true) || owner["kind"].as_str() != Some("endnote")
+            || owner["fnParaIndex"].as_u64() != Some(0) || page >= self.core.page_count()
+            || virtual_index < section.paragraphs.len() as u64
+        {
+            return Err(UNSUPPORTED);
+        }
+        Ok((address, marker, style, page, virtual_index))
+    }
+
     pub(crate) fn page_direct_footnote_style_alignment(
         &self, page: u32, id: u8,
     ) -> Result<(BodyNoteAddress, TextPosition, u16, crate::ParagraphAlignment), EditDocumentError> {
@@ -46,8 +80,19 @@ impl EngineDocument {
     pub(crate) fn direct_footnote_style_alignment(
         &self, address: BodyNoteAddress, marker: TextPosition, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
+        if address.kind != BodyNoteKind::Footnote { return Err(UNSUPPORTED); }
+        self.checked_direct_note_style(address, marker, id)
+    }
+
+    fn checked_direct_note_style(
+        &self, address: BodyNoteAddress, marker: TextPosition, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
         use ::rhwp::model::control::AutoNumberType;
         self.check_style_reference_resources()?;
+        let (max_pages, number_type) = match address.kind {
+            BodyNoteKind::Footnote => (1, AutoNumberType::Footnote),
+            BodyNoteKind::Endnote => (2, AutoNumberType::Endnote),
+        };
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(UNSUPPORTED); };
         let plain_section = |definition: &::rhwp::model::document::SectionDef| {
@@ -56,8 +101,8 @@ impl EngineDocument {
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
         if self.opened_format.is_none() || address.anchor.section != 0 || address.paragraph != 0
-            || address.kind != BodyNoteKind::Footnote || id == 0
-            || document.header.encrypted || document.header.distribution || self.core.page_count() != 1
+            || id == 0 || document.header.encrypted || document.header.distribution
+            || !(1..=max_pages).contains(&self.core.page_count())
             || !plain_section(&section.section_def)
             || section.paragraphs.iter().enumerate().any(|(index, owner)| {
                 owner.style_id == id || usize::from(owner.style_id) >= document.doc_info.styles.len()
@@ -66,8 +111,10 @@ impl EngineDocument {
                     || owner.controls.iter().enumerate().any(|(control, value)| match value {
                         Control::SectionDef(definition) => !plain_section(definition),
                         Control::ColumnDef(columns) => columns.column_count != 1,
-                        Control::Footnote(note) => index != address.anchor.paragraph || control != address.control
-                            || note.paragraphs.len() != 1,
+                        Control::Footnote(note) if address.kind == BodyNoteKind::Footnote =>
+                            index != address.anchor.paragraph || control != address.control || note.paragraphs.len() != 1,
+                        Control::Endnote(note) if address.kind == BodyNoteKind::Endnote =>
+                            index != address.anchor.paragraph || control != address.control || note.paragraphs.len() != 1,
                         _ => true,
                     })
             })
@@ -86,7 +133,7 @@ impl EngineDocument {
             || super::has_unmapped_paragraph_metadata(target) || has_unmapped_annotations(target)
             || !matches!(target.controls.as_slice(), [] | [Control::AutoNumber(_)])
             || target.controls.first().is_some_and(|control| !matches!(control,
-                Control::AutoNumber(number) if number.number_type == AutoNumberType::Footnote
+                Control::AutoNumber(number) if number.number_type == number_type
                     && note_marker_scalar(target, 0) == Some(0)))
         {
             return Err(UNSUPPORTED);
@@ -461,16 +508,22 @@ mod tests {
     }
 
     fn direct_footnote_style_fixture() -> (crate::Document, BodyNoteAddress, TextPosition, u8, u8, (u16, u16)) {
+        direct_note_style_fixture(BodyNoteKind::Footnote, "합성 각주", "G039 직속 각주")
+    }
+
+    fn direct_note_style_fixture(kind: BodyNoteKind, text: &str, name: &str)
+        -> (crate::Document, BodyNoteAddress, TextPosition, u8, u8, (u16, u16))
+    {
         use ::rhwp::model::paragraph::{CharShapeRef, LineSeg};
 
         let mut seed = new_document(NewDocument::default()).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         seed.inner.core.insert_text_native(0, 0, 0, "앞😀본문").unwrap();
         let marker = TextPosition { paragraph: anchor, byte: "앞😀".len() };
-        let note = seed.add_body_note(marker, BodyNoteKind::Footnote).unwrap();
-        seed.inner.core.insert_text_in_footnote_native(0, 0, note.control, 0, 2, "합성 각주").unwrap();
+        let note = seed.add_body_note(marker, kind).unwrap();
+        seed.inner.core.insert_text_in_footnote_native(0, 0, note.control, 0, 2, text).unwrap();
         let original_style = note_paragraph(&seed.inner.core, note).unwrap().style_id;
-        let style = seed.create_paragraph_style(original_style, "G039 직속 각주").unwrap();
+        let style = seed.create_paragraph_style(original_style, name).unwrap();
         let other = seed.create_paragraph_style(style, "G039 인접 스타일").unwrap();
         let (shape, inherited_char) = seed.paragraph_style_shape_ids(style).unwrap();
         let model = seed.inner.core.document_mut();
@@ -485,8 +538,11 @@ mod tests {
             line_height: 1000, text_height: 1000, baseline_distance: 850,
             line_spacing: 600, segment_width: 42520, tag: 393216, ..LineSeg::default()
         }];
-        let Control::Footnote(owner) = &mut section.paragraphs[0].controls[note.control] else { unreachable!() };
-        owner.paragraphs[0] = target;
+        match &mut section.paragraphs[0].controls[note.control] {
+            Control::Footnote(owner) => owner.paragraphs[0] = target,
+            Control::Endnote(owner) => owner.paragraphs[0] = target,
+            _ => unreachable!(),
+        }
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         (seed, note, marker, style, other, (shape, inherited_char))
@@ -559,6 +615,59 @@ mod tests {
             assert_eq!(saved.inner.layout(crate::PageRange(0..1)).unwrap(), layout);
             assert_eq!(record_digest(&saved.inner.core.document().sections[0].paragraphs[note.anchor.paragraph]),
                 record_digest(&body));
+            let redo = doc.checkpoint().unwrap();
+            doc.restore_checkpoint(&undo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+            doc.restore_checkpoint(&redo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), bytes);
+            doc.restore_checkpoint(&undo).unwrap();
+        }
+    }
+
+    #[test]
+    fn g038_direct_endnote_style_order_hwp() {
+        exercise_g038_endnote_order(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g038_direct_endnote_style_order_hwpx() {
+        exercise_g038_endnote_order(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_g038_endnote_order(format: DocumentFormat) {
+        use ::rhwp::model::raw_provenance::record_digest;
+        let (mut seed, note, marker, style, other, shapes) =
+            direct_note_style_fixture(BodyNoteKind::Endnote, "합성 미주", "G038 직속 미주");
+        assert_eq!(other, style + 1);
+        seed.set_next_paragraph_style(style, other).unwrap();
+        seed.set_next_paragraph_style(other, style).unwrap();
+        let section = &mut seed.inner.core.document_mut().sections[0];
+        section.paragraphs[0].style_id = other;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = doc.encode(format).unwrap();
+        let (owner, recorded_marker, prior_style, page, virtual_index) =
+            doc.inner.checked_style_order_endnote().expect("renderer must report the direct body endnote's page");
+        assert_eq!((owner, recorded_marker, prior_style), (note, marker, style));
+        let pages = 0..doc.inner.core.page_count();
+        let layout = doc.inner.layout(crate::PageRange(pages.clone())).unwrap();
+        let mut body = doc.inner.core.document().sections[0].paragraphs[0].clone();
+        body.style_id = style;
+        let Control::Endnote(endnote) = &mut body.controls[note.control] else { unreachable!() };
+        endnote.paragraphs[0].style_id = other;
+        for (from, to) in [(style, other), (other, style)] {
+            let undo = doc.checkpoint().unwrap();
+            assert_eq!(doc.move_paragraph_style(from, to), Ok(true), "{format:?}: {from}->{to}");
+            let bytes = doc.encode(format).unwrap();
+            let saved = open_document(&bytes).unwrap();
+            assert_eq!(saved.inner.checked_style_order_endnote(), Ok((note, marker, other, page, virtual_index)));
+            assert!(saved.paragraph_style_declarations().contains(&(other, "G038 직속 미주".to_owned())));
+            assert_eq!(saved.next_paragraph_style(other), Ok(Some(style)));
+            assert_eq!(saved.next_paragraph_style(style), Ok(Some(other)));
+            assert_eq!(saved.paragraph_style_shape_ids(other).unwrap(), shapes);
+            assert_eq!(saved.inner.layout(crate::PageRange(pages.clone())).unwrap(), layout);
+            assert_eq!(record_digest(&saved.inner.core.document().sections[0].paragraphs[0]), record_digest(&body));
             let redo = doc.checkpoint().unwrap();
             doc.restore_checkpoint(&undo).unwrap();
             assert_eq!(doc.encode(format).unwrap(), before);

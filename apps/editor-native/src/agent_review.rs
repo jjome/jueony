@@ -1546,7 +1546,8 @@ mod tests {
 
             let mut latest = open();
             let reopened = latest.open_file(source.clone()).unwrap();
-            assert_eq!(reopened, before);
+            assert_ne!(reopened.document, before.document);
+            assert_eq!(reopened.revision, before.revision);
             assert_eq!(latest.view_source(reopened).unwrap(), binding);
             assert_eq!(approval().apply(&mut latest, reopened, &ranges), Err(AgentEditError::StaleDocument));
             assert_eq!(latest.undo(reopened), Err(DocumentError::HistoryUnavailable));
@@ -1558,7 +1559,8 @@ mod tests {
             let snapshot = recovery.read(&id).unwrap().unwrap();
             let mut restored_editor = open();
             let restored = snapshot.restore(&mut restored_editor).unwrap();
-            assert_eq!(restored, before);
+            assert_ne!(restored.document, before.document);
+            assert_eq!(restored.revision, before.revision);
             assert_eq!(restored_editor.view_source(restored), Err(FileError::NoFileBinding));
             assert_eq!(approval().apply(&mut restored_editor, restored, &ranges), Err(AgentEditError::StaleDocument));
             assert_eq!(restored_editor.undo(restored), Err(DocumentError::HistoryUnavailable));
@@ -1592,9 +1594,10 @@ mod tests {
             let other_editor = approval();
             let changed_scope = approval();
             let stale = approval();
-            let (mut other, equal_version) = reopened_fixture(format, BODY_TEXT);
-            assert_eq!(equal_version, version);
-            assert_eq!(other_editor.apply(&mut other, equal_version, &ranges), Err(AgentEditError::StaleDocument));
+            let (mut other, foreign_version) = reopened_fixture(format, BODY_TEXT);
+            assert_ne!(foreign_version.document, version.document);
+            assert_eq!(foreign_version.revision, version.revision);
+            assert_eq!(other_editor.apply(&mut other, foreign_version, &ranges), Err(AgentEditError::StaleDocument));
             assert_eq!(changed_scope.apply(&mut editor, version, &ranges[..1]), Err(AgentEditError::OutsideScope));
             let active = edit(&mut editor, version, range(NEIGHBOR, 0..0), "수동 변경 ");
             assert_eq!(stale.apply(&mut editor, active, &ranges), Err(AgentEditError::StaleRevision));
@@ -1720,6 +1723,7 @@ mod tests {
             let wrong_document = capture().propose("nothing applied".to_owned()).unwrap().approve();
             let obsolete_revision = capture().propose("nothing applied".to_owned()).unwrap().approve();
             let false_current = capture().propose("nothing applied".to_owned()).unwrap().approve();
+            let context = capture();
             let wrong_context = capture().propose("nothing applied".to_owned()).unwrap().approve();
 
             let same_bytes = editor.encode_document(version, format).unwrap();
@@ -1734,13 +1738,15 @@ mod tests {
             assert_eq!(editor.paragraph(active, NEIGHBOR).unwrap(), format!("수동 변경 {NEIGHBOR_TEXT}"));
 
             let alternate = BODY_TEXT.replace("오른쪽", "달라진 이웃");
-            let (mut distinct_editor, equal_local_version) = reopened_fixture(format, &alternate);
-            assert_eq!(equal_local_version, version);
+            let (mut distinct_editor, foreign_version) = reopened_fixture(format, &alternate);
+            assert_ne!(foreign_version.document, version.document);
+            assert_eq!(foreign_version.revision, version.revision);
             assert_eq!(
-                wrong_context.apply(&mut distinct_editor, equal_local_version),
+                context.validate_context(&distinct_editor, foreign_version),
                 Err(AgentEditError::ChangedContext)
             );
-            assert_eq!(distinct_editor.paragraph(equal_local_version, BODY).unwrap(), alternate);
+            assert_eq!(wrong_context.apply(&mut distinct_editor, foreign_version), Err(AgentEditError::StaleDocument));
+            assert_eq!(distinct_editor.paragraph(foreign_version, BODY).unwrap(), alternate);
         }
     }
 

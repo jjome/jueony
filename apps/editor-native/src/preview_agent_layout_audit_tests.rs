@@ -64,7 +64,8 @@ fn g125_agent_current_page_lookup_does_not_edit() {
         assert_eq!(std::fs::read(&path).unwrap(), input);
         let mut other = Preview::new().unwrap();
         other.open_file(path).unwrap();
-        assert_eq!(other.version, version);
+        assert_ne!(other.version.document, version.document);
+        assert_eq!(other.version.revision, version.revision);
         assert_eq!(other.read_agent_layout_audit(&first), Err(DocumentError::StaleVersion));
 
         let plain = dir.path().join(format!("plain-{name}"));

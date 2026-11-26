@@ -514,7 +514,8 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
         let mut record = DocumentMacro::default();
         let mut other = open();
         let other_version = other.open_document(&bytes).unwrap();
-        assert_eq!(other_version, version);
+        assert_ne!(other_version.document, version.document);
+        assert_eq!(other_version.revision, version.revision);
         assert_eq!(record.record_cell_paragraph(&mut other, other_version, foreign),
             Err(ReplayError::Recipe(MacroRecipeError::StaleDocument)));
         let edited = record.record_cell_paragraph(&mut editor, version, approved).unwrap();

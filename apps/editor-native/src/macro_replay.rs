@@ -1554,7 +1554,8 @@ mod section_tests {
 
             let mut other = open();
             let other_version = other.open_document(&bytes).unwrap();
-            assert_eq!(other_version, version);
+            assert_ne!(other_version.document, version.document);
+            assert_eq!(other_version.revision, version.revision);
             let mut recording = DocumentMacro::default();
             assert_eq!(recording.record_section_page_setup(&mut other, other_version, foreign),
                 Err(ReplayError::Recipe(MacroRecipeError::StaleDocument)));

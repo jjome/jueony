@@ -837,6 +837,18 @@ mod tests {
                 };
                 run(true).unwrap();
                 assert!(!destination.exists());
+                let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                let protection = WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap();
+                assert!(!protection.directory_is_protected(&parent).unwrap());
+                // The same selected row and revision were captured before the folder was locked.
+                protection.protect_directory(&parent, true).unwrap();
+                let denied = run(false).unwrap_err();
+                assert_eq!(denied.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+                    Some(std::io::ErrorKind::PermissionDenied));
+                assert_eq!(selected().0, token);
+                assert!(!destination.exists());
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+                protection.protect_directory(&parent, false).unwrap();
                 run(false).unwrap();
                 assert_eq!(selected().1.as_path(), Path::new(&name));
                 assert_eq!(std::fs::read(&source).unwrap(), bytes);

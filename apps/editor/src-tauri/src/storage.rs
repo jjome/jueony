@@ -6,6 +6,7 @@ const MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub struct DocumentFile {
     pub path: PathBuf,
     fingerprint: Option<FileFingerprint>,
+    unverified_commit: bool,
 }
 
 fn invalid(message: &str) -> io::Error { io::Error::other(message) }
@@ -224,7 +225,7 @@ impl DocumentFile {
             return Err(invalid(if hwt_copy { "HWT 사본 저장 위치를 선택해 주세요." } else { "HWP 또는 HWPX 파일을 선택해 주세요." }));
         }
         let fingerprint = read_optional(&path)?.as_ref().map(FileContents::fingerprint);
-        Ok(Self { path, fingerprint })
+        Ok(Self { path, fingerprint, unverified_commit: false })
     }
 
     pub fn read(&self) -> io::Result<Vec<u8>> {
@@ -343,6 +344,9 @@ impl DocumentFile {
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
         before_readback: impl FnOnce(),
     ) -> io::Result<()> {
+        if self.unverified_commit {
+            return Err(io::Error::other(UnverifiedDocumentCommit));
+        }
         validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
@@ -370,7 +374,10 @@ impl DocumentFile {
         bytes: &[u8],
         committed: io::Result<Option<FileContents>>,
     ) -> io::Result<()> {
-        verify_written_bytes(written_identity, bytes, committed)?;
+        if let Err(error) = verify_written_bytes(written_identity, bytes, committed) {
+            self.unverified_commit = true;
+            return Err(error);
+        }
         self.fingerprint = Some(FileFingerprint { hash: hash(bytes), identity: written_identity });
         Ok(())
     }
@@ -517,11 +524,16 @@ mod tests {
             drop(writer);
 
             assert_eq!(fs::read(&path).unwrap(), published);
-            for error in [original.read_bound().unwrap_err(), original.write(before).unwrap_err()] {
-                assert!(matches!(
-                    error.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
-                    Some(BoundDocumentSourceConflict::Changed)
-                ));
+            let stale = original.read_bound().unwrap_err();
+            assert!(matches!(
+                stale.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
+                Some(BoundDocumentSourceConflict::Changed)
+            ));
+            for _ in 0..2 {
+                let retry = original.write_with(before, |_, _| panic!("unverified retry must not stage a write"))
+                    .unwrap_err();
+                assert!(retry.get_ref().is_some_and(|cause| cause.is::<UnverifiedDocumentCommit>()));
+                assert!(original.fingerprint == previous);
             }
             assert_eq!(fs::read(&path).unwrap(), published);
             let mut reopened = DocumentFile::open(path.clone()).unwrap();

@@ -351,6 +351,146 @@ mod tests {
     }
 
     #[test]
+    fn g038_nested_leaf_order_preservation_probe_hwp() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g038_nested_leaf_order_preservation_probe_hwpx() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwpx);
+    }
+
+    fn probe_g038_nested_leaf_order(format: DocumentFormat) {
+        use super::super::preservation::{
+            copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+        };
+        use ::rhwp::{
+            model::{paragraph::CharShapeRef, raw_provenance::{bytes_digest, record_digest, SectionSeal}},
+            serializer::{body_text::serialize_section, doc_info::serialize_style},
+        };
+        // Reuse the saved geometry that already projects parent and child on
+        // page zero in nested_caption_uses_its_parent_cell_in_both_formats.
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx");
+        let mut seed = EngineDocument::open(fixture).unwrap();
+        let leaf_style = seed.create_paragraph_style(0, "G038 중첩 셀").unwrap();
+        let body_style = seed.create_paragraph_style(0, "G038 이웃 본문").unwrap();
+        seed.set_next_paragraph_style(leaf_style, body_style).unwrap();
+        seed.set_next_paragraph_style(body_style, leaf_style).unwrap();
+        let (_, inherited) = seed.paragraph_style_shape_ids(leaf_style).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let body = BodyParagraph { paragraph: 1, ..anchor };
+        let core = &mut seed.core;
+        let control = body_paragraph(core, anchor).unwrap().controls.iter()
+            .position(|node| matches!(node, Control::Table(_))).unwrap();
+        let outer = body_table(core, crate::TableAddress { anchor, control }).unwrap();
+        let (parent_paragraph, nested_control) = outer.cells[0].paragraphs.iter().enumerate()
+            .find_map(|(paragraph, model)| model.controls.iter()
+                .position(|node| matches!(node, Control::Table(_))).map(|control| (paragraph, control)))
+            .unwrap();
+        let address = NestedCellAddress {
+            anchor,
+            path: vec![
+                CellPathStep { control, row: 0, column: 0, paragraph: parent_paragraph },
+                CellPathStep { control: nested_control, row: 0, column: 0, paragraph: 0 },
+            ],
+        };
+        let (leaf, native_path) = resolve_leaf_model(core, &address).unwrap();
+        assert_eq!(leaf.text, "왼쪽");
+        let model = core.document_mut();
+        let direct = (0..model.doc_info.char_shapes.len() as u32).find(|&id| id != u32::from(inherited)).unwrap();
+        let section = &mut model.sections[0];
+        assert_eq!(section.paragraphs.len(), 3);
+        // Drop only the separate, later control host. Keep the proven parent,
+        // nested grid, neighboring cells and all their stored line inputs.
+        section.paragraphs.truncate(2);
+        let leaf = style_leaf_mut(&mut section.paragraphs[0], &native_path).unwrap();
+        leaf.style_id = leaf_style;
+        leaf.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: direct }];
+        section.paragraphs[1].style_id = body_style;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+
+        let canonical = EngineDocument::open(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let bytes = canonical.encode(format).unwrap();
+        let mut original = EngineDocument::open(&bytes).unwrap();
+        original.check_style_reference_resources().unwrap();
+        let before = original.encode(format).unwrap();
+        assert_eq!(original.move_paragraph_style(leaf_style, body_style), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(original.encode(format).unwrap(), before);
+        let (leaf, native_path) = resolve_leaf_model(&original.core, &address).unwrap();
+        assert_eq!((leaf.text.as_str(), leaf.style_id), ("왼쪽", leaf_style));
+        let mut expected_leaf = leaf.clone();
+        expected_leaf.style_id = body_style;
+        assert_eq!(original.body_paragraph_style(body), Ok(body_style));
+        assert_eq!(body_paragraph(&original.core, body).unwrap().text, "다음본문");
+
+        let layout = original.layout(PageRange(0..1)).unwrap();
+        let projection = original.project_table_cells(PageRange(0..1)).unwrap();
+        let [page] = projection.as_slice() else { panic!("expected one projected page") };
+        assert_eq!(layout.total_pages, 1);
+        assert_eq!(page.index, 0);
+        assert_eq!(page.cells.len(), 6, "two parent-grid cells and four nested-grid cells");
+        let mut matching_leaf = page.cells.iter().filter(|cell| {
+            cell.owner.anchor == anchor && cell.owner.ancestors.len() == 1
+                && cell.owner.control == native_path[1].0 && cell.model_cell == native_path[1].1
+        });
+        let nested = matching_leaf.next().expect("visible depth-one leaf");
+        assert!(matching_leaf.next().is_none());
+        let [parent] = nested.owner.ancestors.as_slice() else { panic!("expected depth one") };
+        assert_eq!((parent.control, parent.cell, parent.paragraph), native_path[0]);
+        let mut matching_parent = page.cells.iter().filter(|cell| {
+            cell.owner.anchor == anchor && cell.owner.ancestors.is_empty()
+                && cell.owner.control == parent.control && cell.model_cell == parent.cell
+        });
+        let outer = matching_parent.next().expect("visible direct parent");
+        assert!(matching_parent.next().is_none());
+        assert_eq!((&outer.rows, &outer.columns), (&(0..1), &(0..1)));
+        assert!(!outer.page_fragment);
+        assert_eq!((nested.owner.anchor, nested.owner.control, nested.model_cell), (anchor, native_path[1].0, native_path[1].1));
+        assert_eq!((&nested.rows, &nested.columns), (&(0..1), &(0..1)));
+        assert!(!nested.page_fragment && nested.text.iter().any(|run| run.paragraph == 0));
+
+        let mut plan = original.core.document().clone();
+        assert!(raw_section_can_rebuild(&plan.sections[0], &copy_section_model(&plan.sections[0])));
+        let swap = |id| if id == leaf_style { body_style } else if id == body_style { leaf_style } else { id };
+        plan.doc_info.styles.swap(usize::from(leaf_style), usize::from(body_style));
+        for style in &mut plan.doc_info.styles {
+            let next = swap(style.next_style_id);
+            if style.next_style_id != next {
+                style.next_style_id = next;
+                style.raw_data = (format == DocumentFormat::Hwp).then(|| serialize_style(style));
+            }
+        }
+        plan.doc_info.raw_stream_dirty = true;
+        let section = &mut plan.sections[0];
+        style_leaf_mut(&mut section.paragraphs[0], &native_path).unwrap().style_id = body_style;
+        section.paragraphs[1].style_id = leaf_style;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let mut expected_sections = other_section_state(&plan, usize::MAX);
+        if format == DocumentFormat::Hwp {
+            let raw_digest = bytes_digest(&serialize_section(&plan.sections[0]));
+            let model_digest = expected_sections[0].0;
+            expected_sections[0] = (model_digest, Some(raw_digest), Some(SectionSeal { model_digest, raw_digest }));
+        }
+        let resources = document_resource_state(&plan);
+        let mut staged = EngineDocument::create(NewDocument::default()).unwrap();
+        staged.core.set_document(plan);
+        let reopened = EngineDocument::open(&staged.encode(format).unwrap()).unwrap();
+        let (leaf, reopened_path) = resolve_leaf_model(&reopened.core, &address).unwrap();
+        assert_eq!(reopened_path, native_path);
+        assert_eq!(record_digest(leaf), record_digest(&expected_leaf));
+        assert_eq!(reopened.body_paragraph_style(body), Ok(leaf_style));
+        assert_eq!(reopened.next_paragraph_style(leaf_style), Ok(Some(body_style)));
+        assert_eq!(reopened.next_paragraph_style(body_style), Ok(Some(leaf_style)));
+        assert_eq!(other_section_state(reopened.core.document(), usize::MAX), expected_sections);
+        assert!(document_resource_state(reopened.core.document()) == resources);
+        assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout);
+        assert_eq!(reopened.project_table_cells(PageRange(0..1)).unwrap(), projection);
+        assert_eq!(original.encode(format).unwrap(), before);
+    }
+
+    #[test]
     fn g039_nested_style_staged_hwp() {
         exercise_g039_nested_style_stage(DocumentFormat::Hwp);
     }

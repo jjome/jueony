@@ -12,6 +12,7 @@ pub struct InvalidSelection;
 #[derive(Clone, Copy, Default)]
 pub struct BodySelection {
     anchor: Option<TextPosition>,
+    read_only: bool,
 }
 
 /// Inclusive paragraph endpoints, with half-open UTF-8 byte boundaries.
@@ -59,8 +60,16 @@ impl BodySpan {
 }
 
 impl BodySelection {
+    pub(crate) fn read_only_section(anchor: TextPosition) -> Self {
+        Self { anchor: Some(anchor), read_only: true }
+    }
+
+    pub(crate) fn is_read_only(self) -> bool {
+        self.read_only
+    }
+
     pub fn between(caret: TextPosition, anchor: TextPosition, text: &str) -> Result<Self, InvalidSelection> {
-        let selection = Self { anchor: (caret != anchor).then_some(anchor) };
+        let selection = Self { anchor: (caret != anchor).then_some(anchor), read_only: false };
         selection.range(caret, text)?;
         Ok(selection)
     }
@@ -79,10 +88,13 @@ impl BodySelection {
         }
         validate_boundary(caret.byte, caret_text)?;
         validate_boundary(anchor.byte, anchor_text)?;
-        Ok(Self { anchor: (caret != anchor).then_some(anchor) })
+        Ok(Self { anchor: (caret != anchor).then_some(anchor), read_only: false })
     }
 
     pub fn span(self, caret: TextPosition) -> Result<Option<BodySpan>, InvalidSelection> {
+        if self.read_only {
+            return Err(InvalidSelection);
+        }
         let Some(anchor) = self.anchor else { return Ok(None) };
         if caret.paragraph.section != anchor.paragraph.section {
             return Err(InvalidSelection);
@@ -96,11 +108,11 @@ impl BodySelection {
     }
 
     pub fn clear(&mut self) {
-        self.anchor = None;
+        *self = Self::default();
     }
 
     pub fn range(self, caret: TextPosition, text: &str) -> Result<Option<TextRange>, InvalidSelection> {
-        if self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
+        if self.read_only || self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
             return Err(InvalidSelection);
         }
         Ok(text_span(caret.byte, self.anchor.map(|anchor| anchor.byte), text)?
@@ -114,7 +126,7 @@ impl BodySelection {
         direction: Direction,
         extend: bool,
     ) -> Result<TextPosition, InvalidSelection> {
-        if self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
+        if self.read_only || self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
             return Err(InvalidSelection);
         }
         let (byte, anchor) = horizontal_span(caret.byte, self.anchor.map(|anchor| anchor.byte), text, direction, extend)?;

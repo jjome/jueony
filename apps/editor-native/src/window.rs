@@ -802,6 +802,15 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        WM_KEYDOWN if state.read_only_section_key(hwnd, wparam, lparam) => (),
+        windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN
+            if state.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span())
+                && (window_special_input::special_character(message, wparam).is_some()
+                    || window_paragraph_measure::measure_shortcut(message, wparam).is_some()
+                    || window_body_size::body_size_shortcut(message, wparam).is_some()
+                    || window_body_size::body_script_shortcut(message, wparam)
+                    || window_body_size::direct_body_format_shortcut(message, wparam).is_some()
+                    || window_paste_choice::paste_choice_shortcut(message, wparam)) => (),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paste_choice(hwnd, message, wparam, lparam) => (),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
@@ -861,6 +870,18 @@ impl WindowState {
         }
         let Some(command) = MenuCommand::from_window_message(wparam, lparam) else { return false };
         if self.file_prompt.get() {
+            return true;
+        }
+        let Ok(read_only) = self.preview.try_borrow().map(|preview| preview.has_read_only_body_span())
+            else { return true };
+        if read_only && !matches!(command,
+            MenuCommand::Copy | MenuCommand::New | MenuCommand::Open | MenuCommand::NewTab
+            | MenuCommand::OpenInNewTab | MenuCommand::CloseTab | MenuCommand::Close
+            | MenuCommand::Save | MenuCommand::SaveAs | MenuCommand::Find
+            | MenuCommand::PreviousPage | MenuCommand::NextPage | MenuCommand::FitPage
+            | MenuCommand::FitWidth | MenuCommand::ActualSize | MenuCommand::PrintPreview
+            | MenuCommand::ExportPdf)
+        {
             return true;
         }
         match command {
@@ -3360,7 +3381,7 @@ impl WindowState {
 
     fn attach_tsf(&self, hwnd: HWND) {
         let mut preview = self.preview.borrow_mut();
-        let session = preview.text_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
+        let session = preview.tsf_text_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
         if session.is_none() {
             preview.notice_tsf_error();
         }
@@ -3405,6 +3426,9 @@ impl WindowState {
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
+        if self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
+            return false;
+        }
         if message.message == WM_KEYDOWN {
             let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
             if window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
@@ -3580,7 +3604,7 @@ impl WindowState {
     }
 
     fn sync_tsf(&self, preview: &mut Preview, tsf: &TsfSession) -> bool {
-        let synced = preview.text_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
+        let synced = preview.tsf_text_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
         if !synced {
             preview.notice_tsf_error();
         }
@@ -3604,6 +3628,9 @@ impl WindowState {
             if redraw || self.tsf_is_composing() {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
                     preview.clear_wrapped_line_end();
+                    if self.tsf_is_composing() {
+                        preview.cancel_read_only_body_span();
+                    }
                 }
                 invalidate(hwnd);
             }
@@ -3622,7 +3649,7 @@ impl WindowState {
             invalidate(hwnd);
             return false;
         }
-        let (version, paragraph) = match preview.text_snapshot() {
+        let (version, paragraph) = match preview.tsf_text_snapshot() {
             Ok(snapshot) => (snapshot.version, snapshot.paragraph),
             Err(_) => {
                 preview.notice_tsf_error();
@@ -3679,7 +3706,7 @@ impl WindowState {
                 let cell_view = preview.cell_view_active();
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
                 let picture = preview.picture_selection_bounds();
-                let snapshot = (!cell_view && picture.is_none()).then(|| preview.text_snapshot().ok()).flatten();
+                let snapshot = (!cell_view && picture.is_none()).then(|| preview.tsf_text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
@@ -3869,6 +3896,28 @@ impl WindowState {
         }
     }
 
+    fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
+            return false;
+        }
+        let key = input.0 as u16;
+        let control = pressed(VK_CONTROL.0);
+        let shift = pressed(VK_SHIFT.0);
+        if key == VK_ESCAPE.0 {
+            self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
+        } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
+            || key == VK_PRIOR.0 || key == VK_NEXT.0
+            || key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0
+            || (control && (key == VK_C.0 || key == VK_TAB.0 || body_selection_edge_key(key, shift).is_some()))
+            || matches!(file_shortcut(key, control, shift),
+                Some(FileCommand::Save | FileCommand::SaveNew | FileCommand::Open | FileCommand::New
+                    | FileCommand::NewTab | FileCommand::OpenInNewTab | FileCommand::CloseTab | FileCommand::Close))
+        {
+            self.key(hwnd, input, flags);
+        }
+        true
+    }
+
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
         if self.reference_focus_key(WM_KEYDOWN, input) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
@@ -3926,13 +3975,22 @@ impl WindowState {
         }
         if let Some(end) = body_selection_edge_key(key, shift) {
             if !self.tsf_is_composing() && self.paint_error.get().is_none() {
+                let mut reveal = None;
                 self.run_edit_key(hwnd, |preview| {
                     if control {
+                        let page = preview.page().map(|page| page.index);
                         preview.extend_body_document_edge(end);
+                        if preview.has_read_only_body_span() && page != preview.page().map(|page| page.index) {
+                            reveal = preview.tsf_text_snapshot().ok()
+                                .and_then(|snapshot| preview.active_caret_at(snapshot.caret).ok());
+                        }
                     } else {
                         preview.extend_body_line_edge(end);
                     }
                 });
+                if let Some(rect) = reveal {
+                    self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+                }
             }
             return true;
         }

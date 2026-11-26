@@ -137,11 +137,20 @@ impl EngineDocument {
     }
 
     pub(super) fn single_section_body_edge(&self, end: bool) -> Option<TextPosition> {
-        let [section] = self.core.document().sections.as_slice() else { return None };
+        if self.core.document().sections.len() != 1 {
+            return None;
+        }
+        self.body_document_edge(end)
+    }
+
+    pub(super) fn body_document_edge(&self, end: bool) -> Option<TextPosition> {
+        let sections = &self.core.document().sections;
+        let section_index = if end { sections.len().checked_sub(1)? } else { 0 };
+        let section = sections.get(section_index)?;
         let index = if end { section.paragraphs.len().checked_sub(1)? } else { 0 };
         let paragraph = section.paragraphs.get(index)?;
         supports_plain_body_edit(paragraph).then_some(TextPosition {
-            paragraph: BodyParagraph { section: 0, paragraph: index },
+            paragraph: BodyParagraph { section: section_index, paragraph: index },
             byte: if end { paragraph.text.len() } else { 0 },
         })
     }

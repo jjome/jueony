@@ -411,6 +411,27 @@ impl Host {
         })
     }
 
+    pub(crate) fn body_document_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
+        let edge = self.current_document(version).ok()?.document().body_document_edge(end)?;
+        Some(TextPosition {
+            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
+            byte: edge.byte,
+        })
+    }
+
+    pub(crate) fn read_body_section_projection(
+        &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
+        let at = |position: TextPosition| rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: position.paragraph.section, paragraph: position.paragraph.index },
+            byte: position.byte,
+        };
+        let read = self.current_document(version)?.document().read_body_section_span(at(start), at(end))
+            .map_err(crate::adapters::edit_error)?;
+        let fragments = read.fragments(page).map_err(crate::adapters::edit_error)?;
+        Ok((read.plain_text(), fragments.into_iter().map(crate::adapters::app_search_fragment).collect()))
+    }
+
     pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }

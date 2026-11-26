@@ -34,7 +34,7 @@ mod word_delete;
 mod format_copy;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
-use block_selection::{BlockSelection, WrappedLineEnd};
+use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -179,6 +179,7 @@ pub struct Preview {
     pending_high_surrogate: Option<u16>,
     cell_search: Option<cell_search::CellSearch>,
     body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
+    read_only_body_span: Option<ReadOnlyBodySpan>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -369,6 +370,7 @@ impl Preview {
             pending_high_surrogate: None,
             cell_search: None,
             body_span_overlay: None,
+            read_only_body_span: None,
         })
     }
 
@@ -2648,6 +2650,13 @@ impl Preview {
     }
 
     pub fn text_snapshot(&self) -> Result<TextSnapshot<'_>, DocumentError> {
+        if self.has_read_only_body_span() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.tsf_text_snapshot()
+    }
+
+    pub(crate) fn tsf_text_snapshot(&self) -> Result<TextSnapshot<'_>, DocumentError> {
         if let Some(cell) = self.cell_focus {
             let at = cell.caret;
             let text = self.editor.cell_paragraph(self.version, at.paragraph)?;
@@ -2691,6 +2700,11 @@ impl Preview {
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
+            if let Some((start, end)) = self.read_only_body_endpoints() {
+                let at = match direction { Direction::Left => start, Direction::Right => end };
+                self.set_body_selection(at, at, true);
+                return;
+            }
             if let Ok(Some(span)) = self.selection.span(self.caret) {
                 let at = match direction { Direction::Left => span.start, Direction::Right => span.end };
                 self.set_body_selection(at, at, true);
@@ -3009,6 +3023,7 @@ impl Preview {
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
+        self.read_only_body_span = None;
         self.body_span_overlay = overlay;
         self.merged_cell = None;
         self.cell_view = None;
@@ -3018,12 +3033,15 @@ impl Preview {
     }
 
     pub(crate) fn has_body_span(&self) -> bool {
-        self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
+        self.selection.is_read_only() || self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
     }
 
     pub(crate) fn body_span_fragments(&self) -> std::borrow::Cow<'_, [jueony_editor_native::CellSearchFragment]> {
         use std::borrow::Cow;
 
+        if self.has_read_only_body_span() {
+            return Cow::Borrowed(self.current_read_only_body_span().map_or(&[], |span| span.fragments.as_slice()));
+        }
         let Some((_, cached_page, fragments)) = self.body_span_overlay.as_ref()
             .filter(|(version, _, _)| *version == self.version && self.has_body_span()) else {
             return Cow::Borrowed(&[]);
@@ -4692,6 +4710,11 @@ impl Preview {
             if cut {
                 return Err(ClipboardError::InvalidText);
             }
+            if self.has_read_only_body_span() {
+                let span = self.current_read_only_body_span().ok_or(ClipboardError::InvalidText)?;
+                copy_selection(clipboard, &span.text)?;
+                return Ok(());
+            }
             let span = self.selection.span(self.caret).map_err(|_| ClipboardError::InvalidText)?
                 .ok_or(ClipboardError::InvalidText)?;
             let selected = self.editor.body_span_plain_text(self.version, span.start, span.end)
@@ -4817,6 +4840,9 @@ impl Preview {
     }
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        if self.has_read_only_body_span() {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
@@ -4888,6 +4914,10 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
+        if self.has_read_only_body_span() {
+            self.cancel_read_only_body_span();
+            return;
+        }
         if self.cell_view_active() || self.has_body_span() {
             return;
         }
@@ -5433,8 +5463,9 @@ impl Preview {
         if self.has_unsaved_changes() || self.cell_focus.is_some() || self.cell_view_active() {
             return None;
         }
+        let anchor = self.selection.anchor().filter(|_| !self.has_read_only_body_span()).unwrap_or(self.caret);
         jueony_editor_native::view_preferences::StoredBodySelection::capture(
-            fingerprint, self.selection.anchor().unwrap_or(self.caret), self.caret,
+            fingerprint, anchor, self.caret,
             |paragraph| self.editor.paragraph(self.version, paragraph).ok(),
         ).ok()
     }
@@ -5634,6 +5665,7 @@ impl Preview {
         let page = document_page(&self.editor, self.version, next)?;
         self.clear_rectangle_focus();
         self.page = Some(page);
+        self.cancel_read_only_body_span();
         self.show_notice(format!("{} / {count}쪽", next + 1));
         Ok(true)
     }
@@ -5686,7 +5718,7 @@ impl Preview {
     }
 
     pub(crate) fn insert_special_input(&mut self, character: char) {
-        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+        if self.has_read_only_body_span() || self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
             return;
@@ -5793,6 +5825,9 @@ impl Preview {
     }
 
     fn delete_body_selection(&mut self) -> bool {
+        if self.has_read_only_body_span() {
+            return true;
+        }
         let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) else { return false };
         if self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version) {
             let result = self.editor.paste_body(self.version, anchor, self.caret, "");

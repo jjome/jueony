@@ -345,6 +345,7 @@ impl WindowState {
         {
             let mut preview = self.preview.borrow_mut();
             preview.clear_wrapped_line_end();
+            preview.cancel_read_only_body_span();
             preview.clear_rectangle_focus();
             preview.clear_cell_input_field_focus();
         }

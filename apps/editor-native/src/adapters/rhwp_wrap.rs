@@ -30,7 +30,7 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
 }
 
-fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> crate::CellSearchFragment {
+pub(crate) fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> crate::CellSearchFragment {
     crate::CellSearchFragment {
         page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
         bounds: crate::PageRect {

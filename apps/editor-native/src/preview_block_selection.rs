@@ -7,6 +7,15 @@ pub(super) struct BlockSelection {
     byte: usize,
 }
 
+pub(super) struct ReadOnlyBodySpan {
+    version: DocumentVersion,
+    anchor: TextPosition,
+    caret: TextPosition,
+    page: u32,
+    pub(super) text: String,
+    pub(super) fragments: Vec<jueony_editor_native::CellSearchFragment>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WrappedLineEnd {
     version: DocumentVersion,
@@ -177,11 +186,60 @@ impl Preview {
         if !self.body_edge_has_focus() {
             return;
         }
-        let Some(target) = self.editor.single_section_body_edge(self.version, end) else { return };
+        let Some(target) = self.editor.body_document_edge(self.version, end) else { return };
         let anchor = self.selection.anchor().unwrap_or(self.caret);
+        if target.paragraph.section != anchor.paragraph.section {
+            self.select_read_only_body_span(target, anchor);
+            return;
+        }
         if self.set_body_selection(target, anchor, true).is_some() {
             self.block_selection = None;
         }
+    }
+
+    fn select_read_only_body_span(&mut self, caret: TextPosition, anchor: TextPosition) {
+        if self.current_read_only_body_span().is_some_and(|span| span.caret == caret && span.anchor == anchor) {
+            return;
+        }
+        let Ok(rect) = self.editor.caret_rect(self.version, caret) else { return };
+        let (start, end) = ordered_sections(caret, anchor);
+        let page = rect.page_index;
+        let Ok((text, fragments)) = self.editor.read_body_section_projection(self.version, page, start, end)
+            else { return };
+        if self.page().map(|page| page.index) != Some(page) {
+            let Ok(document) = document_page(&self.editor, self.version, page) else { return };
+            self.page = Some(document);
+        }
+        self.caret = caret;
+        self.selection = BodySelection::read_only_section(anchor);
+        self.read_only_body_span = Some(ReadOnlyBodySpan { version: self.version, anchor, caret, page, text, fragments });
+        self.body_span_overlay = None;
+        self.block_selection = None;
+        self.notice = None;
+        self.cancel_pending_input();
+    }
+
+    pub(crate) fn has_read_only_body_span(&self) -> bool {
+        self.selection.is_read_only()
+    }
+
+    pub(super) fn current_read_only_body_span(&self) -> Option<&ReadOnlyBodySpan> {
+        self.read_only_body_span.as_ref().filter(|span| {
+            span.version == self.version && span.caret == self.caret
+                && Some(span.anchor) == self.selection.anchor() && Some(span.page) == self.page().map(|page| page.index)
+        })
+    }
+
+    pub(super) fn read_only_body_endpoints(&self) -> Option<(TextPosition, TextPosition)> {
+        let span = self.current_read_only_body_span()?;
+        Some(ordered_sections(span.caret, span.anchor))
+    }
+
+    pub(crate) fn cancel_read_only_body_span(&mut self) {
+        if self.has_read_only_body_span() {
+            self.selection.clear();
+        }
+        self.read_only_body_span = None;
     }
 
     fn body_edge_has_focus(&self) -> bool {
@@ -264,4 +322,8 @@ impl Preview {
         self.block_selection = None;
         true
     }
+}
+
+fn ordered_sections(first: TextPosition, second: TextPosition) -> (TextPosition, TextPosition) {
+    if first.paragraph.section < second.paragraph.section { (first, second) } else { (second, first) }
 }

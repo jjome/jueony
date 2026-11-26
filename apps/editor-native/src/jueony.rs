@@ -232,6 +232,16 @@ impl Jueony {
         self.host.single_section_body_edge(version, end)
     }
 
+    pub fn body_document_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
+        self.host.body_document_edge(version, end)
+    }
+
+    pub fn read_body_section_projection(
+        &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
+        self.host.read_body_section_projection(version, page, start, end)
+    }
+
     pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         self.host.paragraph_tabs(version, paragraph)
     }

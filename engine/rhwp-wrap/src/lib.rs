@@ -140,6 +140,11 @@ impl Document {
         self.inner.single_section_body_edge(end)
     }
 
+    /// The exact document boundary when its outer paragraph is selectable body text.
+    pub fn body_document_edge(&self, end: bool) -> Option<TextPosition> {
+        self.inner.body_document_edge(end)
+    }
+
     pub fn subdivide_body_cell(
         &mut self, table: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {

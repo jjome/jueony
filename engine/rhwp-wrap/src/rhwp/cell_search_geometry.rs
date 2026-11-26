@@ -36,7 +36,7 @@ impl ReadBodySectionSpan<'_> {
 
     /// Projects only matching visible body runs on the requested page.
     pub fn fragments(&self, page: u32) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
-        let tree = self.document.core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        let tree = self.document.core.reuse_cached_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
         Ok(page_fragments(&tree.root, page, |run, body| {
             if !body || run.cell_context.is_some() {
                 return None;

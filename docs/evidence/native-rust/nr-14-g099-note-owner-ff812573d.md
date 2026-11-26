@@ -7,3 +7,9 @@
 Windows GNU Rust 1.93.1 `rustc --edition=2024 --test -Zparse-crate-root-only=yes apps/editor-native/src/footnote_view.rs` 종료 0, `git diff --check` 종료 0. 원시 로그 `build/g099-note-owner/parse.log`. 16번 패키지 영수증이 확인되지 않아 Cargo와 링크는 시작하지 않았다. 타입 및 HWP·HWPX 런타임 결과는 미확인이다.
 
 다음 통합의 정확 필터는 `view_preferences::footnote_view::tests::endnote_view_rejects_another_supported_owner_with_the_same_fingerprint`이며 라이브러리 테스트다.
+
+## 오프라인 소형 실행
+
+기존 release RLIB와 고정 Windows GNU 캐시를 읽기 전용으로 사용했다. 전용 uild/g099-note-owner/run.ps1은 후보의 시험 본문과 조회 전 소유자 비교를 추출하고, 기존 RLIB의 공개 보기·복원·저장소 포트에 연결한다. 내부 표지 바이트 단언은 공개 본문 복귀 위치 조회로 등가 확인했다. 후보 전체 라이브러리나 GUI는 링크하지 않았다.
+
+첫 실행은 고정 바이트 위치가 실제 미주 문자열의 문자 경계에 해당하지 않아 종료 101이었다. 시료가 재열린 문자열에서 이모지의 끝을 계산하도록 변경했으며 제품 비교 로직에는 변경이 없다. 다시 실행한 --exact endnote_view_rejects_another_supported_owner_with_the_same_fingerprint --nocapture --test-threads=1은 종료 0, 1개 통과, 0.11초였다. HWP와 HWPX 모두 원래 주소의 역선택 복원, 같은 값·표지 위치의 다른 유효 소유자 거절, 두 본문 문단 및 원본 바이트 보존, Undo 비생성을 확인했다. 로그 untime.log SHA256 915167E175228AEBB1BD4CB1B3F10FA915B5393500EBDA1E0CD57EC83883FC29, 하니스 바이너리 SHA256 ADD3133B4641CEA976EE86E2A6AEEE1D4943AB0865BFF927FA89F3EE503E842E. 최초 실패는 untime-first.log에 남겼다.

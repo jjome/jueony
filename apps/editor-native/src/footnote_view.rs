@@ -319,10 +319,12 @@ mod tests {
             let reopened = reader.open_document(&std::fs::read(&path).unwrap()).unwrap();
             let [owner] = reader.body_notes(reopened, first).unwrap().try_into().unwrap();
             let [neighbor] = reader.body_notes(reopened, second).unwrap().try_into().unwrap();
-            let reverse = ("미😀".len(), 0);
+            let text = reader.body_note_text(reopened, owner).unwrap();
+            assert_eq!(text, reader.body_note_text(reopened, neighbor).unwrap());
+            let emoji_end = text.find('😀').unwrap() + '😀'.len_utf8();
+            let reverse = (emoji_end, 0);
             let saved = BodyNoteView::capture_note(fingerprint, &reader, reopened, owner, reverse).unwrap();
             assert!(BodyNoteView::capture_note(fingerprint, &reader, reopened, neighbor, reverse).is_some());
-            assert_eq!(reader.body_note_text(reopened, owner), reader.body_note_text(reopened, neighbor));
             assert_eq!(saved.marker_byte, marker);
             assert_eq!(reader.body_note_return_position(reopened, neighbor).unwrap().byte, marker);
             let snapshot = store.load_body_note_view(BodyNoteKind::Endnote).unwrap();

@@ -42,7 +42,7 @@ impl WindowState {
     }
 
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
         if self.preview.borrow().has_nested_read_selection() {
@@ -57,10 +57,28 @@ impl WindowState {
             self.set_notice(hwnd, "이 본문 범위를 표시할 수 없습니다.");
             return;
         }
+        let tab = self.active_document_tab();
+        let source = {
+            let preview = self.preview.borrow();
+            preview.file_path().map(|_| preview.view_source())
+        };
+        let session = || WorkspaceSession::existing(workspace_session_fixture()).map(|session| {
+            session.map(|session| (session.store().directory().to_owned(), session.active_generation()))
+        });
+        let (source, work) = match (source.transpose(), session()) {
+            (Ok(source), Ok(work)) => (source, work),
+            _ => return self.set_notice(hwnd, "업무 또는 원본 파일을 확인할 수 없습니다."),
+        };
         self.file_prompt.set(true);
         let approved = review.respond(show(hwnd, w!("문서 읽기 승인"), &description));
         if let Some(approval) = approved {
-            let result = self.preview.borrow().finish_local_selection_read(approval);
+            let current = !self.tsf_is_composing() && self.drain_tsf(hwnd, false)
+                && self.active_document_tab() == tab && session().ok().as_ref() == Some(&work)
+                && {
+                    let preview = self.preview.borrow();
+                    preview.file_path().map(|_| preview.view_source()).transpose().ok().as_ref() == Some(&source)
+                };
+            let result = current.then(|| self.preview.borrow().finish_local_selection_read(approval)).flatten();
             match result {
                 Some(text) => { show(hwnd, w!("문서 읽기 결과"), &text); }
                 None => self.set_notice(hwnd, "문서나 선택이 바뀌었습니다. 다시 선택하세요."),

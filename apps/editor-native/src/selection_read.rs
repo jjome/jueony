@@ -1,6 +1,6 @@
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
-use crate::{DocumentVersion, Jueony, TextRange, document_context::ContextError};
+use crate::{DocumentVersion, Jueony, TextRange, document_context::{ApprovedDocumentContext, ContextError}};
 
 /// A local confirmation candidate. The window supplies its active body selection.
 pub struct SelectionReadReview {
@@ -41,14 +41,18 @@ impl ApprovedSelectionRead {
         self, editor: &Jueony, active: DocumentVersion, selection: &TextRange,
     ) -> Result<String, ContextError> {
         let review = self.0;
-        let text = review.disclosure(editor)?;
         if review.version != active {
             return Err(crate::DocumentError::StaleVersion.into());
         }
         if review.range != *selection {
             return Err(ContextError::InvalidRange);
         }
-        Ok(text.to_owned())
+        let text = review.disclosure(editor)?;
+        let body = editor.paragraph(active, selection.paragraph)?;
+        let start = body.get(..selection.bytes.start).ok_or(ContextError::InvalidRange)?.chars().count();
+        let mut context = ApprovedDocumentContext::from_user_approval(editor, active, Vec::new())?;
+        let result = context.read(editor, selection.paragraph, start, text.chars().count())?;
+        Ok(result.text.to_owned())
     }
 }
 

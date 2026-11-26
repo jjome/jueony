@@ -8,6 +8,137 @@ thread_local! {
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
     static READ_RANGE_REVIEW: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
+    static N031_TRACE: RefCell<Option<(u8, Vec<String>, bool)>> = const { RefCell::new(None) };
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and a synthetic loopback listener"]
+fn n031_one_approved_read_displays_the_current_selection_once() {
+    on_test_desktop("N031OneResult", |_| {
+        use jueony_editor_native::{TextPosition, view_preferences::StoredBodySelection};
+        use std::fs;
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
+        unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+            let Some(dialog) = owned_popup(owner) else { return };
+            let mut title = [0; 80];
+            let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+            let button = match String::from_utf16_lossy(&title[..len]).as_str() {
+                "문서 읽기 승인" => {
+                    let accept = N031_TRACE.with_borrow_mut(|trace| {
+                        let (observations, _, accept) = trace.as_mut().unwrap();
+                        *observations += 1;
+                        *accept
+                    });
+                    menu(owner, MenuCommand::ReadSelection);
+                    if let Some(change) = BEFORE_SEED_SEND.take() { change(); }
+                    if accept { IDOK } else { IDCANCEL }
+                }
+                "문서 읽기 결과" => {
+                    let mut child = None;
+                    let mut result = String::new();
+                    while let Ok(next) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                        let mut text = [0; 128];
+                        let len = unsafe { GetWindowTextW(next, &mut text) }.max(0) as usize;
+                        result.push_str(&String::from_utf16_lossy(&text[..len]));
+                        child = Some(next);
+                    }
+                    N031_TRACE.with_borrow_mut(|trace| trace.as_mut().unwrap().1.push(result));
+                    menu(owner, MenuCommand::ReadSelection);
+                    IDOK
+                }
+                _ => IDCANCEL,
+            };
+            unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().to_owned();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "읽기 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("other workspace") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let (sent, fixture_calls) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: directory.clone(), port: SyntheticPort(sent), pdf_tool: None }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let mut author = jueony_editor_native::open();
+        let blank = author.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+        let version = author.paste_body(blank, at, at, "앞🧩뒤\n비선택 원문").unwrap().version;
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = author.encode_document(version, format).unwrap();
+            let path = directory.join(format!("n031.{extension}"));
+            fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let fingerprint = state.preview.borrow().view_source().unwrap().1;
+            let current = state.preview.borrow().document_version();
+            for case in ["success", "decline", "workspace", "file", "tab", "input-lock"] {
+                let selection = StoredBodySelection::capture(
+                    fingerprint, TextPosition { byte: "앞".len(), ..at },
+                    TextPosition { byte: "앞🧩".len(), ..at },
+                    |paragraph| author.paragraph(version, paragraph).ok(),
+                ).unwrap();
+                state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+                let change: Option<Box<dyn FnOnce()>> = match case {
+                    "workspace" => {
+                        let directory = directory.clone();
+                        Some(Box::new(move || {
+                            WorkspaceStore::open(&directory).unwrap()
+                                .apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                        }))
+                    }
+                    "file" => {
+                        let path = path.clone();
+                        Some(Box::new(move || fs::write(path, b"synthetic outside change").unwrap()))
+                    }
+                    "tab" => Some(Box::new(move || {
+                        let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+                        state.change_tab_during_test_prompt(owner);
+                    })),
+                    _ => None,
+                };
+                BEFORE_SEED_SEND.set(change);
+                N031_TRACE.set(Some((0, Vec::new(), case != "decline")));
+                if case == "input-lock" { state.file_prompt.set(true); }
+                let timer = unsafe { SetTimer(Some(owner), 147, 20, Some(drive)) };
+                assert_ne!(timer, 0);
+                menu(owner, MenuCommand::ReadSelection);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                if case == "input-lock" { state.file_prompt.set(false); }
+                let (observations, results, _) = N031_TRACE.take().unwrap();
+                assert_eq!(observations, u8::from(case != "input-lock"));
+                if case == "success" { assert_eq!(results, ["🧩"]); }
+                else { assert!(results.is_empty(), "{format:?}/{case}: {results:?}"); }
+                if case == "tab" { state.change_tab_during_test_prompt(owner); }
+                if case == "file" { fs::write(&path, &bytes).unwrap(); }
+                if case == "workspace" {
+                    store.refresh().unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                }
+                assert!(BEFORE_SEED_SEND.take().is_none());
+                assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                assert!(fixture_calls.try_recv().is_err());
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().document_version(), current);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                eprintln!("{format:?}/{case}: {observations} approval, {} result, zero sends and writes", results.len());
+            }
+            state.close_active_tab(owner);
+        }
+        OPENAI_WIRE.take();
+        FIXTURE.take();
+    });
 }
 
 #[test]

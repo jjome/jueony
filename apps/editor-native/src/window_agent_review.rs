@@ -1039,13 +1039,12 @@ impl WindowState {
         let scope = self.subdivision_thirds_scope().ok_or("편집 가능한 문서 탭에서 셀을 선택하세요.")?;
         let selection = self.preview.borrow().capture_agent_subdivision_selection(scope.clone())
             .map_err(|error| error.to_string())?;
-        let hwp = self.preview.borrow().preferred_format() == jueony_editor_native::DocumentFormat::Hwp;
-        let choices = if hwp { "2x3, 3x2, 3x3, 4x2 중 하나를 입력하세요." } else { "2x3, 3x2, 3x3 중 하나를 입력하세요." };
+        let choices = "2x3, 3x2, 3x3, 4x2 중 하나를 입력하세요.";
         let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 행·열 지정 분할",
             choices, "");
         let Some(choice) = choice.map_err(|error| error.to_string())? else { return Ok(None) };
         let (rows, columns) = super::window_table_cell_size::parse_manual_subdivision(&choice)
-            .filter(|&(rows, columns)| matches!((rows, columns), (2, 3) | (3, 2 | 3)) || (hwp && (rows, columns) == (4, 2)))
+            .filter(|&(rows, columns)| matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)))
             .ok_or(choices)?;
         if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
             return Err("검토하던 문서나 업무가 바뀌었습니다.".into());

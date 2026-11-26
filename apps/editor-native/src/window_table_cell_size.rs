@@ -6,7 +6,7 @@ const TITLE: &str = "표·셀 크기";
 const MERGED_NUMBER: &str = "병합 셀 문단 선택";
 const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
-const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3 중 하나를 선택할 수 있습니다.";
+const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3, 4x2 중 하나를 선택할 수 있습니다.";
 
 pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
     match choice.trim() {
@@ -130,7 +130,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let Some((rows, columns)) = parse_manual_subdivision(&choice).filter(|&(rows, _)| rows <= 3) else {
+        let Some((rows, columns)) = parse_manual_subdivision(&choice) else {
             return self.set_notice(hwnd, MANUAL_SUBDIVISION_CHOICES);
         };
         if tab != self.active_document_tab() {
@@ -319,7 +319,7 @@ fn native_a051_subdivision_menu() {
                 0x513 => "1x2",
                 0x514 => "2x1",
                 0x515 | 0x511 => "1x3",
-                0x516 => "4x2",
+                0x516 => "4x3",
                 0x517 => "3x1",
                 0x518 => "2x3",
                 0x519 => "3x2",

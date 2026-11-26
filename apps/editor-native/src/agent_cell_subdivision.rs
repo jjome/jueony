@@ -142,7 +142,7 @@ impl SubdivisionSelection {
         if self.format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
             return self.hwp_subdivision(rows, columns);
         }
-        if self.format != DocumentFormat::Hwpx || self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
+        if self.format != DocumentFormat::Hwpx || self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(SubdivisionTarget { selection: self, rows, columns })

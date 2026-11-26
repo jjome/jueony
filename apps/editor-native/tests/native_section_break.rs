@@ -194,3 +194,107 @@ fn approved_section_break_applies_reviewed_settings_as_one_edit_in_both_formats(
         println!("{format:?}: configured split and one-step Undo/Redo passed");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn g088_middle_section_paper_recording_preserves_both_neighbors() {
+    use jueony_editor_native::{
+        PageLength, macro_replay::{ReplayError, SectionPageSetupProposal},
+        macro_store::MacroStore, workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+    };
+
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let middle = BodyParagraph { section: 1, paragraph: 0 };
+    let lines = ["앞 구역 🙂", "가운데 구역", "뒤 구역"];
+    let text = lines.concat();
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &text,
+    }).unwrap();
+    for (paragraph, text) in [(first, lines[0]), (middle, lines[1])] {
+        fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph, byte: text.len() }).unwrap();
+    }
+    let mut last_paper = fixture.section_page_setup(2).unwrap();
+    last_paper.margins.right.0 += 300;
+    fixture.set_section_page_setup(2, last_paper).unwrap();
+
+    for (wire, format, ext) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(dir.path()).unwrap();
+        let mut create = |name| {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
+                else { panic!("create workspace") };
+            workspace
+        };
+        let workspace = create("중간 구역 업무");
+        let other = create("도움 합성 업무");
+        let store = MacroStore::open(dir.path()).unwrap();
+        let definition = store.save(workspace, "구역 용지", "전", "후").unwrap();
+        store.save(other, definition.name(), "별도 전", "별도 후").unwrap();
+
+        let source = dir.path().join(format!("source.{ext}"));
+        let twin = dir.path().join(format!("twin.{ext}"));
+        let bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        std::fs::write(&twin, &bytes).unwrap();
+        let mut editor = open();
+        let original = editor.open_file(source.clone()).unwrap();
+        let original_bytes = editor.encode_document(original, format).unwrap();
+        let original_pages = editor.page_layout(original, 0..3).unwrap();
+        assert_eq!(original_pages.total_pages, 3);
+        let before = [0, 1, 2].map(|index| editor.section_page_setup(original, index).unwrap());
+        assert_eq!(before[0], before[1]);
+        assert_ne!(before[1], before[2]);
+        let mut after = before[1];
+        after.margins.left = PageLength(after.margins.left.0 + 700);
+
+        let proposed = SectionPageSetupProposal::preview(&editor, original, 1, after).unwrap();
+        assert_eq!(proposed.review().section, 1);
+        assert_eq!(proposed.approve().record(&mut editor, original, |_| Err("게시 실패")), Ok(Err("게시 실패")));
+        assert!(store.load_recording(workspace, definition.name()).unwrap().is_none());
+        assert_eq!(editor.encode_document(original, format).unwrap(), original_bytes);
+        assert_eq!(editor.undo(original), Err(DocumentError::HistoryUnavailable));
+
+        let approved = SectionPageSetupProposal::preview(&editor, original, 1, after).unwrap().approve();
+        let changed = approved.record(&mut editor, original, |recipe| {
+            store.save_reviewed_recording(&definition, None, recipe)
+        }).unwrap().unwrap();
+        assert_eq!(changed.revision, original.revision + 1);
+        let path = dir.path().join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+        let recording = std::fs::read(&path).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&recording).unwrap();
+        assert_eq!(json["schema"], 2);
+        assert!(store.load_recording(other, definition.name()).unwrap().is_none());
+        let recipe = store.load_recording(workspace, definition.name()).unwrap().unwrap();
+
+        let target = editor.open_file(twin.clone()).unwrap();
+        assert!(matches!(recipe.preview_recorded_section(&editor, target, 0), Err(ReplayError::ChangedSectionPageSetup)));
+        let stale = recipe.preview_recorded_section(&editor, target, 1).unwrap().approve();
+        let replay = recipe.preview_recorded_section(&editor, target, 1).unwrap().approve();
+        let updated = replay.apply(&mut editor, target).unwrap();
+        assert_eq!(updated.revision, target.revision + 1);
+        assert!(stale.apply(&mut editor, updated).is_err());
+        let output = dir.path().join(format!("copy.{ext}"));
+        editor.save_new_file(updated, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let actual = [0, 1, 2].map(|index| editor.section_page_setup(reopened, index).unwrap());
+        assert_eq!(actual, [before[0], after, before[2]]);
+        let after_pages = editor.page_layout(reopened, 0..3).unwrap();
+        assert_eq!(after_pages.total_pages, 3);
+        for neighbor in [0, 2] {
+            assert_eq!(after_pages.pages[neighbor], original_pages.pages[neighbor]);
+        }
+        for (section, text) in lines.into_iter().enumerate() {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index: 0 }), Ok(text));
+        }
+        let undo = editor.undo(updated).unwrap();
+        assert_eq!(editor.encode_document(undo, format).unwrap(), original_bytes);
+        assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(twin).unwrap(), bytes);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        assert_eq!(std::fs::read(path).unwrap(), recording);
+    }
+}

@@ -296,6 +296,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     1
 }
 
+const TWO_LINE_ROW_PREFIX: &str = "[두 줄] ";
+const DEFINITION_ROW_PREFIX: &str = "[정의] ";
+
+fn definition_row_label(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.starts_with(TWO_LINE_ROW_PREFIX) || name.starts_with(DEFINITION_ROW_PREFIX) {
+        return format!("{DEFINITION_ROW_PREFIX}{name}").into();
+    }
+    name.into()
+}
+
 fn initialize(window: HWND, state: &Catalog<'_>) -> Result<HWND, MacroLibraryDialogError> {
     set_exact_text(window, WORKSPACE, state.workspace_name)?;
     let alignment = unsafe { GetDlgItem(Some(window), ALIGNMENT_TARGET.into())? };
@@ -309,14 +319,14 @@ fn initialize(window: HWND, state: &Catalog<'_>) -> Result<HWND, MacroLibraryDia
     unsafe { SendMessageW(alignment, CB_SETCURSEL, Some(WPARAM(0)), None) };
     let list = unsafe { GetDlgItem(Some(window), DEFINITIONS.into())? };
     for (index, definition) in state.definitions.iter().enumerate() {
-        let label = terminated(definition.name());
+        let label = terminated(&definition_row_label(definition.name()));
         let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
         if usize::try_from(row.0).ok() != Some(index) {
             return Err(MacroLibraryDialogError::DisplayUnavailable);
         }
     }
     for (index, (name, _)) in state.two_line.iter().enumerate() {
-        let label = terminated(&format!("[두 줄] {name}"));
+        let label = terminated(&format!("{TWO_LINE_ROW_PREFIX}{name}"));
         let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
         if usize::try_from(row.0).ok() != Some(state.definitions.len() + index) {
             return Err(MacroLibraryDialogError::DisplayUnavailable);
@@ -614,6 +624,18 @@ fn native_template() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn definition_rows_cannot_look_like_two_line_recording_rows() {
+        let shared = "동일 이름";
+        let recording = format!("{TWO_LINE_ROW_PREFIX}{shared}");
+        assert_eq!(definition_row_label(shared), shared);
+        assert_eq!(definition_row_label(&recording), "[정의] [두 줄] 동일 이름");
+        let escaped = definition_row_label(&recording);
+        assert_eq!(definition_row_label(&escaped), "[정의] [정의] [두 줄] 동일 이름");
+        assert_ne!(definition_row_label(&escaped), escaped);
+        assert_ne!(definition_row_label(&recording), recording);
+    }
 
     #[test]
     fn missing_owner_cannot_display_the_catalog() {

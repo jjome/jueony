@@ -74,3 +74,36 @@
 | fixture-before / after.json | dd1195f61e8cad6ac7561b989f1a5e711cdc6fdfc992ce0824fcb2679f91d83b |
 
 24·25차에서 선별한 보존 항목 471개와 별도 합성 시료 네 파일의 전후 SHA-256이 모두 일치했다. 정규 설치, 실계정·외부 모델, 한글 2024, 물리 입출력은 미실행이다.
+
+## 기존 25차 라이브러리의 비GUI 확대 회귀
+
+고정 a30dff664a2ed8f3b1b28264e4578d4bd7dc6335에서 생성한 기존 optional-lib.exe SHA-256 e94cd5ab161b9e26dbf4a093ba4715fe42bd74a520bb4d137f24329ecc7d0609를 재대조했다. --list 등록 확인 뒤 각 모듈에 새 TEMP·TMP·APPDATA·LOCALAPPDATA를 지정하고 별도 프로세스에서 모듈 접두사 --test-threads=1 --nocapture로 실행했다. 기존 ignored 설정을 유지했다. 실제 프로필·설치·외부 모델 및 새 링크를 사용하지 않았다.
+
+| 모듈 | 등록 | 통과 | 실패 | ignored |
+| --- | ---: | ---: | ---: | ---: |
+| document_history:: | 2 | 2 | 0 | 0 |
+| view_preferences:: | 25 | 24 | 0 | 1 |
+| workspaces:: | 39 | 39 | 0 | 0 |
+| document_compare:: | 8 | 7 | 1 | 0 |
+| macro_store:: | 23 | 22 | 0 | 1 |
+| reference_index:: | 4 | 4 | 0 | 0 |
+| 합계 | 101 | 98 | 1 | 2 |
+
+기존 보기 fixture 자식 시험과 임시 junction 권한이 필요한 매크로 시험은 기본 ignored였다. 소유 테스트가 시작한 자식 출력은 상위 집계에 더하지 않았다. 업무 ACL 사례는 기존 tempfile 하위 denied 경로만 사용했다. reference_index는 메모리 합성 자료 및 추적된 합성 fixtures/rag-evaluation만 읽었다. 바이너리에 고정된 빌드 절대 경로에서 읽는 코퍼스 24개를 정확 25차 전개본과 대조했으며 실행 전후 내용이 일치했다.
+
+첫 실패는 document_compare::tests::validity_is_bound_to_each_open_host_and_revision_even_when_ids_overlap, 종료 101. document_compare.rs:827:9의 assert_eq!(left, right)에서 같은 revision 1의 DocumentId(36)과 DocumentId(37)을 비교해 실패했다. 기존 두 편집기의 ID 중복을 기대한 테스트 전제가 R01 전역 문서 ID와 달라졌다. 이후 공개 비교·잘못된 소유 편집기 거절·닫힌 문서 단언은 미도달이다. 제품 비교 경계의 실제 실패로 집계하지 않는다. 나머지 비교 7건과 이력 비교 2건은 통과했다.
+
+| build/nr26/batch25-n005/module-regression 로그 | SHA-256 |
+| --- | --- |
+| test-list.log | 74bb5676071fff11009b2ba68c5b2ca6958ebc8e42601d5f320f3338b072f446 |
+| document_history.stdout.log | c17a93d0e8d3ab7ae04f794927d31fef3367f460c58d4e6915aa780145d540a3 |
+| view_preferences.stdout.log | e59f6fc8b82de51f28ce82386a50eeab3ee6022680bd2004b1689306f7331407 |
+| workspaces.stdout.log | 4f8001d994944dac517819de6b3b0f5d00e5ce59503f2c79cc1ea783d65e8619 |
+| document_compare.stdout.log | 0847b033f727244c9bb91788d3a8208a1e3d8d150b486d248729cc9f4681502d |
+| document_compare.stderr.log | 5bfc30a3a7c708643611d368877d0a40d46d302021b1198239bfd453608cc392 |
+| macro_store.stdout.log | 5011218842c228f7e672f732dec94cb437f3d7d904920112e62722bdff87cb54 |
+| reference_index.stdout.log | 56cc63307e66e68f5abe83c2ecdb36510547c266766a2340a080b46b7db3109e |
+| reference-fixtures.json | 60262d7536d7a3434ca73839434e9fecee56a66ed536736dd25490371d8e7a32 |
+| preserved-after.json | 513b1f459ea321af8de43b42c5f6c5529e52b6d31ad6b8121e8c91df59d346f6 |
+
+이전 보존 항목 471개와 실행 EXE의 SHA-256이 실행 전후 모두 일치했다.

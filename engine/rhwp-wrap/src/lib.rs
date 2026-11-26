@@ -1891,19 +1891,19 @@ impl Document {
         self.inner.replace_merged_primary_paragraph(target, original, replacement)
     }
 
-    /// Reads only the requested plain suffix, after a protected field and its next character.
+    /// Reads plain text after one protected field or between two, excluding boundary characters.
     pub fn merged_primary_field_tail(&self, target: CellParagraph, range: std::ops::Range<usize>)
         -> Result<&str, EditDocumentError> {
         self.inner.merged_primary_field_tail(target, range)
     }
 
-    /// Locates a unique permitted suffix selection without returning field text.
+    /// Locates a unique permitted selection without returning field text.
     pub fn find_merged_primary_field_tail(&self, target: CellParagraph, selected: &str)
         -> Result<std::ops::Range<usize>, EditDocumentError> {
         self.inner.find_merged_primary_field_tail(target, selected)
     }
 
-    /// Replaces an equally sized plain suffix without changing the protected field.
+    /// Replaces equally sized plain text without changing the protected fields.
     pub fn replace_merged_primary_field_tail(
         &mut self, target: CellParagraph, range: std::ops::Range<usize>, original: &str, replacement: &str,
     ) -> Result<(), EditDocumentError> {

@@ -283,7 +283,7 @@ pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragrap
     }) && matches!(paragraph.controls.get(range.control_idx), Some(Control::Field(_)))
 }
 
-fn range_bytes(text: &str, field: &FieldRange) -> Option<Range<usize>> {
+pub(super) fn range_bytes(text: &str, field: &FieldRange) -> Option<Range<usize>> {
     let indices = || text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(text.len()));
     let start = indices().nth(field.start_char_idx)?;
     let end = indices().nth(field.end_char_idx)?;

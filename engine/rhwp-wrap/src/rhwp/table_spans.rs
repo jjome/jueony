@@ -40,10 +40,11 @@ impl EngineDocument {
         if !valid_merged_paragraph_text(&source.text)
             || has_numbering(shape) || source.numbering_restart.is_some()
             || !source.tab_extended.is_empty()
-            || if field_tail { field_sibling(target, source).is_none() }
+            || if field_tail { field_edit_bounds(target, source).is_none() }
                 else { !source.controls.is_empty() || super::has_unmapped_annotations(source) }
             || cell.paragraphs.iter().enumerate().any(|(index, paragraph)| {
-                (!paragraph.controls.is_empty() || super::has_unmapped_annotations(paragraph))
+                (!field_tail || index != target.paragraph)
+                    && (!paragraph.controls.is_empty() || super::has_unmapped_annotations(paragraph))
                     && field_sibling(CellParagraph { paragraph: index, ..target }, paragraph).is_none()
             })
             || source.char_shapes.is_empty()
@@ -132,9 +133,8 @@ impl EngineDocument {
         &self, target: CellParagraph, range: std::ops::Range<usize>,
     ) -> Result<&str, EditDocumentError> {
         let (_, _, source, _) = self.merged_primary_source_for(target, true)?;
-        let field = field_sibling(target, source).ok_or(EditDocumentError::UnsupportedContent)?;
-        let boundary = source.text[field.bytes.end..].chars().next().ok_or(EditDocumentError::InvalidRange)?;
-        if range.is_empty() || range.start < field.bytes.end + boundary.len_utf8() {
+        let bounds = field_edit_bounds(target, source).ok_or(EditDocumentError::UnsupportedContent)?;
+        if range.is_empty() || range.start < bounds.start || range.end > bounds.end {
             return Err(EditDocumentError::InvalidRange);
         }
         source.text.get(range).filter(|text| valid_merged_paragraph_text(text) && !text.contains('\u{fffc}'))
@@ -143,7 +143,7 @@ impl EngineDocument {
 
     pub(crate) fn find_merged_primary_field_tail(&self, target: CellParagraph, selected: &str)
         -> Result<std::ops::Range<usize>, EditDocumentError> {
-        let (_, _, source, _) = self.merged_primary_source_for(target, true)?;
+        let (_, index, source, page) = self.merged_primary_source_for(target, true)?;
         if selected.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -152,6 +152,11 @@ impl EngineDocument {
         }).ok_or(EditDocumentError::InvalidRange)?;
         let range = start..start + selected.len();
         self.merged_primary_field_tail(target, range.clone())?;
+        if source.field_ranges.len() == 2 {
+            let from = source.text[..range.start].chars().count();
+            let to = source.text[..range.end].chars().count();
+            protected_field_tail(&self.core, target, index, page, from, Some(to))?;
+        }
         Ok(range)
     }
 
@@ -174,7 +179,8 @@ impl EngineDocument {
         }
         let start = source.text[..range.start].chars().count();
         let count = original.chars().count();
-        let before = protected_field_tail(&self.core, target, index, page, start)?;
+        let preserved_after = (source.field_ranges.len() == 2).then_some(start + count);
+        let before = protected_field_tail(&self.core, target, index, page, start, preserved_after)?;
         let mut expected = table.clone();
         expected.cells[index].paragraphs[target.paragraph].text.replace_range(range, replacement);
         let expected_text = expected.cells[index].paragraphs[target.paragraph].text.clone();
@@ -185,7 +191,7 @@ impl EngineDocument {
             core.replace_text_in_cell_native_deferred_pagination(anchor.section, anchor.paragraph,
                 address.control, index, target.paragraph, start, count, replacement).map_err(|_| EditFailed)?;
             core.flush_deferred_pagination();
-            if protected_field_tail(core, target, index, page, start)? != before {
+            if protected_field_tail(core, target, index, page, start, preserved_after)? != before {
                 return Err(EditFailed);
             }
             let encoded = match format {
@@ -200,7 +206,7 @@ impl EngineDocument {
             let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)?;
             if table.cells.len() != body_table(core, address).ok_or(EditFailed)?.cells.len()
                 || source.text != expected_text || reopened_page != page
-                || protected_field_tail(&reopened.core, target, reopened_index, page, start)? != before
+                || protected_field_tail(&reopened.core, target, reopened_index, page, start, preserved_after)? != before
             {
                 return Err(EditFailed);
             }
@@ -363,9 +369,41 @@ fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::
         .then_some(field)
 }
 
+fn field_edit_bounds(target: CellParagraph, paragraph: &Paragraph) -> Option<std::ops::Range<usize>> {
+    let text = paragraph.text.as_str();
+    if let Some(field) = field_sibling(target, paragraph) {
+        let boundary = text[field.bytes.end..].chars().next()?;
+        return Some(field.bytes.end + boundary.len_utf8()..text.len());
+    }
+    use ::rhwp::model::control::{Control, FieldType};
+    let [Control::Field(first), Control::Field(second)] = paragraph.controls.as_slice() else { return None; };
+    let [left, right] = paragraph.field_ranges.as_slice() else { return None; };
+    if left.control_idx != 0 || right.control_idx != 1 || left.inner_slot_count != 0 || right.inner_slot_count != 0
+        || first.field_id == second.field_id || [first, second].iter().any(|field| {
+            field.field_type != FieldType::ClickHere || field.field_id == 0
+                || field.ctrl_id == 0 || !field.memo_paragraphs.is_empty()
+        })
+        || super::has_unmapped_paragraph_metadata(paragraph) || !paragraph.tab_extended.is_empty()
+        || paragraph.numbering_restart.is_some() || !valid_merged_paragraph_text(text) || text.contains('\u{fffc}')
+        || paragraph.char_shapes.len() != 1 || paragraph.char_shapes[0].start_pos != 0
+    {
+        return None;
+    }
+    let left = super::fields::range_bytes(text, left)?;
+    let right = super::fields::range_bytes(text, right)?;
+    if left.is_empty() || right.is_empty() || left.end >= right.start {
+        return None;
+    }
+    let gap = &text[left.end..right.start];
+    let begin = left.end + gap.chars().next()?.len_utf8();
+    let end = right.start - gap.chars().next_back()?.len_utf8();
+    (begin < end).then_some(begin..end)
+}
+
 #[derive(PartialEq)]
 struct ProtectedFieldTail {
     prefix: String,
+    suffix: String,
     field: [u8; 32],
     offsets: Vec<u32>,
     style: (u8, u16, u32),
@@ -373,7 +411,7 @@ struct ProtectedFieldTail {
 }
 
 fn protected_field_tail(
-    core: &DocumentCore, target: CellParagraph, index: usize, page: u32, start: usize,
+    core: &DocumentCore, target: CellParagraph, index: usize, page: u32, start: usize, after: Option<usize>,
 ) -> Result<ProtectedFieldTail, EditDocumentError> {
     use EditDocumentError::UnsupportedContent;
     let address = target.table;
@@ -383,14 +421,34 @@ fn protected_field_tail(
     }
     let paragraph = table.cells.get(index).and_then(|cell| cell.paragraphs.get(target.paragraph))
         .ok_or(UnsupportedContent)?;
-    field_sibling(target, paragraph).ok_or(UnsupportedContent)?;
-    let carets = (0..=start).map(|offset| {
+    field_edit_bounds(target, paragraph).ok_or(UnsupportedContent)?;
+    if after.is_some() {
+        let fields = core.collect_all_fields();
+        for (range_index, control) in paragraph.controls.iter().enumerate() {
+            let super::Control::Field(field) = control else { return Err(UnsupportedContent); };
+            let mut matches = fields.iter().filter(|entry| entry.field.field_id == field.field_id);
+            let owner = matches.next().ok_or(UnsupportedContent)?;
+            if matches.next().is_some() || owner.location.section_index != address.anchor.section
+                || owner.location.para_index != address.anchor.paragraph || owner.field_range_index != range_index
+                || !matches!(owner.location.nested_path.as_slice(),
+                    [::rhwp::document_core::queries::field_query::NestedEntry::TableCell {
+                        control_index, cell_index, para_index,
+                    }] if (*control_index, *cell_index, *para_index) == (address.control, index, target.paragraph))
+                || super::fields::range_bytes(&paragraph.text, &paragraph.field_ranges[range_index])
+                    .is_none_or(|range| paragraph.text[range] != owner.value)
+            {
+                return Err(UnsupportedContent);
+            }
+        }
+    }
+    let carets = (0..=start).chain(after.into_iter().flat_map(|end| end..=paragraph.text.chars().count())).map(|offset| {
         let caret = core.get_cursor_rect_in_cell_native(address.anchor.section, address.anchor.paragraph,
             address.control, index, target.paragraph, offset).map_err(|_| UnsupportedContent)?;
         parse_cell_caret(&caret).filter(|caret| caret.page_index == page).ok_or(UnsupportedContent)
     }).collect::<Result<_, _>>()?;
     Ok(ProtectedFieldTail {
         prefix: paragraph.text.chars().take(start).collect(),
+        suffix: after.map_or_else(String::new, |end| paragraph.text.chars().skip(end).collect()),
         field: record_digest(&(&paragraph.controls, &paragraph.field_ranges, paragraph.char_count)),
         offsets: paragraph.char_offsets.clone(),
         style: (paragraph.style_id, paragraph.para_shape_id, paragraph.char_shapes[0].char_shape_id),
@@ -615,6 +673,41 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_keeps_both_fields_and_boundaries_in_both_formats() {
+        let fixture = |different| if different {
+            include_bytes!("../../../../apps/editor-native/tests/fixtures/n004-between-fields-different.hwpx").as_slice()
+        } else {
+            include_bytes!("../../../../apps/editor-native/tests/fixtures/n004-between-fields-same.hwpx").as_slice()
+        };
+        for different in [false, true] {
+            let seed = crate::open_document(fixture(different)).unwrap();
+            let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+            let target = CellParagraph { table: address, row: 0, column: 0, paragraph: 0 };
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+                let original = doc.encode(format).unwrap();
+                let range = doc.find_merged_primary_field_tail(target, "다가").unwrap();
+                for phrase in ["나다가", "다가😀", "기존", "나다"] {
+                    assert!(doc.find_merged_primary_field_tail(target, phrase).is_err(), "{phrase}");
+                }
+                let outside = CellParagraph { row: 1, ..target };
+                assert!(doc.find_merged_primary_field_tail(outside, "다가").is_err());
+                for replacement in ["한", "😀가"] {
+                    assert!(doc.replace_merged_primary_field_tail(target, range.clone(), "다가", replacement).is_err());
+                }
+                assert_eq!(doc.encode(format).unwrap(), original);
+                let checkpoint = doc.inner.checkpoint().unwrap();
+                doc.replace_merged_primary_field_tail(target, range.clone(), "다가", "마바")
+                    .unwrap_or_else(|error| panic!("{format:?}/{different}: {error:?}"));
+                let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.merged_primary_field_tail(target, range.clone()), Ok("마바"));
+                doc.inner.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(doc.encode(format).unwrap(), original);
+            }
+        }
+    }
 
     #[test]
     fn n004_replaces_only_equal_length_plain_field_tail() {

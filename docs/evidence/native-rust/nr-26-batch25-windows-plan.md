@@ -27,3 +27,20 @@
 | 합성 비발송 모듈 | agent_review::tests::, 같은 앱 시험 EXE의 실제 목록과 원래 ignored 유지 |
 
 준비 실행기는 Windows GNU release 일반·격리 cargo check --locked --offline --jobs 1, 일관 257 저메모리 단일 링크, --list로 확정한 exact 폐기 프로세스를 사용한다. 모듈과 라이브러리 집계는 정확 표적과 구분한다. PowerShell 구문 통과. #16 7942101f 릴리스 종료 및 슬롯 확인까지 타입·링크·실제 등록·표적 실행은 미실행이다.
+
+## N005 2×3 추가 준비
+
+기존 1b9d10047ef59ef0aeb6cebe4561a55821344812와 계획 ref를 보존했다. 별도 ref에 b74c8404f5e37eb30eeba429a4dc400feb52bbc0만 충돌 없이 적용했다. 최종 후보 a30dff664a2ed8f3b1b28264e4578d4bd7dc6335, 트리 7693738af79f48bec0f7d8d842f2809929b13402. 새 build/nr26/batch25-n005/product에 전개했다. N005는 분할 메뉴 문구에서 HWPX 제한을 제거한다. MenuCommand enum은 바이트 일치로 294개 중복 0을 유지했다. 엔진 패치·Prepare·Cargo 잠금은 동일하다.
+
+기존 458개 지문을 대조했고 기존 후보 아카이브·실행기·영수증·합성 시료를 포함해 471개를 기록했다. 최종 폐기 시료 네 파일은 기존 내용 SHA-256과 같다. native_openai_n005_hwp_2x3과 native_openai_n005_hwp_2x2를 앱 EXE의 독립 exact 표적으로 추가해 앱 필터 총 11개를 준비했다. 기존 257 래퍼 통과 5건의 범위는 독립 작업자 검증이며 이 후보 실행 집계에 넣지 않는다.
+
+| build/nr26/batch25-n005 입력 | SHA-256 |
+| --- | --- |
+| product.tar | 863554c5b060692ad4f8c4e70b2a8f0362e648ae4050a545b72d3b035bdefeb9 |
+| preserved-before.json | 513b1f459ea321af8de43b42c5f6c5529e52b6d31ad6b8121e8c91df59d346f6 |
+| fixture-before.json | dd1195f61e8cad6ac7561b989f1a5e711cdc6fdfc992ce0824fcb2679f91d83b |
+| run-core.ps1 | aa64fa796a2661a168619dd0a1269e1cc107445a7ad81916c3f493a095371d5e |
+| run-hwnd.ps1 | 45f592e337fc16f098c6d5b45f0379671448fe6c3e0ec942d4791aa217a7ceb2 |
+| run-macro-lib.ps1 | f9713bd9261d569809263ffc19397cee9b774dc33324f822bd7bca7f10e8b40c |
+
+실행기 구문과 git diff --check 통과. #16 7942101f 릴리스 종료 신호까지 타입·링크·실제 등록 및 HWND·비GUI는 미실행이다.

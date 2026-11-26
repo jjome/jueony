@@ -554,11 +554,15 @@ fn same_hwpunit_within_one_ulp(left: f64, right: f64) -> bool {
 }
 
 #[test]
-fn hwp_subdivision_height_comparison_rejects_visible_changes() {
+fn hwp_subdivision_coordinate_comparison_rejects_visible_changes() {
     let before = 230.42666666666668;
     assert!(same_hwpunit_within_one_ulp(before, 230.42666666666665));
     assert!(!same_hwpunit_within_one_ulp(before, before + 1.0 / 75.0));
     assert!(!same_hwpunit_within_one_ulp(before, f64::from_bits(before.to_bits() + 2)));
+    let text_y = 350.7284182942309;
+    assert!(same_hwpunit_within_one_ulp(text_y, 350.72841829423083));
+    assert!(!same_hwpunit_within_one_ulp(text_y, text_y - 1.0 / 75.0));
+    assert!(!same_hwpunit_within_one_ulp(text_y, f64::from_bits(text_y.to_bits() - 2)));
     assert!(!same_hwpunit_within_one_ulp(f64::INFINITY, f64::INFINITY));
 }
 
@@ -835,10 +839,29 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                 assert_eq!(y, bottom);
                 for text in ["한😀", "옆", "아래", "이웃 표"] {
                     let rendered = |page: &jueony_editor_native::DocumentPage| {
-                        let run = page.text.iter().find(|run| run.text == text).unwrap();
-                        (run.bounds, run.font_weight, run.font_size, run.font_slant, run.underline)
+                        let mut matches = page.text.iter().filter(|run| run.text == text);
+                        let run = matches.next().unwrap();
+                        if (rows, columns) == (5, 5) {
+                            assert!(matches.next().is_none(), "ambiguous HWP subdivision witness: {text}");
+                        }
+                        run.clone()
                     };
-                    assert_eq!(rendered(&layout.pages[0]), rendered(&old_layout.pages[0]));
+                    let mut actual = rendered(&layout.pages[0]);
+                    let original = rendered(&old_layout.pages[0]);
+                    if (rows, columns) == (5, 5) {
+                        // Bounds and baseline share the vertical origin computed from the table rows.
+                        assert!(same_hwpunit_within_one_ulp(actual.bounds.y, original.bounds.y),
+                            "{text}: text y differs: {} vs {}", actual.bounds.y, original.bounds.y);
+                        assert!(same_hwpunit_within_one_ulp(actual.baseline_y, original.baseline_y),
+                            "{text}: baseline y differs: {} vs {}", actual.baseline_y, original.baseline_y);
+                        actual.bounds.y = original.bounds.y;
+                        actual.baseline_y = original.baseline_y;
+                        assert_eq!(actual, original, "{text}: text geometry or properties changed");
+                    } else {
+                        let existing_projection = |run: jueony_editor_native::PageTextRun|
+                            (run.bounds, run.font_weight, run.font_size, run.font_slant, run.underline);
+                        assert_eq!(existing_projection(actual), existing_projection(original));
+                    }
                 }
             } else if rows > 1 {
                 let part = |row| layout.pages[0].table_cells.iter()

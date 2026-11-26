@@ -138,7 +138,10 @@ foreach ($record in $contract['externalUrls']) {
         ![Uri]::TryCreate($record['url'],[UriKind]::Absolute,[ref]$uri) -or !$uri.Host -or $uri.UserInfo -or
         $record['kind'] -cnotin @('reference','service') -or ($record['kind'] -ceq 'service' -and $uri.Scheme -cne 'https') -or
         !$urls.Add($uri.AbsoluteUri)) { throw 'Invalid or duplicate external URL declaration.' }
-    if ($record['kind'] -ceq 'service') { $null = $serviceUrls.Add($record['url']) }
+    if ($record['kind'] -ceq 'service') {
+        if ($uri.Fragment) { throw 'Service URL must not contain a fragment.' }
+        $null = $serviceUrls.Add($record['url'])
+    }
 }
 
 $policyAsset = 'institution/policy.json'

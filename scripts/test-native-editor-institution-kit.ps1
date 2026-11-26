@@ -96,3 +96,36 @@ $manifest.runtimePaths = @{ editor = 'package/jueony-editor-native.exe' }
 $result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
 if ($result.Status -cne 'OfflineAssetsVerified' -or $null -ne $result.PopplerManifestSha256) { throw 'Unexpected default kit audit result.' }
 'PASS default kit with an explicit empty URL declaration'
+
+$extras = 'institution/NOTICE.txt','institution/font.bin','institution/ocr.bin'
+$null = New-Item -Path (Join-Path $kit 'institution') -ItemType Directory
+$manifest.assets += @(foreach ($path in $extras) {
+    $file = Join-Path $kit $path
+    "synthetic $path" | Set-Content -LiteralPath $file
+    @{path = $path; sha256 = & $sha $file}
+})
+$manifest.notices += $extras[0]
+$manifest.runtimePaths.font = $extras[1]
+$manifest.runtimePaths.ocr = $extras[2]
+$url = 'https://example.invalid/ocr#documentation'
+$manifest.externalUrls = @(@{url=$url;kind='reference'})
+$result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
+if ($result.Status -cne 'OfflineAssetsVerified' -or $result.InstitutionAssetCount -ne 6 -or
+    $result.ExternalUrls[0].kind -cne 'reference' -or $result.ExternalUrls[0].url -cne $url) {
+    throw 'Expected an approved documentation reference in the accessory kit.'
+}
+$manifest.externalUrls[0].kind = 'service'
+Assert-Rejected 'Service URL must not contain a fragment'
+
+Remove-Item -LiteralPath (Join-Path $kit $extras[2])
+Assert-Rejected "Required institution asset is missing: $($extras[2])"
+$manifest.assets = @($manifest.assets | Where-Object path -cne $extras[2])
+$null = $manifest.runtimePaths.Remove('ocr')
+$manifest.externalUrls[0].url = 'https://example.invalid/ocr'
+$result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
+if ($result.Status -cne 'OfflineAssetsVerified' -or $result.InstitutionAssetCount -ne 5 -or
+    $result.RuntimePaths.Contains('ocr') -or $result.RuntimePaths['font'] -cne $extras[1] -or
+    $extras[0] -cnotin $result.Notices -or $result.ExternalUrls[0].kind -cne 'service') {
+    throw 'Unexpected audit result for accessory kit without optional OCR.'
+}
+'PASS optional OCR omitted while font and notice remain verified'

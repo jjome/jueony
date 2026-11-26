@@ -23,3 +23,7 @@ $env:TMP = $env:TEMP
 ```
 
 원시 로그는 `build/n043-readback/r05-same-bytes.log`, SHA-256 `2daeb1715b561e5ee1d2a808353a351a0ed489d7f16b487b2ee9e620c2effc6d`다. 이번 실행은 형식 디코딩, GUI, 설치판 또는 암호 설정을 포함하지 않는다.
+
+## 1851 후속
+
+동일 형식의 별도 암호 사본을 HWP와 HWPX 각각의 Win32 메뉴에서 저장·재열었다. 열려 있는 일반 원본에는 새 암호를 설정하지 않으므로 기존 원본의 바인딩, Undo와 복구본을 유지한다. 보호 문서를 암호로 열어 편집할 때의 복구 수명과 기존 바인딩을 보호로 바꾸는 흐름은 후속 범위다. [격리 Win32](nr-26-b4ed1a334-batch6-integration.md) · [보호 문서 일반 열기 거절과 복구본 유지](nr-17-r05-protected-open-boundary.md)

@@ -568,6 +568,15 @@ impl Jueony {
         self.host.editable_body_addresses_in_section(version, section)
     }
 
+    /// Checks a nonempty, single-paragraph body selection without changing the document.
+    pub fn is_editable_body_selection(&self, version: DocumentVersion, range: TextRange) -> bool {
+        let TextRange { paragraph, bytes } = range;
+        !bytes.is_empty()
+            && self.paragraph(version, paragraph).is_ok_and(|text| text.get(bytes).is_some())
+            && self.editable_body_addresses_in_section(version, paragraph.section)
+                .is_ok_and(|mut addresses| addresses.any(|address| address == paragraph))
+    }
+
     /// Reads the specified location without changing the document or its history.
     pub fn source_text(
         &self,

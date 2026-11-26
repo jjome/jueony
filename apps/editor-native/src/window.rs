@@ -4394,7 +4394,8 @@ impl WindowState {
             }
             return true;
         }
-        if key == VK_T.0 && control && !shift && !pressed(VK_MENU.0)
+        if key == VK_T.0 && control && !shift
+            && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
             && unsafe { GetFocus() } == hwnd
             && self.preview.try_borrow().is_ok_and(|preview| preview.has_ctrl_t_body_selection())
         {

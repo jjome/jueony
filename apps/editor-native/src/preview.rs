@@ -5899,9 +5899,9 @@ impl Preview {
                     self.editor.body_span_plain_text(self.version, span.start, span.end).is_ok()
                 });
         }
-        self.selected_bytes().ok().flatten().is_some_and(|range| !range.is_empty())
-            && self.editor.editable_body_addresses_in_section(self.version, self.caret.paragraph.section)
-                .is_ok_and(|mut paragraphs| paragraphs.any(|paragraph| paragraph == self.caret.paragraph))
+        self.selected_bytes().ok().flatten().is_some_and(|bytes| {
+            self.editor.is_editable_body_selection(self.version, TextRange { paragraph: self.caret.paragraph, bytes })
+        })
     }
 
     pub fn delete(&mut self) {

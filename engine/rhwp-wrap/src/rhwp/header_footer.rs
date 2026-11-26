@@ -1035,6 +1035,17 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires an isolated G038 fixture directory"]
+    fn g038_export_footer_order_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, _, _, _) = g038_header_order_fixture(HeaderFooterKind::Footer);
+        for (format, name) in [(DocumentFormat::Hwp, "footer-order.hwp"), (DocumentFormat::Hwpx, "footer-order.hwpx")] {
+            std::fs::File::create_new(directory.join(name)).unwrap().write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
     fn g038_header_order_fixture(kind: HeaderFooterKind) -> (Document, HeaderFooterAddress, u8, u8) {
         let (mut seed, header, style, _, _) = match kind {
             HeaderFooterKind::Header => g039_direct_odd_header_fixture(),

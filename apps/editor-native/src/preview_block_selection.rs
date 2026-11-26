@@ -7,6 +7,21 @@ pub(super) struct BlockSelection {
     byte: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct WrappedLineEnd {
+    version: DocumentVersion,
+    caret: TextPosition,
+    anchor: TextPosition,
+    start_byte: usize,
+    rect: BodyCaretRect,
+}
+
+
+#[cfg(test)]
+thread_local! {
+    static TRACE_WRAPPED_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn word_character(ch: char) -> bool {
     matches!(ch, '0'..='9' | 'A'..='Z' | 'a'..='z' | '\u{ac00}'..='\u{d7af}' | '\u{3131}'..='\u{318e}')
 }
@@ -99,15 +114,66 @@ impl Preview {
         None
     }
 
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn clear_wrapped_line_end(&mut self) {
+        #[cfg(test)]
+        if TRACE_WRAPPED_END.get() && self.wrapped_line_end.is_some() {
+            eprintln!("affinity clear caller={}", std::panic::Location::caller());
+        }
+        self.wrapped_line_end = None;
+    }
+
+    fn current_wrapped_line_end(&self) -> Option<WrappedLineEnd> {
+        self.wrapped_line_end.filter(|hint| {
+            hint.version == self.version && hint.caret == self.caret
+                && self.selection.anchor() == Some(hint.anchor)
+                && self.page().is_some_and(|page| page.index == hint.rect.page_index)
+                && self.cell_focus.is_none() && self.cell_view.is_none() && self.merged_cell.is_none()
+                && self.rectangle_focus.is_none() && self.rectangle_pair_focus.is_none()
+                && self.picture_focus.is_none() && self.equation_focus.is_none() && self.text_box_focus.is_none()
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_trace_wrapped_line_end(enabled: bool) {
+        TRACE_WRAPPED_END.set(enabled);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_log_wrapped_line_end(&self, phase: &str) {
+        if !TRACE_WRAPPED_END.get() { return; }
+        let hint = self.wrapped_line_end.map(|hint| {
+            (hint.version, hint.caret, hint.anchor, hint.start_byte, hint.rect)
+        });
+        eprintln!("affinity {phase}: hint={hint:?}, valid={}, version={:?}, caret={:?}, anchor={:?}, page={:?}",
+            self.current_wrapped_line_end().is_some(), self.version, self.caret,
+            self.selection.anchor(), self.page().map(|page| page.index));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_has_wrapped_line_end(&self) -> bool {
+        self.current_wrapped_line_end().is_some()
+    }
+
+    pub(crate) fn displayed_caret_at(&self, byte: usize, allow_line_hint: bool) -> Result<BodyCaretRect, DocumentError> {
+        if allow_line_hint {
+            if let Some(hint) = self.current_wrapped_line_end().filter(|hint| hint.caret.byte == byte) {
+                return Ok(hint.rect);
+            }
+        }
+        self.active_caret_at(byte)
+    }
+
     pub(crate) fn extend_body_line_edge(&mut self, end: bool) {
-        if let Some((target, anchor)) = self.body_line_edge(end) {
+        if let Some((target, anchor, hint)) = self.body_line_edge(end) {
             if self.set_body_selection(target, anchor, false).is_some() {
+                self.wrapped_line_end = hint;
                 self.block_selection = None;
             }
         }
     }
 
-    fn body_line_edge(&self, end: bool) -> Option<(TextPosition, TextPosition)> {
+    fn body_line_edge(&self, end: bool) -> Option<(TextPosition, TextPosition, Option<WrappedLineEnd>)> {
         if self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
             || self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some()
             || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some()
@@ -119,13 +185,25 @@ impl Preview {
         if anchor.paragraph != caret.paragraph {
             return None;
         }
+        if let Some(hint) = self.current_wrapped_line_end() {
+            let target = if end { caret } else { TextPosition { byte: hint.start_byte, ..caret } };
+            return Some((target, anchor, end.then_some(hint)));
+        }
         let page = self.page()?.index;
-        let range = self.editor.body_line_range(self.version, page, caret)?;
+        let (range, wrapped_end) = self.editor.visible_body_line_end(self.version, page, caret)?;
+        #[cfg(test)]
+        if TRACE_WRAPPED_END.get() {
+            eprintln!("affinity projection: range={range:?}, verified_end={wrapped_end:?}, page={page}");
+        }
         if caret != anchor && self.editor.caret_rect(self.version, anchor).ok()?.page_index != page {
             return None;
         }
         let byte = if end { range.end } else { range.start };
-        Some((TextPosition { byte, ..caret }, anchor))
+        let target = TextPosition { byte, ..caret };
+        let hint = wrapped_end.filter(|_| end && anchor != target).map(|rect| WrappedLineEnd {
+            version: self.version, caret: target, anchor, start_byte: range.start, rect,
+        });
+        Some((target, anchor, hint))
     }
 
     pub(crate) fn expand_block_selection(&mut self) {

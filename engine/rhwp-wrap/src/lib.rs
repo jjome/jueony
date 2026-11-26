@@ -2375,6 +2375,13 @@ impl Document {
         self.inner.body_line_range(page, at)
     }
 
+    /// Return the visible source line and its wrapped trailing caret, when verified.
+    pub fn visible_body_line_end(
+        &self, page: u32, at: TextPosition,
+    ) -> Option<(std::ops::Range<usize>, Option<CaretRect>)> {
+        self.inner.visible_body_line_end(page, at)
+    }
+
     pub fn body_span_fragments(
         &self, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {

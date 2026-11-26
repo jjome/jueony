@@ -1,9 +1,26 @@
 use super::{page_rect, structurally_editable_paragraph, EngineDocument, RenderNode, RenderNodeType};
-use crate::{Rect, TextPosition};
+use crate::{CaretRect, Rect, TextPosition};
 use std::ops::Range;
+
+pub(crate) struct VisibleBodyLine {
+    pub bytes: Range<usize>,
+    pub wrapped_end: Option<(f64, f64, f64)>,
+}
 
 impl EngineDocument {
     pub(crate) fn body_line_range(&self, page: u32, at: TextPosition) -> Option<Range<usize>> {
+        Some(self.visible_body_line(page, at)?.bytes)
+    }
+
+    pub(crate) fn visible_body_line_end(
+        &self, page: u32, at: TextPosition,
+    ) -> Option<(Range<usize>, Option<CaretRect>)> {
+        let line = self.visible_body_line(page, at)?;
+        let end = line.wrapped_end.map(|(x, y, height)| CaretRect { page_index: page, x, y, height });
+        Some((line.bytes, end))
+    }
+
+    fn visible_body_line(&self, page: u32, at: TextPosition) -> Option<VisibleBodyLine> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).ok()?;
         let source = paragraph.text.as_str();
         let section = self.core.document().sections.get(at.paragraph.section)?;
@@ -13,7 +30,7 @@ impl EngineDocument {
             return None;
         }
         let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
-        projected_line_range(&tree.root, source, at)
+        projected_body_line(&tree.root, source, at)
     }
 }
 
@@ -21,8 +38,9 @@ fn visible(node: &RenderNode) -> bool {
     node.visible && !node.editor_only
 }
 
+const TOLERANCE: f64 = 0.01;
+
 fn contains(clip: Rect, bounds: Rect) -> bool {
-    const TOLERANCE: f64 = 0.01;
     [bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f64::is_finite)
         && bounds.width > 0.0 && bounds.height > 0.0
         && bounds.x >= clip.x - TOLERANCE && bounds.y >= clip.y - TOLERANCE
@@ -30,7 +48,7 @@ fn contains(clip: Rect, bounds: Rect) -> bool {
         && bounds.y + bounds.height <= clip.y + clip.height + TOLERANCE
 }
 
-fn projected_line_range(root: &RenderNode, source: &str, at: TextPosition) -> Option<Range<usize>> {
+fn projected_body_line(root: &RenderNode, source: &str, at: TextPosition) -> Option<VisibleBodyLine> {
     let mut bodies = root.children.iter().filter(|node| visible(node) && matches!(node.node_type, RenderNodeType::Body { .. }));
     let body = bodies.next()?;
     if bodies.next().is_some() { return None; }
@@ -50,7 +68,7 @@ fn projected_line_range(root: &RenderNode, source: &str, at: TextPosition) -> Op
             continue;
         }
         if line.caption_owner.is_some() { return None; }
-        let range = source_line_range(node, clip, source, &bytes, at)?;
+        let (range, end) = source_line_range(node, clip, source, &bytes, at)?;
         let line_index = line.line_index?;
         let y = node.bbox.y;
         if !y.is_finite() || previous.as_ref().is_some_and(|(prior, prior_y, prior_index)|
@@ -60,21 +78,25 @@ fn projected_line_range(root: &RenderNode, source: &str, at: TextPosition) -> Op
         }
         if range.contains(&at.byte) || range.end == source.len() && at.byte == range.end {
             if target.is_some() { return None; }
-            target = Some(range.clone());
+            target = Some(VisibleBodyLine {
+                bytes: range.clone(),
+                wrapped_end: if range.end < source.len() { end } else { None },
+            });
         }
         previous = Some((range, y, line_index));
     }
     let target = target?;
     // A wrap whose next source line is on another page is outside this contract.
-    (target.end == source.len() || previous?.0.start >= target.end).then_some(target)
+    (target.bytes.end == source.len() || previous?.0.start >= target.bytes.end).then_some(target)
 }
 
 fn source_line_range(
     line: &RenderNode, clip: Rect, source: &str, bytes: &[usize], at: TextPosition,
-) -> Option<Range<usize>> {
+) -> Option<(Range<usize>, Option<(f64, f64, f64)>)> {
     let mut first = None;
     let mut through = 0;
     let mut prev_right = f64::NEG_INFINITY;
+    let mut end_caret = None;
     for child in line.children.iter().filter(|node| visible(node)) {
         let RenderNodeType::TextRun(run) = &child.node_type else { return None; };
         if run.section_index != Some(at.paragraph.section) || run.para_index != Some(at.paragraph.paragraph)
@@ -94,8 +116,21 @@ fn source_line_range(
         first.get_or_insert(start);
         through = end;
         prev_right = bounds.x + bounds.width;
+        let height = run.style.font_size;
+        let y = bounds.y + run.baseline - height * 0.8;
+        // The trailing caret is a point on the right clip edge. Its painted
+        // stroke is clipped by the viewport, not part of the body run bounds.
+        let right = clip.x + clip.width;
+        let inside_clip = prev_right <= right + TOLERANCE && y.is_finite()
+            && height.is_finite() && height > 0.0 && y >= clip.y - TOLERANCE
+            && y + height <= clip.y + clip.height + TOLERANCE;
+        #[cfg(test)]
+        if start <= 51 && end >= 46 {
+            eprintln!("line-clip: run={start}..{end} bounds={bounds:?} caret=({prev_right}, {y}, {height}) clip={clip:?} accepted={inside_clip}");
+        }
+        end_caret = inside_clip.then_some((prev_right.min(right), y, height));
     }
-    Some(*bytes.get(first?)?..*bytes.get(through)?)
+    Some((*bytes.get(first?)?..*bytes.get(through)?, end_caret))
 }
 
 #[cfg(test)]
@@ -132,7 +167,10 @@ mod tests {
             assert_eq!(hit_end.paragraph, paragraph);
             let expected = hit_start.byte..hit_end.byte;
             assert!(expected.contains(&inside) && expected.end < text.len() && text[expected.clone()].contains('🙂'));
-            assert_eq!(document.body_line_range(0, at(inside)), Some(expected.clone()), "{format:?}");
+            let (range, visual) = document.visible_body_line_end(0, at(inside)).unwrap();
+            println!("{format:?}: range={range:?} visual={visual:?}");
+            assert_eq!(range, expected, "{format:?}");
+            assert!(visual.is_some(), "{format:?}: verified line should supply a visual caret");
             assert_eq!(document.body_line_range(0, at(expected.start)), Some(expected.clone()), "{format:?}");
             assert_ne!(document.body_line_range(0, at(expected.end)), Some(expected.clone()), "{format:?}");
             assert_eq!(document.body_line_range(0, at(expected.start + 1)), None, "interior UTF-8 byte");
@@ -141,10 +179,10 @@ mod tests {
             let body = root.children.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::Body { .. })).unwrap();
             let RenderNodeType::Body { clip_rect } = &mut body.node_type else { unreachable!() };
             *clip_rect = Some(::rhwp::renderer::render_tree::BoundingBox::new(0.0, 0.0, 1.0, 1.0));
-            assert_eq!(projected_line_range(&root, &text, at(inside)), None, "clipped glyphs");
+            assert!(projected_body_line(&root, &text, at(inside)).is_none(), "clipped glyphs");
             let body = root.children.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::Body { .. })).unwrap();
             body.node_type = RenderNodeType::FootnoteArea;
-            assert_eq!(projected_line_range(&root, &text, at(inside)), None, "identical tags inside footnote");
+            assert!(projected_body_line(&root, &text, at(inside)).is_none(), "identical tags inside footnote");
         }
     }
 }

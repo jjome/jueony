@@ -502,6 +502,7 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
         let first = Paragraph { section: 0, index: 0 };
@@ -625,10 +626,69 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
                 println!("{ext}: wrapped bytes {start}..{end}, {} scalars, {page_count} pages, Shift+{label} median/max {}/{} us",
                     wrapped_text.chars().count(), times[6], times[11]);
             }
+            Preview::test_trace_wrapped_line_end(true);
+            click(&window, witness.caret_rect(model, at(first, near_start)).unwrap());
+            press(VK_END.0);
             let selected = current();
+            state.preview.borrow().test_log_wrapped_line_end("before-repaint");
+            window.draw_initial_frame().unwrap();
+            {
+                let preview = state.preview.borrow();
+                preview.test_log_wrapped_line_end("after-repaint");
+                assert!(preview.test_has_wrapped_line_end());
+                let visual = preview.displayed_caret_at(end, true).unwrap();
+                let interior = witness.caret_rect(model, at(first, near_end)).unwrap();
+                assert_eq!(visual.page_index, 0);
+                assert!((visual.y - interior.y).abs() < 0.11 && visual.x > interior.x,
+                    "{ext}: trailing caret {visual:?}, last glyph {interior:?}");
+                assert_eq!(preview.displayed_caret_at(end, false), preview.active_caret_at(end));
+            }
+            press(VK_END.0);
+            assert_eq!(current(), selected, "{ext}: repeated End stays at the visual edge");
+            press(VK_HOME.0);
+            assert_eq!(current(), (selected.0, start, selected.2, selected.3, 0), "{ext}: Home returns to the same line");
+            assert!(!state.preview.borrow().test_has_wrapped_line_end());
             key(&window, VK_Z.0, true);
-            assert_eq!(current(), selected);
+            assert_eq!(current().3, selected.3, "{ext}: selection must not create an undo step");
             assert_eq!(std::fs::read(&wrapped_path).unwrap(), wrapped_bytes);
+
+            let arm_end = || {
+                click(&window, witness.caret_rect(model, at(first, near_start)).unwrap());
+                press(VK_END.0);
+                assert!(state.preview.borrow().test_has_wrapped_line_end());
+            };
+            arm_end();
+            click(&window, witness.caret_rect(model, at(first, near_start)).unwrap());
+            assert!(!state.preview.borrow().test_has_wrapped_line_end(), "{ext}: pointer invalidates affinity");
+
+            arm_end();
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            state.tsf_update(hwnd);
+            assert!(!state.preview.borrow().test_has_wrapped_line_end(), "{ext}: TSF invalidates affinity");
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+
+            arm_end();
+            let source_tab = state.active_document_tab();
+            window_tabs_test::shortcut(state, hwnd, VK_T.0, true, false);
+            assert_ne!(state.active_document_tab(), source_tab);
+            // Both formats share this HWND, so earlier fixtures also have tabs.
+            for _ in 0..16 {
+                if state.active_document_tab() == source_tab { break; }
+                window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, true);
+            }
+            assert_eq!(state.active_document_tab(), source_tab);
+            assert!(!state.preview.borrow().test_has_wrapped_line_end(), "{ext}: tab switch invalidates affinity");
+
+            arm_end();
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'x')));
+            assert!(!state.preview.borrow().test_has_wrapped_line_end(), "{ext}: edit invalidates affinity");
+            Preview::test_trace_wrapped_line_end(false);
+            key(&window, VK_Z.0, true);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, wrapped_text);
+            assert_eq!(std::fs::read(&wrapped_path).unwrap(), wrapped_bytes);
+            println!("{ext}: rendered trailing caret, repeat End and same-line Home, pointer/TSF/tab/edit invalidation");
 
             let blank = witness.create_document().unwrap();
             let story = witness.insert_table(blank, at(first, 0), 2, 2).unwrap();

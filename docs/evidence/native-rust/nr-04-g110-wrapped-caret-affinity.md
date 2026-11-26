@@ -42,3 +42,32 @@ cargo test @common --bin jueony-editor-native --no-run
 | g110-affinity-native_g110_shift_line_edges_preserve_body_selection_and_sources.log | 46247f7712654a46dd6223985a90837b003e272f310e1f8f6b84bfc1f2e5bb6b |
 | g110-affinity-win32_menu_ids_match_only_genuine_menu_commands.log | ed3656641b8c8352cd955ca017365e9ced743a5e9cba4a9cd004f3df5534cc1b |
 | g110-affinity-experiment.patch | 59b10f29ea178c6302898166b92fab1c450750d45e85a303fb5af802fdb7172e |
+
+## b23dd0589 분리 진단
+
+공용 기준 b23dd058928761190609b9b8f7a863e20d2aff12의 전용 브랜치에서 기존 실험 패치를 재사용했다. 테스트 전용 추적은 End의 래퍼 반환, 입력 직후, 활성 TSF 동기화 직후, 재페인트 전후 힌트와 폐기 호출 위치를 기록한다. 시간 비교 동안 추적은 꺼져 있다.
+
+독립 래퍼의 수정 전 실패에서 HWP 143..286 원문 범위가 정상이고 시각 끝점만 None이었다. 마지막 런 오른쪽은 680.3200000000002 DIP, 본문 클립 오른쪽은 약 680.32 DIP였다. 기존 함수를 좌표에 적용하면서 폭 0.01 DIP를 가정해 클립 허용 오차를 다 소비했고, 소수 반올림으로 오른쪽 비교가 실패했다. 세로 위치와 높이는 클립 안이었다. 글자 런 검증을 유지하고, 캐럿의 가로 점은 경계에 포함하며 세로 높이는 클립 안에 들도록 검증하는 보정을 했다. 동일 렌더러를 쓰며 고정 코어에는 변경이 없다.
+
+수정 래퍼 단위 시험 1건이 두 형식에서 통과했다. #17 종료 후 경쟁 Cargo/Rust 프로세스가 없고 가용 4,702 MiB일 때 native 링크 한 번을 시작했다. HWP/HWPX의 시각 힌트는 End 직후와 TSF 동기화 뒤, 재페인트 뒤 모두 유효했다. 동일 HWND의 양형식에서 143..286 논리 경계와 앵커를 유지했고, End 반복은 끝점에 머물며 이어지는 Home은 같은 줄의 바이트 143을 선택했다. 표시 좌표는 첫 쪽 x=680.32, y=154.2667 DIP로 마지막 글자 쪽이었다. 픽셀 캡처는 하지 않았다.
+
+| 형식 | Home 중앙값 / 최대 | End 중앙값 / 최대 |
+| --- | ---: | ---: |
+| HWP | 0.589 / 0.812 ms | 0.644 / 0.921 ms |
+| HWPX | 0.719 / 0.912 ms | 0.811 / 0.825 ms |
+
+같은 5쪽 시료에서 방향별 12회의 동기 키 처리이며 픽셀 그리기 시간과 추적을 제외했다. HWP에서는 포인터·TSF·탭·편집 후 폐기와 한 번 Undo 및 원본 바이트까지 통과했다. HWPX는 포인터·TSF 폐기와 탭 전환으로 나갈 때 힌트가 지워지는 것까지 확인했다. 그 뒤 전체 시험은 Ctrl+Shift+Tab 한 번에 기존 원본 탭으로 돌아간다고 가정한 하니스 단언에서 실패했다. 테스트만 원래 탭 ID에 도달할 때까지 제한적으로 순환하도록 수정했다. 제품 코드는 두 형식의 End→Home 검증에 사용한 것과 동일하다. 이번 단일 링크 조건에 따라 수정된 하니스와 HWPX의 돌아온 탭·편집 후 검증은 미실행이다. 같은 바이너리에서 F3, Ctrl+Delete, Ctrl+T, 메뉴 ID는 별도로 4건 통과했다.
+
+| 진단 원본 | SHA-256 |
+| --- | --- |
+| g110-affinity-diag-memory.log | 8b5e6f0b9523bbd33e23ba8131183eb1882355a2b311f447729aee5fd52e5ced |
+| g110-affinity-diag-native-binary.log | 3518762cdbac52a8165da2e53ab7c6cdb38d87f86ab321b63452787856888949 |
+| g110-affinity-diag-native-build.log | e91acf214d38829ce2c68371da223350283195c8ac81be44deef99abd59cd7b1 |
+| g110-affinity-diag-native-memory.log | 6532913a0d050d5423bdf3ca846569ea253a1c6db5f02a0211f8e649c3d37f30 |
+| g110-affinity-diag-native-native_document_tabs_isolate_document_state.log | c724ebef64034f7929048b488abe9965b5b4d419480526a589575fc0c87a29b5 |
+| g110-affinity-diag-native-native_f3_and_ctrl_delete_respect_body_section_boundaries.log | e9697b352be670b7d256c8da06fa740703da45824bcfddfdd928e622cc823f60 |
+| g110-affinity-diag-native-native_f3_up_down_extends_only_proven_body_lines_in_both_formats.log | 37af3479dd5c952b477e2d9ebe0690fae08a48e5cc3e78156152811c65b7a5b0 |
+| g110-affinity-diag-native-native_g110_shift_line_edges_preserve_body_selection_and_sources.log | 2349a2ae3ab048a4009f67acd04e33fb974b9226e34fdfd8800835baf753c81c |
+| g110-affinity-diag-native-win32_menu_ids_match_only_genuine_menu_commands.log | ba8f62b25255d1a2499d331fb78065469f729c2bd8a7d7f293140f9ef365359f |
+| g110-affinity-diag-wrapper-before.log | c03123f298c5271063870b1a07b93062c3d47ad66388f4745a4f5a4a762f2606 |
+| g110-affinity-diag-wrapper.log | d1288fb123aff3ec6b7e73a3ffe7f03ee23bf05207e5163cb3bed6eaa050fd5c |

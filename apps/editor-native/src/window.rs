@@ -3518,7 +3518,10 @@ impl WindowState {
             let redraw = self.tsf.try_borrow().ok().is_some_and(|tsf| {
                 tsf.as_ref().is_some_and(TsfSession::take_redraw)
             });
-            if redraw {
+            if redraw || self.tsf_is_composing() {
+                if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                    preview.clear_wrapped_line_end();
+                }
                 invalidate(hwnd);
             }
         }
@@ -3606,7 +3609,7 @@ impl WindowState {
                     let position = snapshot.text.get(..byte)?.encode_utf16().count();
                     Some(TextCaret {
                         position: i32::try_from(position).ok()?,
-                        source: preview.active_caret_at(byte).ok()?,
+                        source: preview.displayed_caret_at(byte, !composing && preedit.is_none()).ok()?,
                     })
                 }).or_else(|| cell_caret.map(|source| TextCaret { position: 0, source }));
                 let anchor = if composing {
@@ -3706,6 +3709,9 @@ impl WindowState {
 
     fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
         self.cancel_text_drag(hwnd);
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            preview.clear_wrapped_line_end();
+        }
         let extend = input.0 & MK_CONTROL != 0;
         let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
             preview.begin_rectangle_pair_drag(x, y, extend)
@@ -3962,7 +3968,11 @@ impl WindowState {
         if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 edit(&mut preview);
+                #[cfg(test)]
+                preview.test_log_wrapped_line_end("after-key-before-tsf-sync");
                 self.sync_active_tsf(&mut preview);
+                #[cfg(test)]
+                preview.test_log_wrapped_line_end("after-tsf-sync");
                 invalidate(hwnd);
             }
         }

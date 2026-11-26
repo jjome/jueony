@@ -34,7 +34,7 @@ mod word_delete;
 mod format_copy;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
-use block_selection::BlockSelection;
+use block_selection::{BlockSelection, WrappedLineEnd};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -161,6 +161,7 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     block_selection: Option<BlockSelection>,
+    wrapped_line_end: Option<WrappedLineEnd>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -350,6 +351,7 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             block_selection: None,
+            wrapped_line_end: None,
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
@@ -5565,6 +5567,7 @@ impl Preview {
         if next == displayed {
             return Ok(false);
         }
+        self.clear_wrapped_line_end();
         let page = document_page(&self.editor, self.version, next)?;
         self.clear_rectangle_focus();
         self.page = Some(page);
@@ -5592,6 +5595,7 @@ impl Preview {
     }
 
     pub fn cancel_pending_input(&mut self) {
+        self.clear_wrapped_line_end();
         self.pending_high_surrogate = None;
     }
 

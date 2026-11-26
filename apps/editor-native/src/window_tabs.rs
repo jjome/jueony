@@ -338,15 +338,17 @@ impl WindowState {
         busy
     }
 
-    fn exchange_tab(&self, document: TabDocument) -> TabDocument {
+    fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
         self.pending_read_paragraph.borrow_mut().take();
         self.read_paragraph_proof.borrow_mut().take();
         self.manual_model_tab_epoch.set(self.manual_model_tab_epoch.get().wrapping_add(1));
         {
             let mut preview = self.preview.borrow_mut();
+            preview.clear_wrapped_line_end();
             preview.clear_rectangle_focus();
             preview.clear_cell_input_field_focus();
         }
+        document.preview.clear_wrapped_line_end();
         TabDocument {
             preview: self.preview.replace(document.preview),
             view: self.view.replace(document.view),

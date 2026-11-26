@@ -467,6 +467,21 @@ impl Host {
         })
     }
 
+    #[cfg(windows)]
+    pub(crate) fn visible_body_line_end(
+        &self, version: DocumentVersion, page: u32, at: TextPosition,
+    ) -> Option<(std::ops::Range<usize>, Option<crate::BodyCaretRect>)> {
+        let (range, caret) = self.current_document(version).ok()?.engine_document().visible_body_line_end(
+            page, rhwp_wrap::TextPosition {
+                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+                byte: at.byte,
+            },
+        )?;
+        Some((range, caret.map(|caret| crate::BodyCaretRect {
+            page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height,
+        })))
+    }
+
     pub(crate) fn body_span_fragments(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

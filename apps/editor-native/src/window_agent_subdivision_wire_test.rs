@@ -37,6 +37,11 @@ fn native_openai_n005_bounded_grid_3x3() {
     window_tabs_test::on_worker_desktop("native_openai_n005_bounded_grid_3x3", || run_subdivision_menu(Some((3, 3))));
 }
 
+#[test]
+fn native_openai_n005_hwpx_4x2() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwpx_4x2", || run_subdivision_menu(Some((4, 2))));
+}
+
 thread_local! {
     static GRID_INPUT: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
 }
@@ -69,7 +74,8 @@ fn with_grid_dimensions(owner: HWND, dimensions: &str, accept: bool, invoke: imp
 fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     let thirds = thirds_shape.is_some();
     let vertical = thirds_shape == Some((3, 1));
-    let bounded = matches!(thirds_shape, Some((2, 3) | (3, 2 | 3)));
+    let four_by_two = thirds_shape == Some((4, 2));
+    let bounded = matches!(thirds_shape, Some((2, 3) | (3, 2 | 3) | (4, 2)));
     let thirds_menu = if bounded { MenuCommand::ModelSubdivideBoundedGrid }
         else if vertical { MenuCommand::ModelSubdivideVerticalThirds }
         else { MenuCommand::ModelSubdivideThirds };
@@ -104,14 +110,21 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     std::fs::write(&policy, json!({"version":1,"rules":[{
         "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
     }]}).to_string()).unwrap();
-    let original = fixture::fixture(if vertical || bounded { 9001 } else { 3500 }, false);
+    let original = if four_by_two { fixture::four_by_two_fixture(18000, 12000) }
+        else { fixture::fixture(if vertical || bounded { 9001 } else { 3500 }, false) };
     let mut editor = jueony_editor_native::open();
     let parsed = editor.open_document(&original).unwrap();
     let mut unsupported = vec![
         ("hwpx", "nested", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
     ];
-    if bounded {
+    if bounded && !four_by_two {
         unsupported.push(("hwp", "unsupported-format", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()));
+    }
+    if four_by_two {
+        unsupported.extend([
+            ("hwpx", "uneven-width", fixture::four_by_two_fixture(18002, 12000)),
+            ("hwpx", "uneven-height", fixture::four_by_two_fixture(18000, 12001)),
+        ]);
     }
     if thirds {
         let blank = editor.create_document().unwrap();
@@ -145,6 +158,11 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
         }
         let before = state.preview.borrow().page_with_version().unwrap().0;
+        if matches!(kind, "uneven-width" | "uneven-height") {
+            assert!(with_grid_dimensions(owner, "4x2", true, || menu(owner, MenuCommand::SubdivideBodyCell)));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+            assert!(!state.model_session.has_request());
+        }
         if let Some((rows, columns)) = thirds_shape {
             let scope = state.subdivision_thirds_scope().unwrap();
             let preview = state.preview.borrow();
@@ -184,7 +202,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
         assert!(state.create_document_tab(owner, Some(path.clone())));
         window_tabs_test::click_table_cell(&window, 0, 0, false);
         let command = match (rows, columns) {
-            (1, 3) | (2, 3) | (3, 1..=3) => thirds_menu,
+            (1, 3) | (2, 3) | (3, 1..=3) | (4, 2) => thirds_menu,
             (1, 2) => MenuCommand::ModelSubdivideWide,
             (2, 1) => MenuCommand::ModelSubdivideTall,
             _ => MenuCommand::ModelSubdivideGrid,
@@ -197,6 +215,21 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             }
         };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = stamp();
+        if four_by_two && case == "thirds" {
+            assert!(with_grid_dimensions(owner, "4x2", true, || menu(owner, MenuCommand::SubdivideBodyCell)));
+            assert_eq!(stamp().revision, before.revision + 1);
+            {
+                let preview = state.preview.borrow();
+                let manual = preview.page().unwrap();
+                assert_eq!(manual.table_cells.len() + manual.merged_cells.len(), 11);
+            }
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(*state.preview.borrow().page().unwrap(), editor.page_layout(parsed, 0..1).unwrap().pages[0]);
+            // Start the Agent cases with their own history and source binding.
+            state.preview.borrow_mut().open_file(path.clone()).unwrap();
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+        }
         let before = stamp();
         if case == "deny" {
             if bounded {
@@ -372,6 +405,9 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
                             let saved = page.table_cells.iter().chain(&page.merged_cells)
                                 .find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
                             assert_eq!(saved.bounds, neighbor.bounds);
+                        }
+                        if four_by_two {
+                            assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column: columns, ..cell }), Ok("이웃"));
                         }
                         let (height, width) = (units(source_cell.bounds.height), units(source_cell.bounds.width));
                         let (row_parts, column_parts) = (i64::from(rows), i64::from(columns));

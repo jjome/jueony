@@ -18,3 +18,15 @@ $exe = 'build/n005-hwpx-4x2/subdivision.exe'
 두 형식의 양성 및 치수 음성 exact 3건과 이를 포함한 전체 분할 회귀 12건 통과, 종료 코드 0. 직접 굵게 서식 시료의 첫 칸 원문·경계·이웃 및 저장 재열기, 정상 적용 뒤 체크포인트 원복과 두 형식의 나머지 있는 치수 거절 뒤 바이트·레이아웃 불변을 확인했다. HWPX 재열기에서 생성 순번이 바뀐 이웃 XML 문단 ID는 기존 테스트의 정확한 1→2 대조를 유지한다.
 
 로그 SHA-256은 `exact.log` `1c6edd5dabfc4296f788e33117f253d55b5e6db1373178992901773aa79f7885`, `tests.log` `cd17c3a8a15caf492c6f4da74ab4fc7fc0eeed4c8dbf941d0eb5ce6dbd499bf9`이다.
+
+## HWND 후속 표적
+
+`native-isolated-desktop-tests,model-loopback-tests` 구성에서 다음 정확 표적을 준비했다.
+
+```text
+window::window_model_agent_test::window_agent_bookmark_test::subdivision_test::wire::native_openai_n005_hwpx_4x2
+```
+
+기존 HWPX 격자 드라이버에 폭 18000·높이 12000의 합성 표를 추가했다. 잘못된 폭 18002와 높이 12001은 수동·Agent 요청에서 리비전·원본·Undo·전송이 생기지 않는지 확인한다. 정상 수동 메뉴와 Undo 뒤, 독립된 Agent 이력으로 저장·재열기, 여덟 조각·첫 칸 원문·이웃 문구와 경계·굵게 서식, 단일 Undo/Redo 및 원본 보호를 확인하도록 준비했다.
+
+경합 프로세스가 없는 시점에 Windows GNU 1.93.1 `rustc --crate-type lib --emit=metadata`로 공용 fixture 파일을 18차 기존 앱 메타데이터·ZIP·roxmltree 캐시에 연결했다. 종료 코드 0. `build/n005-hwpx-4x2-hwnd/type.log` SHA-256 `b2f01247d3492a11d7c51adfb5c6d29dfa9242dd272fa414ebda243a37ecb48c`. 전체 HWND 시험 모듈의 타입 검사·링크·실행은 보류했다.

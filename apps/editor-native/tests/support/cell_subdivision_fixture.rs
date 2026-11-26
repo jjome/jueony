@@ -9,14 +9,33 @@ pub fn fixture(height: u32, with_zone: bool) -> Vec<u8> {
 }
 
 pub fn fixture_with_common_height(height: u32, common_height: u32, with_zone: bool) -> Vec<u8> {
+    build_fixture(height, common_height, with_zone, None)
+}
+
+pub fn four_by_two_fixture(width: u32, height: u32) -> Vec<u8> {
+    build_fixture(height, height * 2, false, Some(width))
+}
+
+fn build_fixture(height: u32, common_height: u32, with_zone: bool, width: Option<u32>) -> Vec<u8> {
     let mut editor = open();
     let version = editor.create_document().unwrap();
-    let version = editor.insert_table(version, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+    let at = TextPosition { paragraph: BODY, byte: 0 };
+    let version = if let Some(width) = width {
+        editor.insert_table_with_width(version, at, 2, 2, jueony_editor_native::PageLength(width)).unwrap().version
+    } else {
+        editor.insert_table(version, at, 2, 2).unwrap()
+    };
     let table = editor.tables(version, BODY).unwrap()[0];
     let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
     let version = editor.replace_cell_text(ReplaceCellText {
         version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한😀",
     }).unwrap().version;
+    let version = if width.is_some() {
+        editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: CellParagraph { column: 1, ..cell }, bytes: 0..0 },
+            replacement: "이웃",
+        }).unwrap().version
+    } else { version };
     let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
     let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));

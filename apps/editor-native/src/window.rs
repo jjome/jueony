@@ -4007,43 +4007,9 @@ impl WindowState {
     }
 
     fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetSubMenu};
-
-        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
-        if menu.0.is_null() || menu.0.addr() != popup.0 {
-            return false;
-        }
+        let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
-        let preview = preview.as_deref();
-        MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
-        MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
-            preview.capture_character_style_selection().is_ok()
-        }));
-        MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
-        MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
-        MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
-        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
-            preview.calculation_target().is_some() && self.active_document_allows_cell_edit()
-        }));
-        MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
-        let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
-        for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
-            command.set_available(menu, date_available);
-        }
-        MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
-        MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
-        MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
-        MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
-        MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
-        MenuCommand::JoinTableWithNext.set_available(menu, preview.is_some_and(|preview| preview.next_table_join_target().is_some()));
-        MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.manual_table_row_split_target().is_some()));
-        MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
-        MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
-        MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
-        let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
-        MenuCommand::TableCellPadding.set_available(menu, padding_available);
-        MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
-        MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
+        crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
         true
     }
 

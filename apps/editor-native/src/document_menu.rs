@@ -1,8 +1,10 @@
 use std::path::PathBuf;
+use crate::preview::{Preview, TableFillKind};
+use jueony_editor_native::TableDateStep;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, HMENU,
+        AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenu, GetMenuItemCount, GetSubMenu, HMENU,
         EnableMenuItem, MF_BYCOMMAND, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
     },
 };
@@ -628,6 +630,43 @@ impl MenuCommand {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
+}
+
+pub(crate) fn edit_popup(hwnd: HWND, popup: WPARAM) -> Option<HMENU> {
+    let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    (!menu.0.is_null() && menu.0.addr() == popup.0).then_some(menu)
+}
+
+pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
+    MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+    MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
+        preview.capture_character_style_selection().is_ok()
+    }));
+    MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
+    MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+    MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
+    MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
+        preview.calculation_target().is_some() && allows_calculation()
+    }));
+    MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+    let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
+    for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
+        command.set_available(menu, date_available);
+    }
+    MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
+    MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
+    MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+    MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
+    MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
+    MenuCommand::JoinTableWithNext.set_available(menu, preview.is_some_and(|preview| preview.next_table_join_target().is_some()));
+    MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.manual_table_row_split_target().is_some()));
+    MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
+    MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
+    MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
+    let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
+    MenuCommand::TableCellPadding.set_available(menu, padding_available);
+    MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
+    MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
 }
 
 struct OwnedMenu(HMENU);

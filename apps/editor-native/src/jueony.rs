@@ -2297,6 +2297,19 @@ impl Jueony {
         self.host.set_section_master_line(version, section, text)
     }
 
+    pub(crate) fn section_master_line_style(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::contracts::MasterLineStyle, DocumentError> {
+        self.host.section_master_line_style(version, section)
+    }
+
+    pub(crate) fn record_section_master_line<P>(
+        &mut self, version: DocumentVersion, section: usize, text: &str,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.record_section_master_line(version, section, text, publish)
+    }
+
     /// Moves a supported shared master-page line horizontally in one edit.
     pub fn set_section_master_position(
         &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,

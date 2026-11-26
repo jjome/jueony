@@ -1813,6 +1813,20 @@ impl Host {
         self.editing.section_master_position(self.current_document(version)?, section)
     }
 
+    pub(crate) fn section_master_line_style(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::contracts::MasterLineStyle, DocumentError> {
+        self.editing.section_master_line_style(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn record_section_master_line<P>(
+        &mut self, version: DocumentVersion, section: usize, text: &str,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.record_section_master_line(document, version, section, text, publish)
+    }
+
     pub(crate) fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -418,6 +418,36 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn preview_master_line_macro(
+        &self, at: (DocumentVersion, TextPosition), request: Result<String, &DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::MasterLineProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(at) {
+            return Err(ReplayError::ChangedMasterLine);
+        }
+        let section = at.1.paragraph.section;
+        let format = self.preferred_format();
+        match request {
+            Ok(text) => jueony_editor_native::macro_replay::MasterLineProposal::preview(&self.editor, at.0, section, format, text),
+            Err(recipe) => recipe.preview_recorded_master_line(&self.editor, at.0, section, format),
+        }
+    }
+
+    pub(crate) fn apply_master_line_macro<P>(
+        &mut self, at: (DocumentVersion, TextPosition), approved: jueony_editor_native::macro_replay::ApprovedMasterLineRecording,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
+    ) -> Result<Result<(), P>, ReplayError> {
+        if self.body_insertion().ok() != Some(at) || approved.section() != at.1.paragraph.section {
+            return Err(ReplayError::ChangedMasterLine);
+        }
+        match approved.apply(&mut self.editor, at.0, publish)? {
+            Ok(version) => {
+                self.refresh_formatted_body(version);
+                Ok(Ok(()))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
     pub(crate) fn current_master_position(
         &self,
     ) -> Result<((DocumentVersion, TextPosition), PageLength), DocumentError> {

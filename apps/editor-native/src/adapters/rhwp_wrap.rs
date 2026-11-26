@@ -1162,6 +1162,14 @@ impl DocumentEngine for RhwpWrap {
         Ok(master.map(|master| master.text))
     }
 
+    fn section_master_line_style(&self, document: &Document, section: usize) -> Result<crate::contracts::MasterLineStyle, DocumentError> {
+        let master = document.section_master_text(section).map_err(page_setup_error)?
+            .ok_or(DocumentError::Unsupported)?;
+        Ok(crate::contracts::MasterLineStyle {
+            x: master.x.0, y: master.y.0, font_size: master.font_size, color: master.color, bold: master.bold,
+        })
+    }
+
     fn set_section_master_line(
         &self, document: &mut Document, section: usize, text: Option<&str>,
     ) -> Result<bool, DocumentError> {

@@ -5767,6 +5767,52 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "표 행 나눔을 바꾸고 업무에 기록했습니다." } else { "표 행 나눔 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecordMasterLine(index) | MacroLibraryAction::RunMasterLine(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordMasterLine(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
+                    let (at, before) = self.preview.borrow().current_master_line()
+                        .map_err(|_| "현재 구역의 한 줄 바탕쪽을 읽을 수 없습니다.")?;
+                    let before = before.ok_or("현재 구역에 직접 저장된 한 줄 바탕쪽이 필요합니다.")?;
+                    let request = if record {
+                        let Some(text) = crate::story_dialog::edit_single_line(
+                            hwnd, "바탕쪽 새 문구 입력", "새 한 줄 문구", &before,
+                        )? else { return Ok(None) };
+                        if self.preview.borrow().preferred_format() != format || self.active_document_tab() != tab {
+                            return Ok(Some("문서가 바뀌었습니다. 문구를 다시 검토하세요."));
+                        }
+                        Ok(text)
+                    } else {
+                        Err(saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 문구 기록이 없습니다.")?)
+                    };
+                    let proposal = self.preview.borrow().preview_master_line_macro(at, request)
+                        .map_err(|_| "기존 문구와 서식이 일치하고 재열기에서 다른 조판이 유지되는 한 줄 바탕쪽이 필요합니다.")?;
+                    if !crate::model_dialog::confirm_master_line_macro(hwnd, at.1.paragraph.section, proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("문서나 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.save_reviewed_recording(definition, saved.as_ref(), recipe)
+                    });
+                    if self.preview.borrow_mut().apply_master_line_macro(at, proposal.approve(), publish)
+                        .map_err(|_| "승인한 바탕쪽 문구를 적용하지 못했습니다.")?.is_err()
+                    {
+                        return Ok(Some("업무 기록을 저장하지 못해 문구 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "바탕쪽 문구를 바꾸고 업무에 기록했습니다." } else { "바탕쪽 문구 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordMasterPosition(index) | MacroLibraryAction::RunMasterPosition(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

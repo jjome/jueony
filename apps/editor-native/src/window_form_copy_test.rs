@@ -56,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -3222,5 +3222,242 @@ fn fixed_columns_macro_replays_both_directions_and_formats() {
                 assert_eq!(std::fs::read(&source).unwrap(), original_bytes);
             }
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
+    use jueony_editor_native::{TextPosition, workspaces::{FolderRelativePath, WorkspaceMutations}};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    on_test_desktop("G088MasterLineRecord", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap() else { panic!("workspace") };
+        let store = MacroStore::open(&records).unwrap();
+        let window = Window::create().unwrap();
+        let current = || window.state.preview.borrow().current_master_line().unwrap();
+        let undo = || window.state.preview.borrow_mut().restore_history(false);
+        let run = |record, text: Option<&str>, approval| {
+            set_macro_test_input(text);
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 1518 } else { 1574 })]);
+            if text.is_some() {
+                steps.push_back(("바탕쪽 새 문구 입력", IDOK.0 as usize));
+            }
+            if let Some(accepted) = approval {
+                steps.push_back(("바탕쪽 문구 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let before_text = "기존 바탕쪽";
+        let after_text = "새 양쪽 바탕쪽";
+        let style = rhwp_wrap::MasterPageText {
+            text: before_text.into(), x: rhwp_wrap::PageLength(2340), y: rhwp_wrap::PageLength(3740),
+            color: [34, 71, 104], font_size: 1400, bold: true,
+        };
+        let mut fixture = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+        let body = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+        fixture.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+            range: rhwp_wrap::TextRange { paragraph: body, bytes: 0..0 }, replacement: "첫 구역본문 다음 구역",
+        }).unwrap();
+        fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: body, byte: "첫 구역".len() }).unwrap();
+        fixture.set_section_master_text(0, Some(&style)).unwrap();
+        let mut editor = jueony_editor_native::open();
+        for (format, wrap_format, ext) in [
+            (DocumentFormat::Hwp, rhwp_wrap::DocumentFormat::Hwp, "hwp"),
+            (DocumentFormat::Hwpx, rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
+        ] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext }).unwrap() else { panic!("workspace") };
+            let root = scratch.path().join(ext);
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let name = "a-master-text";
+            store.save(workspace, name, "이전", "이후").unwrap();
+            let mut legacy = jueony_editor_native::macro_replay::DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            store.insert_recording(workspace, "z-legacy", &legacy).unwrap();
+            let record_path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let previous = std::fs::read(&record_path).unwrap();
+            let without_own = fixture.encode(wrap_format).unwrap();
+            let mut owned = rhwp_wrap::open_document(&without_own).unwrap();
+            owned.set_section_master_text(1, Some(&style)).unwrap();
+            let bytes = owned.encode(wrap_format).unwrap();
+            let source = root.join(format!("master-source.{ext}"));
+            std::fs::write(&source, &bytes).unwrap();
+            let original = editor.open_document(&bytes).unwrap();
+            let old_layout = editor.page_layout(original, 0..2).unwrap();
+            assert_eq!(old_layout.total_pages, 2);
+            window.state.open_document_path(window.hwnd, source.clone());
+            let started = current();
+            let (fingerprint, selection) = {
+                let preview = window.state.preview.borrow();
+                let fingerprint = preview.view_source().unwrap().1;
+                (fingerprint, preview.capture_view_selection(fingerprint).unwrap())
+            };
+            let second = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+            let second_selection = jueony_editor_native::view_preferences::StoredBodySelection::capture(
+                fingerprint, second, second, |paragraph| editor.paragraph(original, paragraph).ok(),
+            ).unwrap();
+            run(true, Some(before_text), None);
+            run(true, Some(after_text), Some(false));
+            assert_eq!(current(), started);
+            REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+            run(true, Some(after_text), Some(true));
+            assert_eq!(current(), started);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(source.with_extension("original"), &source).unwrap();
+            let profile = profiles.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            })));
+            run(true, Some(after_text), Some(true));
+            assert_eq!(current(), started);
+            workspaces = WorkspaceStore::open(&profiles).unwrap();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            let workspace_root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+            let (path, profile) = (workspace_root.clone(), profiles.clone());
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceMutations::for_workspace(&path, &profile, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), true).unwrap();
+            })));
+            run(true, Some(after_text), Some(true));
+            assert_eq!(current(), started);
+            WorkspaceMutations::for_workspace(&workspace_root, &profiles, workspace).unwrap()
+                .protect_directory(&FolderRelativePath::root(), false).unwrap();
+
+            let gate = records.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
+            run(true, Some(after_text), Some(true));
+            drop(blocker);
+            assert_eq!(current(), started);
+            assert_eq!(std::fs::read(&record_path).unwrap(), previous);
+            undo();
+            assert_eq!(current(), started);
+            run(true, Some(after_text), Some(true));
+            assert_eq!(current().0.0.revision, started.0.0.revision + 1);
+            assert_eq!(current().1.as_deref(), Some(after_text));
+            assert_eq!(store.load_recording(workspace, "z-legacy").unwrap(), Some(legacy));
+            let published = std::fs::read(&record_path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 24);
+            let output = scratch.path().join(format!("master-approved.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved_bytes = std::fs::read(output).unwrap();
+            let saved_wrapper = rhwp_wrap::open_document(&saved_bytes).unwrap();
+            assert_eq!(saved_wrapper.section_master_text(0), Ok(Some(rhwp_wrap::MasterPageText {
+                text: after_text.into(), ..style.clone()
+            })));
+            assert_eq!(saved_wrapper.section_master_text(1), Ok(Some(style.clone())));
+            let reopened = editor.open_document(&saved_bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 1..2).unwrap().pages[0], old_layout.pages[1]);
+            for section in 0..2 {
+                let p = Paragraph { section, index: 0 };
+                assert_eq!(editor.paragraph(reopened, p), editor.paragraph(original, p));
+            }
+            undo();
+            assert_eq!(current().1.as_deref(), Some(before_text));
+            let undone = current();
+            undo();
+            assert_eq!(current(), undone);
+            window.state.preview.borrow_mut().restore_view_selection(fingerprint, second_selection);
+            assert_eq!(current().0.1.paragraph.section, 1);
+            run(false, None, None);
+            assert_eq!(current().0.1.paragraph.section, 1);
+            assert_eq!(current().1.as_deref(), Some(before_text));
+            window.state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+            run(false, None, Some(false));
+            assert_eq!(current().1.as_deref(), Some(before_text));
+            run(false, None, Some(true));
+            assert_eq!(current().1.as_deref(), Some(after_text));
+            assert_eq!(std::fs::read(&record_path).unwrap(), published);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            let inherited_path = root.join(format!("without-own-master.{ext}"));
+            std::fs::write(&inherited_path, &without_own).unwrap();
+            window.state.open_document_path(window.hwnd, inherited_path.clone());
+            let fingerprint = window.state.preview.borrow().view_source().unwrap().1;
+            let selected = jueony_editor_native::view_preferences::StoredBodySelection::capture(
+                fingerprint, second, second, |paragraph| editor.paragraph(original, paragraph).ok(),
+            ).unwrap();
+            window.state.preview.borrow_mut().restore_view_selection(fingerprint, selected);
+            let inherited = current();
+            assert_eq!(inherited.0.1.paragraph.section, 1);
+            assert_eq!(inherited.1, None);
+            run(true, None, None);
+            assert_eq!(current(), inherited);
+            assert_eq!(std::fs::read(inherited_path).unwrap(), without_own);
+
+            if format == DocumentFormat::Hwpx {
+                use std::io::{Cursor, Read, Write};
+                use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+                let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+                let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+                let mut updated = false;
+                for index in 0..archive.len() {
+                    let mut entry = archive.by_index(index).unwrap();
+                    output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+                    if entry.name() == "Contents/masterpage1.xml" {
+                        let mut xml = String::new();
+                        entry.read_to_string(&mut xml).unwrap();
+                        assert!(xml.contains(r#"type="BOTH""#));
+                        let odd = xml.replacen(r#"type="BOTH""#, r#"type="ODD""#, 1).replace(before_text, "홀수 전용");
+                        output.write_all(odd.as_bytes()).unwrap();
+                        updated = true;
+                    } else {
+                        std::io::copy(&mut entry, &mut output).unwrap();
+                    }
+                }
+                assert!(updated);
+                let inherited_bytes = output.finish().unwrap().into_inner();
+                let inherited_version = editor.open_document(&inherited_bytes).unwrap();
+                let page = editor.page_layout(inherited_version, 1..2).unwrap().pages.remove(0);
+                assert!(page.text.iter().any(|run| run.text == before_text));
+                assert!(!page.text.iter().any(|run| run.text == "홀수 전용"));
+                let parity_path = root.join("inherited-even.hwpx");
+                std::fs::write(&parity_path, &inherited_bytes).unwrap();
+                window.state.open_document_path(window.hwnd, parity_path.clone());
+                let fingerprint = window.state.preview.borrow().view_source().unwrap().1;
+                let selected = jueony_editor_native::view_preferences::StoredBodySelection::capture(
+                    fingerprint, second, second, |paragraph| editor.paragraph(inherited_version, paragraph).ok(),
+                ).unwrap();
+                window.state.preview.borrow_mut().restore_view_selection(fingerprint, selected);
+                let at = window.state.preview.borrow().body_insertion().unwrap();
+                assert_eq!(at.1.paragraph.section, 1);
+                assert!(window.state.preview.borrow().current_master_line().is_err());
+                run(true, None, None);
+                assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), at);
+                assert_eq!(std::fs::read(parity_path).unwrap(), inherited_bytes);
+            }
+
+            owned.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+                text: "첫 줄\n둘째 줄".into(), ..style.clone()
+            })).unwrap();
+            let complex_path = root.join(format!("complex.{ext}"));
+            let complex = owned.encode(wrap_format).unwrap();
+            std::fs::write(&complex_path, &complex).unwrap();
+            window.state.open_document_path(window.hwnd, complex_path.clone());
+            let version = window.state.preview.borrow().body_insertion().unwrap();
+            assert!(window.state.preview.borrow().current_master_line().is_err());
+            run(false, None, None);
+            assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), version);
+            assert_eq!(std::fs::read(complex_path).unwrap(), complex);
+            assert_eq!(std::fs::read(&record_path).unwrap(), published);
+
+            let wrong_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            let recipe = store.load_recording(workspace, name).unwrap().unwrap();
+            assert!(recipe.preview_recorded_master_line(&editor, original, 0, wrong_format).is_err());
+            let mut changed = rhwp_wrap::open_document(&bytes).unwrap();
+            changed.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+                x: rhwp_wrap::PageLength(2600), ..style.clone()
+            })).unwrap();
+            let changed = editor.open_document(&changed.encode(wrap_format).unwrap()).unwrap();
+            assert!(recipe.preview_recorded_master_line(&editor, changed, 0, format).is_err());
+        }
+        set_macro_test_input(None);
     });
 }

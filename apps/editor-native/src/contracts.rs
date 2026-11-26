@@ -19,6 +19,16 @@ pub enum DocumentFormat {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(crate) struct MasterLineStyle {
+    pub x: u32,
+    pub y: u32,
+    pub font_size: u16,
+    pub color: [u8; 3],
+    pub bold: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentError {
     DocumentNotFound,
     StaleVersion,
@@ -1027,6 +1037,9 @@ pub(crate) trait DocumentEngine {
     ) -> Result<bool, DocumentError>;
 
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
+    fn section_master_line_style(&self, _: &Self::Document, _: usize) -> Result<MasterLineStyle, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn section_master_position(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
 

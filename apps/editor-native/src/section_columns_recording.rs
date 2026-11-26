@@ -14,7 +14,7 @@ fn fixed(two: bool) -> (u8, PageLength) {
     if two { (2, PageLength(1200)) } else { (1, PageLength(0)) }
 }
 
-fn single_page(editor: &Jueony, version: DocumentVersion, section: usize) -> Result<u32, ReplayError> {
+pub(super) fn single_page(editor: &Jueony, version: DocumentVersion, section: usize) -> Result<u32, ReplayError> {
     let err = |error| ReplayError::Recipe(document_error(error));
     let mut page = None;
     for paragraph in editor.editable_body_addresses_in_section(version, section).map_err(err)? {

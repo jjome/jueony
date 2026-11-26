@@ -4,6 +4,10 @@ use std::sync::Arc;
 mod section_columns_recording;
 pub use section_columns_recording::{ApprovedSectionColumns, SectionColumnsProposal};
 use section_columns_recording::SectionColumnsChange;
+#[path = "master_line_recording.rs"]
+mod master_line_recording;
+pub use master_line_recording::{ApprovedMasterLineRecording, MasterLineProposal};
+use master_line_recording::MasterLineChange;
 #[path = "section_line_numbers_recording.rs"]
 mod section_line_numbers_recording;
 pub use section_line_numbers_recording::{ApprovedSectionLineNumbers, SectionLineNumbersProposal};
@@ -52,6 +56,7 @@ pub enum ReplayError {
     ChangedMasterPosition,
     ChangedSectionTabs,
     ChangedSectionColumns,
+    ChangedMasterLine,
     ChangedSectionLineNumbers,
     ChangedAlignmentTarget,
     ChangedParagraphStyle,
@@ -89,6 +94,7 @@ enum Command {
     SetSectionPageSetup(SectionPageSetupChange),
     SetSectionTabs(SectionTabsChange),
     SetSectionColumns(SectionColumnsChange),
+    ReplaceMasterLine(MasterLineChange),
     SetSectionLineNumbers(SectionLineNumbersChange),
     SetSectionBackground(SectionBackgroundChange),
     SetMasterPosition(MasterPositionChange),
@@ -1266,6 +1272,7 @@ impl DocumentMacro {
             Command::SetSectionPageSetup(_) => 2,
             Command::SetSectionTabs(_) => 21,
             Command::SetSectionColumns(_) => 23,
+            Command::ReplaceMasterLine(_) => 24,
             Command::SetSectionLineNumbers(_) => 22,
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
@@ -1372,6 +1379,7 @@ impl DocumentMacro {
                 Command::SetSectionPageSetup(change) => change.before != change.after,
                 Command::SetSectionLineNumbers(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionColumns(_) => self.commands.len() == 1 && self.variables.is_empty(),
+                Command::ReplaceMasterLine(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionTabs(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
@@ -1454,6 +1462,7 @@ impl DocumentMacro {
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
                 Command::SetSectionLineNumbers(_) => return Err(ReplayError::ChangedSectionLineNumbers),
                 Command::SetSectionColumns(_) => return Err(ReplayError::ChangedSectionColumns),
+                Command::ReplaceMasterLine(_) => return Err(ReplayError::ChangedMasterLine),
                 Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,

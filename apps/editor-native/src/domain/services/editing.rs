@@ -2154,6 +2154,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_master_position(&document.document, section)
     }
 
+    pub(crate) fn section_master_line_style(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::contracts::MasterLineStyle, DocumentError> {
+        self.engine.section_master_line_style(&document.document, section)
+    }
+
+    pub(crate) fn record_section_master_line<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: &str,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_section_master_line(doc, section, Some(text))
+        }, publish)
+    }
+
     pub(crate) fn set_section_master_line(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {

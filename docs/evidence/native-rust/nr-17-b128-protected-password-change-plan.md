@@ -25,3 +25,15 @@
 | 격리 HWND | HWP·HWPX의 소유 창, 정확 경로, 기본 취소, 암호 재입력 순서, 마스킹 및 빈 입력 초기값, 성공 후 새 암호 조회를 확인한다. 승인 뒤 업무 소유 변경·잠금, 원본 교체, 결과 미확정 안내와 기존 탭·복구본을 대조한다. |
 
 이번 작업에서는 소스 대조와 계획 작성만 수행했다. 기존 암호와 새 암호의 엔진 호환성 및 실제 Windows 진입은 시험 전까지 미확인이다.
+
+## 첫 파일 포트 후보
+
+`ProtectedFileOpen::change_password`는 선택한 파일 바인딩과 기존 쓰기 결과를 확인한 뒤 해당 파일의 암호 변경만 수행한다. 래퍼는 게시 전에 일반 열기 및 기존 암호의 실패, 새 암호 재열기, 구역별 본문과 중첩 표 셀의 텍스트·행열·병합 범위, 전 페이지의 래퍼 렌더 투영을 대조한다. 비교나 엔진 손실 검사에서 실패하면 쓰기 경계를 호출하지 않는다. 업무 승인과 UI는 후속 연결 범위다.
+
+Windows GNU 소형 래퍼에서 아래 첫 표적 1건과 기존 암호 사본 래퍼 회귀 1건을 실행했고 모두 통과했다. 첫 표적은 양형식 두 쪽과 2×2 표의 셀을 사용했다. `build/b128-password-change/wrapper-retry.log`에 읽기 전용 사용 엔진 rlib의 SHA-256이 있다. 기존 Cargo 지문 조회에서 엔진 항목이 일치하지 않아 로컬의 준비 rlib를 직접 지정했다. 전체 앱 링크는 실행하지 않았다.
+
+- `rhwp::protected_password_change_preserves_each_page_and_table_in_both_formats`
+- `file_storage::password_change_tests::password_change_preserves_other_file_and_recovery_in_both_formats`
+- `file_storage::password_change_tests::password_change_preserves_replaced_or_locked_source_and_latches_uncertain_result`
+
+파일 표적 두 건은 Windows GNU 메타데이터 검사만 통과했다. 공유 잠금, 원본 교체, 실제 게시 뒤 공유 잠금 및 명시 재열기 단언의 실행은 통합 검수 범위다.

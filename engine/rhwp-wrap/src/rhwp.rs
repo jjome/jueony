@@ -1139,6 +1139,65 @@ pub(super) fn authenticated_document(
     })
 }
 
+pub(super) fn change_document_password(
+    bytes: &[u8], format: DocumentFormat, old_password: &[u8], new_password: &[u8],
+) -> Result<Vec<u8>, crate::ChangeDocumentPasswordError> {
+    use crate::ChangeDocumentPasswordError::*;
+    if new_password.is_empty() || new_password == old_password {
+        return Err(InvalidNewPassword);
+    }
+    let before = authenticated_document(bytes, format, old_password).map_err(|_| AuthenticationFailed)?;
+    let encrypted = before.encode_password_protected_copy(format, new_password).map_err(|error| match error {
+        EncodeDocumentError::ContentLoss => ContentLoss,
+        EncodeDocumentError::SerializationFailed => VerificationFailed,
+    })?;
+    if !matches!(EngineDocument::open(&encrypted), Err(OpenDocumentError::ProtectedDocument)) {
+        return Err(VerificationFailed);
+    }
+    match verify_password_protected_copy(&encrypted, format, old_password) {
+        Ok(()) => return Err(InvalidNewPassword),
+        Err(OpenDocumentError::OpenFailed) => {}
+        Err(_) => return Err(VerificationFailed),
+    }
+    let after = authenticated_document(&encrypted, format, new_password).map_err(|_| VerificationFailed)?;
+    let before_sections = &before.core.document().sections;
+    let after_sections = &after.core.document().sections;
+    if before_sections.len() != after_sections.len()
+        || !before_sections.iter().zip(after_sections).all(|(a, b)| same_body_and_tables(&a.paragraphs, &b.paragraphs))
+        || before.core.page_count() != after.core.page_count()
+    {
+        return Err(ContentLoss);
+    }
+    for index in 0..before.core.page_count() {
+        if before.project_page(index, true).map_err(|_| VerificationFailed)?
+            != after.project_page(index, true).map_err(|_| VerificationFailed)?
+        {
+            return Err(ContentLoss);
+        }
+    }
+    Ok(encrypted)
+}
+
+fn same_body_and_tables(before: &[Paragraph], after: &[Paragraph]) -> bool {
+    if before.len() != after.len() {
+        return false;
+    }
+    before.iter().zip(after).all(|(a, b)| {
+        a.text == b.text && a.controls.len() == b.controls.len()
+            && a.controls.iter().zip(&b.controls).all(|(a, b)| match (a, b) {
+                (Control::Table(a), Control::Table(b)) => {
+                    (a.row_count, a.col_count, a.cells.len()) == (b.row_count, b.col_count, b.cells.len())
+                        && a.cells.iter().zip(&b.cells).all(|(a, b)| {
+                            (a.row, a.col, a.row_span, a.col_span) == (b.row, b.col, b.row_span, b.col_span)
+                                && same_body_and_tables(&a.paragraphs, &b.paragraphs)
+                        })
+                }
+                (Control::Table(_), _) | (_, Control::Table(_)) => false,
+                _ => true,
+            })
+    })
+}
+
 fn reopen_password_protected_copy(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<DocumentCore, OpenDocumentError> {
@@ -1154,6 +1213,41 @@ fn reopen_password_protected_copy(
         return Err(OpenDocumentError::InvalidDocument);
     }
     DocumentCore::from_bytes_with_password(bytes, password).map_err(|_| OpenDocumentError::OpenFailed)
+}
+
+#[cfg(test)]
+#[test]
+fn protected_password_change_preserves_each_page_and_table_in_both_formats() {
+    let old = [b'a'; 16];
+    let new = [b'b'; 16];
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let first = "첫째 𐐷";
+    let last = "둘째 본문";
+    let mut document = crate::new_document(NewDocument::A4Portrait).unwrap();
+    document.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: &format!("{first}{last}"),
+    }).unwrap();
+    document.insert_page_break(TextPosition { paragraph, byte: first.len() }).unwrap();
+    let table = document.insert_table_with_width(TextPosition { paragraph, byte: first.len() }, 2, 2, crate::PageLength(16_000))
+        .unwrap().table;
+    document.replace_cell_text(
+        CellTextRange { paragraph: CellParagraph { table, row: 1, column: 1, paragraph: 0 }, bytes: 0..0 },
+        "표 본문",
+    ).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let source = document.encode_password_protected_copy(format, &old).unwrap();
+        let changed = change_document_password(&source, format, &old, &new).unwrap();
+        let before = authenticated_document(&source, format, &old).unwrap();
+        let after = authenticated_document(&changed, format, &new).unwrap();
+        assert_eq!(after.core.page_count(), 2);
+        assert_eq!(before.layout(PageRange(0..2)).unwrap(), after.layout(PageRange(0..2)).unwrap());
+        let table_host = body_paragraph(&after.core, table.anchor).unwrap();
+        let Control::Table(grid) = &table_host.controls[table.control] else { panic!("missing table") };
+        assert_eq!((grid.row_count, grid.col_count), (2, 2));
+        assert!(grid.cells.iter().any(|cell| cell.row == 1 && cell.col == 1 && cell.paragraphs[0].text == "표 본문"));
+        assert!(matches!(EngineDocument::open(&changed), Err(OpenDocumentError::ProtectedDocument)));
+        assert!(verify_password_protected_copy(&changed, format, &old).is_err());
+    }
 }
 
 #[cfg(test)]

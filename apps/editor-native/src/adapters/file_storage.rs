@@ -94,8 +94,50 @@ pub(crate) fn restore_history_copy<E>(
 pub struct ProtectedFileOpen(FileBinding);
 
 #[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasswordChangeError {
+    InvalidConfirmation,
+    InvalidNewPassword,
+    File(FileError),
+}
+
+#[cfg(windows)]
+impl From<FileError> for PasswordChangeError {
+    fn from(error: FileError) -> Self { Self::File(error) }
+}
+
+#[cfg(windows)]
 impl ProtectedFileOpen {
     pub(crate) fn from_bound(source: FileBinding) -> Self { Self(source) }
+
+    /// Changes the password of this exact protected file without creating an editor document.
+    pub fn change_password(
+        &mut self, old_password: &[u8], new_password: &[u8], confirmation: &[u8],
+    ) -> Result<(), PasswordChangeError> {
+        self.change_password_with(old_password, new_password, confirmation, DocumentFile::write)
+    }
+
+    fn change_password_with(
+        &mut self, old_password: &[u8], new_password: &[u8], confirmation: &[u8],
+        write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), PasswordChangeError> {
+        use rhwp_wrap::ChangeDocumentPasswordError;
+        let source = &mut self.0;
+        source.file.check_write_outcome().map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
+        if new_password != confirmation {
+            return Err(PasswordChangeError::InvalidConfirmation);
+        }
+        let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let encrypted = rhwp_wrap::change_document_password(
+            &bytes, protected_copy_format(source.format), old_password, new_password,
+        ).map_err(|error| match error {
+            ChangeDocumentPasswordError::InvalidNewPassword => PasswordChangeError::InvalidNewPassword,
+            ChangeDocumentPasswordError::AuthenticationFailed => FileError::Document(DocumentError::ProtectedDocument).into(),
+            ChangeDocumentPasswordError::ContentLoss => FileError::Document(DocumentError::ContentLoss).into(),
+            ChangeDocumentPasswordError::VerificationFailed => FileError::Document(DocumentError::EngineFailure).into(),
+        })?;
+        source.write_verified(&encrypted, write).map_err(Into::into)
+    }
 
     /// Authenticates and projects the selected first page in one operation.
     pub fn authenticate_first_page(self, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
@@ -462,6 +504,114 @@ mod history_boundary_tests {
             assert_eq!(result, Err(FileError::OutcomeUnknown));
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod password_change_tests {
+    use super::*;
+    use crate::{DraftRecovery, DraftSnapshot, Paragraph, PreparedFileOpen, ReplaceText, TextRange};
+    use std::{collections::BTreeMap, fs, os::windows::fs::OpenOptionsExt};
+    use zeroize::Zeroizing;
+
+    fn both_formats(test: impl Fn(DocumentFormat, &str)) {
+        test(DocumentFormat::Hwp, "hwp");
+        test(DocumentFormat::Hwpx, "hwpx");
+    }
+
+    fn selected(editor: &crate::Jueony, path: &Path) -> ProtectedFileOpen {
+        let PreparedFileOpen::Protected(file) = editor.prepare_file_open(path.to_owned()).unwrap()
+            else { panic!("expected protected source") };
+        file
+    }
+
+    #[test]
+    fn password_change_preserves_other_file_and_recovery_in_both_formats() {
+        both_formats(|format, extension| {
+            let directory = tempfile::tempdir().unwrap();
+            let plain = directory.path().join(format!("other.{extension}"));
+            let source = directory.path().join(format!("source.{extension}"));
+            let recovery = directory.path().join("recovery");
+            fs::create_dir(&recovery).unwrap();
+            let mut editor = crate::open();
+            let version = editor.create_document().unwrap();
+            editor.save_new_file(version, plain.clone()).unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let edited = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "보존할 본문 𐐷",
+            }).unwrap();
+            let drafts = DraftRecovery::open(&recovery).unwrap();
+            let id = drafts.publish(None, &DraftSnapshot::capture(&editor, edited, format).unwrap()).unwrap();
+            let recovery_bytes = || fs::read_dir(&recovery).unwrap().map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            }).collect::<BTreeMap<_, _>>();
+            let saved_recovery = recovery_bytes();
+            let original_plain = fs::read(&plain).unwrap();
+            let old = Zeroizing::new([b'a'; 16]);
+            let new = Zeroizing::new([b'b'; 16]);
+            editor.export_password_protected_copy(edited, source.clone(), format, &*old, &*old).unwrap();
+            let original_cipher = fs::read(&source).unwrap();
+            let mut file = selected(&editor, &source);
+            assert_eq!(file.change_password(&*old, &*new, &*old), Err(PasswordChangeError::InvalidConfirmation));
+            assert_eq!(file.change_password(&*old, &*old, &*old), Err(PasswordChangeError::InvalidNewPassword));
+            assert_eq!(file.change_password(&*new, &*old, &*old), Err(PasswordChangeError::File(FileError::Document(DocumentError::ProtectedDocument))));
+            assert_eq!(fs::read(&source).unwrap(), original_cipher);
+            file.change_password(&*old, &*new, &*new).unwrap();
+            let bytes = fs::read(&source).unwrap();
+            let wire = protected_copy_format(format);
+            assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+            assert!(rhwp_wrap::verify_password_protected_copy(&bytes, wire, &*old).is_err());
+            let page = rhwp_wrap::password_protected_first_page(&bytes, wire, &*new).unwrap();
+            assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), "보존할 본문 𐐷");
+            assert_eq!(fs::read(&plain).unwrap(), original_plain);
+            assert_eq!(drafts.drafts().unwrap(), vec![id]);
+            assert_eq!(recovery_bytes(), saved_recovery);
+            assert_eq!(editor.paragraph(edited, paragraph).unwrap(), "보존할 본문 𐐷");
+        });
+    }
+
+    #[test]
+    fn password_change_preserves_replaced_or_locked_source_and_latches_uncertain_result() {
+        both_formats(|format, extension| {
+            let directory = tempfile::tempdir().unwrap();
+            let source = directory.path().join(format!("source.{extension}"));
+            let moved = directory.path().join(format!("moved.{extension}"));
+            let old = Zeroizing::new([b'a'; 16]);
+            let new = Zeroizing::new([b'b'; 16]);
+            let wire = protected_copy_format(format);
+            let cipher = rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap()
+                .encode_password_protected_copy(wire, &*old).unwrap();
+            fs::write(&source, &cipher).unwrap();
+            let editor = crate::open();
+            let mut file = selected(&editor, &source);
+            let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+            assert!(matches!(file.change_password(&*old, &*new, &*new),
+                Err(PasswordChangeError::File(FileError::PermissionDenied | FileError::WriteFailed))));
+            assert_eq!(fs::read(&source).unwrap(), cipher);
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+            drop(lock);
+            fs::rename(&source, &moved).unwrap();
+            fs::write(&source, &cipher).unwrap();
+            assert_eq!(file.change_password(&*old, &*new, &*new), Err(PasswordChangeError::File(FileError::ExternalChange)));
+            assert_eq!(fs::read(&source).unwrap(), cipher);
+            assert_eq!(fs::read(&moved).unwrap(), cipher);
+
+            let mut file = selected(&editor, &source);
+            let mut readback_lock = None;
+            assert_eq!(file.change_password_with(&*old, &*new, &*new, |binding, bytes| {
+                binding.write_with_before_readback(bytes, || {
+                    readback_lock = Some(fs::OpenOptions::new().write(true).share_mode(7).open(&source).unwrap());
+                })
+            }), Err(PasswordChangeError::File(FileError::OutcomeUnknown)));
+            drop(readback_lock);
+            let committed = fs::read(&source).unwrap();
+            assert_eq!(file.change_password(&*old, &*new, &*old), Err(PasswordChangeError::File(FileError::OutcomeUnknown)));
+            assert_eq!(fs::read(&source).unwrap(), committed);
+            assert_eq!(fs::read(&moved).unwrap(), cipher);
+            assert!(selected(&editor, &source).authenticate(&*old).is_err());
+            assert_eq!(selected(&editor, &source).authenticate(&*new).unwrap().format(), format);
+        });
     }
 }
 

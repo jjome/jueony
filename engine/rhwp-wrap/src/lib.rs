@@ -1361,6 +1361,21 @@ pub fn verify_password_protected_copy(
     rhwp::verify_password_protected_copy(bytes, format, password)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChangeDocumentPasswordError {
+    AuthenticationFailed,
+    InvalidNewPassword,
+    ContentLoss,
+    VerificationFailed,
+}
+
+/// Re-encodes an already protected document in its original format and checks the reopened result.
+pub fn change_document_password(
+    bytes: &[u8], format: DocumentFormat, old_password: &[u8], new_password: &[u8],
+) -> Result<Vec<u8>, ChangeDocumentPasswordError> {
+    rhwp::change_document_password(bytes, format, old_password, new_password)
+}
+
 /// Authenticated document with one body edit surface and encrypted output only.
 pub struct ProtectedBodyDocument {
     inner: rhwp::EngineDocument,

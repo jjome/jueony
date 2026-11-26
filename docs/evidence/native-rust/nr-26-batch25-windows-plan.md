@@ -44,3 +44,33 @@
 | run-macro-lib.ps1 | f9713bd9261d569809263ffc19397cee9b774dc33324f822bd7bca7f10e8b40c |
 
 실행기 구문과 git diff --check 통과. #16 7942101f 릴리스 종료 신호까지 타입·링크·실제 등록 및 HWND·비GUI는 미실행이다.
+
+## N005 포함 최종 후보 실제 실행
+
+#16 정식 키트 종료 신호 후 고정 a30dff664a2ed8f3b1b28264e4578d4bd7dc6335에서 실행했다. 공식 257 엔진 ccf528d99a449241의 동일 잠긴 오프라인 Windows GNU Cargo 그래프로 일반·격리 타입, 저메모리 단일 앱 링크, --list 모두 종료 0. 링크 시작 가용 물리 4,510,810,112바이트, 커밋 여유 32,810,565,632바이트, 경합 컴파일러 0개. 메뉴 ID 294개 중복 0.
+
+앱 등록 847개 중 정확 필터 11개를 합성 폐기 프로세스에서 각각 1개씩 실행했다. 11/11 통과, 실패·미등록·시간 초과 0. HWND 7건은 N023, 채팅 폭, G111, N031, N018 저장 재시작, N005 2×3·2×2이고, 앱 EXE 비GUI 4건은 23차의 승인·소유권·다이제스트·레이아웃 실패 재검증이다.
+
+- N023은 96/144/192 DPI에서 실제 격리 창의 구분선 마우스 캡처, 폭 축소 후 캡처 해제·가운데 포커스, 폭 복원과 설정 바이트 유지를 확인했다.
+- N031은 HWP·HWPX에서 본문과 배치의 두 승인, 표시 승인 중 합성 업무 왕복 뒤 결과 미표시, 편집·Undo 없음과 원본 보존을 검증했다.
+- N005 HWP 2×3과 기존 2×2는 각 정확 HWND 표적에서 통과했다. N018 저장 재시작은 별도 프로세스에서 양형식 이력 초기화와 파일 보존을 확인했다.
+- R01 전역 문서 ID의 이전 승인·다이제스트·레이아웃 실패 네 건이 정확 실행에서 통과했다. 같은 프로필의 별도 라이브러리에서 구역 매크로와 셀 기록·이전 스키마 두 표적도 각각 1/1 통과했다. 여섯 검증 중 승인 세 건은 아래 모듈 집계와 겹친다.
+- 같은 앱 EXE에서 합성 비발송 agent_review::tests:: 모듈을 원래 ignored 설정을 유지해 실행했다. 23/23 통과, 실패·ignored 0. 정확 필터에서 이미 실행한 승인 세 건을 포함하므로 총합으로 중복 집계하지 않는다. 최초 실패는 없었다.
+
+| build/nr26/batch25-n005 산출물 | SHA-256 |
+| --- | --- |
+| isolated-app-tests.exe | 3c2ca14b4def1f003d08a4aab280457c4b4feaa86ee45da26324794a9f1306ac |
+| type-regular.log | db0fe4b2bb1845a09a38bdda245919346aab6e248ce70d6ec55e326f3ace98ae |
+| type-isolated.log | d13a1905430f75622e349346b7e7de2a77165404572081fdbce7fb1d89504d08 |
+| cargo-test.jsonl | 92619c87fe0243de8758474f087e668694bc4bdc29e6ad22982e2bcb362c0e5b |
+| hwnd-driver.log | c0eb05ce52b62399f26d51857f924c7648b84d3d48087f4742fbfb63fb821180 |
+| test-list.log | 651229291ab91ded60d2457358719c92003254715b6879f839a76d81174a386b |
+| N023 / N031 stdout | 7c6c69c5ef243bdfb2f6e43137a4c970e3767ad4f2e198667783c39ebc6007e0 / ed1208d8c96b13b50b86463b8f6c0bba4174d8f847ee788f2080b09b778cbeef |
+| N005 2×3 / 2×2 stdout | 1f780d10502c6a2c82e5a86b20ae1176a3df52002fe8d16370e69aa63ed9c030 / cfd809f1acafcb8338716afd7fb1da71b25cf3e3cdfebaa66e4042752b4f1f9f |
+| agent-review.stdout.log / stderr | 377ef9954953fbcf5e8e9fb34fbdafd333b26f4390e6f14cf7339b0373d23a47 / 7b46ff87c034533b603293a460854f1c51b59840765cd88ca48545a95d4a73e9 |
+| optional-lib.exe | e94cd5ab161b9e26dbf4a093ba4715fe42bd74a520bb4d137f24329ecc7d0609 |
+| 구역 / 셀 매크로 로그 | 0179442c320b0bd3a914ac77b496dea7338d9886dde73831ab36d288ff5907af / 32f25cb9ae977be9c438a64b946d4f2484fe1f0ba69e9eab45d1add0e01f3dd5 |
+| preserved-before / after / after-optional.json | 513b1f459ea321af8de43b42c5f6c5529e52b6d31ad6b8121e8c91df59d346f6 |
+| fixture-before / after.json | dd1195f61e8cad6ac7561b989f1a5e711cdc6fdfc992ce0824fcb2679f91d83b |
+
+24·25차에서 선별한 보존 항목 471개와 별도 합성 시료 네 파일의 전후 SHA-256이 모두 일치했다. 정규 설치, 실계정·외부 모델, 한글 2024, 물리 입출력은 미실행이다.

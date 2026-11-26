@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 69.5%** · 기능별 실행 작업 완료 171/246 · 부분 67
+**전체 구현 완료율 69.9%** · 기능별 실행 작업 완료 172/246 · 부분 66
 
-검증 83/246 · 부분 154 · Agent 68/121 · 부분 21
+검증 83/246 · 부분 154 · Agent 69/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -22,7 +22,7 @@
 | 기능 | 상위 범위 | 구현 | 검증 | Agent | 첫 미완료 담당 |
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 4/4 | 3/4 · 부분 1 | — | [NR-18](#nr-18) |
-| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 10/21 · 부분 6 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
+| [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 11/21 · 부분 5 | 8/21 · 부분 8 | 11/20 · 부분 4 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 10/11 · 부분 1 | 6/11 · 부분 5 | 2/7 · 부분 3 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 3/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
@@ -330,7 +330,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G083](<features/02-agent-and-models.md#g083>) 읽기·편집 facade와 제공자 Port 분리 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
 | [G086](<features/02-agent-and-models.md#g086>) 2~3회 후보 검토 후 한 번 적용 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [최종 편집 결과와 모델 진행 구분](evidence/native-rust/nr-21-g086-final-review-status.md) |
 | [N029](<features/02-agent-and-models.md#n029>) 변경 비교 화면을 문서 구조 중심으로 개선 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [쪽 감추기 실제 변경 비교](evidence/native-rust/nr-21-n029-page-hide-comparison.md) · [병합 셀 비교의 실제 위치](evidence/native-rust/nr-21-n029-merged-cell-comparison.md) |
-| [N030](<features/02-agent-and-models.md#n030>) 전체 문서 장문 context 예산·선택 확장 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [구역 내 본문 주소만 조회](evidence/native-rust/n030-section-body-list.md) · [글자 모양·UTF-8 범위 보호와 R10](evidence/native-rust/nr-21-n030-a033-style-guard-integration.md) · [승인한 구역의 문단 주소·예산만 로컬 AI 요청 1828에서 전송](evidence/native-rust/nr-21-n030-seeded-read-menu.md) · [별도 승인 본문 한 문단 1830 로컬 후속 요청과 4,000자·40주소 제한](evidence/native-rust/nr-21-n030-single-paragraph-followup.md) · [업무·모델 설정·기관 정책 변화 및 1828 실패·취소 후 전송 0](evidence/native-rust/nr-21-n030-followup-approval-races.md) · [읽기 승인만으로 편집되지 않는 R10 양형식 계약과 별도 편집 선행 조건](evidence/native-rust/nr-21-n030-read-to-edit-contract.md) · [성공한 문단 요청의 일회성 범위 확인 1833, 전송과 쓰기 없음](evidence/native-rust/nr-21-n030-read-range-proof.md) |
+| [N030](<features/02-agent-and-models.md#n030>) 전체 문서 장문 context 예산·선택 확장 | [NR-21](#nr-21) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [구역 내 본문 주소만 조회](evidence/native-rust/n030-section-body-list.md) · [글자 모양·UTF-8 범위 보호와 R10](evidence/native-rust/nr-21-n030-a033-style-guard-integration.md) · [승인한 구역의 문단 주소·예산만 로컬 AI 요청 1828에서 전송](evidence/native-rust/nr-21-n030-seeded-read-menu.md) · [별도 승인 본문 한 문단 1830 로컬 후속 요청과 4,000자·40주소 제한](evidence/native-rust/nr-21-n030-single-paragraph-followup.md) · [업무·모델 설정·기관 정책 변화 및 1828 실패·취소 후 전송 0](evidence/native-rust/nr-21-n030-followup-approval-races.md) · [읽기 승인만으로 편집되지 않는 R10 양형식 계약과 별도 편집 선행 조건](evidence/native-rust/nr-21-n030-read-to-edit-contract.md) · [성공한 문단 요청의 일회성 범위 확인 1833, 전송과 쓰기 없음](evidence/native-rust/nr-21-n030-read-range-proof.md) · [승인해 읽은 본문 한 범위의 AI 1836 별도 동의·원자 적용·양형식 재열기](evidence/native-rust/nr-21-n030-read-range-edit.md) |
 | [N031](<features/02-agent-and-models.md#n031>) 관찰→도구 실행→결과 확인 Agent loop | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [최신 실제 Win32 읽기 승인·결과](evidence/native-rust/nr-21-nr-24-a3b1c564-windows-read-policy.md) · [일반 메뉴의 승인한 선택 읽기](evidence/native-rust/nr-21-n031-selection-command.md) |
 | [N032](<features/02-agent-and-models.md#n032>) tool 결과 기반 재계획·복구·중단 정책 | [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☑ 연결 | [최신 Win32 재계획·503·취소](evidence/native-rust/nr-21-nr-24-a3b1c564-windows-read-policy.md) · [N032 선택 읽기와 재계획 메뉴](evidence/native-rust/nr-21-n032-openai-read-menu.md) |
 

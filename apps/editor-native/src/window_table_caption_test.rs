@@ -2527,6 +2527,23 @@ fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
 }
 
 #[test]
+fn g091_directly_formatted_rectangle_restores_edit_caret_after_restart() {
+    exercise_draft_text_box_process("5");
+}
+
+fn directly_formatted_draft_rectangle_fixture() -> Vec<u8> {
+    rewrite_object_stories_section(|mut xml| {
+        let start = xml.find("<hp:drawText ").unwrap();
+        let end = start + xml[start..].find("</hp:drawText>").unwrap();
+        let attribute = r#"charPrIDRef="0""#;
+        let at = start + xml[start..end].find(attribute).unwrap();
+        // Existing shape 5 is 16 pt and differs from the paragraph's default.
+        xml.replace_range(at..at + attribute.len(), r#"charPrIDRef="5""#);
+        xml
+    })
+}
+
+#[test]
 fn draft_twin_text_boxes_restore_only_the_verifiable_selected_owner() {
     exercise_draft_text_box_process("1");
 }
@@ -2597,13 +2614,15 @@ fn draft_text_box_crash_writer() {
             .find(|(_, ext, _)| *ext == requested).unwrap();
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
+        let formatted = mode == "5";
         let changes_workspace = mode == "4";
         let v4 = mode == "3" || changes_workspace;
         let later = mode == "2" || v4;
         let page = if v4 { 2 } else { 1 };
-        let bytes = if twin || later {
+        let bytes = if twin || later || formatted {
             let mut editor = jueony_editor_native::open();
-            let fixture = if v4 { third_page_text_box_fixture() } else if later { second_page_text_box_fixture() } else { twin_text_box_fixture() };
+            let fixture = if formatted { directly_formatted_draft_rectangle_fixture() }
+                else if v4 { third_page_text_box_fixture() } else if later { second_page_text_box_fixture() } else { twin_text_box_fixture() };
             let version = editor.open_document(&fixture).unwrap();
             editor.encode_document(version, format).unwrap()
         } else {
@@ -2652,7 +2671,7 @@ fn draft_text_box_crash_writer() {
         } else {
             select_text_box_for_view(&window)
         };
-        let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
+        let range = if formatted { (3, 3) } else if ext == "hwp" { (3, 0) } else { (0, 3) };
         assert_eq!(edit(range), range);
         if twin {
             let [first, second] = {
@@ -2733,7 +2752,7 @@ fn draft_text_box_crash_writer() {
         assert_eq!(metadata.display_name, format!("source.{ext}"));
         assert!(metadata.dirty && metadata.captured_at_ms > 0);
         assert_eq!(std::fs::read(source).unwrap(), bytes);
-        if twin || later {
+        if twin || later || formatted {
             std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
@@ -2762,6 +2781,7 @@ fn draft_text_box_restart_probe() {
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let twin = mode == "1";
+        let formatted = mode == "5";
         let changes_workspace = mode == "4";
         let v4 = mode == "3" || changes_workspace;
         let later = mode == "2" || v4;
@@ -2807,9 +2827,25 @@ fn draft_text_box_restart_probe() {
                 assert_eq!((caret.paragraph, caret.caret, caret.text),
                     (Paragraph { index: owner.anchor.index + 1, ..owner.anchor }, 0, "다음 쪽 본문"));
             }
-            let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
+            let range = if formatted { (3, 3) } else if ext == "hwp" { (3, 0) } else { (0, 3) };
             unsafe { let _ = SetFocus(Some(hwnd)); }
-            assert_eq!(textbox_p_range(&window, None, false), range);
+            if formatted {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let [text_box] = page.text_boxes.as_slice() else { panic!("expected one direct root Rectangle"); };
+                assert_eq!(text_box.owner, owner);
+                let run = page.text.iter().find(|run| run.text.contains('새')
+                    && run.bounds.x >= text_box.bounds.x && run.bounds.y >= text_box.bounds.y
+                    && run.bounds.x < text_box.bounds.x + text_box.bounds.width
+                    && run.bounds.y < text_box.bounds.y + text_box.bounds.height).expect("edited Rectangle run");
+                assert!((run.font_size - 1600.0 / 75.0).abs() < 0.01, "direct size changed: {run:?}");
+                drop(preview);
+                crate::window::window_footnote_test::check_restored_story_caret_rect(&window, range.1, || {
+                    assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+                });
+            } else {
+                assert_eq!(textbox_p_range(&window, None, false), range);
+            }
             if changes_workspace {
                 let previous = store.read(&ids[1]).unwrap().unwrap();
                 assert_eq!(previous.metadata().unwrap().display_name, format!("earlier.{ext}"));
@@ -2882,7 +2918,12 @@ fn draft_text_box_restart_probe() {
                     std::fs::read(profile_root.join("source.sha256")).unwrap());
             } else {
                 assert_eq!(select_text_box_for_view(&window), owner);
-                assert_eq!(std::fs::read(source).unwrap(), bytes);
+                if formatted {
+                    assert_eq!(Sha256::digest(std::fs::read(source).unwrap()).as_slice(),
+                        std::fs::read(profile_root.join("source.sha256")).unwrap());
+                } else {
+                    assert_eq!(std::fs::read(source).unwrap(), bytes);
+                }
             }
             assert_eq!(textbox_p_range(&window, None, false), (0, 0));
 

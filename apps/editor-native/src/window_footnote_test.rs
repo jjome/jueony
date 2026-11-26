@@ -615,6 +615,20 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     let mut caret = POINT::default();
     let start_x = unsafe { SendMessageW(field, EM_POSFROMCHAR, Some(WPARAM(start as usize)), None) }.0 as i16;
     let has_caret = unsafe { GetCaretPos(&mut caret) }.is_ok();
+    if let Some(position) = STORY_CARET_RECT_EXPECTED.take() {
+        use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId};
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default()
+        };
+        let coordinates = unsafe { SendMessageW(field, EM_POSFROMCHAR, Some(WPARAM(position)), None) }.0;
+        let thread = unsafe { GetWindowThreadProcessId(field, None) };
+        let valid = coordinates != -1 && thread != 0 && unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok()
+            && info.hwndCaret == field && info.rcCaret.right > info.rcCaret.left
+            && info.rcCaret.bottom > info.rcCaret.top
+            && (info.rcCaret.left - i32::from(coordinates as i16)).abs() <= 1
+            && (info.rcCaret.top - i32::from((coordinates >> 16) as i16)).abs() <= 1;
+        STORY_CARET_RECT_MATCHED.set(valid);
+    }
     let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
     NOTE_RANGE_OBSERVED.set(Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) }));
     if let Some((true, Some((prefix, replacement)))) = key_trial {
@@ -674,6 +688,18 @@ pub(super) fn drive_story_modal_selection(
     open();
     let _ = unsafe { KillTimer(Some(hwnd), 0x352) };
     NOTE_RANGE_OBSERVED.take().unwrap()
+}
+
+thread_local! {
+    static STORY_CARET_RECT_EXPECTED: Cell<Option<usize>> = const { Cell::new(None) };
+    static STORY_CARET_RECT_MATCHED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn check_restored_story_caret_rect(window: &Window, position: usize, open: impl FnOnce()) {
+    STORY_CARET_RECT_EXPECTED.set(Some(position));
+    STORY_CARET_RECT_MATCHED.set(false);
+    assert_eq!(drive_story_modal_selection(window, None, false, open), (position, position));
+    assert!(STORY_CARET_RECT_MATCHED.take(), "the restored EDIT caret must have a matching Win32 rectangle");
 }
 
 #[test]

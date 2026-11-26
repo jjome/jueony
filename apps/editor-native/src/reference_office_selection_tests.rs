@@ -653,10 +653,20 @@ fn excel_builtin_date_display_remains_bound_to_the_serial_cell() {
             assert_eq!(reference.read_citation(&mut store, &cell).unwrap(), expected);
         }
         assert_eq!(reference.load_citation(&mut store, &citation).unwrap(), bytes);
+        let original = reference.bind_original(&mut store, &citation).unwrap();
+        assert_eq!(original.open(&mut store).unwrap(), date);
         let review = reference.capture_review(&mut store, &model, &citation).unwrap();
         assert_eq!((review.citation(), review.excerpt()), (&citation, date));
         reference.consume_approval(&mut store, &model, review.approve()).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
+
+        let parked = file.with_extension("original");
+        std::fs::rename(&file, &parked).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        assert!(original.open(&mut store).is_err());
+        assert_eq!(std::fs::read(&parked).unwrap(), bytes);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_file(parked).unwrap();
     }
 }
 

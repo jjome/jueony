@@ -1394,16 +1394,22 @@ fn native_local_linked_open_reference_sends_only_the_approved_dirty_revision() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn native_local_open_reference_pair_keeps_selected_source_through_approval() {
-    on_test_desktop("LocalOpenReferencePair", |_| exercise_local_open_reference_set(false));
+    on_test_desktop("LocalOpenReferencePair", |_| exercise_local_open_reference_set(false, false));
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn native_local_open_reference_set_keeps_three_tied_sources_in_selection_order() {
-    on_test_desktop("LocalOpenReferenceSet", |_| exercise_local_open_reference_set(true));
+    on_test_desktop("LocalOpenReferenceSet", |_| exercise_local_open_reference_set(true, false));
 }
 
-fn exercise_local_open_reference_set(three: bool) {
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn native_local_reference_set_with_one_clean_parked_tab_uses_saved_source() {
+    on_test_desktop("LocalCleanAndDirtyReferences", |_| exercise_local_open_reference_set(true, true));
+}
+
+fn exercise_local_open_reference_set(three: bool, open_clean: bool) {
     use serde_json::{Value, json};
 
     let scratch = tempfile::tempdir().unwrap();
@@ -1441,6 +1447,10 @@ fn exercise_local_open_reference_set(three: bool) {
     let state = &window.state;
     unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
     state.enable_document_tabs(owner).unwrap();
+    if open_clean {
+        assert!(state.create_document_tab(owner, Some(first_path.clone())));
+        assert!(state.preview.borrow().dirty_version().is_none());
+    }
     assert!(state.create_document_tab(owner, Some(live_path.clone())));
     state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-COMMON");
     let live = state.preview.borrow().dirty_version().unwrap();
@@ -1489,6 +1499,20 @@ fn exercise_local_open_reference_set(three: bool) {
     let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     no_request.set_nonblocking(true).unwrap();
     let port = no_request.local_addr().unwrap().port();
+    if open_clean {
+        let target = first_path.clone();
+        let original = first_path.with_extension("parked");
+        let parked = original.clone();
+        let replacement = first_bytes.clone().unwrap();
+        invoke(port, 0, "a-first.hwpx", "저장 문서 · a-first.hwpx", Box::new(move || {
+            std::fs::rename(&target, &parked).unwrap();
+            std::fs::write(&target, &replacement).unwrap();
+            true
+        }));
+        assert!(!state.model_session.has_request());
+        std::fs::remove_file(&first_path).unwrap();
+        std::fs::rename(original, &first_path).unwrap();
+    }
     let parked = closed_path.with_extension("parked");
     let target = closed_path.clone();
     let original = parked.clone();

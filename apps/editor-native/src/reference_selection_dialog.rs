@@ -386,7 +386,7 @@ fn select_open_set(
     };
     let finish = |completion: PreparedSearch, generation, publish: &mut dyn FnMut(SearchOutput) -> windows::core::Result<()>| {
         let (stored, matches, _hold) = completion.confirm(&mut store.borrow_mut(), generation)?;
-        if stored.contains_file_identity(opened.original_identity()) {
+        if stored.has_aliased_file(opened.original_identity()) {
             return Err("같은 원본 파일은 두 번 선택할 수 없습니다.".into());
         }
         verify(&mut store.borrow_mut(), &opened)?;

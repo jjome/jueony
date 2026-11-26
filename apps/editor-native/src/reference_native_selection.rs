@@ -130,8 +130,11 @@ impl NativeSources {
         self.slots.iter().filter(|source| source.reference.is_none()).count()
     }
 
-    pub(super) fn contains_file_identity(&self, identity: LinkedFileIdentity) -> bool {
-        self.slots.iter().any(|source| source.identity == Some(identity))
+    pub(super) fn has_aliased_file(&self, opened: LinkedFileIdentity) -> bool {
+        self.slots.iter().enumerate().any(|(position, source)| {
+            source.identity.is_some_and(|identity| identity == opened
+                || self.slots[..position].iter().any(|prior| prior.identity == Some(identity)))
+        })
     }
 
     pub(super) fn selection_position(&self, citation: &Citation) -> Result<usize, String> {

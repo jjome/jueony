@@ -1722,23 +1722,50 @@ impl WindowState {
         let root = store.state().linked_folder(workspace, folder).ok_or_else(changed)?;
         let tabs = self.tabs.borrow();
         let session = &tabs.as_ref().ok_or_else(changed)?.session;
+        let scopes = self.png_tab_scope.borrow();
+        let mut clean_selected = false;
         for entry in session.entries() {
             let Some(parked) = session.parked_preview(entry.id) else { continue };
             let Some(path) = parked.file_path() else { continue };
             // Another dirty file must not silently contribute its saved bytes
             // through a second path to the same file.
-            let same_path = closed.iter().chain(std::iter::once(opened.relative_path()))
-                .filter(|selected| path.file_name().zip(selected.as_path().file_name())
-                    .is_some_and(|(parked, selected)| parked.eq_ignore_ascii_case(selected)))
-                .any(|selected| {
-                    let requested = root.directory().join(selected.as_path());
-                    path == requested.as_path() || path.canonicalize().ok()
-                        .zip(requested.canonicalize().ok()).is_some_and(|(left, right)| left == right)
-                });
-            if parked.dirty_version().is_some() || same_path {
-                return Err(std::io::Error::other("참고 파일을 연 다른 탭을 닫거나 저장한 뒤 다시 시도하세요."));
+            let must_close = || std::io::Error::other("참고 파일을 연 다른 탭을 닫거나 저장한 뒤 다시 시도하세요.");
+            if parked.dirty_version().is_some() {
+                return Err(must_close());
             }
+            let matches_path = |selected: &jueony_editor_native::workspaces::FolderRelativePath| {
+                if !path.file_name().zip(selected.as_path().file_name())
+                    .is_some_and(|(parked, selected)| parked.eq_ignore_ascii_case(selected))
+                {
+                    return false;
+                }
+                let requested = root.directory().join(selected.as_path());
+                path == requested.as_path() || path.canonicalize().ok()
+                    .zip(requested.canonicalize().ok()).is_some_and(|(left, right)| left == right)
+            };
+            if matches_path(opened.relative_path()) {
+                return Err(must_close());
+            }
+            let Some(selected) = closed.iter().find(|candidate| matches_path(candidate)) else { continue };
+            let version = parked.document_version();
+            if clean_selected || !scopes.get(&entry.id).is_some_and(|scope| {
+                scope.workspace == Some(workspace) && scope.document == version.document
+            }) {
+                return Err(must_close());
+            }
+            let (bytes, identity, _hold) = store.read_linked_original_held(workspace, folder, selected)
+                .map_err(std::io::Error::other)?;
+            let canonical = root.directory().join(selected.as_path()).canonicalize()?;
+            let fingerprint = jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&bytes);
+            if identity == opened.original_identity()
+                || parked.view_source().map_err(|_| changed())? != (canonical, fingerprint)
+            {
+                return Err(changed());
+            }
+            clean_selected = true;
         }
+        // The clean parked tab remains a disk source. No editor text or
+        // cursor state from that tab is used to construct its citation.
         Ok(())
     }
 

@@ -12,7 +12,8 @@ impl EngineDocument {
         &mut self, address: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        if !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1..=3)) {
+        let hwp = self.opened_format == Some(DocumentFormat::Hwp);
+        if !(matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1..=3)) || (hwp && (rows, columns) == (4, 2))) {
             return Err(UnsupportedContent);
         }
         let source = body_table(&self.core, address).ok_or(InvalidRange)?;
@@ -20,7 +21,6 @@ impl EngineDocument {
         let section = &document.sections[address.anchor.section];
         let table_count = section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
             .filter(|control| matches!(control, super::Control::Table(_))).count();
-        let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
             || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
@@ -419,6 +419,27 @@ mod tests {
     }
 
     #[test]
+    fn hwp_four_by_two_preserves_grid_and_round_trips() {
+        subdivision_keeps_neighbor_cells_and_round_trips(4, 2, DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn hwp_four_by_two_rejects_uneven_tracks_and_remains_hwp_only() {
+        for (format, width, height) in [
+            (DocumentFormat::Hwp, 18002, 12000),
+            (DocumentFormat::Hwp, 18000, 12001),
+            (DocumentFormat::Hwpx, 18000, 12000),
+        ] {
+            let (mut doc, address) = subdivision_seed(width, height, format);
+            let before = doc.encode(format).unwrap();
+            let layout = doc.layout(PageRange(0..1)).unwrap();
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 4, 2), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
+        }
+    }
+
+    #[test]
     fn square_thirds_hwp_keeps_neighbor_cells_and_round_trips() {
         subdivision_keeps_neighbor_cells_and_round_trips(3, 3, DocumentFormat::Hwp);
     }
@@ -466,6 +487,10 @@ mod tests {
             let paragraph = CellParagraph { table: address, row, column, paragraph: 0 };
             seed.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, text).unwrap();
         }
+        if height >= 12000 {
+            let cell = CellParagraph { table: address, row: 0, column: 0, paragraph: 0 };
+            assert!(seed.set_cell_character_format(cell, crate::CellCharacterFormat::Bold(true)).unwrap());
+        }
         let section = &mut seed.inner.core.document_mut().sections[0];
         section.raw_stream = None;
         let super::super::Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
@@ -496,7 +521,7 @@ mod tests {
     }
 
     fn subdivision_keeps_neighbor_cells_and_round_trips(rows: u16, columns: u16, format: DocumentFormat) {
-        let height = 9000;
+        let height = if rows == 4 { 12000 } else { 9000 };
         let width = if columns >= 2 { 18000 } else { 17001 };
         let (mut doc, address) = subdivision_seed(width, height, format);
         let before = doc.encode(format).unwrap();
@@ -540,7 +565,7 @@ mod tests {
         let saved = crate::open_document(&after).unwrap();
         let table = body_table(&saved.inner.core, address).unwrap();
         assert_eq!((table.row_count, table.col_count), (rows + 1, columns + 1));
-        if format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
+        if format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
             let mut heights = vec![height / u32::from(rows); usize::from(rows)];
             heights.push(original_heights[1]);
             assert_eq!(table.get_raw_row_heights(), heights);

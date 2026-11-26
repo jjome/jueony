@@ -439,6 +439,11 @@ fn native_openai_n005_hwp_3x3() {
     window_tabs_test::on_worker_desktop("native_openai_n005_hwp_3x3", || run_hwp_subdivision(3, 3));
 }
 
+#[test]
+fn native_openai_n005_hwp_4x2() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_4x2", || run_hwp_subdivision(4, 2));
+}
+
 fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
@@ -494,7 +499,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         }).unwrap().version;
         vertical_rejects.push(("would-clip", editor.encode_document(crowded, DocumentFormat::Hwp).unwrap(), target, false));
 
-        version = editor.set_table_cell_size(version, target, (width, PageLength(9000))).unwrap();
+        version = editor.set_table_cell_size(version, target, (width, PageLength(if rows == 4 { 12000 } else { 9000 }))).unwrap();
         let centered = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
         let tall = editor.open_document(&centered).unwrap();
         vertical_rejects.push(("centered-retained-text", centered, target, false));
@@ -540,13 +545,13 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let command = match (rows, columns) {
         (2, 1) => MenuCommand::ModelSubdivideTall,
         (2, 2) => MenuCommand::ModelSubdivideGrid,
-        (2, 3) | (3, 2 | 3) => MenuCommand::ModelSubdivideBoundedGrid,
+        (2, 3) | (3, 2 | 3) | (4, 2) => MenuCommand::ModelSubdivideBoundedGrid,
         (3, 1) => MenuCommand::ModelSubdivideVerticalThirds,
         (1, 3) => MenuCommand::ModelSubdivideThirds,
         _ => MenuCommand::ModelSubdivideWide,
     };
     let invoke = || {
-        if matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
+        if matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
             with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, command))
         } else {
             menu(owner, command);
@@ -677,7 +682,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                 for row in 0..rows {
                     let mut x = left;
                     let end = edges(part(row, 0))[3];
-                    assert!(((end - y) * i64::from(rows) - (bottom - top)).abs() <= 3);
+                    assert!(((end - y) * i64::from(rows) - (bottom - top)).abs() <= i64::from(rows.max(3)));
                     for column in 0..columns {
                         let next = edges(part(0, column))[2];
                         assert_eq!(edges(part(row, column)), [x, y, next, end]);

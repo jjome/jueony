@@ -18,6 +18,7 @@ pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
         "3x1" => Some((3, 1)),
         "3x2" => Some((3, 2)),
         "3x3" => Some((3, 3)),
+        "4x2" => Some((4, 2)),
         _ => None,
     }
 }
@@ -129,7 +130,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let Some((rows, columns)) = parse_manual_subdivision(&choice) else {
+        let Some((rows, columns)) = parse_manual_subdivision(&choice).filter(|&(rows, _)| rows <= 3) else {
             return self.set_notice(hwnd, MANUAL_SUBDIVISION_CHOICES);
         };
         if tab != self.active_document_tab() {
@@ -152,7 +153,7 @@ impl WindowState {
         };
         self.file_prompt.set(true);
         let choice = crate::story_dialog::edit_single_line(hwnd, "셀 행·열 분할",
-            "HWP에서는 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2 또는 3x3을 선택할 수 있습니다.", "");
+            "HWP에서는 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3 또는 4x2를 선택할 수 있습니다.", "");
         self.file_prompt.set(false);
         unsafe { let _ = SetFocus(Some(hwnd)); }
         let choice = match choice {
@@ -163,7 +164,7 @@ impl WindowState {
         let Some((rows, columns)) = parse_manual_subdivision(&choice)
             .filter(|&(rows, columns)| crate::agent_review::agent_cell_subdivision::supports_hwp_subdivision(rows, columns))
         else {
-            return self.set_notice(hwnd, "HWP에서는 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2 또는 3x3을 입력하세요.");
+            return self.set_notice(hwnd, "HWP에서는 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3 또는 4x2를 입력하세요.");
         };
         if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
             return self.set_notice(hwnd, "선택한 셀 또는 업무가 변경되었습니다.");

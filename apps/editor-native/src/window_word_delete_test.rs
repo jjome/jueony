@@ -15,7 +15,16 @@ fn key(window: &Window, key: u16, control: bool) {
 }
 
 #[test]
-fn native_g110_cross_section_edges_are_read_only() {
+fn native_g110_cross_section_edges_are_read_only_hwp() {
+    on_test_desktop("ReadOnlySectionEdgesHwp", |_| check_read_only_section_edges(DocumentFormat::Hwp, "hwp"));
+}
+
+#[test]
+fn native_g110_cross_section_edges_are_read_only_hwpx() {
+    on_test_desktop("ReadOnlySectionEdgesHwpx", |_| check_read_only_section_edges(DocumentFormat::Hwpx, "hwpx"));
+}
+
+fn check_read_only_section_edges(format: DocumentFormat, ext: &str) {
     use crate::clipboard::{ClipboardError, TextClipboard};
 
     #[derive(Default)]
@@ -28,100 +37,114 @@ fn native_g110_cross_section_edges_are_read_only() {
         }
     }
 
-    on_test_desktop("ReadOnlySectionEdges", |_| {
-        let window = Window::create().unwrap();
-        let hwnd = window.hwnd;
-        window.state.enable_document_tabs(hwnd).unwrap();
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
-        let scratch = tempfile::tempdir().unwrap();
-        let mut editor = open();
-        let at = |section, byte| TextPosition { paragraph: Paragraph { section, index: 0 }, byte };
-        let blank = editor.create_document().unwrap();
-        let base = editor.paste_body(blank, at(0, 0), at(0, 0), "한A🙂중간끝").unwrap().version;
-        let second = editor.insert_section_break(base, at(0, "한A🙂".len())).unwrap().version;
-        let third = editor.insert_section_break(second, at(1, "중간".len())).unwrap().version;
-        let version = editor.replace_text(jueony_editor_native::ReplaceText {
-            version: third,
-            range: jueony_editor_native::TextRange { paragraph: at(1, 0).paragraph, bytes: 0.."중간".len() },
-            replacement: "",
-        }).unwrap();
-        let press = |key, control, shift| window_tabs_test::shortcut(&window.state, hwnd, key, control, shift);
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    window.state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    let at = |section, byte| TextPosition { paragraph: Paragraph { section, index: 0 }, byte };
+    let blank = editor.create_document().unwrap();
+    let base = editor.paste_body(blank, at(0, 0), at(0, 0), "한A🙂중간끝").unwrap().version;
+    let second = editor.insert_section_break(base, at(0, "한A🙂".len())).unwrap().version;
+    let third = editor.insert_section_break(second, at(1, "중간".len())).unwrap().version;
+    let version = editor.replace_text(jueony_editor_native::ReplaceText {
+        version: third,
+        range: jueony_editor_native::TextRange { paragraph: at(1, 0).paragraph, bytes: 0.."중간".len() },
+        replacement: "",
+    }).unwrap();
+    let press = |key, control, shift| window_tabs_test::shortcut(&window.state, hwnd, key, control, shift);
 
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let bytes = editor.encode_document(version, format).unwrap();
-            let path = scratch.path().join(format!("section-edges.{ext}"));
-            std::fs::write(&path, &bytes).unwrap();
-            window.state.open_document_path(hwnd, path.clone());
-            let _ = unsafe { SetFocus(Some(hwnd)) };
-            window.draw_initial_frame().unwrap();
-            let revision = window.state.preview.borrow().text_snapshot().unwrap().version;
-            press(VK_END.0, true, true);
-            {
-                let mut preview = window.state.preview.borrow_mut();
-                assert!(preview.has_read_only_body_span(), "{ext}");
-                assert_eq!(preview.page().unwrap().index, 2);
-                assert_eq!(preview.tsf_text_snapshot().unwrap().caret, "끝".len());
-                assert_eq!(preview.body_span_fragments().iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 1);
-                let mut buffer = CopyBuffer::default();
-                preview.clipboard(ClipboardCommand::Copy, &mut buffer);
-                assert_eq!(buffer.0, "한A🙂\r\n\r\n끝");
-                preview.clipboard(ClipboardCommand::Cut, &mut buffer);
-                preview.clipboard(ClipboardCommand::Paste, &mut buffer);
-                assert_eq!(buffer.0, "한A🙂\r\n\r\n끝");
-            }
-            press(VK_DELETE.0, false, false);
-            press(VK_B.0, true, false);
-            press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0, true, false);
-            press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F7.0, true, false);
-            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Paste as usize)), None) };
-            assert!(window.state.preview.borrow().has_read_only_body_span());
-            assert_eq!(window.state.preview.borrow().tsf_text_snapshot().unwrap().version, revision);
-            press(VK_RIGHT.0, false, false);
-            assert!(!window.state.preview.borrow().has_read_only_body_span());
-            press(VK_HOME.0, true, true);
-            {
-                let preview = window.state.preview.borrow();
-                assert!(preview.has_read_only_body_span());
-                assert_eq!(preview.page().unwrap().index, 0);
-                assert_eq!(preview.tsf_text_snapshot().unwrap().version, revision);
-                assert_eq!(preview.body_span_fragments().iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 4);
-            }
-            let mut witness = open();
-            let model = witness.open_document(&bytes).unwrap();
-            click(&window, witness.caret_rect(model, at(0, 0)).unwrap());
-            assert!(!window.state.preview.borrow().has_read_only_body_span());
-            press(VK_END.0, true, true);
-            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::PreviousPage as usize)), None) };
-            assert!(!window.state.preview.borrow().has_read_only_body_span());
-            assert_eq!(window.state.preview.borrow().page().unwrap().index, 1);
-            press(VK_HOME.0, true, true);
-            assert!(window.state.preview.borrow().has_read_only_body_span());
-            let composition = window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
-            assert!(composition.start().unwrap());
-            window.state.tsf_update(hwnd);
-            assert!(!window.state.preview.borrow().has_read_only_body_span());
-            composition.end().unwrap();
-            window.state.tsf_update(hwnd);
-            press(VK_HOME.0, true, true);
-            assert!(window.state.preview.borrow().has_read_only_body_span());
-            let original_tab = window.state.active_document_tab().unwrap();
-            let other_path = scratch.path().join(format!("other.{ext}"));
-            std::fs::write(&other_path, &bytes).unwrap();
-            assert!(window.state.create_document_tab(hwnd, Some(other_path)));
-            assert_ne!(window.state.active_document_tab(), Some(original_tab));
-            for _ in 0..3 {
-                if window.state.active_document_tab() == Some(original_tab) {
-                    break;
-                }
-                window.state.cycle_document_tab(hwnd, true);
-            }
-            assert_eq!(window.state.active_document_tab(), Some(original_tab));
-            assert!(!window.state.preview.borrow().has_read_only_body_span());
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
+    let bytes = editor.encode_document(version, format).unwrap();
+    let path = scratch.path().join(format!("section-edges.{ext}"));
+    std::fs::write(&path, &bytes).unwrap();
+    window.state.open_document_path(hwnd, path.clone());
+    let _ = unsafe { SetFocus(Some(hwnd)) };
+    window.draw_initial_frame().unwrap();
+    let revision = window.state.preview.borrow().text_snapshot().unwrap().version;
+    press(VK_END.0, true, true);
+    {
+        let mut preview = window.state.preview.borrow_mut();
+        assert!(preview.has_read_only_body_span(), "{ext}");
+        assert_eq!(preview.page().unwrap().index, 2);
+        assert_eq!(preview.tsf_text_snapshot().unwrap().caret, "끝".len());
+        assert_eq!(preview.body_span_fragments().iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 1);
+        let mut buffer = CopyBuffer::default();
+        preview.clipboard(ClipboardCommand::Copy, &mut buffer);
+        assert_eq!(buffer.0, "한A🙂\r\n\r\n끝");
+        preview.clipboard(ClipboardCommand::Cut, &mut buffer);
+        preview.clipboard(ClipboardCommand::Paste, &mut buffer);
+        assert_eq!(buffer.0, "한A🙂\r\n\r\n끝");
+    }
+    press(VK_DELETE.0, false, false);
+    press(VK_B.0, true, false);
+    press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0, true, false);
+    press(windows::Win32::UI::Input::KeyboardAndMouse::VK_F7.0, true, false);
+    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Paste as usize)), None) };
+    assert!(window.state.preview.borrow().has_read_only_body_span());
+    assert_eq!(window.state.preview.borrow().tsf_text_snapshot().unwrap().version, revision);
+    press(VK_RIGHT.0, false, false);
+    assert!(!window.state.preview.borrow().has_read_only_body_span());
+    press(VK_HOME.0, true, true);
+    {
+        let preview = window.state.preview.borrow();
+        assert!(preview.has_read_only_body_span());
+        assert_eq!(preview.page().unwrap().index, 0);
+        assert_eq!(preview.tsf_text_snapshot().unwrap().version, revision);
+        assert_eq!(preview.body_span_fragments().iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 4);
+    }
+    let mut witness = open();
+    let model = witness.open_document(&bytes).unwrap();
+    click(&window, witness.caret_rect(model, at(0, 0)).unwrap());
+    assert!(!window.state.preview.borrow().has_read_only_body_span());
+    press(VK_END.0, true, true);
+    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::PreviousPage as usize)), None) };
+    assert!(!window.state.preview.borrow().has_read_only_body_span());
+    assert_eq!(window.state.preview.borrow().page().unwrap().index, 1);
+    press(VK_HOME.0, true, true);
+    assert!(window.state.preview.borrow().has_read_only_body_span());
+    let assert_start = |read_only| {
+        let preview = window.state.preview.borrow();
+        let snapshot = preview.tsf_text_snapshot().unwrap();
+        assert_eq!(preview.has_read_only_body_span(), read_only, "{ext}");
+        assert_eq!(preview.page().unwrap().index, 0, "{ext}");
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(at(0, 0).paragraph), "{ext}");
+        assert_eq!((snapshot.caret, snapshot.version), (0, revision), "{ext}");
+    };
+    assert_start(true);
+    let composition = window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+    assert!(composition.start().unwrap());
+    window.state.tsf_update(hwnd);
+    assert_start(false);
+    composition.end().unwrap();
+    window.state.tsf_update(hwnd);
+    assert_start(false);
+    press(VK_HOME.0, true, true);
+    assert_start(false);
+    press(VK_END.0, true, true);
+    {
+        let preview = window.state.preview.borrow();
+        let snapshot = preview.tsf_text_snapshot().unwrap();
+        assert!(preview.has_read_only_body_span(), "{ext}");
+        assert_eq!(preview.page().unwrap().index, 2, "{ext}");
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(at(2, 0).paragraph), "{ext}");
+        assert_eq!((snapshot.caret, snapshot.version), ("끝".len(), revision), "{ext}");
+    }
+    let original_tab = window.state.active_document_tab().unwrap();
+    let other_path = scratch.path().join(format!("other.{ext}"));
+    std::fs::write(&other_path, &bytes).unwrap();
+    assert!(window.state.create_document_tab(hwnd, Some(other_path)));
+    assert_ne!(window.state.active_document_tab(), Some(original_tab));
+    for _ in 0..3 {
+        if window.state.active_document_tab() == Some(original_tab) {
+            break;
         }
-    });
+        window.state.cycle_document_tab(hwnd, true);
+    }
+    assert_eq!(window.state.active_document_tab(), Some(original_tab));
+    assert!(!window.state.preview.borrow().has_read_only_body_span());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
-
 fn click(window: &Window, rect: BodyCaretRect) {
     let hwnd = window.hwnd;
     let state = &window.state;

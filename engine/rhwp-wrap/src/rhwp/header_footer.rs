@@ -975,16 +975,22 @@ mod tests {
     fn g039_direct_odd_header_fixture() -> (
         Document, HeaderFooterAddress, u8, u16, Vec<::rhwp::model::paragraph::CharShapeRef>,
     ) {
+        direct_odd_story_fixture(HeaderFooterKind::Header, "G039 직속 홀수", "합성 머리말")
+    }
+
+    fn direct_odd_story_fixture(kind: HeaderFooterKind, name: &str, text: &str) -> (
+        Document, HeaderFooterAddress, u8, u16, Vec<::rhwp::model::paragraph::CharShapeRef>,
+    ) {
         use ::rhwp::model::paragraph::LineSeg;
         let mut seed = new_document(NewDocument::default()).unwrap();
         seed.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
-        let header = seed.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
-        seed.replace_header_footer_text(header, 0..0, "합성 머리말").unwrap();
+        let header = seed.create_header_footer(0, kind, HeaderFooterPages::Odd).unwrap();
+        seed.replace_header_footer_text(header, 0..0, text).unwrap();
         seed.bold_header_footer(header).unwrap();
         let original = plain_paragraph(&seed.inner.core, header).unwrap();
         let base_style = original.style_id;
         let runs = original.char_shapes.clone();
-        let style = seed.create_paragraph_style(base_style, "G039 직속 홀수").unwrap();
+        let style = seed.create_paragraph_style(base_style, name).unwrap();
         let (shape, _) = seed.paragraph_style_shape_ids(style).unwrap();
         let section = &mut seed.inner.core.document_mut().sections[0];
         let mut story_paragraph = remove_story_paragraph(section, header).unwrap();
@@ -996,10 +1002,12 @@ mod tests {
             line_height: 1000, text_height: 1000, baseline_distance: 850,
             line_spacing: 600, segment_width: 42520, tag: 393216, ..LineSeg::default()
         }];
-        let Control::Header(story) = &mut section.paragraphs[header.anchor.paragraph].controls[header.control] else {
-            panic!("fixture must have one direct header");
+        let owner = match &mut section.paragraphs[header.anchor.paragraph].controls[header.control] {
+            Control::Header(story) => &mut story.paragraphs,
+            Control::Footer(story) => &mut story.paragraphs,
+            _ => panic!("fixture must have a direct header or footer"),
         };
-        story.paragraphs.push(story_paragraph);
+        owner.push(story_paragraph);
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         (seed, header, style, shape, runs)
@@ -1007,12 +1015,12 @@ mod tests {
 
     #[test]
     fn g038_direct_odd_header_style_order_hwp() {
-        exercise_g038_header_order(DocumentFormat::Hwp);
+        exercise_g038_story_order(DocumentFormat::Hwp, HeaderFooterKind::Header);
     }
 
     #[test]
     fn g038_direct_odd_header_style_order_hwpx() {
-        exercise_g038_header_order(DocumentFormat::Hwpx);
+        exercise_g038_story_order(DocumentFormat::Hwpx, HeaderFooterKind::Header);
     }
 
     #[test]
@@ -1020,15 +1028,18 @@ mod tests {
     fn g038_export_header_order_fixtures() {
         use std::io::Write;
         let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
-        let (seed, _, _, _) = g038_header_order_fixture();
+        let (seed, _, _, _) = g038_header_order_fixture(HeaderFooterKind::Header);
         for (format, name) in [(DocumentFormat::Hwp, "header-order.hwp"), (DocumentFormat::Hwpx, "header-order.hwpx")] {
             std::fs::File::create_new(directory.join(name)).unwrap()
                 .write_all(&seed.encode(format).unwrap()).unwrap();
         }
     }
 
-    fn g038_header_order_fixture() -> (Document, HeaderFooterAddress, u8, u8) {
-        let (mut seed, header, style, _, _) = g039_direct_odd_header_fixture();
+    fn g038_header_order_fixture(kind: HeaderFooterKind) -> (Document, HeaderFooterAddress, u8, u8) {
+        let (mut seed, header, style, _, _) = match kind {
+            HeaderFooterKind::Header => g039_direct_odd_header_fixture(),
+            HeaderFooterKind::Footer => direct_odd_story_fixture(kind, "G038 직속 꼬리말", "합성 꼬리말"),
+        };
         let body_style = seed.create_paragraph_style(style, "G038 본문 이웃").unwrap();
         assert_eq!(body_style, style + 1);
         seed.set_next_paragraph_style(style, body_style).unwrap();
@@ -1044,8 +1055,18 @@ mod tests {
         (seed, header, style, body_style)
     }
 
-    fn exercise_g038_header_order(format: DocumentFormat) {
-        let (seed, header, style, body_style) = g038_header_order_fixture();
+    #[test]
+    fn g038_direct_odd_footer_style_order_hwp() {
+        exercise_g038_story_order(DocumentFormat::Hwp, HeaderFooterKind::Footer);
+    }
+
+    #[test]
+    fn g038_direct_odd_footer_style_order_hwpx() {
+        exercise_g038_story_order(DocumentFormat::Hwpx, HeaderFooterKind::Footer);
+    }
+
+    fn exercise_g038_story_order(format: DocumentFormat, kind: HeaderFooterKind) {
+        let (seed, header, style, body_style) = g038_header_order_fixture(kind);
         let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
         let original = doc.encode(format).unwrap();
         let original_page = doc.inner.layout(crate::PageRange(0..1)).unwrap();
@@ -1055,14 +1076,19 @@ mod tests {
         expected_body.style_id = style;
         let independent = BodyParagraph { section: 0, paragraph: 1 };
         assert_eq!(doc.body_paragraph_style(independent), Ok(body_style));
-        let Control::Header(owner) = &mut expected_body.controls[header.control] else { unreachable!() };
-        owner.paragraphs[0] = expected_header.clone();
+        match &mut expected_body.controls[header.control] {
+            Control::Header(owner) => owner.paragraphs[0] = expected_header.clone(),
+            Control::Footer(owner) => owner.paragraphs[0] = expected_header.clone(),
+            _ => unreachable!(),
+        }
         for (from, to) in [(style, body_style), (body_style, style)] {
             let checkpoint = doc.checkpoint().unwrap();
             assert_eq!(doc.move_paragraph_style(from, to), Ok(true), "{format:?} {from}->{to}");
             let saved = open_document(&doc.encode(format).unwrap()).unwrap();
             let definitions = saved.paragraph_style_declarations();
-            assert!(definitions.iter().any(|(id, name)| *id == body_style && name == "G039 직속 홀수"));
+            let name = if kind == HeaderFooterKind::Footer { "G038 직속 꼬리말" } else { "G039 직속 홀수" };
+            assert!(definitions.iter().any(|(id, label)| *id == body_style && label == name));
+            assert_eq!(saved.direct_page_header_footer(0, kind), Ok(Some(header)));
             assert!(definitions.iter().any(|(id, name)| *id == style && name == "G038 본문 이웃"));
             assert_eq!(saved.next_paragraph_style(body_style), Ok(Some(style)));
             assert_eq!(saved.next_paragraph_style(style), Ok(Some(body_style)));

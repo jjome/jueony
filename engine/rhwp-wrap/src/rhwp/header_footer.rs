@@ -265,7 +265,7 @@ impl EngineDocument {
         Ok(true)
     }
 
-    pub(crate) fn checked_style_order_header(&self) -> Result<(HeaderFooterAddress, u8), EditDocumentError> {
+    pub(crate) fn checked_style_order_header_footer(&self) -> Result<(HeaderFooterAddress, u8), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         self.check_style_reference_resources()?;
         let document = self.core.document();
@@ -287,7 +287,7 @@ impl EngineDocument {
                     || paragraph.controls.iter().any(|control| match control {
                         Control::SectionDef(definition) => !ordinary(definition),
                         Control::ColumnDef(columns) => columns.column_count != 1,
-                        Control::Header(_) => false,
+                        Control::Header(_) | Control::Footer(_) => false,
                         _ => true,
                     })
             })
@@ -296,8 +296,8 @@ impl EngineDocument {
         }
         let addresses = self.section_header_footers(0).map_err(|_| unsupported)?;
         let [address] = addresses.as_slice() else { return Err(unsupported); };
-        if address.kind != HeaderFooterKind::Header || address.pages != HeaderFooterPages::Odd
-            || self.page_header_footer(0, HeaderFooterKind::Header, true).map_err(|_| unsupported)? != Some(*address)
+        if address.pages != HeaderFooterPages::Odd
+            || self.page_header_footer(0, address.kind, true).map_err(|_| unsupported)? != Some(*address)
             || !story_renders_in_one_line(&self.core, *address)
         {
             return Err(unsupported);

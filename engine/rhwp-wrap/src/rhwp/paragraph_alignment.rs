@@ -626,13 +626,13 @@ impl EngineDocument {
 
         #[derive(Clone, Copy)]
         enum Story {
-            Header(crate::HeaderFooterAddress),
+            HeaderFooter(crate::HeaderFooterAddress),
             Footnote(crate::BodyNoteAddress, crate::TextPosition),
         }
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
-            Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header() {
-                Ok((address, id)) => Some((Story::Header(address), id)),
+            Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
+                Ok((address, id)) => Some((Story::HeaderFooter(address), id)),
                 Err(EditDocumentError::UnsupportedContent) => {
                     let (address, marker, id) = self.checked_style_order_footnote()?;
                     Some((Story::Footnote(address, marker), id))
@@ -679,8 +679,11 @@ impl EngineDocument {
                 }
                 if let Some((owner, id)) = story {
                     let target = match owner {
-                        Story::Header(address) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
-                            Control::Header(header) => &mut header.paragraphs[0],
+                        Story::HeaderFooter(address) => match (
+                            &mut section.paragraphs[address.anchor.paragraph].controls[address.control], address.kind,
+                        ) {
+                            (Control::Header(header), crate::HeaderFooterKind::Header) => &mut header.paragraphs[0],
+                            (Control::Footer(footer), crate::HeaderFooterKind::Footer) => &mut footer.paragraphs[0],
                             _ => return Err(unsupported),
                         },
                         Story::Footnote(address, _) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
@@ -721,11 +724,18 @@ impl EngineDocument {
                 {
                     return Err(failed);
                 }
-                if let Story::Footnote(address, marker) = owner {
-                    if candidate.style_order_footnote_owner().map_err(|_| failed)?
-                        != (address, marker, new_ids[usize::from(id)])
-                    {
-                        return Err(failed);
+                match owner {
+                    Story::HeaderFooter(address) => {
+                        if candidate.page_header_footer(0, address.kind, true).map_err(|_| failed)? != Some(address) {
+                            return Err(failed);
+                        }
+                    }
+                    Story::Footnote(address, marker) => {
+                        if candidate.style_order_footnote_owner().map_err(|_| failed)?
+                            != (address, marker, new_ids[usize::from(id)])
+                        {
+                            return Err(failed);
+                        }
                     }
                 }
             }

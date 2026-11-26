@@ -34,7 +34,11 @@ impl EngineDocument {
         let path = [(hit.root.control, index, hit.paragraph)];
         let tree = self.core.build_page_render_tree(page).ok()?;
         let mut matching = 0;
+        let mut cells_at_point = 0;
         visit(&tree.root, &mut |node| {
+            if cell_frame_contains(node, x, y) {
+                cells_at_point += 1;
+            }
             let RenderNodeType::TextRun(run) = &node.node_type else { return };
             let bounds = page_rect(node.bbox);
             let Some(run_start) = run.char_start else { return };
@@ -50,7 +54,9 @@ impl EngineDocument {
                 }
             }
         });
-        (matching == 1).then_some((field, byte))
+        // Native hit testing chooses a single cell even where floating tables
+        // overlap. A saved field selection must not depend on that tie-break.
+        (cells_at_point == 1 && matching == 1).then_some((field, byte))
     }
 
     pub(crate) fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
@@ -251,6 +257,14 @@ fn visit(node: &RenderNode, visit_node: &mut impl FnMut(&RenderNode)) {
     }
 }
 
+fn cell_frame_contains(node: &RenderNode, x: f64, y: f64) -> bool {
+    if !matches!(&node.node_type, RenderNodeType::TableCell(_)) {
+        return false;
+    }
+    let bounds = page_rect(node.bbox);
+    bounds.x <= x && x < bounds.x + bounds.width && bounds.y <= y && y < bounds.y + bounds.height
+}
+
 fn matches_table_path(context: &CellContext, paragraph: usize, path: &[PathEntry], control: usize) -> bool {
     !context.in_textbox && context.parent_para_index == paragraph && context.path.len() == path.len() + 1
         && context.path.last().is_some_and(|entry| entry.control_index == control)
@@ -284,6 +298,71 @@ fn parse_hit(encoded: &str) -> Option<(TableAddress, Vec<PathEntry>, usize, Care
 mod tests {
     use super::*;
     use crate::DocumentFormat;
+
+    #[test]
+    fn overlapping_root_table_cells_do_not_offer_a_field_selection() {
+        use std::io::{Cursor, Read, Write};
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/nr17-page-overlap.hwpx");
+        let mut input = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..input.len() {
+            let mut entry = input.by_index(i).unwrap();
+            if entry.name() != "Contents/section0.xml" {
+                output.raw_copy_file(entry).unwrap();
+                continue;
+            }
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let xml_tree = roxmltree::Document::parse(&xml).unwrap();
+            let spans: Vec<_> = xml_tree.descendants().filter(|node| node.has_tag_name("tbl")).take(2)
+                .flat_map(|table| table.descendants().filter(|node| node.has_tag_name("tc")))
+                .map(|cell| cell.descendants().find(|node| node.has_tag_name("run")).unwrap().range())
+                .collect();
+            for (i, span) in spans.into_iter().enumerate().rev() {
+                let id = i + 100;
+                xml.replace_range(span, &format!(r#"<hp:run charPrIDRef="0"><hp:ctrl><hp:fieldBegin id="{id}" type="CLICK_HERE" name="합성" editable="1" dirty="1"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">Clickhere:set:44:Direction:wstring:2:입력 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>가😀나라마바사</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{id}"/></hp:ctrl></hp:run>"#));
+            }
+            let xml = xml.replace(r#"vertOffset="70000""#, r#"vertOffset="24000""#);
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        }
+        let input = EngineDocument::open(&output.finish().unwrap().into_inner()).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let document = EngineDocument::open(&input.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let page = 0;
+            let tree = document.core.build_page_render_tree(page).unwrap();
+            let mut points = Vec::new();
+            visit(&tree.root, &mut |node| {
+                let RenderNodeType::TextRun(run) = &node.node_type else { return };
+                if !run.text.contains('가') { return; }
+                let bounds = page_rect(node.bbox);
+                let y = bounds.y + bounds.height / 2.0;
+                for dx in 1..bounds.width.ceil() as u32 {
+                    points.push((bounds.x + f64::from(dx), y));
+                }
+            });
+            let mut blocked = false;
+            let mut available = false;
+            for (x, y) in points {
+                let Some((hit, _)) = document.view_cell_hit(page, x, y) else { continue };
+                let Some(field) = document.cell_input_field_in(CellParagraph {
+                    table: hit.root, row: hit.row, column: hit.column, paragraph: hit.paragraph,
+                }) else { continue };
+                if !field.bytes.contains(&hit.byte) { continue; }
+                let mut frames = 0;
+                visit(&tree.root, &mut |node| frames += usize::from(cell_frame_contains(node, x, y)));
+                if frames > 1 {
+                    blocked = true;
+                    assert!(document.view_cell_input_field(page, x, y).is_none());
+                } else if document.view_cell_input_field(page, x, y).is_some() {
+                    available = true;
+                }
+            }
+            assert!(blocked && available, "{format:?}: overlap and isolated field hits must both occur");
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
 
     #[test]
     fn nested_caret_resolves_utf8_boundaries_in_both_formats() {

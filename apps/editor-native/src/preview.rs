@@ -6938,6 +6938,15 @@ mod tests {
 
         preview.move_horizontal(Direction::Left, true);
         assert_eq!(preview.active_selection().unwrap(), Some(3..7));
+        let untouched = preview.version;
+        preview.extend_body_document_edge(false);
+        assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Cell(target));
+        assert_eq!(preview.active_selection().unwrap(), Some(0..7));
+        preview.extend_body_document_edge(true);
+        assert_eq!(preview.active_selection().unwrap(), Some(7..10));
+        assert_eq!(preview.version, untouched);
+        assert!(!preview.has_body_span());
+        preview.set_cell_selection(CellTextPosition { paragraph: target, byte: 3 }, 7).unwrap();
         let version = preview.version;
         preview.apply_tsf_edit(LocatedPendingEdit {
             expected: version, paragraph: DocumentSourceLocation::Cell(neighbor), bytes: 3..7,

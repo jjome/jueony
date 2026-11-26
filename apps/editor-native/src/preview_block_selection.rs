@@ -183,6 +183,20 @@ impl Preview {
     }
 
     pub(crate) fn extend_body_document_edge(&mut self, end: bool) {
+        // A direct text cell owns this chord while its paragraph has focus.
+        if let Some(cell) = self.cell_focus {
+            if self.cell_view.is_some() || self.merged_cell.is_some() {
+                return;
+            }
+            let Ok(text) = self.editor.cell_paragraph(self.version, cell.caret.paragraph) else { return };
+            let anchor = cell.anchor.unwrap_or(cell.caret.byte);
+            if !text.is_char_boundary(anchor) || !text.is_char_boundary(cell.caret.byte) {
+                return;
+            }
+            let byte = if end { text.len() } else { 0 };
+            self.set_cell_selection(CellTextPosition { byte, ..cell.caret }, anchor);
+            return;
+        }
         if !self.body_edge_has_focus() {
             return;
         }

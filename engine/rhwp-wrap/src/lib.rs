@@ -1541,6 +1541,14 @@ impl Document {
         self.inner.center_header_footer(address)
     }
 
+    /// Changes a reviewed paragraph style inherited only by a direct odd-page header.
+    /// Applicability requires a same-format round trip and preserved stored geometry.
+    pub fn set_direct_odd_header_style_alignment(
+        &mut self, address: HeaderFooterAddress, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_direct_odd_header_style_alignment(address, id, expected_shape, alignment)
+    }
+
     /// Reads bold from the stored character shape of a supported single-run declaration.
     pub fn header_footer_bold(&self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
         self.inner.header_footer_bold(address)

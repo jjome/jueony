@@ -265,6 +265,108 @@ impl EngineDocument {
         Ok(true)
     }
 
+    pub(crate) fn set_direct_odd_header_style_alignment(
+        &mut self, address: HeaderFooterAddress, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        self.check_style_reference_resources()?;
+        let format = self.opened_format.ok_or(unsupported)?;
+        let document = self.core.document();
+        let [section] = document.sections.as_slice() else { return Err(unsupported); };
+        let plain_definition = |definition: &::rhwp::model::document::SectionDef| {
+            definition.text_direction == 0 && definition.master_pages.is_empty()
+                && definition.extra_child_records.is_empty()
+                && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
+        };
+        if address.anchor.section != 0 || address.kind != HeaderFooterKind::Header
+            || address.pages != HeaderFooterPages::Odd || document.header.encrypted || document.header.distribution
+            || self.core.page_count() != 1 || document.doc_properties.page_start_num != 1
+            || section.section_def.page_num > 1 || !plain_definition(&section.section_def)
+            || section.paragraphs.iter().any(|paragraph| {
+                paragraph.style_id == id
+                    || usize::from(paragraph.style_id) >= document.doc_info.styles.len()
+                    || super::has_unmapped_paragraph_metadata(paragraph)
+                    || has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control)
+                    || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                    || paragraph.controls.iter().any(|control| match control {
+                        Control::SectionDef(definition) => !plain_definition(definition),
+                        Control::ColumnDef(columns) => columns.column_count != 1,
+                        Control::Header(_) => false,
+                        _ => true,
+                    })
+            })
+            || self.section_header_footers(0).map_err(|_| unsupported)?.as_slice() != [address]
+        {
+            return Err(unsupported);
+        }
+        let paragraph = plain_paragraph(&self.core, address).map_err(|_| unsupported)?;
+        let current = supported_story_shape(&self.core, address).map_err(|_| unsupported)?;
+        let style = document.doc_info.styles.get(usize::from(id)).ok_or(unsupported)?;
+        if id == 0 || style.style_type != 0 || style.para_shape_id != expected_shape
+            || paragraph.style_id != id || paragraph.para_shape_id != expected_shape
+            || paragraph.line_segs.len() != 1 || paragraph.line_segs[0].line_height <= 0
+            || paragraph.ctrl_data_records.iter().any(Option::is_some)
+            || super::has_unmapped_paragraph_metadata(paragraph)
+        {
+            return Err(unsupported);
+        }
+        let requested = match alignment {
+            ParagraphAlignment::Left => Alignment::Left,
+            ParagraphAlignment::Center => Alignment::Center,
+            ParagraphAlignment::Right => Alignment::Right,
+            _ => return Err(unsupported),
+        };
+        let (before_page, before_run) = direct_style_header_layout(self, address, &paragraph.text)?;
+        if current.alignment == requested { return Ok(false); }
+        let desired = ParaShapeMods { alignment: Some(requested), ..Default::default() }.apply_to(current);
+        let mut predicted = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &predicted) { return Err(unsupported); }
+        let mut planned = document.clone();
+        let resources = &mut planned.doc_info;
+        let shape = resources.para_shapes.iter().position(|entry| entry == &desired)
+            .unwrap_or(resources.para_shapes.len());
+        let replacement = u16::try_from(shape).map_err(|_| unsupported)?;
+        if shape == resources.para_shapes.len() { resources.para_shapes.push(desired); }
+        resources.styles[usize::from(id)].para_shape_id = replacement;
+        resources.styles[usize::from(id)].raw_data = None;
+        resources.raw_stream_dirty = true;
+        let Control::Header(header) = &mut predicted.paragraphs[address.anchor.paragraph].controls[address.control] else {
+            return Err(unsupported);
+        };
+        header.paragraphs[0].para_shape_id = replacement;
+        let section_digest = section_model_digest(&predicted);
+        planned.sections[0].paragraphs[address.anchor.paragraph].controls[address.control] =
+            predicted.paragraphs[address.anchor.paragraph].controls[address.control].clone();
+        planned.sections[0].raw_stream = None;
+        let expected_resources = document_resource_state(&planned);
+        let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+        staged.inner.core.set_document(planned);
+        let copy = staged.encode(format).map_err(|_| failed)?;
+        let reopened = crate::open_document(&copy).map_err(|_| failed)?;
+        for candidate in [&staged.inner, &reopened.inner] {
+            let (after_page, mut after_run) = direct_style_header_layout(candidate, address, &paragraph.text)?;
+            let delta = (after_run.bounds.x - before_run.bounds.x).abs();
+            after_run.bounds.x = before_run.bounds.x;
+            let result = candidate.core.document();
+            if !delta.is_finite() || delta < 1.0 || before_page != after_page || after_run != before_run
+                || document_resource_state(result) != expected_resources
+                || section_model_digest(&result.sections[0]) != section_digest
+            {
+                return Err(failed);
+            }
+        }
+        self.atomic_edit(|core| {
+            core.set_document(staged.inner.core.document().clone());
+            if document_resource_state(core.document()) != expected_resources
+                || section_model_digest(&core.document().sections[0]) != section_digest
+            {
+                return Err(failed);
+            }
+            Ok(true)
+        })
+    }
+
     pub(crate) fn header_footer_bold(&self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
         Ok(supported_story_character_shape(&self.core, address)?.1.bold)
     }
@@ -405,6 +507,25 @@ impl EngineDocument {
         })?;
         Ok(result)
     }
+}
+
+fn direct_style_header_layout(
+    document: &EngineDocument, address: HeaderFooterAddress, text: &str,
+) -> Result<(crate::Page, crate::PageTextRun), EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    if document.core.page_count() != 1 || text.is_empty()
+        || document.page_header_footer(0, HeaderFooterKind::Header, true).map_err(|_| unsupported)? != Some(address)
+        || !story_renders_in_one_line(&document.core, address)
+    {
+        return Err(unsupported);
+    }
+    let [mut page]: [crate::Page; 1] = document.layout(crate::PageRange(0..1))
+        .map_err(|_| unsupported)?.pages.try_into().map_err(|_| unsupported)?;
+    let mut matching = page.text.iter().enumerate().filter(|(_, run)| run.text == text);
+    let (index, _) = matching.next().ok_or(unsupported)?;
+    if matching.next().is_some() { return Err(unsupported); }
+    let header = page.text.remove(index);
+    Ok((page, header))
 }
 
 fn story_renders_in_one_line(core: &DocumentCore, address: HeaderFooterAddress) -> bool {
@@ -771,6 +892,108 @@ mod tests {
         assert_eq!(document.paragraph_text(FIRST).unwrap(), "본문");
         assert_eq!(document.paragraph_text(BodyParagraph { section: 1, paragraph: 0 }).unwrap(), "둘째 구역");
         (header, footer, other)
+    }
+
+    #[test]
+    fn g039_direct_odd_header_style_alignment_roundtrips_and_restores() {
+        use ::rhwp::model::paragraph::LineSeg;
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
+        let header = seed.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
+        seed.replace_header_footer_text(header, 0..0, "합성 머리말").unwrap();
+        seed.bold_header_footer(header).unwrap();
+        let original = plain_paragraph(&seed.inner.core, header).unwrap();
+        let base_style = original.style_id;
+        let runs = original.char_shapes.clone();
+        let style = seed.create_paragraph_style(base_style, "G039 직속 홀수").unwrap();
+        let (shape, _) = seed.paragraph_style_shape_ids(style).unwrap();
+        let section = &mut seed.inner.core.document_mut().sections[0];
+        let mut story_paragraph = remove_story_paragraph(section, header).unwrap();
+        story_paragraph.style_id = style;
+        story_paragraph.para_shape_id = shape;
+        // Author a real stored row in the fixture; runtime-only rows may be
+        // discarded by the HWPX serializer before validation.
+        story_paragraph.line_segs = vec![LineSeg {
+            line_height: 1000, text_height: 1000, baseline_distance: 850,
+            line_spacing: 600, segment_width: 42520, tag: 393216, ..LineSeg::default()
+        }];
+        let Control::Header(story) = &mut section.paragraphs[header.anchor.paragraph].controls[header.control] else {
+            panic!("fixture must have one direct header");
+        };
+        story.paragraphs.push(story_paragraph);
+        section.raw_stream = None;
+        let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let prior_story = plain_paragraph(&document.inner.core, header).unwrap().clone();
+            let requested = if document.header_footer_alignment(header).unwrap() == ParagraphAlignment::Center {
+                ParagraphAlignment::Left
+            } else {
+                ParagraphAlignment::Center
+            };
+            let stale = HeaderFooterAddress { control: header.control + 1, ..header };
+            assert_eq!(document.set_direct_odd_header_style_alignment(stale, style, shape, requested),
+                Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, u16::MAX, requested),
+                Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, shape, requested),
+                Ok(true), "{format:?}");
+            let saved = open_document(&document.encode(format).unwrap()).unwrap();
+            let (replacement, _) = saved.paragraph_style_shape_ids(style).unwrap();
+            assert_ne!(replacement, shape);
+            let mut expected_story = prior_story;
+            expected_story.para_shape_id = replacement;
+            let actual = plain_paragraph(&saved.inner.core, header).unwrap();
+            assert_eq!(record_digest(actual), record_digest(&expected_story));
+            assert_eq!(record_digest(&actual.char_shapes), record_digest(&runs));
+            assert_eq!(saved.header_footer_alignment(header), Ok(requested));
+            assert_eq!(saved.paragraph_text(FIRST), Ok("본문"));
+            assert_eq!(document.set_direct_odd_header_style_alignment(header, style, replacement, requested), Ok(false));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn g039_body_alignment_rejects_direct_header_owner_without_mutation() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        fixture.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
+        let header = fixture.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
+        fixture.replace_header_footer_text(header, 0..0, "합성 머리말").unwrap();
+        let original_style = plain_paragraph(&fixture.inner.core, header).unwrap().style_id;
+        let style = fixture.create_paragraph_style(original_style, "G039 직속 머리말").unwrap();
+        let (shape, _) = fixture.paragraph_style_shape_ids(style).unwrap();
+        let section = &mut fixture.inner.core.document_mut().sections[header.anchor.section];
+        let mut paragraph = remove_story_paragraph(section, header).unwrap();
+        paragraph.style_id = style;
+        paragraph.para_shape_id = shape;
+        let Control::Header(story) = &mut section.paragraphs[header.anchor.paragraph].controls[header.control] else {
+            panic!("fixture must have a direct header control");
+        };
+        story.paragraphs.push(paragraph);
+        section.raw_stream = None;
+
+        for format in FORMATS {
+            let mut document = open_document(&fixture.encode(format).unwrap()).unwrap();
+            assert_eq!(document.direct_page_header_footer(0, HeaderFooterKind::Header), Ok(Some(header)));
+            let before = document.encode(format).unwrap();
+            let before_story = record_digest(plain_paragraph(&document.inner.core, header).unwrap());
+            let before_resources = document_resource_state(document.inner.core.document());
+            let before_pages = document.inner.core.page_count();
+            assert_eq!(plain_paragraph(&document.inner.core, header).unwrap().style_id, style);
+            assert_eq!(document.plain_body_style_alignment(style), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.set_plain_body_style_alignment(style, shape, ParagraphAlignment::Center),
+                Err(EditDocumentError::UnsupportedContent), "{format:?}: body-only port must refuse this owner");
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(record_digest(plain_paragraph(&document.inner.core, header).unwrap()), before_story);
+            assert!(document_resource_state(document.inner.core.document()) == before_resources);
+            assert_eq!(document.inner.core.page_count(), before_pages);
+        }
     }
 
     #[test]

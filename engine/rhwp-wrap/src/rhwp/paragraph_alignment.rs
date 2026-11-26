@@ -690,7 +690,7 @@ impl EngineDocument {
         Ok(crate::ParagraphStyleOwners { body, next_style_sources })
     }
 
-    fn check_plain_style_references(&self) -> Result<(), EditDocumentError> {
+    pub(super) fn check_style_reference_resources(&self) -> Result<(), EditDocumentError> {
         let document = self.core.document();
         let resources = &document.doc_info;
         let count = resources.styles.len();
@@ -731,6 +731,14 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
+        Ok(())
+    }
+
+    fn check_plain_style_references(&self) -> Result<(), EditDocumentError> {
+        self.check_style_reference_resources()?;
+        let document = self.core.document();
+        let count = document.doc_info.styles.len();
+        let unsupported = EditDocumentError::UnsupportedContent;
         let plain_section_def = |definition: &::rhwp::model::document::SectionDef| {
             definition.master_pages.is_empty() && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)

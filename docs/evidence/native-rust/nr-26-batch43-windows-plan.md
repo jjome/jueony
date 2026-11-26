@@ -14,3 +14,19 @@
 별도 ref `codex/jueony-nr26-batch43-g129`에 `2bbdef1f8d04f7d7a753c0bbbc257896d353499e`만 추가했다. 고정 소스 `deee5b0c168f15b13ca16e469ac22c2f64afa17a`, 트리 `8ae5ee0a59b44b45e4da19f5e8fa661111d1612a`, `build/nr26/batch43-g129/product.tar` SHA-256 `a736b6cda4c4bcc7a8c21e6fb29966f92f8d070a74efb98f127a960acbe98838`. 기존 고정과 시료·로그를 포함한 2669개 경로 지문을 별도 보존 목록에 기록했다.
 
 `native_docx_table_copy.rs`는 Windows에 등록된다. 기본 기능 `--test native_docx_table_copy`에 단일 직접 굵게·혼합/명시 해제 비교 `single_direct_bold_reopens_without_changing_text_or_approval` 및 기존 일곱 사례를 준비했다. 실제 등록은 승인된 링크 후 `--list`로 확인한다. 11개 앱 및 여섯 래퍼 후보는 그대로다. 실행기 구문 검사와 Git 공백 검사 통과. 타입·링크·런타임은 #16 슬롯 종료 신호 대기 중이다.
+
+## 실제 실행 결과
+
+고정 `deee5b0c168f15b13ca16e469ac22c2f64afa17a`에서 `run-core-approved.ps1 -IsolatedSlotConfirmed`를 실행했다. 공식 257 Windows GNU 오프라인 일반·격리 타입, 격리 앱 단일 링크, 앱 드라이버가 모두 종료 0이었다. 앱 등록명으로 정확 11/11 통과. G038 둘째 쪽 미주와 기존 머리말·각주·꼬리말 양형식, N016 읽기 창 소유·방향 및 양형식 재열기, G113 HWPX 대표 슬롯을 포함한다.
+
+`run-file-ordered.ps1`에서 공식 래퍼 빌드가 종료 101이었다. `cell_view.rs:306–326`의 N016 겹침 시료가 `zip`·`roxmltree`를 직접 참조하지만 래퍼의 시험 크레이트에서 해석되지 않는다. E0433 네 건과 후속 E0282 다섯 건으로 래퍼 여섯 표적은 모두 미실행이다. 독립 기본 `--test native_docx_table_copy`는 빌드 종료 0, 정확 8/8 통과. 단일 직접 굵게, 혼합·명시 해제 손실 비교, 번호·표·원본 보호를 확인했다.
+
+기존 기록, 안정 시료 8개, 새 공식 키트 세 파일을 포함한 2672개 경로/지문을 앱과 비GUI 종료 뒤 각각 대조해 차이 0이었다. 43차 읽기 전용 시료 16개도 차이 0. #16 ZIP SHA-256 `c7da330ed6c03d889e0f2e4cc39108d72cdfda797bbb4aacf9dfb8e5e4c68d6f`, receipt `d85dece59da3125f76d4e9f695b83c92307a1d6acc9641fb2f973171e763da12`, corpus `08fe433bd4ffed3cbe2d05dfce1eb916af62c7db1009f4e024a3c472a132a47b`. G113 HWP 메뉴, 실제 한글 2024·실계정·장치·운영 설치는 미실행이다.
+
+| build/nr26/batch43-g129 파일 | SHA-256 |
+| --- | --- |
+| isolated-app-tests.exe | cb87d5c3cbe9eed0799ef0fe75cff617e70e24228067737c7393f741b030f591 |
+| app-results.json (FQN·종료 코드·출력 지문) | c66f42ad5426bf42d445a6dd792c82081e14548ae9719642379e4ce7cf6bb3b8 |
+| optional-wrapper.stderr.log | 1e4b44c82d62788aaccadf7adac2731a23c3a7275dc1b86554749c60f21ae54a |
+| optional-docx-table-copy.exe | 429b98c7a7069ce3bfb989e87234a3d83d9cd65ee6afe53637de95aaa778cb39 |
+| single_direct_bold_reopens_without_changing_text_or_approval.log | 088a03efa044a65455067c203e301e8953348b14f4766e04b989d2fa3e410535 |

@@ -794,6 +794,13 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn delete_empty_first_title_row(
+        &self, document: &mut Document, table: TableAddress, row: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        document.delete_empty_first_title_row(engine_table(table), row)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn delete_empty_table_column(
         &self, document: &mut Document, table: TableAddress, column: u16,
     ) -> Result<TableDimensions, DocumentError> {

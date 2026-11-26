@@ -8,6 +8,7 @@ pub(crate) enum RowDeletion {
     Empty,
     RepeatedBody,
     VerticalMerge,
+    FirstTitle,
 }
 
 pub(crate) struct EmptyRowDeleteReview {
@@ -22,6 +23,9 @@ impl EmptyRowDeleteReview {
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, kind: RowDeletion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let row = cell.row;
+        if kind == RowDeletion::FirstTitle && (page != 0 || row != 0 || cell.column >= 2 || cell.paragraph != 0) {
+            return Err(AgentEditError::ProtectedRange);
+        }
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
         let original_heights = if kind == RowDeletion::VerticalMerge {
@@ -36,11 +40,25 @@ impl EmptyRowDeleteReview {
         preflight_document(editor, version, format, |copy, version| {
             delete_row(copy, version, cell, kind)
         }, |copy, version, path| {
+            if kind == RowDeletion::FirstTitle
+                && !copy.table_pagination(version, cell.table).is_ok_and(|options| options.repeat_header && options.header_rows == 1)
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
             if original_heights.is_some() {
                 proposed_heights = Some(vertical_heights::<2>(copy, version, cell)?);
             }
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-        }, verify_copy)?;
+        }, |before, version, after, reopened| {
+            verify_copy(before, version, after, reopened)?;
+            if kind == RowDeletion::FirstTitle
+                && before.table_pagination(version, cell.table).map_err(document_error)?
+                    != after.table_pagination(reopened, cell.table).map_err(document_error)?
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(())
+        })?;
         let mut before = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(row) + 1, u32::from(cell.column) + 1);
         let after = if kind == RowDeletion::RepeatedBody {
             for column in 0..2 {
@@ -54,6 +72,9 @@ impl EmptyRowDeleteReview {
                 .ok_or(AgentEditError::PreflightReadback)?;
             before.push_str(&format!("\r\n2행 2열: 빈 셀 · 삭제 행 {blank} HWPUNIT\r\n왼쪽 1–3행 병합 {merged} HWPUNIT · 오른쪽 {upper}, {blank}, {lower} HWPUNIT"));
             format!("가운데 빈 행 삭제 · 왼쪽 1–2행 병합 {remaining_merge} HWPUNIT · 오른쪽 {remaining_upper}, {remaining_lower} HWPUNIT")
+        } else if kind == RowDeletion::FirstTitle {
+            before.push_str("\r\n첫 제목 행 1·2열: 빈 셀 · 반복 제목 2행");
+            "첫 빈 제목 행 삭제 · 기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 1행".into()
         } else {
             format!("선택한 빈 행 삭제 ({}행)", u32::from(row) + 1)
         };
@@ -79,6 +100,7 @@ fn delete_row(
         RowDeletion::Empty => editor.delete_empty_table_row(version, cell.table, cell.row),
         RowDeletion::RepeatedBody => editor.delete_repeated_first_body_row(version, cell.table, cell.row),
         RowDeletion::VerticalMerge => editor.delete_table_strip(version, cell, true),
+        RowDeletion::FirstTitle => editor.delete_empty_first_title_row(version, cell.table, cell.row),
     };
     result.map(|(version, _)| version).map_err(document_error)
 }

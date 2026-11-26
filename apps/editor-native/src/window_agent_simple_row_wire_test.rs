@@ -65,10 +65,31 @@ fn native_openai_n007_vertical_reverse_xml() {
 }
 
 fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool) {
+    run_row_menu_case(repeated_format, deleting, vertical, false);
+}
+
+#[test]
+fn native_openai_n007_first_title_binary() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_title_binary", || {
+        run_row_menu_case(Some(DocumentFormat::Hwp), true, false, true);
+    });
+}
+
+#[test]
+fn native_openai_n007_first_title_xml() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_title_xml", || {
+        run_row_menu_case(Some(DocumentFormat::Hwpx), true, false, true);
+    });
+}
+
+fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool) {
     let repeated = repeated_format.is_some();
     let reverse = vertical && deleting;
     use jueony_editor_native::{TablePageBreak, TablePagination};
-    let (command, tool, prompt, selected_row) = if reverse {
+    let (command, tool, prompt, selected_row) = if first_title {
+        (MenuCommand::ModelDeleteEmptyFirstTitleRow, "delete_empty_first_title_row",
+         "로컬에서 지정한 반복 제목 표의 첫 빈 제목 행 삭제를 제안하세요.", 0)
+    } else if reverse {
         (MenuCommand::ModelDeleteVerticalMergeRow, "delete_vertical_merge_row",
          "로컬에서 지정한 세로 병합 표의 가운데 빈 행 삭제를 제안하세요.", 1)
     } else if vertical {
@@ -129,6 +150,7 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         let created = editor.insert_table_with_width(blank, at, 4, 2, PageLength(18000)).unwrap();
         let mut version = created.version;
         for (row, column, text) in [(0, 0, "한😀"), (1, 1, "제목 둘"), (2, 0, "본문 첫 행"), (3, 0, "본문 끝")] {
+            if first_title && row == 0 { continue; }
             version = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
                 version,
                 range: jueony_editor_native::CellTextRange {
@@ -188,6 +210,13 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         cases.extend(["occupied", "height-mismatch", "workspace-late"].map(|case| (case, format, ext)));
         cases.extend([("tsf", format, ext), ("post-tsf", format, ext)]);
     }
+    if first_title {
+        let format = repeated_format.unwrap();
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        assert_eq!(cases.pop(), Some(("tsf", format, ext)));
+        cases.push(("occupied", format, ext));
+        cases.push(("tsf", format, ext));
+    }
     for (case, format, ext) in cases {
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
         let original = if grid_protected {
@@ -200,7 +229,9 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             let version = probe.open_document(&encoded).unwrap();
             let table = probe.tables(version, fixture::BODY).unwrap()[0];
             let layout = probe.page_layout(version, 0..1).unwrap();
-            if reverse {
+            if first_title {
+                assert!(probe.delete_empty_first_title_row(version, table, 0).is_err());
+            } else if reverse {
                 let cell = jueony_editor_native::CellParagraph { table, row: 1, column: 1, paragraph: 0 };
                 assert!(probe.delete_table_strip(version, cell, true).is_err());
             } else if vertical {
@@ -213,13 +244,16 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             assert!(probe.undo(version).is_err());
             assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
             encoded
-        } else if reverse && case == "occupied" {
-            let source = editor.open_document(&reverse_seed).unwrap();
+        } else if (reverse || first_title) && case == "occupied" {
+            let source = if first_title {
+                let bytes = editor.encode_document(parsed, format).unwrap();
+                editor.open_document(&bytes).unwrap()
+            } else { editor.open_document(&reverse_seed).unwrap() };
             let table = editor.tables(source, fixture::BODY).unwrap()[0];
             let changed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
                 version: source, replacement: "유지",
                 range: jueony_editor_native::CellTextRange { bytes: 0..0, paragraph: jueony_editor_native::CellParagraph {
-                    table, row: 1, column: 1, paragraph: 0,
+                    table, row: selected_row, column: 1, paragraph: 0,
                 }},
             }).unwrap().version;
             editor.encode_document(changed, format).unwrap()
@@ -290,7 +324,7 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
                 let workspace = state.repeated_row_workspace().unwrap();
                 use crate::agent_review::agent_empty_row_delete::RowDeletion;
                 let prepared = state.preview.borrow().prepare_agent_empty_row_delete(state.active_document_tab(), Some(workspace),
-                    if reverse { RowDeletion::VerticalMerge } else { RowDeletion::RepeatedBody });
+                    if first_title { RowDeletion::FirstTitle } else if reverse { RowDeletion::VerticalMerge } else { RowDeletion::RepeatedBody });
                 assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
             } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
@@ -437,14 +471,18 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             assert_eq!(stamp(), active);
         } else {
             let [title, old, proposed] = OBSERVED.take().unwrap();
-            assert_eq!(title, if reverse { "AI 세로 병합 표 가운데 빈 행 삭제 확인" }
+            assert_eq!(title, if first_title { "AI 반복 제목 표 첫 빈 제목 행 삭제 확인" }
+                else if reverse { "AI 세로 병합 표 가운데 빈 행 삭제 확인" }
                 else if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
             assert!(old.contains(&format!("{case}.{ext}")));
-            if deleting && !reverse {
+            if deleting && !reverse && !first_title {
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
-            let expected = if reverse {
+            let expected = if first_title {
+                assert!(old.contains("첫 제목 행 1·2열: 빈 셀 · 반복 제목 2행"));
+                "기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 1행"
+            } else if reverse {
                 assert!(old.contains("2행 2열: 빈 셀 · 삭제 행 2800 HWPUNIT"));
                 "가운데 빈 행 삭제 · 왼쪽 1–2행 병합 4800 HWPUNIT · 오른쪽 2000, 2800 HWPUNIT"
             } else if vertical {
@@ -456,7 +494,34 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
                 displayed_heights = Some((old, proposed));
             }
         }
-        if case == "apply" && vertical {
+        if case == "apply" && first_title {
+            assert_eq!(stamp().revision, before.revision + 1);
+            let initial = editor.open_document(&original).unwrap();
+            let baseline = editor.page_layout(initial, 0..1).unwrap();
+            let table = editor.tables(initial, fixture::BODY).unwrap()[0];
+            let output = scratch.path().join(format!("title-remaining.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            let layout = editor.page_layout(saved, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination { header_rows: 1, ..heading }));
+            assert!(layout.pages[0].merged_cells.is_empty());
+            assert_eq!(layout.pages[0].table_cells.len(), 6);
+            for row in 0..3 {
+                for column in 0..2 {
+                    let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
+                    assert_eq!(editor.cell_paragraph(saved, cell), editor.cell_paragraph(initial,
+                        jueony_editor_native::CellParagraph { row: row + 1, ..cell }));
+                }
+            }
+            assert_eq!(&layout.pages[0], state.preview.borrow().page().unwrap());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline.pages[0]);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            println!("{ext}: two title rows became one; all six surviving cells and single Undo verified");
+        } else if case == "apply" && vertical {
             assert_eq!(stamp().revision, before.revision + 1);
             let version = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(version, 0..1).unwrap();

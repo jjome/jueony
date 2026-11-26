@@ -359,6 +359,17 @@ impl OpenAiResponses {
     pub const EMPTY_ROW_DELETE_PROMPT: &'static str = "로컬에서 지정한 빈 행 삭제를 제안하세요.";
 
     pub const VERTICAL_MERGE_ROW_DELETE_PROMPT: &'static str = "로컬에서 지정한 세로 병합 표의 가운데 빈 행 삭제를 제안하세요.";
+    pub const EMPTY_FIRST_TITLE_ROW_DELETE_PROMPT: &'static str = "로컬에서 지정한 반복 제목 표의 첫 빈 제목 행 삭제를 제안하세요.";
+
+    pub fn generate_empty_first_title_row_delete(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EMPTY_FIRST_TITLE_ROW_DELETE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "delete_empty_first_title_row",
+            "Propose deleting the locally selected first empty repeated heading row at slot 0.")
+    }
 
     pub fn generate_vertical_merge_row_delete(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,

@@ -756,6 +756,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn delete_empty_first_title_row(
+        &self, _: &mut Self::Document, _: TableAddress, _: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn delete_empty_table_column(
         &self, _: &mut Self::Document, _: TableAddress, _: u16,
     ) -> Result<TableDimensions, DocumentError> {

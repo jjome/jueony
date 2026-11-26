@@ -159,6 +159,35 @@ impl EngineDocument {
         self.delete_table_strip_checked(address, index, true, Some((0, 1)))
     }
 
+    pub(crate) fn delete_empty_first_title_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if index != 0 || self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
+            || !table.repeat_header || !supports_repeated_flat_grid(table)
+            || !self.table_pagination(address).is_ok_and(|options| options.header_rows == 2)
+            || table.cells.iter().any(Cell::editable_in_form)
+        {
+            return Err(UnsupportedContent);
+        }
+        let shapes = &self.core.document().doc_info.para_shapes;
+        for cell in &table.cells[..2] {
+            let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent) };
+            if cell.row != 0 || !paragraph.text.is_empty() || paragraph.char_count > 1 || paragraph.control_mask != 0
+                || !paragraph.ctrl_data_records.is_empty() || !paragraph.tab_extended.is_empty()
+                || paragraph.numbering_restart.is_some() || paragraph.page_break_synthesized
+                || paragraph.column_type != ColumnBreakType::None || paragraph.layout_only_fill_lines != 0
+                || paragraph.line_segs.len() > 1 || paragraph.line_segs.iter().any(|line| line.text_start != 0)
+                || !shapes.get(usize::from(paragraph.para_shape_id)).is_some_and(|shape| shape.head_type == HeadType::None)
+            {
+                return Err(UnsupportedContent);
+            }
+        }
+        self.delete_table_strip_checked(address, index, true, Some((0, 1)))
+    }
+
     pub(crate) fn delete_empty_table_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {

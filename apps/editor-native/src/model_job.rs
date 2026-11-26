@@ -98,6 +98,7 @@ pub(crate) enum OpenAiEditRequest {
     SimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     RepeatedBodyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     VerticalMergeRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
+    EmptyFirstTitleRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     EmptyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     EmptyColumnDelete(crate::preview::table_cell_size::PreparedEmptyColumnDelete),
     SimpleColumn(crate::preview::table_cell_size::PreparedSimpleColumn),
@@ -157,6 +158,7 @@ impl OpenAiEditRequest {
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::RepeatedBodyRowDelete(_) => OpenAiResponses::REPEATED_BODY_ROW_DELETE_PROMPT,
             Self::VerticalMergeRowDelete(_) => OpenAiResponses::VERTICAL_MERGE_ROW_DELETE_PROMPT,
+            Self::EmptyFirstTitleRowDelete(_) => OpenAiResponses::EMPTY_FIRST_TITLE_ROW_DELETE_PROMPT,
             Self::EmptyRowDelete(_) => OpenAiResponses::EMPTY_ROW_DELETE_PROMPT,
             Self::EmptyColumnDelete(_) => OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT,
             Self::SimpleColumn(_) => OpenAiResponses::SIMPLE_COLUMN_PROMPT,
@@ -344,6 +346,8 @@ impl ModelJob {
                 OpenAiEditRequest::RepeatedBodyRowDelete(target) => provider.generate_repeated_body_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiEmptyRowDelete(target)),
                 OpenAiEditRequest::VerticalMergeRowDelete(target) => provider.generate_vertical_merge_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiEmptyRowDelete(target)),
+                OpenAiEditRequest::EmptyFirstTitleRowDelete(target) => provider.generate_empty_first_title_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiEmptyRowDelete(target)),
                 OpenAiEditRequest::EmptyRowDelete(target) => provider.generate_empty_row_delete(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiEmptyRowDelete(target)),

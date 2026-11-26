@@ -38,6 +38,8 @@ pub struct ProjectedTableCell {
     pub bounds: crate::Rect,
     pub page_fragment: bool,
     pub text: Vec<ProjectedCellText>,
+    /// Read-only text in a proven second-page repetition.
+    pub repeated_title: Option<crate::Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,8 +75,8 @@ impl EngineDocument {
         range.0.map(|index| {
             let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
             let mut page = TableCellPage { index, cells: Vec::new(), right_text_boxes: Vec::new(), right_captions: Vec::new() };
-            self.collect_table_cells(&tree.root, index, false, None, &mut page.cells);
             let paper = page_rect(tree.root.bbox);
+            self.collect_table_cells(&tree.root, index, false, None, Some(paper), &mut page.cells);
             collect_right_captions(self, &tree.root, paper, paper, false, &page.cells, &mut page.right_captions);
             page.right_text_boxes = project_right_text_boxes(self, &tree.root);
             Ok(page)
@@ -83,11 +85,20 @@ impl EngineDocument {
 
     fn collect_table_cells(
         &self, node: &RenderNode, page: u32, in_body: bool,
-        enclosing: Option<(&ProjectedTableOwner, usize)>, cells: &mut Vec<ProjectedTableCell>,
+        enclosing: Option<(&ProjectedTableOwner, usize)>, viewport: Option<crate::Rect>, cells: &mut Vec<ProjectedTableCell>,
     ) {
         if !node.visible || node.editor_only {
             return;
         }
+        let viewport = if let RenderNodeType::Body { clip_rect } = &node.node_type {
+            let body = viewport.and_then(|viewport| super::intersect_rects(viewport, page_rect(node.bbox)));
+            match clip_rect {
+                Some(clip) => body.and_then(|body| super::intersect_rects(body, page_rect(*clip))),
+                None => body,
+            }
+        } else {
+            viewport
+        };
         let in_body = match &node.node_type {
             RenderNodeType::Body { .. } => true,
             RenderNodeType::MasterPage | RenderNodeType::Header | RenderNodeType::Footer
@@ -97,25 +108,65 @@ impl EngineDocument {
         if let RenderNodeType::Table(rendered) = &node.node_type {
             if !in_body { return; }
             if let Some((table, owner)) = self.resolve_table(rendered, enclosing) {
+                let leading_title_rows = table.leading_header_rows();
+                let continuation = page == 1 && table.repeat_header && owner.ancestors.is_empty()
+                    && node.children.iter().any(|child| {
+                        matches!(&child.node_type, RenderNodeType::TableCell(cell)
+                            if child.visible && !child.editor_only
+                            && !leading_title_rows.contains(&usize::from(cell.row)))
+                    });
                 for child in &node.children {
                     if let Some(mut cell) = project_cell(child, table, &owner) {
                         let model_cell = cell.model_cell;
                         if owner.ancestors.is_empty() && cell.rows.len() == 1 && cell.columns.len() == 1 {
                             let address = crate::TableAddress { anchor: owner.anchor, control: owner.control };
                             if !super::cell_geometry::is_direct_cell_owner_on_page(&self.core, address, table, model_cell, page) {
+                                if continuation {
+                                    cell.repeated_title = viewport.and_then(|viewport| self.repeated_title_run(child, address, table, &cell, viewport));
+                                }
                                 cell.text.clear();
                             }
                         }
                         cells.push(cell);
-                        self.collect_table_cells(child, page, in_body, Some((&owner, model_cell)), cells);
+                        self.collect_table_cells(child, page, in_body, Some((&owner, model_cell)), viewport, cells);
                     }
                 }
             }
             return;
         }
         for child in &node.children {
-            self.collect_table_cells(child, page, in_body, enclosing, cells);
+            self.collect_table_cells(child, page, in_body, enclosing, viewport, cells);
         }
+    }
+
+    fn repeated_title_run(
+        &self, node: &RenderNode, address: crate::TableAddress,
+        table: &Table, cell: &ProjectedTableCell, viewport: crate::Rect,
+    ) -> Option<crate::Rect> {
+        let RenderNodeType::TableCell(rendered) = &node.node_type else { return None; };
+        if rendered.model_cell_index.map(|index| index as usize) != Some(cell.model_cell) { return None; }
+        let model = table.cells.get(cell.model_cell)?;
+        let [paragraph] = model.paragraphs.as_slice() else { return None; };
+        if cell.page_fragment || !super::cell_geometry::is_repeating_heading(table, model)
+            || !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace)
+            || !super::cell_geometry::is_direct_cell_owner_on_page(&self.core, address, table, cell.model_cell, 0)
+        { return None; }
+        let line = only_visible_child(node)?;
+        if !matches!(&line.node_type, RenderNodeType::TextLine(line) if line.caption_owner.is_none()) {
+            return None;
+        }
+        let glyphs = only_visible_child(line)?;
+        let RenderNodeType::TextRun(run) = &glyphs.node_type else { return None; };
+        let [projected] = cell.text.as_slice() else { return None; };
+        if run.text != paragraph.text || run.is_vertical || run.rotation != 0.0
+            || run.display_text.as_deref().is_some_and(|display| display != run.text)
+            || projected.paragraph != 0 || projected.characters.start != 0
+        { return None; }
+        let bounds = projected.bounds;
+        if bounds.x < viewport.x || bounds.x >= viewport.x + viewport.width
+            || bounds.y < viewport.y || bounds.y + bounds.height > viewport.y + viewport.height
+        { return None; }
+        Some(bounds)
     }
 
     fn resolve_table(
@@ -209,7 +260,7 @@ fn project_cell(node: &RenderNode, table: &Table, owner: &ProjectedTableOwner) -
     }
     Some(ProjectedTableCell {
         owner: owner.clone(), model_cell, rows, columns, bounds: page_rect(node.bbox),
-        page_fragment: rendered.page_fragment, text,
+        page_fragment: rendered.page_fragment, text, repeated_title: None,
     })
 }
 
@@ -677,6 +728,55 @@ mod paper_boundary_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn repeated_title_source_and_second_page_are_distinct() {
+        mod fixture {
+            use crate as engine;
+            include!("../../../../apps/editor-native/tests/support/repeated_title_audit_fixture.rs");
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = fixture::repeated_title_seed(format, true, true);
+            let document = crate::open_document(&bytes).unwrap();
+            let projected = document.project_table_cells(PageRange(0..2)).unwrap();
+            let first = projected[0].cells.iter().find(|cell| cell.rows.start == 0).unwrap();
+            let second = projected[1].cells.iter().find(|cell| cell.repeated_title.is_some()).unwrap_or_else(|| panic!("{format:?}: {:?}", projected[1]));
+            assert_eq!(first.owner, second.owner);
+            assert_eq!(first.model_cell, second.model_cell);
+            assert!(first.repeated_title.is_none() && !first.text.is_empty() && second.text.is_empty());
+            let address = crate::CellParagraph {
+                table: crate::TableAddress { anchor: first.owner.anchor, control: first.owner.control },
+                row: 0, column: 0, paragraph: 0,
+            };
+            let caret = document.cell_caret_rect(crate::CellTextPosition { paragraph: address, byte: 0 }).unwrap();
+            assert_eq!(caret.page_index, 0);
+            let root = document.inner.core.build_page_render_tree(1).unwrap().root;
+            let paper = page_rect(root.bbox);
+            for as_footer in [false, true] {
+                let mut foreign = root.clone();
+                assert!(replace_body_branch(&mut foreign, as_footer));
+                let mut cells = Vec::new();
+                document.inner.collect_table_cells(&foreign, 1, false, None, Some(paper), &mut cells);
+                assert!(cells.iter().all(|cell| cell.repeated_title.is_none()));
+            }
+            let mut cut = root.clone();
+            assert!(mark_title_rows_cut(&mut cut));
+            let mut cells = Vec::new();
+            document.inner.collect_table_cells(&cut, 1, false, None, Some(paper), &mut cells);
+            assert!(cells.iter().all(|cell| cell.repeated_title.is_none()));
+            println!("{format:?}: source {:?}, repeated {:?}, title {:?}", first.bounds, second.bounds, second.repeated_title);
+        }
+    }
+
+    fn mark_title_rows_cut(node: &mut RenderNode) -> bool {
+        if let RenderNodeType::TableCell(cell) = &mut node.node_type {
+            if cell.row == 0 {
+                cell.page_fragment = true;
+                return true;
+            }
+        }
+        node.children.iter_mut().any(mark_title_rows_cut)
     }
 
     fn move_nested_caption_to_adjacent_cell(node: &mut RenderNode) -> bool {

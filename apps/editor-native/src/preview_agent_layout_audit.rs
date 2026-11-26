@@ -108,12 +108,14 @@ impl Preview {
         {
             return Err(DocumentError::EngineFailure);
         }
-        let cells = projected.issues.into_iter().map(|issue| CellWarning {
-            cell: issue.cell,
-            kind: match issue.kind {
+        let cells = projected.issues.into_iter().filter_map(|issue| {
+            let kind = match issue.kind {
                 projected_cells::Kind::Overlap { other } => CellWarningKind::Overlap { other },
                 projected_cells::Kind::TextOutside { bounds, .. } => CellWarningKind::TextOutside { bounds },
-            },
+                // This contract describes source cells. A repeated title has no source-cell position on this page.
+                projected_cells::Kind::RepeatedTitleOutside { .. } => return None,
+            };
+            Some(CellWarning { cell: issue.cell, kind })
         }).collect();
         Ok(LayoutAuditWarnings {
             version: layout.version,

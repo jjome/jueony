@@ -435,6 +435,11 @@ mod cli {
                 value["kind"] = json!("overlapping_cell");
                 value["other_cell"] = projected_cell_json(other);
             }
+            Kind::RepeatedTitleOutside { bounds } => {
+                value["kind"] = json!("repeated_title_text_outside_cell");
+                value["visible_only"] = json!(true);
+                value["first_visible_run_bounds"] = projected_bounds_json(*bounds);
+            }
             Kind::TextOutside { paragraph, characters, bounds } => {
                 value["kind"] = json!("text_outside_cell");
                 value["text"] = json!({
@@ -728,6 +733,37 @@ mod cli {
                         assert_eq!(issue["ancestors"], json!([{"control": 2, "cell": 0, "paragraph": 1}]));
                     }
                     assert!(!String::from_utf8(output).unwrap().contains("Nested proof"));
+                    assert_eq!(fs::read(file).unwrap(), bytes);
+                }
+            }
+        }
+
+        #[test]
+        fn g125_cli_reports_repeat_only_on_the_second_page() {
+            mod fixture {
+                use rhwp_wrap as engine;
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/repeated_title_audit_fixture.rs"));
+            }
+            let dir = tempfile::tempdir().unwrap();
+            for (format, ext) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+                for (narrow, repeat, expected) in [(false, true, 0), (true, false, 0), (true, true, 1)] {
+                    let bytes = fixture::repeated_title_seed(format, narrow, repeat);
+                    let file = dir.path().join(format!("title-{narrow}-{repeat}.{ext}"));
+                    fs::write(&file, &bytes).unwrap();
+                    for (page, expected) in [("1", 0), ("2", expected)] {
+                        let mut output = Vec::new();
+                        run_with(&["audit".into(), file.as_os_str().to_owned(), page.into()], &mut output).unwrap();
+                        let report: Value = serde_json::from_slice(&output).unwrap();
+                        assert_eq!(report["source_page_count"], 2);
+                        let repeated: Vec<_> = report["projected_cell_issues"].as_array().unwrap().iter()
+                            .filter(|issue| issue["kind"] == "repeated_title_text_outside_cell").collect();
+                        assert_eq!(repeated.len(), expected, "{ext}/{narrow}/{repeat}/{page}: {report}");
+                        if let [issue] = repeated.as_slice() {
+                            assert_eq!(issue["page"], 2);
+                            assert_eq!(issue["visible_only"], true);
+                            assert!(issue.get("text").is_none());
+                        }
+                    }
                     assert_eq!(fs::read(file).unwrap(), bytes);
                 }
             }

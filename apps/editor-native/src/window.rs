@@ -3845,8 +3845,14 @@ impl WindowState {
                 if tab != self.active_document_tab() {
                     return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
                 }
-                if let Some(row) = index.checked_sub(report.issues.len()) {
-                    let (target, notice) = if let Some(caption) = report.right_captions.get(row) {
+                use jueony_editor_native::layout_audit::projected_cells::Kind;
+                let repeated_title = report.issues.get(index).filter(|issue| matches!(issue.kind, Kind::RepeatedTitleOutside { .. }));
+                if repeated_title.is_some() || index >= report.issues.len() {
+                    let row = index.saturating_sub(report.issues.len());
+                    let (target, notice) = if let Some(issue) = repeated_title {
+                        (self.preview.borrow().repeated_title_audit_point(&checked, &source, issue),
+                            "이 쪽의 반복 제목행 시작 위치를 표시했습니다.")
+                    } else if let Some(caption) = report.right_captions.get(row) {
                         (self.preview.borrow().caption_audit_point(&checked, &source, caption),
                             "오른쪽 표 캡션의 시작 위치로 이동했습니다.")
                     } else {

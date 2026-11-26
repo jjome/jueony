@@ -432,6 +432,7 @@ pub mod projected_cells {
     #[derive(Debug, PartialEq)]
     pub enum Kind {
         Overlap { other: Cell },
+        RepeatedTitleOutside { bounds: Rect },
         TextOutside { paragraph: usize, characters: Range<usize>, bounds: Rect },
     }
 
@@ -558,6 +559,7 @@ pub mod projected_cells {
                     ((*paragraph).try_into().ok()?, run.byte_start.try_into().ok()?, Some(run.bounds))
                 }
                 Kind::Overlap { .. } => (0, 0, None),
+                Kind::RepeatedTitleOutside { .. } => return None,
             };
             let location = CellViewLocation::Caret { cell: coordinate, paragraph, byte };
             let caret = resolver.caret(&path, location).or_else(|| {
@@ -612,6 +614,20 @@ pub mod projected_cells {
                     && !ambiguous_owners.contains(&(direct_key(cell), cell.model_cell))
                     && !ambiguous_coordinates.contains(&(direct_key(cell), cell.rows.start, cell.columns.start))))
                 {
+                    if let Some(run_bounds) = cell.repeated_title {
+                        if let Some(line) = edges(run_bounds) {
+                            if line.left >= bounds.left && line.left < bounds.right
+                                && line.top >= bounds.top && line.bottom <= bounds.bottom + EDGE_TOLERANCE
+                                && line.right > bounds.right + EDGE_TOLERANCE
+                                && !page.cells.iter().any(|other| other.owner != cell.owner
+                                    && edges(other.bounds).is_some_and(|other|
+                                        line.left >= other.left && line.left < other.right
+                                        && line.top >= other.top && line.top < other.bottom))
+                            {
+                                report.push(page.index, cell, Kind::RepeatedTitleOutside { bounds: run_bounds });
+                            }
+                        }
+                    }
                     for run in &cell.text {
                         if *runs == 0 {
                             report.limited = true;
@@ -672,7 +688,7 @@ pub mod projected_cells {
                     ancestors: ancestors.to_vec(), control: 0,
                 },
                 model_cell, rows: model_cell as u32..model_cell as u32 + 1, columns: 0..1,
-                bounds, page_fragment: false, text: Vec::new(),
+                bounds, page_fragment: false, text: Vec::new(), repeated_title: None,
             }
         }
 

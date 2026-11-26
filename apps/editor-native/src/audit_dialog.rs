@@ -19,6 +19,7 @@ pub(super) fn choose(hwnd: HWND, report: &Report) -> windows::core::Result<Optio
         let kind = match &issue.kind {
             Kind::Overlap { .. } => "셀 겹침",
             Kind::TextOutside { .. } => "글줄 넘침",
+            Kind::RepeatedTitleOutside { .. } => "반복 제목행 글줄 넘침 (읽기 전용)",
         };
         let label = format!("{}쪽 · {} · {}행 {}열 · 중첩 {}",
             issue.page_index + 1, kind, cell.rows.start + 1, cell.columns.start + 1,
@@ -125,6 +126,7 @@ mod tests {
         reopen: Option<PathBuf>,
         replace_binding: Option<PathBuf>,
         next_page: bool,
+        previous_page: bool,
         row: usize,
         label: Option<String>,
     }
@@ -166,7 +168,7 @@ mod tests {
                     assert_eq!(agent_report.cells.len(), 1);
                     for stale in [false, true] {
                         AUDIT_CLICK.replace(Some(AuditClick {
-                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, next_page: false, row: 0, label: None,
+                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, previous_page: false, next_page: false, row: 0, label: None,
                         }));
                         assert_ne!(unsafe { SetTimer(Some(hwnd), 417, 25, Some(click_audit_row)) }, 0);
                         command(MenuCommand::AuditCells);
@@ -226,7 +228,7 @@ mod tests {
                             let scroll_before = state.view.get().saved_scroll();
                             AUDIT_CLICK.replace(Some(AuditClick {
                                 state: state.as_ref(), reopen: None,
-                                replace_binding: stale.then(|| path.clone()), next_page: false, row: 0, label: None,
+                                replace_binding: stale.then(|| path.clone()), previous_page: false, next_page: false, row: 0, label: None,
                             }));
                             assert_ne!(unsafe { SetTimer(Some(hwnd), 418, 25, Some(click_audit_row)) }, 0);
                             audit();
@@ -290,7 +292,7 @@ mod tests {
                             AUDIT_CLICK.replace(Some(AuditClick {
                                 state: state.as_ref(), reopen: (stale == "editor").then(|| path.clone()),
                                 replace_binding: (stale == "file").then(|| path.clone()),
-                                next_page: stale == "page", row: 0, label: None,
+                                previous_page: false, next_page: stale == "page", row: 0, label: None,
                             }));
                             assert_ne!(unsafe { SetTimer(Some(hwnd), 419, 25, Some(click_audit_row)) }, 0);
                             command(MenuCommand::AuditCells);
@@ -362,7 +364,7 @@ mod tests {
                     let scroll_before = state.view.get().saved_scroll();
                     AUDIT_CLICK.replace(Some(AuditClick {
                         state: state.as_ref(), reopen: None, replace_binding: stale.then(|| path.clone()),
-                        next_page: false, row: report.issues.len(), label: None,
+                        previous_page: false, next_page: false, row: report.issues.len(), label: None,
                     }));
                     assert_ne!(unsafe { SetTimer(Some(hwnd), 420, 25, Some(click_audit_row)) }, 0);
                     command(MenuCommand::AuditCells);
@@ -379,6 +381,79 @@ mod tests {
                     assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 }
                 println!("{ext}: nested parent caption, menu navigation and stale binding verified");
+            }
+        });
+    }
+
+    #[test]
+    fn native_g125_repeated_title_scrolls_on_second_page_without_source_focus() {
+        use super::super::{MenuCommand, Window};
+        use jueony_editor_native::view_preferences::{ViewPreferences, ZoomPercent};
+        mod fixture {
+            use rhwp_wrap as engine;
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/repeated_title_audit_fixture.rs"));
+        }
+        super::super::on_test_desktop("AuditRepeatedTitle", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let command = |command: MenuCommand| unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+            };
+            for (format, ext) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+                for (narrow, repeat, expected) in [(false, true, false), (true, false, false), (true, true, true)] {
+                    let bytes = fixture::repeated_title_seed(format, narrow, repeat);
+                    let path = dir.path().join(format!("title-{narrow}-{repeat}.{ext}"));
+                    std::fs::write(&path, &bytes).unwrap();
+                    state.open_document_path(hwnd, path.clone());
+                    let before = state.preview.borrow().page_with_version().unwrap().0;
+                    let (_, first) = state.preview.borrow().current_cell_audit().unwrap();
+                    assert!(first.issues.iter().all(|issue| !matches!(issue.kind, Kind::RepeatedTitleOutside { .. })));
+                    command(MenuCommand::NextPage);
+                    assert_eq!(state.preview.borrow().page().unwrap().index, 1);
+                    let (_, report) = state.preview.borrow().current_cell_audit().unwrap();
+                    let row = report.issues.iter().position(|issue| matches!(issue.kind, Kind::RepeatedTitleOutside { .. }));
+                    assert_eq!(row.is_some(), expected, "{ext}/{narrow}/{repeat}");
+                    if let Some(row) = row {
+                        for stale in ["", "page", "file"] {
+                            state.view.set(crate::page::View::from_preference(
+                                ViewPreferences::Percent(ZoomPercent::new(300).unwrap())));
+                            state.change_view(hwnd, |view, width, height, sheet| {
+                                view.scroll(0.0, 1000.0, width, height, sheet);
+                            });
+                            let scroll_before = state.view.get().saved_scroll();
+                            AUDIT_CLICK.replace(Some(AuditClick {
+                                state: state.as_ref(), reopen: None, replace_binding: (stale == "file").then(|| path.clone()),
+                                previous_page: stale == "page", next_page: false, row, label: None,
+                            }));
+                            assert_ne!(unsafe { SetTimer(Some(hwnd), 421, 25, Some(click_audit_row)) }, 0);
+                            command(MenuCommand::AuditCells);
+                            let _ = unsafe { KillTimer(Some(hwnd), 421) };
+                            assert_eq!(AUDIT_CLICK.take().unwrap().label.as_deref(),
+                                Some("2쪽 · 반복 제목행 글줄 넘침 (읽기 전용) · 1행 1열 · 중첩 0"));
+                            let expected = if stale.is_empty() { "이 쪽의 반복 제목행 시작 위치를 표시했습니다." }
+                                else { "현재 문서에서 검사 위치를 확인할 수 없습니다." };
+                            assert_eq!(state.preview.borrow().notice(), Some(expected));
+                            assert!(!state.preview.borrow().cell_view_active());
+                            let page = state.preview.borrow().page().unwrap().index;
+                            if stale == "page" {
+                                assert_eq!(page, 0);
+                                command(MenuCommand::NextPage);
+                            } else {
+                                assert_eq!(page, 1);
+                                assert_eq!(state.view.get().saved_scroll() == scroll_before, !stale.is_empty());
+                            }
+                        }
+                    }
+                    command(MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("{ext}/{narrow}/{repeat}: page two repeated title diagnostic = {expected}");
+                }
             }
         });
     }
@@ -403,6 +478,9 @@ mod tests {
                 displaced.push(".displaced");
                 std::fs::rename(&path, &displaced).unwrap();
                 std::fs::copy(displaced, path).unwrap();
+            }
+            if driver.previous_page {
+                unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(super::super::MenuCommand::PreviousPage as usize)), None) };
             }
             if driver.next_page {
                 unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(super::super::MenuCommand::NextPage as usize)), None) };

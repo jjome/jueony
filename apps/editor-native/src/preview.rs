@@ -2937,6 +2937,16 @@ impl Preview {
         report.right_text_boxes.contains(text_box).then_some((text_box.1.bounds.x as f32, text_box.1.bounds.y as f32))
     }
 
+    pub(crate) fn repeated_title_audit_point(
+        &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport, source: &AuditSource,
+        issue: &jueony_editor_native::layout_audit::projected_cells::Issue,
+    ) -> Option<(f32, f32)> {
+        use jueony_editor_native::layout_audit::projected_cells::Kind;
+        let Kind::RepeatedTitleOutside { bounds } = issue.kind else { return None; };
+        let report = self.current_audit_for_navigation(checked, source, issue.page_index)?;
+        report.issues.contains(issue).then_some((bounds.x as f32, bounds.y as f32))
+    }
+
     fn current_audit_for_navigation(
         &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport, source: &AuditSource, page: u32,
     ) -> Option<jueony_editor_native::layout_audit::projected_cells::Report> {

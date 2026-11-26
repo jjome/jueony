@@ -3955,6 +3955,8 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
         state.load_view_profile(profile.clone());
         state.enable_document_tabs(hwnd).unwrap();
         state.open_document_path(hwnd, source.clone());
+        assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()), "{extension}: bound source opened");
+        assert!(state.document_file_session().save_dialog_format(false).is_none(), "{extension}: bound save must not open Save As");
         let original = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
         assert_eq!(original, "close body", "{extension}: seed opened");
         unsafe {
@@ -3979,8 +3981,10 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
         assert!(!chat_focus.0.is_null());
         let lock = if save {
             r12_close_trace(format_args!("{extension}: acquiring source lock"));
-            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap();
-            r12_close_trace(format_args!("{extension}: source locked"));
+            // Match G097: allow read/write opens for identity checks and deny deletion for atomic replacement.
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{extension}: locked source remains readable");
+            r12_close_trace(format_args!("{extension}: bound source is readable with delete sharing denied"));
             answer_locked_close_confirmation(hwnd);
             Some(lock)
         } else {

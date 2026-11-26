@@ -604,6 +604,25 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
             assert!(fresh.state.create_document_tab(fresh.hwnd, None));
             assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, paper);
+
+            let settings = profile.existing().unwrap().unwrap().join("new-document-defaults.json");
+            let good_settings = std::fs::read(&settings).unwrap();
+            let future = br#"{"schema":19,"defaults":{"paper":null,"font_ids":null}}"#;
+            std::fs::write(&settings, future).unwrap();
+            let before = fresh.state.preview.borrow().page_with_version().unwrap().0;
+            assert!(!fresh.state.create_document_tab(fresh.hwnd, None));
+            assert_eq!(fresh.state.preview.borrow().page_with_version().unwrap().0, before);
+            assert_eq!(std::fs::read(&settings).unwrap(), future);
+            std::fs::write(&settings, good_settings).unwrap();
+
+            std::fs::create_dir_all(scratch.path().join("other-profile")).unwrap();
+            let separate = ProfileDirectory::from_local_app_data(
+                &scratch.path().join("other-profile"), ProfileArea::ViewPreferences,
+            ).unwrap();
+            fresh.state.load_view_profile(separate);
+            assert_eq!(fresh.state.new_document_defaults().unwrap(), NewDocumentDefaults::default());
+            assert!(fresh.state.create_document_tab(fresh.hwnd, None));
+            assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
         }
     });
 }

@@ -1422,7 +1422,7 @@ impl WindowState {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
         }
-        if self.model_session.confirmed_table_fill_workspace(id)
+        if self.model_session.confirmed_table_edit_workspace(id)
             .is_some_and(|captured| self.month_fill_workspace().as_ref() != Some(&captured))
         {
             self.model_session.discard_document_review(id);

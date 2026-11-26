@@ -2220,7 +2220,7 @@ impl WindowState {
         let subdivision = matches!(command, ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision);
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
-        let openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
+        let mut openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
             | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision)
         {
             if provider != ProviderId::OpenAiResponses {
@@ -3129,7 +3129,7 @@ impl WindowState {
         if combined_policy.as_ref().is_some_and(|captured| read_range_policy_snapshot().as_ref() != Some(captured)) {
             return self.set_notice(hwnd, "선택 본문의 기관 전송 정책이 바뀌어 전송하지 않았습니다.");
         }
-        if let Some(OpenAiEditRequest::SimpleCellText(target, expected)) = &openai_edit {
+        if let Some(OpenAiEditRequest::SimpleCellText(target, expected)) = &mut openai_edit {
             let tab = target.tab();
             if prompt != *expected || self.active_document_tab().map(|current| current.get()) != Some(tab)
                 || !self.active_document_allows_cell_edit()
@@ -3137,6 +3137,10 @@ impl WindowState {
             {
                 return self.set_notice(hwnd, "선택 셀이나 문서가 변경되어 전송하지 않았습니다.");
             }
+            let Some(workspace) = self.month_fill_workspace() else {
+                return self.set_notice(hwnd, "현재 업무의 셀 편집 권한을 확인하지 못해 전송하지 않았습니다.");
+            };
+            target.bind_workspace(workspace);
         }
         if let Some(OpenAiEditRequest::RepeatTitles(tab, target)) = &openai_edit {
             if self.active_document_tab().map(|current| current.get()) != Some(*tab)
@@ -3548,7 +3552,9 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiSimpleCellText(target, replacement))) => {
                 let tab = target.tab();
-                if self.active_document_tab().map(|current| current.get()) != Some(tab) || !self.active_document_allows_cell_edit() {
+                if target.workspace().is_none() || self.month_fill_workspace().as_ref() != target.workspace()
+                    || self.active_document_tab().map(|current| current.get()) != Some(tab) || !self.active_document_allows_cell_edit()
+                {
                     self.set_notice(hwnd, "선택한 문서 탭 또는 편집 잠금이 변경되었습니다.");
                 } else {
                     let staged = self.model_session.prepare_simple_cell_text(&self.preview.borrow(), tab, target, replacement);

@@ -47,6 +47,7 @@ pub(crate) struct SimpleCellTextTarget {
     tab: u64,
     range: jueony_editor_native::CellTextRange,
     original: String,
+    workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,
 }
 
 pub(crate) struct SimpleCellTextReview(SimpleCellTextTarget, String);
@@ -84,10 +85,18 @@ impl SimpleCellTextTarget {
         copy.replace_cell_text(ReplaceCellText {
             version: copied, range: range.clone(), replacement: selected,
         }).map_err(document_error)?;
-        Ok(Self { context, tab, range, original })
+        Ok(Self { context, tab, range, original, workspace: None })
     }
 
     pub(crate) fn tab(&self) -> u64 { self.tab }
+
+    pub(crate) fn bind_workspace(&mut self, workspace: crate::window::window_agent_review::RepeatedRowWorkspace) {
+        self.workspace = Some(workspace);
+    }
+
+    pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+        self.workspace.as_ref()
+    }
 
     pub(crate) fn consent_scope(&self) -> String {
         let name = self.context.source.as_ref()
@@ -140,6 +149,10 @@ fn plain_cell_text(text: &str) -> bool {
 }
 
 impl SimpleCellTextReview {
+    pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+        self.0.workspace()
+    }
+
     pub(crate) fn replacement_len(&self) -> usize { self.1.len() }
 
     pub(crate) fn apply_after_confirmation(

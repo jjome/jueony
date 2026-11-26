@@ -1115,6 +1115,64 @@ fn wait_for_worker(state: &WindowState) {
     }
 }
 
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn budget_cell_agent_fixture(state: &WindowState, workspace: &std::path::Path, policy: &std::path::Path) {
+    use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+    let (fallback, _) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: workspace.to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+    state.last_provider.set(ProviderId::OpenAiResponses);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider: ProviderId::OpenAiResponses, model: OPENAI_BOOKMARK_MODEL.into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let destination = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap().destination();
+    std::fs::write(policy, serde_json::json!({"version":1,"rules":[{
+        "provider":"open_ai","model":OPENAI_BOOKMARK_MODEL,"destination":destination,"uploads":["prompt"]
+    }]}).to_string()).unwrap();
+    window_institution_policy_test::set_institutional_policy_fixture(Some(policy.as_os_str().to_owned()));
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn budget_cell_agent_review(
+    state: &WindowState, owner: HWND, old: &str, new: &str, accept: bool, before_apply: impl FnOnce(),
+) {
+    use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+    use serde_json::{Value, json};
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG};
+
+    let tool = "replace_simple_cell_text";
+    let reply = json!({"status":"completed","output":[{
+        "type":"function_call","status":"completed","call_id":"budget-cell","name":tool,
+        "arguments":json!({"slot":0,"replacement":new}).to_string()
+    }]}).to_string();
+    let (port, wire, server) = openai_server(reply.into_bytes(), false);
+    OPENAI_WIRE.set(Some(port));
+    with_review_driver(owner, ProviderId::OpenAiResponses, Some(OPENAI_BOOKMARK_MODEL), None, None,
+        || menu(owner, MenuCommand::ModelSimpleCellText));
+    assert!(state.model_session.has_request(), "{:?}", state.preview.borrow().notice());
+    let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+    let input = payload["input"].as_str().unwrap();
+    assert!(input.ends_with(&serde_json::to_string(old).unwrap()));
+    assert!(!input.contains("장비비") && !input.contains(new));
+    assert_eq!(payload["tool_choice"], json!({"type":"function","name":tool}));
+    server.join().unwrap();
+    wait_for_worker(state);
+    let worker = state.model_session.test_worker().unwrap().id;
+    REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+    let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+    assert_ne!(timer, 0);
+    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
+    assert!(REVIEW_ACTION.take().is_none());
+    let mut msg = MSG::default();
+    let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+    assert_eq!(queued, accept);
+    if queued {
+        before_apply();
+        unsafe { DispatchMessageW(&msg); }
+    }
+    assert!(!state.model_session.has_request() && !state.model_session.has_review());
+}
+
 unsafe extern "system" fn drive_tool_review(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some((accept, deadline)) = REVIEW_ACTION.get() else { return };
     let Some(dialog) = owned_popup(owner) else {

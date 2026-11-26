@@ -26,6 +26,7 @@ enum Step {
     LabelFirstSave(String, DocumentFormat),
     Name(Option<&'static str>, Option<Switch>),
     Current(String),
+    BudgetCurrent(String, isize),
     CurrentResult(&'static str),
     BudgetResult,
     ListNotice(&'static str),
@@ -34,7 +35,21 @@ enum Step {
 #[cfg(feature = "model-loopback-tests")]
 #[test]
 fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
+    on_worker_desktop("approval_submission_history_jumps_to_exact_budget_cell_in_both_formats",
+        || exercise_approval_submission_budget_cell(false));
+}
+
+#[cfg(feature = "model-loopback-tests")]
+#[test]
+fn agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() {
+    on_worker_desktop("agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats",
+        || exercise_approval_submission_budget_cell(true));
+}
+
+#[cfg(feature = "model-loopback-tests")]
+fn exercise_approval_submission_budget_cell(agent: bool) {
     use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard};
+    use super::super::window_model_agent_test::{budget_cell_agent_fixture, budget_cell_agent_review};
     use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
     use sha2::{Digest, Sha256};
     use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos};
@@ -48,7 +63,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
         fn write(&mut self, _: &str) -> Result<(), ClipboardError> { unreachable!("paste fixture") }
     }
 
-    on_worker_desktop("approval_submission_history_jumps_to_exact_budget_cell_in_both_formats", || {
+    {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
         let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
@@ -71,6 +86,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
         let hwnd = window.hwnd;
         let state = &window.state;
         state.load_view_profile(profile);
+        if agent { budget_cell_agent_fixture(state, &workspace_dir, &scratch.path().join("policy.json")); }
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
@@ -123,9 +139,44 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
             // The label is attached to the original save before editing the amount.
             run([Step::LabelFirstSave(submitted.name.clone(), format), Step::Name(Some(LABEL), None), Step::First(None)].into());
             assert_eq!(history.version_by_label(&document, format, LABEL).unwrap().as_ref(), Some(submitted));
-            {
+            let select_amount = || {
                 let mut preview = state.preview.borrow_mut();
                 preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: OLD.len() }, 0);
+                state.sync_active_tsf(&mut preview);
+            };
+            let unchanged = state.preview.borrow().document_version();
+            if agent {
+                select_amount();
+                budget_cell_agent_review(state, hwnd, OLD, NEW, false, || {});
+                assert_eq!(state.preview.borrow().document_version(), unchanged);
+                assert_eq!(history.versions(&document, format).unwrap(), first);
+                assert_eq!(fs::read(&path).unwrap(), before);
+                select_amount();
+                budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {
+                    store.refresh().unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                });
+                assert_eq!(state.preview.borrow().document_version(), unchanged);
+                assert_eq!(history.versions(&document, format).unwrap(), first);
+                assert_eq!(fs::read(&path).unwrap(), before);
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                select_amount();
+                budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {});
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, NEW);
+                let events = history.versions(&document, format).unwrap();
+                assert_eq!(events.len(), 2);
+                let event = events.iter().find(|version| version.id != submitted.id).unwrap();
+                let before_edit = history.read_before_version(&document, format, &event.id).unwrap().unwrap();
+                let after_edit = history.read_version(&document, format, &event.id).unwrap().unwrap();
+                let before_edit = editor.open_document(&before_edit).unwrap();
+                assert_eq!(editor.cell_paragraph(before_edit, cell).unwrap(), OLD);
+                let after_edit = editor.open_document(&after_edit).unwrap();
+                assert_eq!(editor.cell_paragraph(after_edit, cell).unwrap(), NEW);
+                assert_eq!(fs::read(&path).unwrap(), before);
+            } else {
+                select_amount();
+                let mut preview = state.preview.borrow_mut();
                 preview.clipboard(ClipboardCommand::Paste, &mut AmountClipboard);
                 assert_eq!(preview.text_snapshot().unwrap().text, NEW);
                 state.sync_active_tsf(&mut preview);
@@ -144,9 +195,10 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
             let archived = editor.open_document(&before).unwrap();
             assert_eq!(editor.cell_paragraph(archived, cell).unwrap(), OLD);
             let versions = history.versions(&document, format).unwrap();
-            assert_eq!(versions.len(), 2);
+            assert_eq!(versions.len(), if agent { 3 } else { 2 });
             assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), before_sha);
-            let current = versions.iter().find(|version| version.id != submitted.id).unwrap();
+            let current = versions.iter().find(|version| version.id != submitted.id
+                && history.read_before_version(&document, format, &version.id).unwrap().is_none()).unwrap();
             assert_eq!(hash(&history.read_version(&document, format, &current.id).unwrap().unwrap()), after_sha);
 
             let move_to_body = || {
@@ -157,7 +209,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
             };
             move_to_body();
             let revision = state.preview.borrow().document_version();
-            run([Step::Current(LABEL.into()), Step::BudgetResult].into());
+            run([Step::BudgetCurrent(LABEL.into(), versions.len() as isize), Step::BudgetResult].into());
             let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
             let mut units = [0; 1024];
             let length = unsafe { GetWindowTextW(summary, &mut units) } as usize;
@@ -177,6 +229,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
                 assert_eq!(preview.page().unwrap().index, 0);
             }
             move_to_body();
+            store.refresh().unwrap();
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
             unsafe { SendMessageW(jump, BM_CLICK, None, None) };
             assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
@@ -201,7 +254,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
                 Sha256::digest(&before), Sha256::digest(&after));
         }
         MACRO_TEST_PROFILE.take();
-    });
+    }
 }
 
 enum Switch {
@@ -230,7 +283,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 Step::First(_) => "현재 문서의 버전 이력",
                 Step::Second(..) => "비교 저장본 선택",
                 Step::Result(..) => "두 저장본 비교",
-                Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::ListNotice(_) => "현재 문서의 버전 이력",
+                Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::BudgetCurrent(..) | Step::ListNotice(_) => "현재 문서의 버전 이력",
                 Step::Name(..) => "저장 버전에 이름 붙이기",
                 Step::CurrentResult(_) | Step::BudgetResult => "문서 본문·일반 표 비교",
             };
@@ -292,6 +345,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         }
         Step::Name(None, _) => (IDCANCEL.0 as usize, true),
         Step::Current(name) => (IDOK.0 as usize, select(&name, 2)),
+        Step::BudgetCurrent(name, count) => (IDOK.0 as usize, select(&name, count)),
         Step::CurrentResult(name) => (IDCANCEL.0 as usize, text(109).starts_with(name)),
         Step::BudgetResult => {
             let current = text(108);

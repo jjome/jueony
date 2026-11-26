@@ -252,7 +252,7 @@ impl ModelSession {
         }
     }
 
-    pub(crate) fn confirmed_table_fill_workspace(&self, id: usize)
+    pub(crate) fn confirmed_table_edit_workspace(&self, id: usize)
         -> Option<crate::window::window_agent_review::RepeatedRowWorkspace>
     {
         let slot = self.review.borrow();
@@ -261,6 +261,7 @@ impl ModelSession {
             PendingDocumentEdit::MonthFill(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::FormulaFill(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::StoredSum(target) => Some(target.workspace.clone()),
+            PendingDocumentEdit::SimpleCellText(review) => review.workspace().cloned(),
             _ => None,
         }
     }

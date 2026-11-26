@@ -1291,6 +1291,15 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_empty_table_row(document, table, row))
     }
 
+    pub(crate) fn delete_repeated_first_body_row(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_repeated_first_body_row(document, table, row))
+    }
+
     pub(crate) fn delete_empty_table_column(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, column: u16,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {

@@ -1419,6 +1419,12 @@ impl Jueony {
         self.host.delete_empty_table_row(version, table, row)
     }
 
+    pub fn delete_repeated_first_body_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.delete_repeated_first_body_row(version, table, row)
+    }
+
     /// Deletes one verified empty column before the rightmost column of a flat body table.
     pub fn delete_empty_table_column(
         &mut self, version: DocumentVersion, table: TableAddress, column: u16,

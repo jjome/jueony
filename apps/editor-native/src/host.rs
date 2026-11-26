@@ -1087,6 +1087,13 @@ impl Host {
         self.editing.delete_empty_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn delete_repeated_first_body_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_repeated_first_body_row(doc, version, table, row)
+    }
+
     pub(crate) fn delete_empty_table_column(
         &mut self, version: DocumentVersion, table: TableAddress, column: u16,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {

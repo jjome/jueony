@@ -332,6 +332,18 @@ impl OpenAiResponses {
             "Propose inserting one empty row before the first body row of the repeated-title table at slot 0.")
     }
 
+    pub const REPEATED_BODY_ROW_DELETE_PROMPT: &'static str = "반복 제목 표에서 로컬로 지정한 첫 본문 행 삭제를 제안하세요.";
+
+    pub fn generate_repeated_body_row_delete(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::REPEATED_BODY_ROW_DELETE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "delete_repeated_table_first_body_row",
+            "Propose deleting the locally specified first body row of the repeated-title table at slot 0.")
+    }
+
     pub const EMPTY_ROW_DELETE_PROMPT: &'static str = "로컬에서 지정한 빈 행 삭제를 제안하세요.";
 
     pub fn generate_empty_row_delete(

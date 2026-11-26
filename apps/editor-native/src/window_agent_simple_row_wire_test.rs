@@ -9,23 +9,36 @@ const PROMPT: &str = "로컬에서 지정한 빈 행 삽입을 제안하세요."
 
 #[test]
 fn native_openai_a035_simple_row_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_a035_simple_row_menu", || run_row_menu(None));
+    window_tabs_test::on_worker_desktop("native_openai_a035_simple_row_menu", || run_row_menu(None, false));
 }
 
 #[test]
 fn native_openai_n007_first_body_row_menu_hwpx() {
-    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwpx", || run_row_menu(Some(DocumentFormat::Hwpx)));
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwpx", || run_row_menu(Some(DocumentFormat::Hwpx), false));
 }
 
 #[test]
 fn native_openai_n007_first_body_row_menu_hwp() {
-    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwp", || run_row_menu(Some(DocumentFormat::Hwp)));
+    window_tabs_test::on_worker_desktop("native_openai_n007_first_body_row_menu_hwp", || run_row_menu(Some(DocumentFormat::Hwp), false));
 }
 
-fn run_row_menu(repeated_format: Option<DocumentFormat>) {
+#[test]
+fn native_openai_n007_delete_first_body_row_hwpx() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_delete_first_body_row_hwpx", || run_row_menu(Some(DocumentFormat::Hwpx), true));
+}
+
+#[test]
+fn native_openai_n007_delete_first_body_row_hwp() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_delete_first_body_row_hwp", || run_row_menu(Some(DocumentFormat::Hwp), true));
+}
+
+fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
     let repeated = repeated_format.is_some();
     use jueony_editor_native::{TablePageBreak, TablePagination};
-    let (command, tool, prompt, selected_row) = if repeated {
+    let (command, tool, prompt, selected_row) = if deleting {
+        (MenuCommand::ModelDeleteRepeatedBodyRow, "delete_repeated_table_first_body_row",
+         "반복 제목 표에서 로컬로 지정한 첫 본문 행 삭제를 제안하세요.", 2)
+    } else if repeated {
         (MenuCommand::ModelInsertRepeatedBodyRow, "insert_repeated_table_first_body_row",
          "반복 제목 표의 첫 본문 행 앞에 빈 행 삽입을 제안하세요.", 2)
     } else {
@@ -114,8 +127,8 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
     ];
     let repeated_cases = repeated_format.into_iter().flat_map(|format| {
         let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
-        ["deny", "wrong-boundary", "later-body", "slot", "coordinates", "duplicate", "stale", "tab",
-         "workspace-switch", "file-lock", "identity", "decline", "apply", "tsf"].into_iter().map(move |case| (case, format, ext))
+        ["deny", "wrong-boundary", "later-body", "slot", "coordinates", "duplicate", "value", "stale", "tab",
+         "workspace-switch", "file-lock", "identity", "decline", "apply", "protected-cell", "locked-table", "readonly-late", "tsf"].into_iter().map(move |case| (case, format, ext))
     });
     let cases: Vec<_> = if repeated { repeated_cases.collect() } else { simple_cases.to_vec() };
     for (case, format, ext) in cases {
@@ -130,7 +143,11 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
             let version = probe.open_document(&encoded).unwrap();
             let table = probe.tables(version, fixture::BODY).unwrap()[0];
             let layout = probe.page_layout(version, 0..1).unwrap();
-            assert!(probe.insert_simple_table_row(version, table, 1).is_err());
+            if deleting {
+                assert!(probe.delete_repeated_first_body_row(version, table, selected_row).is_err());
+            } else {
+                assert!(probe.insert_simple_table_row(version, table, 1).is_err());
+            }
             assert!(probe.undo(version).is_err());
             assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
             encoded
@@ -168,7 +185,11 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
             continue;
         }
         if case == "deny" {
-            if repeated {
+            if deleting {
+                let workspace = state.repeated_row_workspace().unwrap();
+                let prepared = state.preview.borrow().prepare_agent_empty_row_delete(state.active_document_tab(), Some(workspace));
+                assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
+            } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
                     state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTableBodyRow,
                 );
@@ -197,7 +218,7 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
             assert_eq!(stamp(), before);
             continue;
         }
-        let args = match case { "slot" => json!({"slot":1}), "coordinates" => json!({"slot":0,"row":1}), "address" => json!({"slot":0,"address":{"section":0,"control":0}}), _ => json!({"slot":0}) };
+        let args = match case { "value" => json!({"slot":0,"value":"injected"}), "slot" => json!({"slot":1}), "coordinates" => json!({"slot":0,"row":1}), "address" => json!({"slot":0,"address":{"section":0,"control":0}}), _ => json!({"slot":0}) };
         let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":tool,"arguments":args.to_string()});
         let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
         let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
@@ -249,13 +270,17 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
         wait_for_worker(state);
         let worker = state.model_session.test_worker().unwrap().id;
         assert_eq!(sent["input"], prompt);
+        if deleting {
+            let wire = sent.to_string();
+            assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
+        }
         assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
         assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
         assert_eq!(sent["tools"][0]["parameters"], json!({
             "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
             "required":["slot"],"additionalProperties":false
         }));
-        if matches!(case, "duplicate" | "coordinates" | "address" | "slot") {
+        if matches!(case, "duplicate" | "coordinates" | "address" | "slot" | "value") {
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
             menu(owner, MenuCommand::Undo);
@@ -282,9 +307,13 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
             assert_eq!(stamp(), active);
         } else {
             let [title, old, proposed] = OBSERVED.take().unwrap();
-            assert_eq!(title, "AI 빈 행 추가 확인");
+            assert_eq!(title, if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
             assert!(old.contains(&format!("{case}.{ext}")));
-            let expected = if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
+            if deleting {
+                assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
+                assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
+            }
+            let expected = if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
             assert!(proposed.contains(expected));
         }
         if case == "apply" {
@@ -302,7 +331,11 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
                     _ => {}
                 }
                 let changed = matches!(phase, "changed" | "redo");
-                let cells = original_cells + if changed { 2 } else { 0 };
+                let cells = match (changed, deleting) {
+                    (true, true) => original_cells - 2,
+                    (true, false) => original_cells + 2,
+                    (false, _) => original_cells,
+                };
                 let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let version = editor.open_file(output).unwrap();
@@ -312,17 +345,24 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
                 assert!(layout.pages[0].table_cells.iter().all(|cell| cell.table == table));
                 assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
                 let insertion_row = if repeated { 2 } else { 1 };
-                let neighbor_row = insertion_row + u16::from(changed);
+                let neighbor_row = insertion_row + u16::from(changed && !deleting);
                 if repeated {
                     assert_eq!(editor.table_pagination(version, table), Ok(heading));
                     assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, column: 1, ..cell }), Ok("제목 둘"));
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row, ..cell }), Ok("본문 첫 행"));
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row + 1, ..cell }), Ok("본문 끝"));
+                    if changed && deleting {
+                        assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row, ..cell }), Ok("본문 끝"));
+                        assert!(!layout.pages[0].text.iter().any(|run| run.text.contains("본문 첫 행") || run.text.contains("아래 이웃")));
+                    } else {
+                        assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row, ..cell }), Ok("본문 첫 행"));
+                        assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: neighbor_row + 1, ..cell }), Ok("본문 끝"));
+                    }
                 }
-                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
-                    row: neighbor_row, column: 1, ..cell
-                }), Ok("아래 이웃"));
-                if changed {
+                if !changed || !deleting {
+                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
+                        row: neighbor_row, column: 1, ..cell
+                    }), Ok("아래 이웃"));
+                }
+                if changed && !deleting {
                     for column in 0..2 {
                         assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
                             row: insertion_row, column, ..cell
@@ -330,7 +370,15 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>) {
                     }
                 }
                 for original in &baseline.pages[0].table_cells {
-                    let row = original.row + u16::from(changed && original.row >= insertion_row);
+                    let row = if changed && deleting {
+                        match original.row.cmp(&insertion_row) {
+                            std::cmp::Ordering::Equal => continue,
+                            std::cmp::Ordering::Greater => original.row - 1,
+                            std::cmp::Ordering::Less => original.row,
+                        }
+                    } else {
+                        original.row + u16::from(changed && original.row >= insertion_row)
+                    };
                     let actual = layout.pages[0].table_cells.iter()
                         .find(|cell| cell.row == row && cell.column == original.column).unwrap();
                     if repeated {

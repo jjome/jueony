@@ -102,6 +102,20 @@ impl EngineDocument {
         self.delete_table_strip_checked(address, index, by_row, None)
     }
 
+    pub(crate) fn delete_repeated_first_body_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        if self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
+            || index >= table.row_count - 1 || !self.is_repeated_first_body_row(address, index, table)
+            || table.cells.iter().any(|cell| cell.editable_in_form()
+                || (cell.row == index && cell.paragraphs.len() != 1))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        self.delete_table_strip_checked(address, index, true, Some((0, 1)))
+    }
+
     pub(crate) fn delete_empty_table_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {

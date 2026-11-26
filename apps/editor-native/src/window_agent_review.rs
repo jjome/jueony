@@ -277,6 +277,11 @@ impl WindowState {
     }
 
     pub(super) fn empty_row_delete_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedEmptyRowDelete) -> bool {
+        if let Some(workspace) = &prepared.repeated_workspace {
+            if self.tsf_is_composing() || !self.repeated_row_workspace().is_ok_and(|current| current == *workspace) {
+                return false;
+            }
+        }
         self.active_document_tab() == prepared.tab
             && self.active_document_allows_cell_edit()
             && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
@@ -288,14 +293,15 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let repeated = prepared.repeated_workspace.is_some();
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, repeated);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
         }
         restore_review_focus(hwnd, focus);
         match accepted {
-            Ok(false) => return self.set_notice(hwnd, "빈 행 삭제를 취소했습니다."),
+            Ok(false) => return self.set_notice(hwnd, if repeated { "첫 본문 행 삭제를 취소했습니다." } else { "빈 행 삭제를 취소했습니다." }),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
             Ok(true) => {}
         }
@@ -304,7 +310,7 @@ impl WindowState {
         }
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_agent_empty_row_delete(prepared) {
-                Ok(_) => preview.show_notice("선택한 빈 행을 삭제했습니다."),
+                Ok(_) => preview.show_notice(if repeated { "첫 본문 행을 삭제했습니다." } else { "선택한 빈 행을 삭제했습니다." }),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
             }
         });

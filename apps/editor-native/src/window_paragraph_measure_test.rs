@@ -182,14 +182,14 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             let span_before = version();
             let fragments_before = state.preview.borrow().body_span_fragments().into_owned();
             assert!(fragments_before.len() >= 2);
-            let assert_pair = |name, delta| {
+            let assert_pair = |name, left_delta, right_delta| {
                 let path = scratch.path().join(format!("pair-{name}.{ext}"));
                 state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
                 let mut readback = open();
                 let saved = readback.open_file(path).unwrap();
                 for (paragraph, mut expected) in [(BODY, initial), (NEXT, neighbor)] {
-                    expected.margin_left += delta;
-                    expected.margin_right += delta;
+                    expected.margin_left += left_delta;
+                    expected.margin_right += right_delta;
                     assert_eq!(readback.paragraph_geometry(saved, paragraph), Ok(expected));
                 }
                 assert_eq!(readback.paragraph(saved, BODY), Ok(TEXT));
@@ -211,9 +211,21 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
                 }
                 assert_eq!(preview.text_snapshot().unwrap().caret, "한🙂".len());
             }
-            assert_pair("applied", 200);
+            assert_pair("applied", 200, 200);
+            assert!(chord(hwnd, VK_F6.0, true, false, false, true));
+            assert_eq!(version().revision, span_before.revision + 2);
+            assert!(state.preview.borrow().has_body_span());
+            assert_pair("left-only", 400, 200);
+            assert!(chord(hwnd, VK_F8.0, true, false, false, true));
+            assert_eq!(version().revision, span_before.revision + 3);
+            assert!(state.preview.borrow().has_body_span());
+            assert_pair("right-only", 400, 0);
             send_command(hwnd, MenuCommand::Undo);
-            assert_pair("undo", 0);
+            assert_pair("undo-right", 400, 200);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_pair("undo-left", 200, 200);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_pair("undo", 0, 0);
             assert_eq!(std::fs::read(&input).unwrap(), bytes);
 
             state.open_document_path(hwnd, input);

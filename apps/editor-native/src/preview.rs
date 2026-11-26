@@ -3871,7 +3871,7 @@ impl Preview {
             }
             Ok(())
         };
-        if self.has_body_span() && left != 0 && left == right && indent == 0
+        if self.has_body_span() && (left != 0 || right != 0) && indent == 0
             && self.cell_focus.is_none() && !self.cell_view_active()
         {
             let anchor = self.selection.anchor().unwrap_or(self.caret);

@@ -20,6 +20,11 @@
 
 편집 서비스 라이브러리와 1826 격리 대상의 `rustc --test --emit=metadata` 형 검사를 통과했다. HWND 시험은 실제 메뉴 선택, 별도 승인, 취소·길이 오류·보호·동일 바이트 파일 교체·업무 변경으로 인한 무변경, 새 사본의 동형식 재열기 및 Undo/Redo 검사를 포함한다.
 
-HWND 실행은 대기 중이다. 두 번의 링크 사전 대기는 다른 Cargo/Rustc 작업이 계속 실행되어 종료 코드 3으로 끝났다. `memory.log`에 시간·물리 여유·컴파일러 수를 남겼다. 다른 Windows 링크가 종료되고 3.8 GiB 이상일 때 `run-hwnd.ps1`로 계속할 수 있다.
+다른 컴파일러가 없는 상태에서 4,072,612 KiB와 4,711,740 KiB의 여유를 연속 확인한 뒤 `run-hwnd-focused.ps1`로 표적 바이너리 하나를 링크했다. 폐기용 격리 프로필에서 다음 두 시험을 실행해 2개 모두 통과했다. 소요 시간은 15.14초다.
+
+- `native_n006_edits_positioned_caption_after_approval`은 HWP/HWPX 합성 문서에서 1826 승인창의 실제 기존·새 캡션, 한글 끝 한 글자 추가·삭제, 취소·무효 길이·보호·동일 바이트 파일 교체·업무 변경의 무변경 및 Undo 미생성, 원본 바이트, 새 사본 재열기, Undo/Redo를 확인했다.
+- `native_n038_records_and_replays_split_top_caption`은 동일 바이너리에서 기존 ASCII 스키마 26의 HWP/HWPX 기록·재생과 보호·거절을 확인했다.
+
+`hwnd.log` SHA-256은 `08220eea1f6cca530570c6403b2f25693a830dec10d7c698ce7a17869cfa4f13`, 바이너리 `n006.exe` SHA-256은 `f2c6d58725deab0c10919bd53953db803639c440bf9cef250abbc8beb9a076a4`다.
 
 별도 한글 앱과 실제 공급자는 사용하지 않았다.

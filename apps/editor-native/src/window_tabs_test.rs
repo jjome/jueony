@@ -4421,12 +4421,27 @@ fn check_captioned_overlap_shell_save(matrix: bool) {
             if extension == "hwp" {
                 assert_eq!(fs::read(&target).unwrap(), bytes);
             }
-            let undone = reader.open_file(target).unwrap();
+            let undone = reader.open_file(target.clone()).unwrap();
             assert_eq!(reader.paragraph(undone, Paragraph { section: 0, index: 0 }), Ok("앞 본문"));
             assert_eq!(geometry(&reader, undone), expected);
             assert_eq!(identity(&source), source_id);
-            assert_eq!(fs::read(source).unwrap(), bytes);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
             assert_eq!(reader.undo(undone), Err(DocumentError::HistoryUnavailable));
+
+            if !matrix {
+                command(hwnd, MenuCommand::Redo);
+                assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "가 본문");
+                command(hwnd, MenuCommand::Save);
+                assert_eq!(state.preview.borrow().file_path(), Some(target.as_path()));
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(format!("{:x}", Sha256::digest(fs::read(&target).unwrap())), saved_hash);
+                let redone = reader.open_file(target).unwrap();
+                assert_eq!(reader.paragraph(redone, Paragraph { section: 0, index: 0 }), Ok("가 본문"));
+                assert_eq!(&reader.page_layout(redone, 0..1).unwrap().pages[0], &edited);
+                assert_eq!(geometry(&reader, redone), expected);
+                assert_eq!(identity(&source), source_id);
+                assert_eq!(fs::read(source).unwrap(), bytes);
+            }
         }
     }
 }

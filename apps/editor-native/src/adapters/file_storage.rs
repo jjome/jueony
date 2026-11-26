@@ -85,7 +85,14 @@ impl ProtectedFileOpen {
 
     /// Authenticates and projects the selected first page in one operation.
     pub fn authenticate_first_page(self, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
-        project_protected_first_page(std::sync::Arc::new(self.0), password)
+        self.authenticate_page(password, std::num::NonZeroU32::MIN)
+    }
+
+    /// Authenticates and projects one selected page using its one-based number.
+    pub fn authenticate_page(
+        self, password: &[u8], number: std::num::NonZeroU32,
+    ) -> Result<crate::ProtectedFirstPage, FileError> {
+        project_protected_page(std::sync::Arc::new(self.0), password, number)
     }
 
     /// Authenticates the same file selected before the password prompt.
@@ -134,7 +141,7 @@ impl ProtectedFileReadSession {
 
     /// Reauthenticates the exact source for a first-page screen preview.
     pub fn preview_first_page(&self, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
-        project_protected_first_page(self.source.clone(), password)
+        project_protected_page(self.source.clone(), password, std::num::NonZeroU32::MIN)
     }
 
     /// Returns the authenticated metadata only while the original binding still matches.
@@ -145,15 +152,18 @@ impl ProtectedFileReadSession {
 }
 
 #[cfg(windows)]
-fn project_protected_first_page(source: std::sync::Arc<FileBinding>, password: &[u8]) -> Result<crate::ProtectedFirstPage, FileError> {
+fn project_protected_page(
+    source: std::sync::Arc<FileBinding>, password: &[u8], number: std::num::NonZeroU32,
+) -> Result<crate::ProtectedFirstPage, FileError> {
     let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
     let format = match source.format() {
         DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
         DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
     };
-    let page = rhwp_wrap::password_protected_first_page(&bytes, format, password)
+    let page = rhwp_wrap::password_protected_page(&bytes, format, password, number.get() - 1)
         .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
     let _verified = source.hold_verified_source()?;
+    let page = page.ok_or(FileError::Document(DocumentError::InvalidPageRange))?;
     crate::ProtectedFirstPage::new(source, page)
 }
 

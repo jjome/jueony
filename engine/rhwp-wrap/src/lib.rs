@@ -1318,7 +1318,14 @@ pub fn is_password_protected(bytes: &[u8]) -> bool {
 pub fn password_protected_first_page(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<Page, OpenDocumentError> {
-    rhwp::password_protected_first_page(bytes, format, password)
+    password_protected_page(bytes, format, password, 0)?.ok_or(OpenDocumentError::InvalidDocument)
+}
+
+/// Projects one zero-based page, returning None when it is outside the authenticated document.
+pub fn password_protected_page(
+    bytes: &[u8], format: DocumentFormat, password: &[u8], index: u32,
+) -> Result<Option<Page>, OpenDocumentError> {
+    rhwp::password_protected_page(bytes, format, password, index)
 }
 
 /// Authenticates a password-protected file and reads only its page count.

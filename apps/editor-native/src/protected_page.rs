@@ -19,6 +19,7 @@ const MAX_TEXT_BYTES: usize = 128 * 1024;
 /// The projection has no document version, text accessor, or export port.
 pub struct ProtectedFirstPage {
     source: Arc<FileBinding>,
+    number: u32,
     width: f64,
     height: f64,
     runs: Vec<rhwp_wrap::PageTextRun>,
@@ -34,8 +35,10 @@ impl ProtectedFirstPage {
         {
             return Err(FileError::Document(DocumentError::Unsupported));
         }
-        Ok(Self { source, width, height, runs: page.text })
+        Ok(Self { source, number: page.index + 1, width, height, runs: page.text })
     }
+
+    pub fn page_number(&self) -> u32 { self.number }
 
     /// Paint into a dedicated client window owned by the current UI thread.
     /// The original file is revalidated on every paint, including redraws.

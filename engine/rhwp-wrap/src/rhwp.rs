@@ -1119,17 +1119,17 @@ pub(super) fn password_protected_page_count(
     reopen_password_protected_copy(bytes, format, password).map(|core| core.page_count())
 }
 
-pub(super) fn password_protected_first_page(
-    bytes: &[u8], format: DocumentFormat, password: &[u8],
-) -> Result<Page, OpenDocumentError> {
+pub(super) fn password_protected_page(
+    bytes: &[u8], format: DocumentFormat, password: &[u8], index: u32,
+) -> Result<Option<Page>, OpenDocumentError> {
     let core = reopen_password_protected_copy(bytes, format, password)?;
     let document = EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
     };
-    if document.core.page_count() == 0 {
-        return Err(OpenDocumentError::InvalidDocument);
+    if index >= document.core.page_count() {
+        return Ok(None);
     }
-    document.project_page(0, true).map_err(|_| OpenDocumentError::OpenFailed)
+    document.project_page(index, true).map(Some).map_err(|_| OpenDocumentError::OpenFailed)
 }
 
 fn reopen_password_protected_copy(
@@ -1173,7 +1173,7 @@ fn password_protected_copies_reopen_with_their_structure_intact() {
     assert!(crate::verify_password_protected_hwpx(&copy, &[]).is_err());
     assert!(crate::verify_password_protected_hwpx(&copy, &[b'b'; 16]).is_err());
     crate::verify_password_protected_hwpx(&copy, &password).unwrap();
-    let page = password_protected_first_page(&copy, DocumentFormat::Hwpx, &password).unwrap();
+    let page = crate::password_protected_first_page(&copy, DocumentFormat::Hwpx, &password).unwrap();
     assert_eq!(page.index, 0);
     assert!(page.text.iter().any(|run| run.text.contains("보존 본문")));
     let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwpx, &password).unwrap();
@@ -1193,7 +1193,7 @@ fn password_protected_copies_reopen_with_their_structure_intact() {
     assert!(crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &[b'b'; 16]).is_err());
     assert!(crate::verify_password_protected_hwpx(&copy, &password).is_err());
     crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
-    let page = password_protected_first_page(&copy, DocumentFormat::Hwp, &password).unwrap();
+    let page = crate::password_protected_first_page(&copy, DocumentFormat::Hwp, &password).unwrap();
     assert_eq!(page.index, 0);
     assert!(page.text.iter().any(|run| run.text.contains("보존 본문")));
     let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
@@ -2066,3 +2066,32 @@ mod tests {
 mod page_delete_probe;
 
 pub(crate) mod table_fragment;
+
+#[cfg(test)]
+#[test]
+fn protected_selected_page_projects_only_requested_body_in_both_formats() {
+    let password = [b'a'; 16];
+    let mut document = crate::new_document(NewDocument::A4Portrait).unwrap();
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let first = "첫째본문";
+    let last = "둘째본문";
+    let text = format!("{first}{last}");
+    document.apply(crate::DocumentEdit::ReplaceText {
+        range: crate::TextRange { paragraph, bytes: 0..0 }, replacement: &text,
+    }).unwrap();
+    document.insert_page_break(TextPosition { paragraph, byte: first.len() }).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let plain = document.encode(format).unwrap();
+        let source = crate::open_document(&plain).unwrap();
+        let protected = source.encode_password_protected_copy(format, &password).unwrap();
+        for (index, expected, excluded) in [(0, first, last), (1, last, first)] {
+            let page = password_protected_page(&protected, format, &password, index).unwrap().unwrap();
+            assert_eq!(page.index, index);
+            assert!(page.text.iter().any(|run| run.text.contains(expected)));
+            assert!(!page.text.iter().any(|run| run.text.contains(excluded)));
+        }
+        assert!(password_protected_page(&protected, format, &password, 2).unwrap().is_none());
+        assert!(password_protected_page(&protected, format, &password, u32::MAX).unwrap().is_none());
+        assert!(password_protected_page(&protected, format, &[b'b'; 16], 2).is_err());
+    }
+}

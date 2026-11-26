@@ -49,6 +49,7 @@ const COPY_PASSWORD: u16 = 113;
 pub(crate) const OPEN_PASSWORD: u16 = 114;
 pub(crate) const PROTECTED_PREVIEW_CHOICE: u16 = 115;
 pub(crate) const PROTECTED_PREVIEW_SURFACE: u16 = 116;
+pub(crate) const PROTECTED_PREVIEW_NUMBER: u16 = 117;
 
 #[cfg(test)]
 thread_local! {
@@ -89,7 +90,7 @@ impl std::error::Error for ModelDialogError {}
 
 pub(crate) struct ProtectedOpenInput {
     pub(crate) password: Zeroizing<Vec<u8>>,
-    pub(crate) preview: bool,
+    pub(crate) preview: Option<std::num::NonZeroU32>,
 }
 
 pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenInput>, ModelDialogError> {
@@ -106,7 +107,8 @@ pub(crate) fn show_protected_first_page(
     let state = DialogState::new(Stage::ProtectedPage { page });
     #[cfg(test)]
     PROTECTED_PAGE_PAINTED.set(0);
-    run_dialog(owner, &state, "첫 쪽 텍스트 미리보기", 375, &PROTECTED_PAGE_CONTROLS)
+    let title = format!("{}쪽 텍스트 미리보기", page.page_number());
+    run_dialog(owner, &state, &title, 375, &PROTECTED_PAGE_CONTROLS)
         .map_err(|_| jueony_editor_native::FileError::ReadFailed)?;
     state.page_error.get().map_or(Ok(()), Err)
 }
@@ -744,7 +746,17 @@ unsafe extern "system" fn dialog_proc(
                     fail_dialog(window, state, ModelDialogError::TextUnavailable);
                     return 1;
                 };
-                let preview = unsafe { SendMessageW(choice, BM_GETCHECK, None, None) }.0 == 1;
+                let preview = if unsafe { SendMessageW(choice, BM_GETCHECK, None, None) }.0 == 1 {
+                    match read_preview_page(window) {
+                        Ok(number) => Some(number),
+                        Err(error) => {
+                            show_input_failure(window, state, error);
+                            return 1;
+                        }
+                    }
+                } else {
+                    None
+                };
                 *state.open_password.borrow_mut() = Some(ProtectedOpenInput { password, preview });
             }
             Err(error) => {
@@ -939,7 +951,10 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
             verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;
         }
-        Stage::OpenPassword => limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1),
+        Stage::OpenPassword => {
+            limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
+            limit(window, PROTECTED_PREVIEW_NUMBER, 11);
+        }
         Stage::ProtectedPage { .. } => {}
         Stage::CopyPassword => {
             limit(window, COPY_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
@@ -1088,6 +1103,20 @@ fn read_text(window: HWND, id: u16, maximum: usize) -> Result<String, TextFailur
     String::from_utf16(&read_units(window, id, maximum)?).map_err(|_| TextFailure::Invalid)
 }
 
+fn read_preview_page(window: HWND) -> Result<std::num::NonZeroU32, InputFailure> {
+    let id = PROTECTED_PREVIEW_NUMBER;
+    let hint = "미리 볼 쪽 번호를 1 이상의 정수로 입력하세요.";
+    let text = read_text(window, id, 10).map_err(|error| error.for_field(id, hint))?;
+    parse_preview_page(&text).ok_or(InputFailure::Field(id, hint))
+}
+
+fn parse_preview_page(text: &str) -> Option<std::num::NonZeroU32> {
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
 fn read_document_password(window: HWND, id: u16) -> Result<Zeroizing<Vec<u8>>, InputFailure> {
     let hint = "1~256 UTF-16 단위의 암호를 입력하세요.";
     let units = read_units(window, id, MAX_COPY_PASSWORD_UNITS)
@@ -1179,17 +1208,19 @@ const fn control(id: u16, class: u16, geometry: [u16; 4], style: u32, text: &'st
 
 const PROTECTED_PAGE_CONTROLS: [Control; 3] = [
     control(CANCEL, BUTTON, [296, 348, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
-    control(LABEL, STATIC, [12, 9, 354, 12], 0, "읽기 전용 · 첫 쪽의 가로 텍스트만 표시합니다."),
+    control(LABEL, STATIC, [12, 9, 354, 12], 0, "읽기 전용 · 선택한 쪽의 가로 텍스트만 표시합니다."),
     control(PROTECTED_PREVIEW_SURFACE, STATIC, [12, 25, 354, 315], WS_BORDER.0, ""),
 ];
 
-const OPEN_PASSWORD_CONTROLS: [Control; 7] = [
+const OPEN_PASSWORD_CONTROLS: [Control; 9] = [
     control(CANCEL, BUTTON, [296, 95, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력해 보호 문서 정보를 확인합니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
     control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(INPUT_ERROR, STATIC, [12, 62, 354, 11], 0, ""),
-    control(PROTECTED_PREVIEW_CHOICE, BUTTON, [12, 77, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "첫 쪽 텍스트 미리보기"),
+    control(PROTECTED_PREVIEW_CHOICE, BUTTON, [12, 77, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "텍스트 미리보기"),
+    control(LABEL, STATIC, [205, 78, 30, 11], 0, "쪽 번호"),
+    control(PROTECTED_PREVIEW_NUMBER, EDIT, [243, 76, 55, 14], SINGLE_LINE, "1"),
     control(ACTION, BUTTON, [218, 95, 70, 15], WS_TABSTOP.0, "확인"),
 ];
 
@@ -1363,4 +1394,13 @@ fn protected_open_input_has_its_own_empty_masked_control() {
     assert!(OPEN_PASSWORD_CONTROLS.iter().all(|control| ![KEY, COPY_PASSWORD, PASSWORD_CONFIRMATION].contains(&control.id)));
     assert!(INPUT_CONTROLS.iter().all(|control| control.id != OPEN_PASSWORD));
     assert!(COPY_PASSWORD_CONTROLS.iter().all(|control| control.id != OPEN_PASSWORD));
+}
+#[cfg(test)]
+#[test]
+fn protected_preview_page_input_requires_a_positive_integer() {
+    for invalid in ["", "0", "-1", "+1", "1.2", " 2", "２", "4294967296"] {
+        assert!(parse_preview_page(invalid).is_none());
+    }
+    assert_eq!(parse_preview_page("1"), Some(std::num::NonZeroU32::MIN));
+    assert_eq!(parse_preview_page("2").map(std::num::NonZeroU32::get), Some(2));
 }

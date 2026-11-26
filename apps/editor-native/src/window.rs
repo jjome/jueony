@@ -4734,8 +4734,8 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
         };
-        if input.preview {
-            let page = selected.authenticate_first_page(input.password.as_slice());
+        if let Some(number) = input.preview {
+            let page = selected.authenticate_page(input.password.as_slice(), number);
             drop(input);
             match page {
                 Ok(page) => {
@@ -4745,6 +4745,8 @@ impl WindowState {
                 }
                 Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
                     show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
+                Err(FileError::Document(jueony_editor_native::DocumentError::InvalidPageRange)) =>
+                    show_file_error(hwnd, "요청한 쪽이 문서 범위를 벗어났습니다. 1쪽부터 문서의 마지막 쪽까지 선택하세요."),
                 Err(error) => show_file_error(hwnd, file_error_message(error)),
             }
             return;

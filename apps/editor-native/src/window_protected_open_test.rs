@@ -1,5 +1,5 @@
 use super::*;
-use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_SURFACE}};
+use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE}, model_dialog::{KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_PAGE_PAINTED, PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE}};
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -12,11 +12,11 @@ use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
-enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview }
+enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview(u32) }
 
 enum Step {
     Password(PasswordAction),
-    Preview { replace: bool },
+    Preview { number: u32, replace: bool },
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -27,7 +27,7 @@ impl Step {
             Self::Password(PasswordAction::Wrong) => "password-wrong",
             Self::Password(PasswordAction::Correct) => "password-correct",
             Self::Password(PasswordAction::Replace) => "password-replace",
-            Self::Password(PasswordAction::Preview) => "password-preview",
+            Self::Password(PasswordAction::Preview(_)) => "password-preview",
             Self::Preview { .. } => "preview-window",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
@@ -118,9 +118,9 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     }
     probe.observation.class = true;
     let title = match probe.step {
-        Step::Password(_) => "보호 문서 정보",
-        Step::Preview { .. } => "첫 쪽 텍스트 미리보기",
-        Step::Message { title, .. } => *title,
+        Step::Password(_) => "보호 문서 정보".to_owned(),
+        Step::Preview { number, .. } => format!("{number}쪽 텍스트 미리보기"),
+        Step::Message { title, .. } => (*title).to_owned(),
     };
     if control_text(dialog) != title { return true.into(); }
     probe.observation.title = true;
@@ -217,9 +217,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     driver.valid &= unsafe {
                         SetDlgItemTextW(dialog, i32::from(OPEN_PASSWORD), PCWSTR(input.as_ptr())).is_ok()
                     };
-                    if matches!(action, PasswordAction::Preview) {
+                    if let PasswordAction::Preview(number) = *action {
                         if let Ok(choice) = unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_PREVIEW_CHOICE)) } {
                             unsafe { SendMessageW(choice, BM_SETCHECK, Some(WPARAM(1)), None); }
+                            let text: Vec<_> = number.to_string().encode_utf16().chain([0]).collect();
+                            driver.valid &= unsafe { SetDlgItemTextW(dialog, i32::from(PROTECTED_PREVIEW_NUMBER), PCWSTR(text.as_ptr())).is_ok() };
                         } else {
                             driver.valid = false;
                         }
@@ -227,8 +229,8 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     IDOK.0
                 }
             }
-            Step::Preview { replace: false } => IDCANCEL.0,
-            Step::Preview { replace: true } => {
+            Step::Preview { replace: false, .. } => IDCANCEL.0,
+            Step::Preview { replace: true, .. } => {
                 driver.valid &= driver.replacement.take().is_some_and(|(path, moved)| {
                     fs::rename(&path, &moved).and_then(|()| fs::copy(moved, path)).is_ok()
                 });
@@ -288,26 +290,36 @@ fn open_menu(owner: HWND, path: PathBuf, steps: Vec<Step>, replacement: Option<(
 #[test]
 fn native_protected_open_menu_hwp() {
     on_worker_desktop("native_protected_open_menu_hwp", || exercise(DocumentFormat::Hwp, "hwp", "형식 HWP
-페이지 1쪽", false));
+페이지 1쪽", None));
 }
 
 #[test]
 fn native_protected_open_menu_hwpx() {
     on_worker_desktop("native_protected_open_menu_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "형식 HWPX
-페이지 1쪽", false));
+페이지 1쪽", None));
 }
 
 #[test]
 fn native_protected_first_page_hwp() {
-    on_worker_desktop("native_protected_first_page_hwp", || exercise(DocumentFormat::Hwp, "hwp", "", true));
+    on_worker_desktop("native_protected_first_page_hwp", || exercise(DocumentFormat::Hwp, "hwp", "", Some(1)));
 }
 
 #[test]
 fn native_protected_first_page_hwpx() {
-    on_worker_desktop("native_protected_first_page_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "", true));
+    on_worker_desktop("native_protected_first_page_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "", Some(1)));
 }
 
-fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_only: bool) {
+#[test]
+fn native_protected_selected_page_hwp() {
+    on_worker_desktop("native_protected_selected_page_hwp", || exercise(DocumentFormat::Hwp, "hwp", "", Some(2)));
+}
+
+#[test]
+fn native_protected_selected_page_hwpx() {
+    on_worker_desktop("native_protected_selected_page_hwpx", || exercise(DocumentFormat::Hwpx, "hwpx", "", Some(2)));
+}
+
+fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
     let protected = scratch.path().join(format!("protected.{extension}"));
@@ -323,8 +335,14 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
             paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
             bytes: 0..0,
         },
-        replacement: "보호 미리보기",
+        replacement: if preview_page == Some(2) { "첫째본문둘째본문" } else { "보호 미리보기" },
     }).unwrap();
+    let with_text = if preview_page == Some(2) {
+        editor.insert_page_break(with_text, jueony_editor_native::TextPosition {
+            paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 },
+            byte: "첫째본문".len(),
+        }).unwrap().version
+    } else { with_text };
     editor.export_password_protected_copy(with_text, protected.clone(), format, &*password, &*password).unwrap();
     let original = fs::read(&source).unwrap();
     let cipher = fs::read(&protected).unwrap();
@@ -356,14 +374,21 @@ fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static 
         assert_eq!(restored_editor.paragraph(restored, jueony_editor_native::Paragraph { section: 0, index: 0 }).unwrap(), "한");
     };
 
-    if preview_only {
+    if let Some(number) = preview_page {
+        if number == 2 {
+            open_menu(hwnd, protected.clone(), vec![
+                Step::Password(PasswordAction::Preview(3)),
+                Step::Message { title: "Jueony", expected: "요청한 쪽이 문서 범위를 벗어났습니다", button: IDOK.0 },
+            ], None);
+            assert_preserved();
+        }
         open_menu(hwnd, protected.clone(), vec![
-            Step::Password(PasswordAction::Preview), Step::Preview { replace: false },
+            Step::Password(PasswordAction::Preview(number)), Step::Preview { number, replace: false },
         ], None);
         assert!(PROTECTED_PAGE_PAINTED.get() > 0);
         assert_preserved();
         open_menu(hwnd, protected.clone(), vec![
-            Step::Password(PasswordAction::Preview), Step::Preview { replace: true },
+            Step::Password(PasswordAction::Preview(number)), Step::Preview { number, replace: true },
             Step::Message { title: "Jueony", expected: "다른 프로그램에서 파일을 변경했습니다", button: IDOK.0 },
         ], Some((protected.clone(), displaced.clone())));
         assert_eq!(PROTECTED_PAGE_PAINTED.get(), 0);

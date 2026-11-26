@@ -43,3 +43,18 @@
 | fixture-before / after.json | a2a773eef2ddbfa984b5ff23d427d3c37c51cdfd6363335025e929c7990eddca |
 
 정규 설치, 한글 2024, 운영 계정·외부 모델 및 물리 장치는 미실행이다.
+
+## 동일 EXE의 N005 방향 확대 회귀
+
+고정 237156d3a95980e3424a969215eeb4ef3e74b214의 기존 EXE 4baf803088fe703904b78e4e830a441616f7147e132bf5f7c52731ebf489eb9a로 8/8 통과했다. 각 --list 등록명을 --exact --include-ignored --test-threads=1로 별도 폐기 프로세스에서 실행했다. 모든 명령에서 타 격리 GUI 0개였다. 생성한 표·문서와 localhost 합성 제공자만 사용했다. HWP 1×3·2×1·3×1과 HWPX 가로·세로 삼등분, 제한 격자 2×3·3×2·3×3가 모두 통과했다. 직접 실행과 내부 격리 자식의 같은 결과를 중복 계산하지 않았다. 기존 보존 608개와 이번에 추가한 5개가 전후 일치했다.
+
+| n005-direction-regression stdout | SHA-256 |
+| --- | --- |
+| HWP 1×3 | 7adbac4aea838348f840db999dbb53c815ae07c9bff71e88ea9106fad7967b53 |
+| HWP 2×1 | c12ab1f2efe2ffb15b7776819791b269e8584b3e6bbb4ff09e6c6a027b2cce6d |
+| HWP 3×1 | 40dab4367fab52d2bd05e6e368a4a0872f5b395078b0c9941b9b8da466a9a7fe |
+| HWPX 가로 / 세로 삼등분 | f75480f0ebadf8f54439e5196ead04443e8b0c0c7f2b92578a960700d99693cf / 20b5bf6e45f1ec364fe5f28c1e179844ababfb77fb278098b1d148f57ed2960d |
+| HWPX 2×3 / 3×2 / 3×3 | c39dc277f2fd369e0b74f4b4e8bc473e634809671bc35fef07076ce52e18e853 / 37b59d28decf11964ad3471ac6207d060851be59a420afa6cec7c7b92220cd1a / 0f47fdf9871658b3d3760d27a8cfb2addf8d807f2f8110b8055cfbc21df693ad |
+| preserved-before / after.json | aac9d00a2b74a3002f0ca7583583b3e1e2e2eb66191e4143fb39b76c3d18f588 |
+
+새 링크, 설치, 운영 프로필·실제 모델은 미실행이다.

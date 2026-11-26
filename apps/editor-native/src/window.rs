@@ -7382,7 +7382,10 @@ fn spawn_window_model(
         if window_model_agent_test::fixture_active() {
             return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
         }
-        return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
+        use jueony_editor_native::model_runtime::OpenAiResponses;
+        return ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            OpenAiResponses::new().generate_body_tools(request, &key, cancellation, crate::model_job::REQUEST_TIMEOUT)
+        });
     }
     if rewrite && selection.provider() == ProviderId::AnthropicMessages {
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

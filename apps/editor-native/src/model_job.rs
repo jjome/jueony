@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 type LocalOfflineReply = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
@@ -596,14 +596,6 @@ impl ModelJob {
             summary.end = Some(CandidateEnd::Cancelled);
         }
         Some(summary)
-    }
-
-    pub(crate) fn spawn_openai_rewrite(
-        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
-    ) -> io::Result<Self> {
-        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            OpenAiResponses::new().generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
-        })
     }
 
     pub(crate) fn spawn_anthropic_rewrite(

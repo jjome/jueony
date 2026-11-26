@@ -47,3 +47,13 @@
 | run-style-file.ps1 | adb40d09e109b785172396693f32f46db9fdc13fbc778df58dbf0b0cc98cf477 |
 
 git diff --check와 실행기 구문 검사는 통과했다. #16 빌드·링크 종료 신호 전까지 컴파일·링크·실제 --list 및 테스트는 미실행이다.
+
+## 최초 실행 결과
+
+고정 후보 69d0f90074b709e06ea3de860570a59ee2944d6b의 Windows GNU 오프라인 일반 타입 검사는 종료 0, 격리·루프백 타입 검사는 종료 101이었다. `apps/editor-native/src/window_tabs_test.rs:3921`의 `on_worker_desktop`은 `fn()`을 받지만 R12 시험 드라이버가 `save`를 캡처한 클로저를 넘겨 E0308이 발생했다. 이 후보의 앱 링크, HWND 9건, N011 파일 시험 및 AI 단계는 미실행이다.
+
+| build/nr26/batch32-g105 기록 | SHA-256 |
+| --- | --- |
+| type-regular.log | 5b33233151c33130e29013d5cad5218506b79fa01aa3bd6729ff6e39c4cc1570 |
+| type-isolated.log | 3e5dc60da2b11cdaeff42e80cf9462701e363a102dd5941b0c22e2d116d9e8f4 |
+| preserved-before.json 및 preserved-after.json | 7a5b7507fc474a0f7434e427b8447dfaf2d3963f425a05be325fa6df58d84b58 |

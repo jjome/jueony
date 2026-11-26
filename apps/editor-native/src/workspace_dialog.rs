@@ -979,6 +979,7 @@ mod tests {
             WorkspaceChange::WorkspaceCreated(id) => id,
             _ => panic!("workspace"),
         };
+        std::fs::write(neighbor.join("source.hwpx"), bytes).unwrap();
         let other = make(&mut store, "다른 업무");
         let foreign = store.attach_folder(other, &neighbor).unwrap();
         let owner = make(&mut store, "선택 업무");
@@ -990,6 +991,8 @@ mod tests {
             DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
         let answer = RefCell::new(None);
         let switch = Cell::new(false);
+        let confirm_detach = Cell::new(false);
+        let confirmed_path = RefCell::new(None);
         let pick = |_| {
             if switch.get() {
                 let mut peer = WorkspaceStore::open(&profile).unwrap();
@@ -999,7 +1002,10 @@ mod tests {
             Ok(answer.take())
         };
         let state = FolderBrowser { store: RefCell::new(&mut store), workspace: owner,
-            prompts: FolderPrompts { pick: &pick, confirm: &|_, _| Ok(false) },
+            prompts: FolderPrompts { pick: &pick, confirm: &|_, path| {
+                confirmed_path.replace(Some(path.to_owned()));
+                Ok(confirm_detach.get())
+            }},
             roots: RefCell::new(Vec::new()), cursor: RefCell::new(None), busy: Cell::new(false), failure: RefCell::new(None), initial: None };
         let template = native_template("합성 연결 폴더", 237, &FOLDER_CONTROLS);
         let instance = unsafe { GetModuleHandleW(None) }.unwrap();
@@ -1030,6 +1036,31 @@ mod tests {
         assert_eq!(store.read_linked_document(owner, root, &path).unwrap(), bytes);
         assert!(citation.open(&mut store).is_err());
         assert_eq!(std::fs::read(new.join("source.hwpx")).unwrap(), bytes);
+        let revision_after_relink = store.state().revision();
+        let fresh = LinkedOriginal::bind(&mut store, owner, revision_after_relink, root, path.clone(),
+            Sha256::digest(bytes).into(), DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
+        assert_eq!(fresh.open(&mut store).unwrap().bytes, bytes);
+        assert!(store.read_linked_document(owner, foreign, &path).is_err());
+        drop(store);
+
+        let detach = || unsafe { SendMessageW(window, WM_COMMAND, Some(WPARAM(DETACH_ROOT.into())), None) };
+        detach();
+        assert!(state.store.borrow().state().linked_folder(owner, root).is_some());
+        confirm_detach.set(true);
+        detach();
+        assert_eq!(confirmed_path.take(), Some(std::fs::canonicalize(&new).unwrap()));
+        assert!(fresh.open(&mut state.store.borrow_mut()).is_err());
+
+        let mut reopened = WorkspaceStore::open(&profile).unwrap();
+        assert!(reopened.state().linked_folder(owner, root).is_none());
+        assert!(reopened.state().linked_folder(owner, adjacent).is_some());
+        assert!(reopened.read_linked_document(owner, root, &path).is_err());
+        reopened.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert_eq!(reopened.read_linked_document(other, foreign, &path).unwrap(), bytes);
+        assert!(reopened.read_linked_document(other, adjacent, &path).is_err());
+        for directory in [&new, &neighbor] {
+            assert_eq!(std::fs::read(directory.join("source.hwpx")).unwrap(), bytes);
+        }
         assert!(state.failure.borrow().is_none());
         unsafe { DestroyWindow(window) }.unwrap();
     }

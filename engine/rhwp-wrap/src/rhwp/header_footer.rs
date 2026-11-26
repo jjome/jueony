@@ -265,13 +265,12 @@ impl EngineDocument {
         Ok(true)
     }
 
-    pub(crate) fn set_direct_odd_header_style_alignment(
-        &mut self, address: HeaderFooterAddress, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
-    ) -> Result<bool, EditDocumentError> {
+    pub(crate) fn direct_odd_header_style_alignment(
+        &self, address: HeaderFooterAddress, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let failed = EditDocumentError::EditFailed;
         self.check_style_reference_resources()?;
-        let format = self.opened_format.ok_or(unsupported)?;
+        self.opened_format.ok_or(unsupported)?;
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
         let plain_definition = |definition: &::rhwp::model::document::SectionDef| {
@@ -303,14 +302,29 @@ impl EngineDocument {
         let paragraph = plain_paragraph(&self.core, address).map_err(|_| unsupported)?;
         let current = supported_story_shape(&self.core, address).map_err(|_| unsupported)?;
         let style = document.doc_info.styles.get(usize::from(id)).ok_or(unsupported)?;
-        if id == 0 || style.style_type != 0 || style.para_shape_id != expected_shape
-            || paragraph.style_id != id || paragraph.para_shape_id != expected_shape
+        if id == 0 || style.style_type != 0
+            || paragraph.style_id != id || paragraph.para_shape_id != style.para_shape_id
             || paragraph.line_segs.len() != 1 || paragraph.line_segs[0].line_height <= 0
             || paragraph.ctrl_data_records.iter().any(Option::is_some)
             || super::has_unmapped_paragraph_metadata(paragraph)
         {
             return Err(unsupported);
         }
+        Ok((style.para_shape_id, super::paragraph_alignment::public_alignment(current.alignment)))
+    }
+
+    pub(crate) fn set_direct_odd_header_style_alignment(
+        &mut self, address: HeaderFooterAddress, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let (shape, _) = self.direct_odd_header_style_alignment(address, id)?;
+        if shape != expected_shape { return Err(unsupported); }
+        let format = self.opened_format.ok_or(unsupported)?;
+        let document = self.core.document();
+        let section = &document.sections[0];
+        let paragraph = plain_paragraph(&self.core, address).map_err(|_| unsupported)?;
+        let current = &document.doc_info.para_shapes[usize::from(shape)];
         let requested = match alignment {
             ParagraphAlignment::Left => Alignment::Left,
             ParagraphAlignment::Center => Alignment::Center,
@@ -924,7 +938,21 @@ mod tests {
         exercise_g039_direct_odd_header_style_alignment(DocumentFormat::Hwpx);
     }
 
-    fn exercise_g039_direct_odd_header_style_alignment(format: DocumentFormat) {
+    #[test]
+    #[ignore = "requires an isolated empty fixture directory"]
+    fn g039_export_direct_odd_header_style_fixtures() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, _, _, _, _) = g039_direct_odd_header_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "header.hwp"), (DocumentFormat::Hwpx, "header.hwpx")] {
+            std::fs::File::create_new(dir.join(name)).unwrap()
+                .write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn g039_direct_odd_header_fixture() -> (
+        Document, HeaderFooterAddress, u8, u16, Vec<::rhwp::model::paragraph::CharShapeRef>,
+    ) {
         use ::rhwp::model::paragraph::LineSeg;
         let mut seed = new_document(NewDocument::default()).unwrap();
         seed.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
@@ -952,7 +980,11 @@ mod tests {
         story.paragraphs.push(story_paragraph);
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, header, style, shape, runs)
+    }
 
+    fn exercise_g039_direct_odd_header_style_alignment(format: DocumentFormat) {
+        let (seed, header, style, shape, runs) = g039_direct_odd_header_fixture();
         let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
         let before = document.encode(format).unwrap();
         let prior_story = plain_paragraph(&document.inner.core, header).unwrap().clone();

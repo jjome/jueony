@@ -1990,6 +1990,20 @@ impl DocumentEngine for RhwpWrap {
         document.header_footer_alignment(engine_footer(address)).map(app_paragraph_alignment).map_err(footer_error)
     }
 
+    fn direct_odd_header_style_alignment(
+        &self, document: &Document, address: HeaderFooterAddress, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), DocumentError> {
+        document.direct_odd_header_style_alignment(engine_footer(address), id)
+            .map(|(shape, value)| (shape, app_paragraph_alignment(value))).map_err(edit_error)
+    }
+
+    fn set_direct_odd_header_style_alignment(
+        &self, document: &mut Document, address: HeaderFooterAddress, id: u8, shape: u16, value: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        document.set_direct_odd_header_style_alignment(engine_footer(address), id, shape, engine_paragraph_alignment(value))
+            .map_err(edit_error)
+    }
+
     fn center_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         document.center_header_footer(engine_footer(address)).map_err(footer_error)
     }

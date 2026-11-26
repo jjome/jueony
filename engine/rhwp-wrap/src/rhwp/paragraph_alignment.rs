@@ -1627,7 +1627,7 @@ pub(super) fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool
     record_digest(&without_raw) == record_digest(desired)
 }
 
-fn public_alignment(alignment: Alignment) -> ParagraphAlignment {
+pub(super) fn public_alignment(alignment: Alignment) -> ParagraphAlignment {
     match alignment {
         Alignment::Justify => ParagraphAlignment::Justify,
         Alignment::Left => ParagraphAlignment::Left,

@@ -336,13 +336,20 @@ impl WindowState {
                 .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")? else { return Ok(None) };
             let name = &styles.iter().find(|(candidate, _)| *candidate == id)
                 .ok_or("선택한 문단 스타일을 찾을 수 없습니다.")?.1;
-            let (shape, current) = {
+            let (shape, current, header) = {
                 let preview = self.preview.borrow();
                 if !self.formatting_target_matches(&preview, &scope) {
                     return Err("서식을 열었을 때의 대상이 변경되었습니다.");
                 }
-                preview.plain_body_style_alignment(version, id)
-                    .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?
+                match preview.plain_body_style_alignment(version, id) {
+                    Ok((shape, current)) => (shape, current, None),
+                    Err(jueony_editor_native::DocumentError::Unsupported) => {
+                        let (shape, current, header) = preview.header_style_alignment(version, id)
+                            .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?;
+                        (shape, current, Some(header))
+                    }
+                    Err(_) => return Err("이 문단 스타일의 정의를 변경할 수 없습니다."),
+                }
             };
             let alignments = [Left, Center, Right];
             let options = alignments.iter().enumerate()
@@ -356,15 +363,16 @@ impl WindowState {
             if alignment == current {
                 return Ok(None);
             }
-            let label = |alignment| format!("{name} (#{id}) · {}", style_alignment_label(alignment));
+            let owner = if header.is_some() { "1구역 홀수 쪽 머리말 · " } else { "" };
+            let label = |alignment| format!("{owner}{name} (#{id}) · {}", style_alignment_label(alignment));
             let approved = crate::model_dialog::confirm_style_alignment(hwnd, &label(current), &label(alignment))
                 .map_err(|_| "정렬 변경 확인 창을 열 수 없습니다.")?;
-            Ok(approved.then_some((version, id, shape, alignment)))
+            Ok(approved.then_some((version, id, shape, alignment, header)))
         };
         self.file_prompt.set(true);
         let chosen = open();
         self.file_prompt.set(false);
-        let (version, id, shape, alignment) = match chosen {
+        let (version, id, shape, alignment, header) = match chosen {
             Ok(Some(edit)) => edit,
             Ok(None) => return,
             Err(message) => return self.set_notice(hwnd, message),
@@ -373,7 +381,11 @@ impl WindowState {
             return;
         }
         self.run_formatting_edit(hwnd, scope, |preview| {
-            match preview.set_plain_body_style_alignment(version, id, shape, alignment) {
+            let edited = match header {
+                Some(header) => preview.set_header_style_alignment(version, header, id, shape, alignment),
+                None => preview.set_plain_body_style_alignment(version, id, shape, alignment),
+            };
+            match edited {
                 Ok(true) => preview.show_notice("문단 스타일 정의의 정렬을 변경했습니다."),
                 Ok(false) => {}
                 Err(_) => preview.show_notice("문서의 기존 배치를 보존할 수 없어 정렬을 변경하지 않았습니다."),

@@ -736,6 +736,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn direct_odd_header_style_alignment(
+        &self, _: &Self::Document, _: HeaderFooterAddress, _: u8,
+    ) -> Result<(u16, ParagraphAlignment), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_direct_odd_header_style_alignment(
+        &self, _: &mut Self::Document, _: HeaderFooterAddress, _: u8, _: u16, _: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn center_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

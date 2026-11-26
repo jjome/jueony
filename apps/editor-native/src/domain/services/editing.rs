@@ -1244,6 +1244,25 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.header_footer_alignment(&document.document, address)
     }
 
+    pub(crate) fn direct_odd_header_style_alignment(
+        &self, document: &EngineDocument<E>, address: HeaderFooterAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.engine.direct_odd_header_style_alignment(&document.document, address, id)
+    }
+
+    pub(crate) fn set_direct_odd_header_style_alignment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
+        id: u8, shape: u16, value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_direct_odd_header_style_alignment(document, address, id, shape, value)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn center_header_footer(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

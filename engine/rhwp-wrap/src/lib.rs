@@ -1541,6 +1541,13 @@ impl Document {
         self.inner.center_header_footer(address)
     }
 
+    /// Reads the inherited shape ID and alignment for a supported direct odd-page header.
+    pub fn direct_odd_header_style_alignment(
+        &self, address: HeaderFooterAddress, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
+        self.inner.direct_odd_header_style_alignment(address, id)
+    }
+
     /// Changes a reviewed paragraph style inherited only by a direct odd-page header.
     /// Applicability requires a same-format round trip and preserved stored geometry.
     pub fn set_direct_odd_header_style_alignment(

@@ -122,20 +122,33 @@ fn review(hwnd: HWND, answer: Answer, rows_from_end: usize, before: &str, after:
 #[test]
 #[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
 fn g039_native_style_alignment_hwp() {
-    on_test_desktop("G039StyleAlignmentHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp));
+    on_test_desktop("G039StyleAlignmentHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, false));
 }
 
 #[test]
 #[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
 fn g039_native_style_alignment_hwpx() {
-    on_test_desktop("G039StyleAlignmentHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx));
+    on_test_desktop("G039StyleAlignmentHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, false));
 }
 
-fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
+#[test]
+#[ignore = "requires generated header fixtures and a separate isolated Win32 process"]
+fn g039_native_header_style_alignment_hwp() {
+    on_test_desktop("G039HeaderHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, true));
+}
+
+#[test]
+#[ignore = "requires generated header fixtures and a separate isolated Win32 process"]
+fn g039_native_header_style_alignment_hwpx() {
+    on_test_desktop("G039HeaderHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, true));
+}
+
+fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: bool) {
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
     let fixtures = PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
-    let bytes = std::fs::read(fixtures.join(format!("source.{extension}"))).unwrap();
+    let fixture = if header { "header" } else { "source" };
+    let bytes = std::fs::read(fixtures.join(format!("{fixture}.{extension}"))).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
     super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
@@ -148,16 +161,30 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
     let original = reader.open_document(&bytes).unwrap();
     let declarations = reader.paragraph_style_declarations(original).unwrap();
     let editable: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).collect();
-    let selected = editable.iter().position(|(_, name)| name == "검증 스타일").unwrap();
+    let name = if header { "G039 직속 홀수" } else { "검증 스타일" };
+    let selected = editable.iter().position(|(_, label)| label == name).unwrap();
     let style = editable[selected].0;
     let rows_from_end = editable.len() - selected;
     let first = Paragraph { section: 0, index: 0 };
     let second = Paragraph { index: 1, ..first };
     let third = Paragraph { index: 2, ..first };
-    let initial = reader.paragraph_alignment(original, first).unwrap();
+    let header_owner = if header {
+        reader.direct_page_header_footer(original, 0, jueony_editor_native::HeaderFooterKind::Header)
+            .unwrap()
+    } else {
+        None
+    };
+    assert_eq!(header_owner.is_some(), header);
+    let initial = match header_owner {
+        Some(address) => reader.direct_odd_header_style_alignment(original, address, style).unwrap().1,
+        None => reader.paragraph_alignment(original, first).unwrap(),
+    };
     assert_ne!(initial, ParagraphAlignment::Center);
-    let expected_before = format!("검증 스타일 (#{style}) · {}", super::style_alignment_label(initial));
-    let expected_after = format!("검증 스타일 (#{style}) · 가운데");
+    let owner = if header { "1구역 홀수 쪽 머리말 · " } else { "" };
+    let expected_before = format!("{owner}{name} (#{style}) · {}", super::style_alignment_label(initial));
+    let expected_after = format!("{owner}{name} (#{style}) · 가운데");
+    let body_text = if header { "본문" } else { "첫째" };
+    let typed_text = format!("x{body_text}");
 
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
@@ -182,11 +209,17 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
         let saved_bytes = std::fs::read(saved_path).unwrap();
         let saved = editor.open_document(&saved_bytes).unwrap();
         assert_eq!(editor.paragraph_style_declarations(saved).unwrap(), declarations);
-        assert_eq!(editor.paragraph_style(saved, first), Ok(style));
         assert_eq!(editor.paragraph(saved, first), Ok(first_text));
-        assert_eq!(editor.paragraph_alignment(saved, first), Ok(expected));
-        assert_eq!(editor.paragraph_alignment(saved, second), Ok(ParagraphAlignment::Right));
-        assert_eq!(editor.paragraph_alignment(saved, third), Ok(initial));
+        if let Some(address) = header_owner {
+            assert_eq!(editor.header_footer_text(saved, address), Ok("합성 머리말"));
+            assert_eq!(editor.header_footer_alignment(saved, address), Ok(expected));
+            assert_eq!(editor.header_footer_bold(saved, address), Ok(true));
+        } else {
+            assert_eq!(editor.paragraph_style(saved, first), Ok(style));
+            assert_eq!(editor.paragraph_alignment(saved, first), Ok(expected));
+            assert_eq!(editor.paragraph_alignment(saved, second), Ok(ParagraphAlignment::Right));
+            assert_eq!(editor.paragraph_alignment(saved, third), Ok(initial));
+        }
     };
 
     let run = |answer| review(hwnd, answer, rows_from_end, &expected_before, &expected_after);
@@ -195,7 +228,7 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
     assert_eq!(version(), before);
     run(Answer::SwitchTab);
     assert_eq!(state.active_document_tab(), Some(peer_tab));
-    verify("peer-after-stale", initial, "첫째");
+    verify("peer-after-stale", initial, body_text);
     state.cycle_document_tab(hwnd, false);
     assert_eq!(version(), before);
     send_command(hwnd, MenuCommand::Undo);
@@ -203,21 +236,31 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat) {
 
     run(Answer::ChangeRevision);
     assert_eq!(version().revision, before.revision + 1);
-    verify("late-typing-only", initial, "x첫째");
+    verify("late-typing-only", initial, &typed_text);
     send_command(hwnd, MenuCommand::Undo);
-    verify("undo-late-typing", initial, "첫째");
+    verify("undo-late-typing", initial, body_text);
     let before_apply = version();
     run(Answer::Approve);
     assert_eq!(version().revision, before_apply.revision + 1);
-    verify("applied", ParagraphAlignment::Center, "첫째");
+    verify("applied", ParagraphAlignment::Center, body_text);
     send_command(hwnd, MenuCommand::Undo);
-    verify("undone", initial, "첫째");
+    verify("undone", initial, body_text);
     let undone = version();
     send_command(hwnd, MenuCommand::Undo);
     assert_eq!(version(), undone);
     send_command(hwnd, MenuCommand::Redo);
-    verify("redone", ParagraphAlignment::Center, "첫째");
+    verify("redone", ParagraphAlignment::Center, body_text);
 
+    if let Some(address) = header_owner {
+        let copy = scratch.path().join(format!("header-menu-save.{extension}"));
+        crate::file_dialog::modal_test::FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+        send_command(hwnd, MenuCommand::SaveAs);
+        assert!(crate::file_dialog::modal_test::FORM_SAVE_REQUEST.take().is_none());
+        let saved = reader.open_file(copy).unwrap();
+        assert_eq!(reader.header_footer_alignment(saved, address), Ok(ParagraphAlignment::Center));
+        assert_eq!(reader.header_footer_bold(saved, address), Ok(true));
+        assert_eq!(reader.paragraph(saved, first), Ok(body_text));
+    }
     assert_eq!(std::fs::read(input).unwrap(), bytes);
     assert_eq!(std::fs::read(peer).unwrap(), bytes);
 }

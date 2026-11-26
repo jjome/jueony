@@ -1465,6 +1465,19 @@ impl Jueony {
         self.host.header_footer_alignment(version, address)
     }
 
+    pub fn direct_odd_header_style_alignment(
+        &self, version: DocumentVersion, address: HeaderFooterAddress, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.host.direct_odd_header_style_alignment(version, address, id)
+    }
+
+    pub fn set_direct_odd_header_style_alignment(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress, id: u8, shape: u16,
+        value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_direct_odd_header_style_alignment(version, address, id, shape, value)
+    }
+
     pub fn center_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -23,7 +23,7 @@ pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
-    CaptionRunGeometry, NestedTopCaptionEvidence,
+    BottomCaptionCellGeometry, CaptionRunGeometry, NestedBottomCaptionEvidence, NestedTopCaptionEvidence,
     ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
@@ -2553,6 +2553,12 @@ impl Document {
         &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
         self.inner.change_nested_top_caption_end(page, address, source, replacement)
+    }
+
+    pub fn nested_bottom_caption_evidence(
+        &self, page: u32, address: &NestedCellAddress,
+    ) -> Result<NestedBottomCaptionEvidence, EditDocumentError> {
+        self.inner.nested_bottom_caption_evidence(page, address)
     }
 
     pub fn change_nested_bottom_caption_end(

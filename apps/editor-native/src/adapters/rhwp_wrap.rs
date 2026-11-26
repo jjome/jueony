@@ -315,7 +315,7 @@ fn picture_error(error: rhwp_wrap::PictureError) -> DocumentError {
     }
 }
 
-fn edit_error(error: EditDocumentError) -> DocumentError {
+pub(crate) fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
             DocumentError::InvalidRange

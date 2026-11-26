@@ -385,6 +385,17 @@ impl Host {
         self.editing.paragraph(doc, paragraph)
     }
 
+    pub(crate) fn body_span_plain_text(
+        &self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<String, DocumentError> {
+        let position = |at: TextPosition| rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+            byte: at.byte,
+        };
+        self.current_document(version)?.document().body_span_plain_text(position(start), position(end))
+            .map_err(crate::adapters::edit_error)
+    }
+
     pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
         let edge = self.current_document(version).ok()?.document().single_section_body_edge(end)?;
         Some(TextPosition {

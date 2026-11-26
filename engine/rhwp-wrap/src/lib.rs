@@ -2421,6 +2421,11 @@ impl Document {
         self.inner.body_span_fragments(page, start, end)
     }
 
+    /// Reads the exact plain source of a same-section body selection, with CRLF between paragraphs.
+    pub fn body_span_plain_text(&self, start: TextPosition, end: TextPosition) -> Result<String, EditDocumentError> {
+        self.inner.body_span_plain_text(start, end)
+    }
+
     pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         self.inner.nested_cell_search_fragments(range)
     }

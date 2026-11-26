@@ -4649,7 +4649,15 @@ impl Preview {
             return Err(ClipboardError::UnsupportedTarget);
         }
         if self.has_body_span() {
-            return Err(ClipboardError::InvalidText);
+            if cut {
+                return Err(ClipboardError::InvalidText);
+            }
+            let span = self.selection.span(self.caret).map_err(|_| ClipboardError::InvalidText)?
+                .ok_or(ClipboardError::InvalidText)?;
+            let selected = self.editor.body_span_plain_text(self.version, span.start, span.end)
+                .map_err(|_| ClipboardError::InvalidText)?;
+            copy_selection(clipboard, &selected)?;
+            return Ok(());
         }
         let snapshot = self.text_snapshot().map_err(|_| ClipboardError::InvalidText)?;
         let Some(range) = text_span(snapshot.caret, snapshot.anchor, snapshot.text)

@@ -68,6 +68,37 @@ mod tests {
     }
 
     #[test]
+    fn body_span_plain_text_matches_painted_fragments_in_both_formats() {
+        use crate::DocumentFormat;
+
+        let start = at(0, "앞".len());
+        let end = at(2, "끝".len());
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let original = editor.paste_body(blank, at(0, 0), at(0, 0), "앞한\n\n끝뒤다음구역").unwrap().version;
+            let single = editor.encode_document(original, format).unwrap();
+            let added = editor.insert_section_break(original, at(2, "끝뒤".len())).unwrap();
+            let multi = editor.encode_document(added.version, format).unwrap();
+            for (case, bytes) in [("single", single), ("multi", multi)] {
+                let path = scratch.path().join(format!("body-span-{case}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                let reopened = editor.open_file(path.clone()).unwrap();
+                assert_eq!(editor.body_span_plain_text(reopened, start, end).unwrap(), "한\r\n\r\n끝", "{case} {ext}");
+                let fragments = editor.body_span_fragments(reopened, 0, start, end).unwrap();
+                assert_eq!(fragments.iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 2, "{case} {ext}");
+                let inside_character = at(0, start.byte + 1);
+                assert_eq!(editor.body_span_plain_text(reopened, inside_character, end), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.body_span_fragments(reopened, 0, inside_character, end), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.body_span_plain_text(reopened, start, added.caret), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.body_span_fragments(reopened, 0, start, added.caret), Err(DocumentError::InvalidRange));
+                assert_eq!(std::fs::read(path).unwrap(), bytes, "{case} {ext}");
+            }
+        }
+    }
+
+    #[test]
     fn body_paste_replaces_a_reverse_selection_and_round_trips_history() {
         let mut editor = open();
         let empty = editor.create_document().unwrap();

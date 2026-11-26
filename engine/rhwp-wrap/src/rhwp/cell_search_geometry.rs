@@ -41,23 +41,9 @@ impl EngineDocument {
         &self, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         let first = start.paragraph;
-        let last = end.paragraph;
-        if first.section != last.section || first.paragraph >= last.paragraph {
-            return Err(EditDocumentError::InvalidRange);
-        }
         let mut paragraphs = Vec::new();
-        for index in first.paragraph..=last.paragraph {
-            let paragraph = editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
-            if has_unmapped_annotations(paragraph)
-                || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
-            {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            let source = &paragraph.text;
-            let from = if index == first.paragraph { start.byte } else { 0 };
-            let to = if index == last.paragraph { end.byte } else { source.len() };
-            let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
-            let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
+        for slice in self.body_span_slices(start, end)? {
+            let (source, prefix, selected) = slice?;
             let offset = prefix.chars().count();
             paragraphs.push((source, offset..offset + selected.chars().count()));
         }
@@ -71,6 +57,44 @@ impl EngineDocument {
             let offset = run.char_start?;
             let count = run.text.chars().count();
             source.chars().skip(offset).take(count).eq(run.text.chars()).then(|| span.clone())
+        }))
+    }
+
+    pub(crate) fn body_span_plain_text(
+        &self, start: TextPosition, end: TextPosition,
+    ) -> Result<String, EditDocumentError> {
+        let mut text = String::new();
+        for (index, slice) in self.body_span_slices(start, end)?.enumerate() {
+            let (_, _, selected) = slice?;
+            if index != 0 {
+                text.push_str("\r\n");
+            }
+            text.push_str(selected);
+        }
+        Ok(text)
+    }
+
+    fn body_span_slices(
+        &self, start: TextPosition, end: TextPosition,
+    ) -> Result<impl Iterator<Item = Result<(&str, &str, &str), EditDocumentError>>, EditDocumentError> {
+        let first = start.paragraph;
+        let last = end.paragraph;
+        if first.section != last.section || first.paragraph >= last.paragraph {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        Ok((first.paragraph..=last.paragraph).map(move |index| {
+            let paragraph = editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
+            if has_unmapped_annotations(paragraph)
+                || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let source = paragraph.text.as_str();
+            let from = if index == first.paragraph { start.byte } else { 0 };
+            let to = if index == last.paragraph { end.byte } else { source.len() };
+            let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
+            let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
+            Ok((source, prefix, selected))
         }))
     }
 }

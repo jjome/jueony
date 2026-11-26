@@ -222,6 +222,12 @@ impl Jueony {
         self.host.paragraph(version, paragraph)
     }
 
+    pub fn body_span_plain_text(
+        &self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<String, DocumentError> {
+        self.host.body_span_plain_text(version, start, end)
+    }
+
     pub fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
         self.host.single_section_body_edge(version, end)
     }

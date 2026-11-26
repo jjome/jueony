@@ -142,6 +142,13 @@ pub(super) fn serve_wire_status(
 pub(super) fn serve_wire_bytes(
     request_line: &'static str, status: &'static str, media: &'static str, headers: String, bytes: Vec<u8>,
 ) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+    serve_wire_after(request_line, status, media, headers, bytes, || {})
+}
+
+pub(super) fn serve_wire_after(
+    request_line: &'static str, status: &'static str, media: &'static str, headers: String, bytes: Vec<u8>,
+    before_reply: impl FnOnce() + Send + 'static,
+) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (send, receive) = mpsc::channel();
@@ -172,6 +179,7 @@ pub(super) fn serve_wire_bytes(
             serde_json::from_slice(&bytes).unwrap()
         };
         send.send(request).unwrap();
+        before_reply();
         write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
         // A typed HTTP, media, or response-size rejection may close the connection early.
         let _ = stream.write_all(&bytes);

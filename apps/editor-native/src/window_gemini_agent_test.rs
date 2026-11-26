@@ -1,6 +1,128 @@
 use super::*;
-use super::window_claude_agent_test::serve_wire;
+use super::window_claude_agent_test::{serve_wire, serve_wire_after};
 use serde_json::json;
+
+#[test]
+#[ignore = "requires Windows loopback and permission to create an inactive desktop"]
+fn native_gemini_word_reference_rejects_late_workspace_and_tool_reply() {
+    on_test_desktop("GeminiWordReferenceScope", |_| {
+        const PATH: &str = "POST /v1beta/models/gemini-word-synthetic:generateContent HTTP/1.1";
+        const EXCERPT: &str = "예산 & 😀";
+        const FOREIGN: &str = "다른 업무의 근거";
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, unexpected) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        let model = ModelSelection::gemini("gemini-word-synthetic".into()).unwrap();
+        let provider = model.provider();
+        state.last_provider.set(provider);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
+        });
+
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut make_workspace = |name: &str, xml: &str| {
+            let directory = scratch.path().join(name);
+            std::fs::create_dir(&directory).unwrap();
+            let path = directory.join("sample.docx");
+            let bytes = word_fixture::package(xml);
+            std::fs::write(&path, &bytes).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: name.into() }).unwrap()
+            else { panic!("workspace") };
+            store.attach_folder(workspace, &directory).unwrap();
+            (workspace, path, bytes)
+        };
+        let (other, foreign_path, foreign_bytes) =
+            make_workspace("업무 B", &word_fixture::XML.replace("예산 &amp; 😀", FOREIGN));
+        let (workspace, approved_path, approved_bytes) = make_workspace("업무 A", word_fixture::XML);
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(model.clone())).unwrap();
+        let version = state.preview.borrow().text_snapshot().unwrap().version;
+        let scenario = pdf_driver::Scenario {
+            files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
+            needle: EXCERPT, label: "sample.docx", location: "3번째 문단",
+            excluded: &["미선택", "다음 줄", "삭제됨"],
+        };
+
+        thread_local! { static UNEXPECTED_POPUP: Cell<bool> = const { Cell::new(false) }; }
+        unsafe extern "system" fn dismiss_unexpected_popup(owner: HWND, _: u32, _: usize, _: u32) {
+            if let Some(popup) = owned_popup(owner) {
+                UNEXPECTED_POPUP.set(true);
+                let dismiss = if unsafe { GetDlgItem(Some(popup), IDNO.0) }.is_ok() { IDNO } else { IDCANCEL };
+                unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(dismiss.0 as usize)), None); }
+            }
+        }
+
+        for tool in [true, false] {
+            let mut parts = vec![json!({"text":"합성 참고 응답"})];
+            if tool {
+                parts.push(json!({"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"호출 금지"}}}));
+            }
+            let response = json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":parts}}]});
+            let (release, gate) = mpsc::channel();
+            let (port, observed, server) = serve_wire_after(
+                PATH, "200 OK", "application/json", String::new(), serde_json::to_vec(&response).unwrap(),
+                move || gate.recv_timeout(Duration::from_secs(8)).expect("release synthetic Gemini reply"),
+            );
+            GEMINI_PORT.set(Some(port));
+            let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+                pdf_driver::drive_reference(owner, scenario, || true, || menu(owner, MenuCommand::ModelWithReference))
+            });
+            assert_eq!(visited, 3);
+            let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert!(GEMINI_PORT.get().is_none());
+            let reference = payload["contents"][0]["parts"][1]["text"].as_str().unwrap();
+            let citations: serde_json::Value = serde_json::from_str(reference).unwrap();
+            assert_eq!(citations, json!({
+                "type":"jueony_reference_data",
+                "citations":[{
+                    "label":"sample.docx",
+                    "location":{"kind":"word_paragraph","paragraph":3},
+                    "bytes":{"start":"앞 ".len(),"end":"앞 ".len()+EXCERPT.len()},
+                    "excerpt":EXCERPT,
+                }],
+            }));
+            assert!(!reference.contains(FOREIGN));
+            assert_eq!(payload, json!({
+                "contents":[{"role":"user","parts":[{"text":"합성 질문"},{"text":reference}]}],
+                "generationConfig":{"candidateCount":1,"maxOutputTokens":2048},
+            }));
+            assert!(!state.model_session.test_worker().unwrap().finished);
+            store.refresh().unwrap();
+            if !tool {
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            }
+            let workspace_file = scratch.path().join("workspaces.json");
+            let before_completion = std::fs::read(&workspace_file).unwrap();
+            release.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_worker(state);
+            UNEXPECTED_POPUP.set(false);
+            let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(dismiss_unexpected_popup)) };
+            assert_ne!(timer, 0);
+            let worker = state.model_session.test_worker().unwrap().id;
+            unsafe {
+                SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+                let _ = KillTimer(Some(owner), timer);
+            }
+            assert!(!UNEXPECTED_POPUP.get());
+            let expected = if tool { ModelFailure::InvalidResponse.to_string() }
+                else { "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다.".into() };
+            assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
+            assert!(state.preview.borrow().is_current_version(version));
+            assert!(!state.model_session.has_request() && !state.model_session.has_review());
+            assert!(unexpected.try_recv().is_err());
+            assert_eq!(std::fs::read(workspace_file).unwrap(), before_completion);
+            assert_eq!(std::fs::read(&approved_path).unwrap(), approved_bytes);
+            assert_eq!(std::fs::read(&foreign_path).unwrap(), foreign_bytes);
+        }
+        FIXTURE.take();
+    });
+}
 
 #[test]
 #[ignore = "requires Windows loopback and permission to create an inactive desktop"]

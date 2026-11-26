@@ -213,6 +213,14 @@ impl Jueony {
         self.host.open_file(path)
     }
 
+    /// Opens an authenticated protected file in a separate, metadata-only session.
+    #[cfg(windows)]
+    pub fn open_protected_file(
+        &self, path: PathBuf, password: &[u8],
+    ) -> Result<crate::ProtectedFileReadSession, FileError> {
+        crate::ProtectedFileReadSession::open(path, password)
+    }
+
     #[cfg(windows)]
     pub fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
         self.host.view_source(version)

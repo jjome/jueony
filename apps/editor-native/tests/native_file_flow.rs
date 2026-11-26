@@ -66,6 +66,16 @@ fn password_copy(extension: &str) {
     rhwp_wrap::verify_password_protected_copy(&protected, wire_format, &*password).unwrap();
     assert_eq!(editor.open_file(copy.clone()), Err(FileError::Document(DocumentError::ProtectedDocument)));
     assert_eq!(editor.open_document(&protected), Err(DocumentError::ProtectedDocument));
+    for invalid in [&[][..], &[b'b'; 16][..]] {
+        assert!(matches!(editor.open_protected_file(copy.clone(), invalid),
+            Err(FileError::Document(DocumentError::ProtectedDocument))));
+    }
+    assert!(matches!(editor.open_protected_file(source.clone(), &*password),
+        Err(FileError::Document(DocumentError::InvalidDocument))));
+    let locked = editor.open_protected_file(copy.clone(), &*password).unwrap();
+    assert_eq!(locked.path(), copy);
+    assert_eq!(locked.format(), format);
+    assert_eq!(locked.page_count(), Ok(1));
     assert_eq!(recovery.drafts().unwrap(), vec![draft_id.clone()]);
     let mut restarted = open();
     let restored = recovery.read(&draft_id).unwrap().unwrap().restore(&mut restarted).unwrap();
@@ -86,6 +96,14 @@ fn password_copy(extension: &str) {
     let undone = editor.undo(edited).unwrap();
     assert_eq!(editor.paragraph(undone, BODY).unwrap(), "");
     assert_eq!(editor.save_document(undone).unwrap().path, source);
+
+    let displaced = directory.path().join(format!("displaced.{extension}"));
+    fs::rename(&copy, &displaced).unwrap();
+    fs::copy(&displaced, &copy).unwrap();
+    assert_eq!(locked.page_count(), Err(FileError::ExternalChange));
+    assert_eq!(fs::read(&copy).unwrap(), protected);
+    let unlocked_again = editor.open_protected_file(copy, &*password).unwrap();
+    assert_eq!(unlocked_again.page_count(), Ok(1));
 }
 
 #[test]

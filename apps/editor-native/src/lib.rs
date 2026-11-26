@@ -72,7 +72,7 @@ pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSea
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 #[cfg(windows)]
-pub use file_storage::PasswordCopyError;
+pub use file_storage::{PasswordCopyError, ProtectedFileReadSession};
 #[cfg(windows)]
 #[doc(hidden)]
 pub use file_storage::pdf_file::write_new_pdf;

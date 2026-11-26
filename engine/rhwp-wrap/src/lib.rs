@@ -1309,6 +1309,13 @@ pub fn verify_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<(
     verify_password_protected_copy(bytes, DocumentFormat::Hwpx, password)
 }
 
+/// Authenticates a password-protected file and reads only its page count.
+pub fn password_protected_page_count(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<u32, OpenDocumentError> {
+    rhwp::password_protected_page_count(bytes, format, password)
+}
+
 /// Verifies a protected copy without exposing an editable document.
 pub fn verify_password_protected_copy(
     bytes: &[u8], format: DocumentFormat, password: &[u8],

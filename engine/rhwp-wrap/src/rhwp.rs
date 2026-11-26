@@ -1108,6 +1108,12 @@ pub(super) fn verify_password_protected_copy(
     reopen_password_protected_copy(bytes, format, password).map(|_| ())
 }
 
+pub(super) fn password_protected_page_count(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<u32, OpenDocumentError> {
+    reopen_password_protected_copy(bytes, format, password).map(|core| core.page_count())
+}
+
 fn reopen_password_protected_copy(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<DocumentCore, OpenDocumentError> {

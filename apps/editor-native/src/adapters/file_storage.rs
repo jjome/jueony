@@ -75,6 +75,45 @@ pub(crate) fn restore_history_copy<E>(
     Ok(target.file.path)
 }
 
+/// Authenticated metadata for an exact protected source file.
+///
+/// This session owns no editing document or plaintext body data.
+#[cfg(windows)]
+pub struct ProtectedFileReadSession {
+    source: FileBinding,
+    page_count: u32,
+}
+
+#[cfg(windows)]
+impl ProtectedFileReadSession {
+    pub(crate) fn open(path: PathBuf, password: &[u8]) -> Result<Self, FileError> {
+        use rhwp_wrap::OpenDocumentError;
+        let (source, bytes) = FileBinding::open_existing(path)?;
+        let format = match source.format() {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let page_count = rhwp_wrap::password_protected_page_count(&bytes, format, password)
+            .map_err(|error| match error {
+                OpenDocumentError::ProtectedDocument | OpenDocumentError::OpenFailed =>
+                    FileError::Document(DocumentError::ProtectedDocument),
+                _ => FileError::Document(DocumentError::InvalidDocument),
+            })?;
+        let _verified = source.hold_verified_source()?;
+        Ok(Self { source, page_count })
+    }
+
+    pub fn path(&self) -> &Path { self.source.path() }
+
+    pub fn format(&self) -> DocumentFormat { self.source.format() }
+
+    /// Returns the authenticated metadata only while the original binding still matches.
+    pub fn page_count(&self) -> Result<u32, FileError> {
+        let _verified = self.source.hold_verified_source()?;
+        Ok(self.page_count)
+    }
+}
+
 pub(crate) struct FileBinding {
     file: DocumentFile,
     format: DocumentFormat,

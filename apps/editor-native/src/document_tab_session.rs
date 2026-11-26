@@ -114,11 +114,20 @@ impl DocumentTabSession {
         Ok(())
     }
 
+    /// Captures the tab that a multi-tab close will ask the user to confirm.
+    pub(super) fn close_target(&self) -> Option<DocumentTabId> {
+        (self.entries.len() > 1).then_some(self.active)
+    }
+
     pub(super) fn close_active(
         &mut self,
+        target: DocumentTabId,
         present: impl FnOnce(&[DocumentTab], DocumentTabId) -> Result<(), DocumentTabsError>,
         exchange: impl FnOnce(TabDocument) -> TabDocument,
     ) -> Result<(), DocumentTabsError> {
+        if self.close_target() != Some(target) {
+            return Err(DocumentTabsError::UnknownSelection);
+        }
         let position = self.active_index()?;
         let mut entries = self.entries.clone();
         entries.remove(position);
@@ -222,12 +231,14 @@ mod tests {
         session.open(new_document(), |_, _| Ok(()), |target| std::mem::replace(&mut active, target)).unwrap();
         let second = session.active();
         assert_eq!(second.get(), first.get() + 1);
+        assert_eq!(session.close_target(), Some(second));
         assert_eq!(session.neighbor(false), Some(first));
         assert!(session.activate(
             first, |_| Err(DocumentTabsError::Unavailable),
             |_| panic!("must preserve the parked document on failed selection"),
         ).is_err());
         assert!(session.close_active(
+            second,
             |_, _| Err(DocumentTabsError::Unavailable),
             |_| panic!("must preserve both documents on failed removal"),
         ).is_err());
@@ -235,5 +246,15 @@ mod tests {
         assert_eq!(session.active(), second);
         session.activate(first, |_| Ok(()), |target| std::mem::replace(&mut active, target)).unwrap();
         assert_eq!(session.active(), first);
+        assert!(matches!(session.close_active(
+            second,
+            |_, _| panic!("must not project a stale close"),
+            |_| panic!("must not replace the new active document"),
+        ), Err(DocumentTabsError::UnknownSelection)));
+        assert_eq!(session.entries().len(), 2);
+        assert_eq!(session.active(), first);
+        session.close_active(first, |_, _| Ok(()), |target| std::mem::replace(&mut active, target)).unwrap();
+        assert_eq!(session.active(), second);
+        assert_eq!(session.close_target(), None);
     }
 }

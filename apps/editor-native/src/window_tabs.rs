@@ -284,12 +284,14 @@ impl WindowState {
         if self.tab_change_blocked(hwnd) {
             return;
         }
-        let multi = self.tabs.borrow().as_ref().is_some_and(|tabs| tabs.session.entries().len() > 1);
-        if !multi {
+        let target = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.close_target());
+        let Some(target) = target else {
             self.new_document(hwnd);
             return;
-        }
-        if !self.confirm_document_change(hwnd) || !self.drain_tsf(hwnd, true) {
+        };
+        if !self.confirm_document_change(hwnd) || self.active_document_tab() != Some(target)
+            || !self.drain_tsf(hwnd, true) || self.active_document_tab() != Some(target)
+        {
             return;
         }
         self.persist_document_view();
@@ -297,6 +299,7 @@ impl WindowState {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
             session.close_active(
+                target,
                 |entries, id| strip.replace(entries, Some(id)),
                 |document| self.exchange_tab(document),
             )?;

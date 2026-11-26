@@ -9,15 +9,23 @@ const PROMPT: &str = "로컬에서 지정한 셀 분할을 제안하세요.";
 
 #[test]
 fn native_openai_a051_subdivision_release_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_release_menu", || run_subdivision_menu(false));
+    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_release_menu", || run_subdivision_menu(None));
 }
 
 #[test]
 fn native_openai_n005_horizontal_thirds_release_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_n005_horizontal_thirds_release_menu", || run_subdivision_menu(true));
+    window_tabs_test::on_worker_desktop("native_openai_n005_horizontal_thirds_release_menu", || run_subdivision_menu(Some((1, 3))));
 }
 
-fn run_subdivision_menu(thirds: bool) {
+#[test]
+fn native_openai_n005_vertical_thirds_release_menu() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_vertical_thirds_release_menu", || run_subdivision_menu(Some((3, 1))));
+}
+
+fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
+    let thirds = thirds_shape.is_some();
+    let vertical = thirds_shape == Some((3, 1));
+    let thirds_menu = if vertical { MenuCommand::ModelSubdivideVerticalThirds } else { MenuCommand::ModelSubdivideThirds };
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
     let window = Window::create().unwrap();
     let owner = window.hwnd;
@@ -49,7 +57,7 @@ fn run_subdivision_menu(thirds: bool) {
     std::fs::write(&policy, json!({"version":1,"rules":[{
         "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
     }]}).to_string()).unwrap();
-    let original = fixture::fixture(3500, false);
+    let original = fixture::fixture(if vertical { 9001 } else { 3500 }, false);
     let mut editor = jueony_editor_native::open();
     let parsed = editor.open_document(&original).unwrap();
     let mut unsupported = vec![
@@ -73,6 +81,9 @@ fn run_subdivision_menu(thirds: bool) {
             ("hwpx", "table-lock", fixture::set_first_grid_flag(&original, "tbl", "lock")),
         ]);
     }
+    if vertical {
+        unsupported.push(("hwpx", "short-cell", fixture::fixture(1900, false)));
+    }
     for (extension, kind, bytes) in unsupported {
         let path = work.join(format!("{kind}.{extension}"));
         std::fs::write(&path, &bytes).unwrap();
@@ -85,23 +96,23 @@ fn run_subdivision_menu(thirds: bool) {
             assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
         }
         let before = state.preview.borrow().page_with_version().unwrap().0;
-        if thirds {
-            let scope = state.horizontal_thirds_scope().unwrap();
-            assert!(state.preview.borrow().capture_agent_horizontal_thirds(scope).is_err(), "{kind}");
+        if let Some((rows, columns)) = thirds_shape {
+            let scope = state.subdivision_thirds_scope().unwrap();
+            assert!(state.preview.borrow().capture_agent_thirds(scope, rows, columns).is_err(), "{kind}");
         } else {
             assert!(state.preview.borrow().capture_agent_subdivision(2, 2).is_err());
         }
-        menu(owner, if thirds { MenuCommand::ModelSubdivideThirds } else { MenuCommand::ModelSubdivideGrid });
+        menu(owner, if thirds { thirds_menu } else { MenuCommand::ModelSubdivideGrid });
         assert!(!state.model_session.has_request());
         menu(owner, MenuCommand::Undo);
         assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
         if thirds { println!("{kind}: refused before transmission; original and Undo preserved"); }
         assert!(std::fs::read(path).unwrap() == bytes);
     }
-    let cases: Vec<(&str, u16, u16)> = if thirds {
+    let cases: Vec<(&str, u16, u16)> = if let Some((rows, columns)) = thirds_shape {
         ["deny", "policy", "coordinates", "slot", "duplicate", "stale", "decline", "thirds",
          "queued-cell", "tab", "workspace", "work-protected", "identity", "lock", "readonly", "tsf"]
-            .into_iter().map(|case| (case, 1, 3)).collect::<Vec<_>>()
+            .into_iter().map(|case| (case, rows, columns)).collect::<Vec<_>>()
     } else {
         vec![("deny", 2, 2), ("policy", 2, 2), ("coordinates", 2, 2), ("duplicate", 2, 2),
              ("stale", 2, 2), ("decline", 2, 2), ("wide", 1, 2), ("tall", 2, 1), ("grid", 2, 2)]
@@ -113,7 +124,7 @@ fn run_subdivision_menu(thirds: bool) {
         assert!(state.create_document_tab(owner, Some(path.clone())));
         window_tabs_test::click_table_cell(&window, 0, 0, false);
         let command = match (rows, columns) {
-            (1, 3) => MenuCommand::ModelSubdivideThirds,
+            (1, 3) | (3, 1) => thirds_menu,
             (1, 2) => MenuCommand::ModelSubdivideWide,
             (2, 1) => MenuCommand::ModelSubdivideTall,
             _ => MenuCommand::ModelSubdivideGrid,
@@ -122,7 +133,7 @@ fn run_subdivision_menu(thirds: bool) {
         let before = stamp();
         if case == "deny" {
             if thirds {
-                assert!(matches!(state.preview.borrow().capture_agent_subdivision(1, 3),
+                assert!(matches!(state.preview.borrow().capture_agent_subdivision(rows, columns),
                     Err(crate::agent_review::AgentEditError::InvalidRange)));
             }
             decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
@@ -282,22 +293,26 @@ fn run_subdivision_menu(thirds: bool) {
                         let saved_run = page.text.iter().find(|run| run.text.contains('한')).unwrap();
                         assert_eq!((saved_run.font_weight, saved_run.font_size), (original_run.font_weight, original_run.font_size));
                         for neighbor in source.pages[0].table_cells.iter().filter(|cell| (cell.row, cell.column) != (0, 0)) {
-                            let column = if neighbor.column == 0 { 0 } else { neighbor.column + 2 };
+                            let row = neighbor.row + if vertical && neighbor.row != 0 { 2 } else { 0 };
+                            let column = neighbor.column + if !vertical && neighbor.column != 0 { 2 } else { 0 };
                             let saved = page.table_cells.iter().chain(&page.merged_cells)
-                                .find(|cell| (cell.row, cell.column) == (neighbor.row, column)).unwrap();
+                                .find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
                             assert_eq!(saved.bounds, neighbor.bounds);
                         }
-                        let mut widths = Vec::new();
-                        for column in 0..3 {
-                            let segment = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (0, column)).unwrap();
-                            widths.push(units(segment.bounds.width));
-                            assert_eq!(units(segment.bounds.height), units(source_cell.bounds.height));
-                            if column != 0 {
-                                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column, ..cell }), Ok(""));
+                        let axes = |bounds: jueony_editor_native::PageRect| if vertical {
+                            (units(bounds.height), units(bounds.width))
+                        } else {
+                            (units(bounds.width), units(bounds.height))
+                        };
+                        let (length, unchanged) = axes(source_cell.bounds);
+                        for index in 0..3 {
+                            let (row, column) = if vertical { (index, 0) } else { (0, index) };
+                            let segment = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
+                            assert_eq!(axes(segment.bounds), (length / 3 + if index == 0 { length % 3 } else { 0 }, unchanged));
+                            if index != 0 {
+                                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row, column, ..cell }), Ok(""));
                             }
                         }
-                        let width = units(source_cell.bounds.width);
-                        assert_eq!(widths, [width / 3 + width % 3, width / 3, width / 3]);
                     } else {
                         assert_eq!(page, &source.pages[0]);
                     }

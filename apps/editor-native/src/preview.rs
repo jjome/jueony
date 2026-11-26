@@ -3330,15 +3330,15 @@ impl Preview {
         Ok(target)
     }
 
-    pub(crate) fn capture_agent_horizontal_thirds(
-        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
+    pub(crate) fn capture_agent_thirds(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope, rows: u16, columns: u16,
     ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
         let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ProtectedRange)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         if self.file_path().is_none() {
             return Err(AgentEditError::SourceUnavailable);
         }
-        let sealed = crate::agent_review::SubdivisionTarget::capture_horizontal_thirds(&self.editor, target, page, scope)?;
+        let sealed = crate::agent_review::SubdivisionTarget::capture_thirds(&self.editor, target, page, scope, rows, columns)?;
         sealed.check_supported(&self.editor, self.version)?;
         Ok(sealed)
     }

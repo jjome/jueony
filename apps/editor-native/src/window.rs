@@ -1079,6 +1079,7 @@ impl WindowState {
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLayoutAudit => self.run_model_command(hwnd, ModelCommand::LayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 3 }, None),
+            MenuCommand::ModelSubdivideVerticalThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 3, columns: 1 }, None),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
             MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),
             MenuCommand::ModelSubdivideGrid => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 2 }, None),
@@ -1802,9 +1803,9 @@ impl WindowState {
                         .ok_or(crate::agent_review::AgentEditError::ChangedContext)
                         .and_then(|tab| preview.capture_agent_repeat_titles(tab).map(|target| OpenAiEditRequest::RepeatTitles(tab, target))),
                     ModelCommand::JoinTables => preview.capture_agent_join_tables(self.active_document_tab().map(|tab| tab.get())).map(OpenAiEditRequest::JoinTables),
-                    ModelCommand::Subdivision { rows: 1, columns: 3 } => self.horizontal_thirds_scope()
+                    ModelCommand::Subdivision { rows, columns } if matches!((rows, columns), (1, 3) | (3, 1)) => self.subdivision_thirds_scope()
                         .ok_or(crate::agent_review::AgentEditError::ProtectedRange)
-                        .and_then(|scope| preview.capture_agent_horizontal_thirds(scope).map(OpenAiEditRequest::Subdivision)),
+                        .and_then(|scope| preview.capture_agent_thirds(scope, rows, columns).map(OpenAiEditRequest::Subdivision)),
                     ModelCommand::Subdivision { rows, columns } => preview.capture_supported_agent_subdivision(rows, columns).map(OpenAiEditRequest::Subdivision),
                     ModelCommand::BookmarkDelete => preview.capture_supported_agent_bookmark_delete().map(OpenAiEditRequest::Delete),
                     ModelCommand::BookmarkRename => preview.capture_supported_agent_bookmark_rename().map(OpenAiEditRequest::Rename),
@@ -2184,7 +2185,7 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::Subdivision(target)) = &openai_edit {
-            if target.scope().is_some_and(|scope| self.horizontal_thirds_scope().as_ref() != Some(scope)
+            if target.scope().is_some_and(|scope| self.subdivision_thirds_scope().as_ref() != Some(scope)
                 || self.preview.borrow().verify_agent_subdivision_target(target).is_err())
             {
                 return self.set_notice(hwnd, "확인한 셀이나 업무가 바뀌어 전송하지 않았습니다.");

@@ -937,7 +937,7 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
-    pub(super) fn horizontal_thirds_scope(&self) -> Option<crate::agent_review::agent_cell_subdivision::SubdivisionScope> {
+    pub(super) fn subdivision_thirds_scope(&self) -> Option<crate::agent_review::agent_cell_subdivision::SubdivisionScope> {
         if self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
             return None;
         }
@@ -950,7 +950,7 @@ impl WindowState {
         &self, hwnd: HWND, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,
     ) {
-        if target.scope().is_some_and(|scope| self.horizontal_thirds_scope().as_ref() != Some(scope)) {
+        if target.scope().is_some_and(|scope| self.subdivision_thirds_scope().as_ref() != Some(scope)) {
             return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
         }
         let staged = self.model_session.prepare_subdivision(&self.preview.borrow(), target, calls);
@@ -1309,7 +1309,7 @@ impl WindowState {
 
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
         if self.model_session.confirmed_subdivision_scope(id)
-            .is_some_and(|scope| self.horizontal_thirds_scope().as_ref() != Some(&scope))
+            .is_some_and(|scope| self.subdivision_thirds_scope().as_ref() != Some(&scope))
         {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");

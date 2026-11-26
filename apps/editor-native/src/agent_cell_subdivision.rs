@@ -33,10 +33,14 @@ impl SubdivisionTarget {
         Self::capture_dimensions(editor, target, page, rows, columns, None)
     }
 
-    pub(crate) fn capture_horizontal_thirds(
-        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: SubdivisionScope,
+    pub(crate) fn capture_thirds(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
+        scope: SubdivisionScope, rows: u16, columns: u16,
     ) -> Result<Self, AgentEditError> {
-        let target = Self::capture_dimensions(editor, target, page, 1, 3, Some(scope))?;
+        if !matches!((rows, columns), (1, 3) | (3, 1)) {
+            return Err(AgentEditError::InvalidRange);
+        }
+        let target = Self::capture_dimensions(editor, target, page, rows, columns, Some(scope))?;
         target.owner.verify_writable_source()?;
         Ok(target)
     }

@@ -979,6 +979,28 @@ impl Preview {
         (self.version, self.active_section())
     }
 
+    pub(crate) fn capture_read_seed(
+        &self, scope: jueony_editor_native::document_read_seed::ReadSeedScope, section: usize,
+    ) -> Result<jueony_editor_native::document_read_seed::ApprovedReadSeed,
+        jueony_editor_native::document_read_seed::ReadSeedError> {
+        use jueony_editor_native::document_read_seed::{ApprovedReadSeed, ReadSeedError};
+        if self.header_footer_target() != (scope.version, section) {
+            return Err(ReadSeedError::ScopeChanged);
+        }
+        ApprovedReadSeed::after_user_approval(&self.editor, scope, section)
+    }
+
+    pub(crate) fn consume_read_seed(
+        &self, seed: jueony_editor_native::document_read_seed::ApprovedReadSeed,
+        scope: &jueony_editor_native::document_read_seed::ReadSeedScope, section: usize,
+    ) -> Result<Vec<u8>, jueony_editor_native::document_read_seed::ReadSeedError> {
+        use jueony_editor_native::document_read_seed::ReadSeedError;
+        if self.header_footer_target() != (scope.version, section) {
+            return Err(ReadSeedError::ScopeChanged);
+        }
+        seed.into_seed_payload(&self.editor, scope, &std::sync::atomic::AtomicBool::new(false))
+    }
+
     pub(crate) fn create_header_footer(
         &mut self, target: (DocumentVersion, usize), kind: HeaderFooterKind,
     ) -> Result<(), DocumentError> {

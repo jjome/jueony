@@ -334,6 +334,7 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 enum ModelCommand {
     Prompt,
     LocalPrompt,
+    ReadSeed,
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
@@ -1011,6 +1012,7 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelOpenAiCompatible => self.run_model_command(hwnd, ModelCommand::LocalPrompt, None),
+            MenuCommand::ModelReadSeed => self.run_model_command(hwnd, ModelCommand::ReadSeed, None),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1189,10 +1191,10 @@ impl WindowState {
                     }
                 }
             } else {
-                if command == ModelCommand::LocalPrompt {
-                    self.start_local_model_request(hwnd);
-                } else {
-                    self.start_model_request(hwnd, command, provider);
+                match command {
+                    ModelCommand::LocalPrompt => self.start_local_model_request(hwnd),
+                    ModelCommand::ReadSeed => self.start_read_seed_request(hwnd),
+                    _ => self.start_model_request(hwnd, command, provider),
                 }
             }
         } else {
@@ -1235,6 +1237,82 @@ impl WindowState {
         let start = original.find(old).filter(|&start| !original[start + old.chars().next().unwrap().len_utf8()..].contains(old))
             .ok_or("지정한 문구가 문단에 정확히 한 번 있어야 합니다.")?;
         preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(|target| Some((target, old.to_owned()))).map_err(|error| error.to_string())
+    }
+
+    fn start_read_seed_request(&self, hwnd: HWND) {
+        use crate::model_dialog::{choose_local_model, confirm_read_seed_destination, confirm_read_seed_scope};
+        use jueony_editor_native::{document_read_seed::ReadSeedScope, model_runtime::ChatModelApproval};
+
+        let Some(tab) = self.active_document_tab() else {
+            return self.set_notice(hwnd, "본문 주소를 읽을 문서 탭을 선택하세요.");
+        };
+        let (version, section) = self.preview.borrow().header_footer_target();
+        let chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
+            Ok(Some(chat)) => chat,
+            Ok(None) => return self.set_notice(hwnd, "본문 주소를 요청할 업무와 채팅을 선택하세요."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let stale = "승인한 문서 탭, 구역 또는 채팅이 바뀌어 전송하지 않았습니다.";
+        match confirm_read_seed_scope(hwnd, section) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        }
+        let selection = match choose_local_model(hwnd, None) {
+            Ok(Some(selection)) => selection,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != Some(tab) {
+            return self.set_notice(hwnd, stale);
+        }
+        let settings = match chat.confirm_local_settings(selection.clone()) {
+            Ok(settings) => settings,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let scope = ReadSeedScope { tab: tab.get(), version, workspace_revision: chat.revision(), chat: settings };
+        let seed = self.preview.borrow().capture_read_seed(scope.clone(), section);
+        let Ok(seed) = seed else {
+            return self.set_notice(hwnd, "선택한 구역에서 본문 문단 주소를 준비할 수 없습니다.");
+        };
+        let Ok(review) = seed.preview_payload().and_then(|bytes| {
+            String::from_utf8(bytes).map_err(|_| jueony_editor_native::document_read_seed::ReadSeedError::Encoding)
+        }) else { return self.set_notice(hwnd, "확인할 주소 목록을 준비할 수 없습니다."); };
+        match confirm_read_seed_destination(hwnd, &selection, &review) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        }
+        if self.active_document_tab() != Some(tab) {
+            return self.set_notice(hwnd, stale);
+        }
+        let current = match chat.confirm_local_settings(selection) {
+            Ok(settings) => ReadSeedScope { chat: settings, ..scope },
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let payload = self.preview.borrow().consume_read_seed(seed, &current, section);
+        let Ok(payload) = payload else {
+            return self.set_notice(hwnd, stale);
+        };
+        if payload != review.as_bytes() {
+            return self.set_notice(hwnd, "승인한 주소 목록이 바뀌어 전송하지 않았습니다.");
+        }
+        let approval = ChatModelApproval::from_user_approval(&current.chat);
+        let mut failure = None;
+        let started = self.model_session.start(None, None, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            ModelJob::spawn_local_read_seed(&current.chat, approval, review).map_err(|error| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                failure = Some(error.to_string());
+                "본문 주소 요청 작업을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => self.set_notice(hwnd, "본문 주소 요청의 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
+            Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
+        }
     }
 
     fn start_local_model_request(&self, hwnd: HWND) {
@@ -1335,7 +1413,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {

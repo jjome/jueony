@@ -55,16 +55,21 @@ impl ApprovedReadSeed {
         if cancelled.load(Ordering::Acquire) { return Err(ReadSeedError::Cancelled); }
         if self.scope != *current { return Err(ReadSeedError::ScopeChanged); }
         self.context.check_current(editor).map_err(ReadSeedError::Context)?;
-        let addresses = self.addresses.into_iter().map(|address| SeedAddress {
+        let bytes = self.preview_payload()?;
+        if cancelled.load(Ordering::Acquire) { return Err(ReadSeedError::Cancelled); }
+        Ok(bytes)
+    }
+
+    /// Exact local preview of the address data for the separate destination review.
+    pub fn preview_payload(&self) -> Result<Vec<u8>, ReadSeedError> {
+        let addresses = self.addresses.iter().map(|address| SeedAddress {
             section: address.section, paragraph: address.index,
         }).collect();
         let payload = SeedPayload {
             kind: "jueony_read_only_seed", addresses,
             max_characters: MAX_READ_CHARACTERS, max_paragraphs: MAX_PARAGRAPHS,
         };
-        let bytes = serde_json::to_vec(&payload).map_err(|_| ReadSeedError::Encoding)?;
-        if cancelled.load(Ordering::Acquire) { return Err(ReadSeedError::Cancelled); }
-        Ok(bytes)
+        serde_json::to_vec(&payload).map_err(|_| ReadSeedError::Encoding)
     }
 }
 

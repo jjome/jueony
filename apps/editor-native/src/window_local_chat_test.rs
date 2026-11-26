@@ -4,6 +4,178 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 thread_local! {
     static DRIVER: Cell<Option<(u16, u8, bool, bool, Instant)>> = const { Cell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
+    static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
+    static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn drive_seed_menu(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some((port, stage, stop, deadline)) = SEED_DIALOG.get() else { return };
+    let popup = owned_popup(owner);
+    if Instant::now() >= deadline {
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            if let Some(popup) = popup { let _ = SendMessageW(popup, WM_CLOSE, None, None); }
+            else { PostQuitMessage(1); }
+        }
+        return;
+    }
+    let Some(popup) = popup else { return };
+    let mut title = [0u16; 128];
+    let length = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+    let title = String::from_utf16_lossy(&title[..length]);
+    let command = match (stage, title.as_str()) {
+        (0, "본문 읽기 범위 확인") => {
+            let mut text = [0u16; 192];
+            let n = unsafe { GetDlgItemTextW(popup, 106, &mut text) } as usize;
+            if !String::from_utf16_lossy(&text[..n]).contains("2구역") { return; }
+            if stop == 0 { IDCANCEL } else { IDOK }
+        }
+        (1, "OpenAI 호환 로컬 모델") => {
+            let value: Vec<_> = port.to_string().encode_utf16().chain([0]).collect();
+            unsafe {
+                let _ = SetDlgItemTextW(popup, 111, PCWSTR(value.as_ptr()));
+                let _ = SetDlgItemTextW(popup, 100, w!("synthetic-read-seed"));
+            }
+            IDOK
+        }
+        (2, "본문 주소 로컬 전송 확인") => {
+            let mut destination = [0u16; 128];
+            let n = unsafe { GetDlgItemTextW(popup, 107, &mut destination) } as usize;
+            if String::from_utf16_lossy(&destination[..n]) != format!("http://127.0.0.1:{port}/v1/chat/completions") {
+                return;
+            }
+            if let Some(change) = BEFORE_SEED_SEND.take() { change(); }
+            if stop == 2 { IDCANCEL } else { IDOK }
+        }
+        _ => return,
+    };
+    SEED_DIALOG.set(Some((port, stage+1, stop, deadline)));
+    unsafe { let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command.0 as usize)), None); }
+}
+
+fn invoke_seed_menu(owner: HWND, port: u16, cancel_stage: u8, change: Option<Box<dyn FnOnce()>>) {
+    BEFORE_SEED_SEND.set(change);
+    SEED_DIALOG.set(Some((port, 0, cancel_stage, Instant::now() + Duration::from_secs(10))));
+    let timer = unsafe { SetTimer(Some(owner), 141, 20, Some(drive_seed_menu)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::ModelReadSeed);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    assert_eq!(SEED_DIALOG.take().unwrap().1, if cancel_stage == 0 { 1 } else { 3 });
+    assert!(BEFORE_SEED_SEND.take().is_none());
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
+    on_test_desktop("N030SeedMenu", |_| {
+        use jueony_editor_native::{DocumentSourceLocation, TextPosition, view_preferences::StoredBodySelection};
+        use serde_json::{Value, json};
+        use std::fs;
+        const REPLY: &str = r#"{"name":"replace_body_text","replacement":"DO NOT APPLY"}"#;
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 주소 업무" }).unwrap()
+        else { panic!("workspace") };
+        let first = store.state().workspace(workspace).unwrap().active_thread();
+        let WorkspaceChange::ThreadCreated(second) =
+            store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 합성 채팅" }).unwrap()
+        else { panic!("thread") };
+        store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = "UNAPPROVED IDENTICAL BODY";
+        let body = format!("{text}{text}{}", "\nUNREAD".repeat(46));
+        let doc = editor.paste_body(blank, at, at, &body).unwrap().version;
+        let doc = editor.insert_section_break(doc, TextPosition { byte: text.len(), ..at }).unwrap().version;
+        let doc = editor.insert_table(doc, TextPosition { paragraph: Paragraph { section: 1, index: 4 }, byte: 1 }, 1, 1).unwrap();
+        let bytes = editor.encode_document(doc, DocumentFormat::Hwpx).unwrap();
+        let path = scratch.path().join("seed-opened.hwpx");
+        fs::write(&path, &bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().document_version();
+        let fingerprint = state.preview.borrow().view_source().unwrap().1;
+        let selected = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+        let selection = StoredBodySelection::capture(fingerprint, selected, selected,
+            |paragraph| editor.paragraph(doc, paragraph).ok()).unwrap();
+        state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+        assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
+
+        for case in ["scope-cancel", "destination-cancel", "chat", "settings", "tab"] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let directory = scratch.path().to_owned();
+            let change: Option<Box<dyn FnOnce()>> = match case {
+                "chat" => Some(Box::new(move || {
+                    WorkspaceStore::open(&directory).unwrap()
+                        .apply(WorkspaceCommand::SwitchThread { workspace, thread: second }).unwrap();
+                })),
+                "settings" => Some(Box::new(move || {
+                    let mut competing = WorkspaceStore::open(&directory).unwrap();
+                    let model = ModelSelection::gemini("changed-synthetic-setting".into()).unwrap();
+                    competing.set_chat_model(workspace, first, competing.state().revision(), Some(model)).unwrap();
+                })),
+                "tab" => Some(Box::new(move || {
+                    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+                    state.change_tab_during_test_prompt(owner);
+                })),
+                _ => None,
+            };
+            invoke_seed_menu(owner, listener.local_addr().unwrap().port(),
+                match case { "scope-cancel" => 0, "destination-cancel" => 2, _ => 3 }, change);
+            assert!(!state.model_session.has_request(), "{case}");
+            assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock), "{case}");
+            if case == "chat" {
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+            }
+            if case == "settings" {
+                store.refresh().unwrap();
+                store.set_chat_model(workspace, first, store.state().revision(), None).unwrap();
+            }
+            if case == "tab" { state.change_tab_during_test_prompt(owner); }
+        }
+        assert_eq!(state.active_document_tab(), tab);
+        assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
+        let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]});
+        let (port, observed, server) = synthetic_model_server(vec![("200 OK", reply.to_string().into_bytes())], false, None, true);
+        invoke_seed_menu(owner, port, 3, None);
+        let sent: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        let seed = sent["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(sent, json!({"model":"synthetic-read-seed","stream":false,"messages":[{"role":"user","content":seed}]}));
+        let addresses = editor.source_locations(doc).unwrap().filter_map(|location| match location {
+            DocumentSourceLocation::Body(addr) if addr.section == 1 => Some(json!({"section":addr.section,"paragraph":addr.index})),
+            _ => None,
+        }).take(40).collect::<Vec<_>>();
+        assert_eq!(addresses.len(), 40);
+        assert_eq!(serde_json::from_str::<Value>(seed).unwrap(), json!({
+            "type":"jueony_read_only_seed","addresses":addresses,"max_characters":4000,"max_paragraphs":40
+        }));
+        server.join().unwrap();
+        wait_for_worker(state);
+        SAVE.set(Some((REPLY, false, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+        assert_ne!(timer, 0);
+        unsafe {
+            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        assert!(SAVE.take().is_some_and(|(_, seen, _)| seen));
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        store.refresh().unwrap();
+        assert!(store.state().thread(workspace, first).unwrap().messages().is_empty());
+        FIXTURE.take();
+    });
 }
 
 unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize, _: u32) {

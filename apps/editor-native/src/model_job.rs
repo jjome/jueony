@@ -618,6 +618,20 @@ impl ModelJob {
         prompt: String,
         references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
+        Self::spawn_local_read_only(current, approval, prompt, references, false)
+    }
+
+    pub(crate) fn spawn_local_read_seed(
+        current: &ChatModelSettings, approval: ChatModelApproval, payload: String,
+    ) -> io::Result<Self> {
+        // Document-derived addresses require the same policy authorization class as selected body.
+        Self::spawn_local_read_only(current, approval, payload, None, true)
+    }
+
+    fn spawn_local_read_only(
+        current: &ChatModelSettings, approval: ChatModelApproval, prompt: String,
+        references: Option<ModelReferenceData>, includes_selected_body: bool,
+    ) -> io::Result<Self> {
         let selection = current.selection();
         if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
@@ -627,7 +641,7 @@ impl ModelJob {
         let request = GenerationRequest { selection, prompt: &prompt, consent: Some(&consent) };
         let policy_path = std::env::var_os(POLICY_PATH_VARIABLE);
         check_configured_request(
-            policy_path.as_deref().map(std::path::Path::new), &request, false, references.is_some(),
+            policy_path.as_deref().map(std::path::Path::new), &request, includes_selected_body, references.is_some(),
         ).map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()))?;
         let selection = selection.clone();
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

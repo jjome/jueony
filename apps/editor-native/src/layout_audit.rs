@@ -478,7 +478,7 @@ pub mod projected_cells {
                     inspect(page, &mut result, &mut pairs, &mut runs);
                     for caption in &page.right_captions {
                         if page.right_captions.iter().filter(|other|
-                            other.anchor == caption.anchor && other.control == caption.control).count() != 1
+                            other.anchor == caption.anchor && other.ancestors == caption.ancestors && other.control == caption.control).count() != 1
                         {
                             continue;
                         }

@@ -25,8 +25,10 @@ pub(super) fn choose(hwnd: HWND, report: &Report) -> windows::core::Result<Optio
             cell.owner.ancestors.len());
         labels.push(label.encode_utf16().chain([0]).collect::<Vec<_>>());
     }
-    for (page, _) in &report.right_captions {
-        labels.push(format!("{}쪽 · 오른쪽 표 캡션이 종이 밖으로 넘침", page + 1)
+    for (page, caption) in &report.right_captions {
+        let label = if caption.ancestors.is_empty() { "오른쪽 표 캡션이 종이 밖으로 넘침" }
+            else { "오른쪽 중첩 표 캡션이 부모 셀 밖으로 넘침" };
+        labels.push(format!("{}쪽 · {label}", page + 1)
             .encode_utf16().chain([0]).collect());
     }
     for (page, _) in &report.right_text_boxes {
@@ -123,6 +125,7 @@ mod tests {
         reopen: Option<PathBuf>,
         replace_binding: Option<PathBuf>,
         next_page: bool,
+        row: usize,
         label: Option<String>,
     }
 
@@ -163,7 +166,7 @@ mod tests {
                     assert_eq!(agent_report.cells.len(), 1);
                     for stale in [false, true] {
                         AUDIT_CLICK.replace(Some(AuditClick {
-                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, next_page: false, label: None,
+                            state: state.as_ref(), reopen: stale.then(|| path.clone()), replace_binding: None, next_page: false, row: 0, label: None,
                         }));
                         assert_ne!(unsafe { SetTimer(Some(hwnd), 417, 25, Some(click_audit_row)) }, 0);
                         command(MenuCommand::AuditCells);
@@ -223,7 +226,7 @@ mod tests {
                             let scroll_before = state.view.get().saved_scroll();
                             AUDIT_CLICK.replace(Some(AuditClick {
                                 state: state.as_ref(), reopen: None,
-                                replace_binding: stale.then(|| path.clone()), next_page: false, label: None,
+                                replace_binding: stale.then(|| path.clone()), next_page: false, row: 0, label: None,
                             }));
                             assert_ne!(unsafe { SetTimer(Some(hwnd), 418, 25, Some(click_audit_row)) }, 0);
                             audit();
@@ -287,7 +290,7 @@ mod tests {
                             AUDIT_CLICK.replace(Some(AuditClick {
                                 state: state.as_ref(), reopen: (stale == "editor").then(|| path.clone()),
                                 replace_binding: (stale == "file").then(|| path.clone()),
-                                next_page: stale == "page", label: None,
+                                next_page: stale == "page", row: 0, label: None,
                             }));
                             assert_ne!(unsafe { SetTimer(Some(hwnd), 419, 25, Some(click_audit_row)) }, 0);
                             command(MenuCommand::AuditCells);
@@ -323,15 +326,74 @@ mod tests {
         });
     }
 
+    #[test]
+    fn native_g125_nested_caption_uses_current_parent_without_edit() {
+        use super::super::{MenuCommand, Window};
+        use jueony_editor_native::{DocumentFormat, view_preferences::{ViewPreferences, ZoomPercent}};
+        mod fixture {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
+        }
+        super::super::on_test_desktop("AuditNestedCaption", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let command = |command: MenuCommand| unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+            };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let version = editor.open_document(&fixture::nested_right_caption(5300, false)).unwrap();
+                let bytes = editor.encode_document(version, format).unwrap();
+                let path = dir.path().join(format!("nested.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                let before = state.preview.borrow().page_with_version().unwrap().0;
+                let (_, report) = state.preview.borrow().current_cell_audit().unwrap();
+                let [(_, issue)] = report.right_captions.as_slice() else { panic!("{ext}: {report:?}"); };
+                assert_eq!(issue.ancestors.len(), 1);
+                assert_eq!(issue.ancestors[0].cell, 0);
+                for stale in [false, true] {
+                    state.view.set(crate::page::View::from_preference(
+                        ViewPreferences::Percent(ZoomPercent::new(300).unwrap())));
+                    let scroll_before = state.view.get().saved_scroll();
+                    AUDIT_CLICK.replace(Some(AuditClick {
+                        state: state.as_ref(), reopen: None, replace_binding: stale.then(|| path.clone()),
+                        next_page: false, row: report.issues.len(), label: None,
+                    }));
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 420, 25, Some(click_audit_row)) }, 0);
+                    command(MenuCommand::AuditCells);
+                    let _ = unsafe { KillTimer(Some(hwnd), 420) };
+                    assert_eq!(AUDIT_CLICK.take().unwrap().label.as_deref(),
+                        Some("1쪽 · 오른쪽 중첩 표 캡션이 부모 셀 밖으로 넘침"));
+                    let expected = if stale { "현재 문서에서 검사 위치를 확인할 수 없습니다." }
+                        else { "오른쪽 표 캡션의 시작 위치로 이동했습니다." };
+                    assert_eq!(state.preview.borrow().notice(), Some(expected));
+                    assert_eq!(state.view.get().saved_scroll() == scroll_before, stale);
+                    assert!(!state.preview.borrow().cell_view_active());
+                    command(MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                println!("{ext}: nested parent caption, menu navigation and stale binding verified");
+            }
+        });
+    }
+
     unsafe extern "system" fn click_audit_row(owner: HWND, _: u32, timer: usize, _: u32) {
         let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
         if dialog == owner { return; }
         let Ok(list) = (unsafe { GetDlgItem(Some(dialog), LIST) }) else { return };
         let _ = unsafe { KillTimer(Some(owner), timer) };
+        let row = AUDIT_CLICK.with_borrow(|click| click.as_ref().unwrap().row);
+        unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None) };
         let mut label = [0_u16; 128];
-        let capacity = unsafe { SendMessageW(list, LB_GETTEXTLEN, Some(WPARAM(0)), None) }.0;
+        let capacity = unsafe { SendMessageW(list, LB_GETTEXTLEN, Some(WPARAM(row)), None) }.0;
         let length = if (0..label.len() as isize).contains(&capacity) {
-            unsafe { SendMessageW(list, LB_GETTEXT, Some(WPARAM(0)), Some(LPARAM(label.as_mut_ptr() as isize))) }.0
+            unsafe { SendMessageW(list, LB_GETTEXT, Some(WPARAM(row)), Some(LPARAM(label.as_mut_ptr() as isize))) }.0
         } else { -1 };
         AUDIT_CLICK.with_borrow_mut(|driver| {
             let driver = driver.as_mut().unwrap();

@@ -392,11 +392,20 @@ mod cli {
         let mut result = audit_json(format, count, &report);
         result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
         result["projected_cell_scan_limited"] = json!(projected.limited);
-        result["right_table_caption_issues"] = json!(projected.right_captions.iter().map(|(page, caption)| json!({
-            "page": page + 1, "section": caption.anchor.section, "paragraph": caption.anchor.paragraph,
-            "control": caption.control, "kind": "table_caption_outside_paper",
-            "first_visible_run_bounds": projected_bounds_json(caption.bounds),
-        })).collect::<Vec<_>>());
+        result["right_table_caption_issues"] = json!(projected.right_captions.iter().map(|(page, caption)| {
+            let mut issue = json!({
+                "page": page + 1, "section": caption.anchor.section, "paragraph": caption.anchor.paragraph,
+                "control": caption.control, "kind": "table_caption_outside_paper",
+                "first_visible_run_bounds": projected_bounds_json(caption.bounds),
+            });
+            if !caption.ancestors.is_empty() {
+                issue["kind"] = json!("table_caption_outside_parent_cell");
+                issue["ancestors"] = json!(caption.ancestors.iter().map(|step| json!({
+                    "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
+                })).collect::<Vec<_>>());
+            }
+            issue
+        }).collect::<Vec<_>>());
         result["right_body_text_box_issues"] = json!(projected.right_text_boxes.iter().map(|(page, text_box)| json!({
             "page": page + 1, "section": text_box.owner.anchor.section, "paragraph": text_box.owner.anchor.paragraph,
             "control": text_box.owner.control, "kind": "body_text_box_outside_paper",
@@ -687,6 +696,38 @@ mod cli {
                     }
                     assert!(report["right_table_caption_issues"].as_array().unwrap().is_empty());
                     assert!(!String::from_utf8(output).unwrap().contains("Box proof"));
+                    assert_eq!(fs::read(file).unwrap(), bytes);
+                }
+            }
+        }
+
+        #[test]
+        fn g125_cli_reports_only_the_verified_nested_caption() {
+            mod fixture {
+                include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
+            }
+            use jueony_editor_native::DocumentFormat;
+            let dir = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (gap, split, expected) in [(0, false, 0), (5300, false, 1), (10500, false, 0), (5300, true, 0)] {
+                    let version = editor.open_document(&fixture::nested_right_caption(gap, split)).unwrap();
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    let file = dir.path().join(format!("nested-{gap}-{split}.{ext}"));
+                    fs::write(&file, &bytes).unwrap();
+                    let mut output = Vec::new();
+                    run_with(&["audit".into(), file.as_os_str().to_owned(), "1".into()], &mut output).unwrap();
+                    let report: Value = serde_json::from_slice(&output).unwrap();
+                    let issues = report["right_table_caption_issues"].as_array().unwrap();
+                    assert_eq!(issues.len(), expected, "{ext}/{gap}/{split}: {report}");
+                    if let [issue] = issues.as_slice() {
+                        assert_eq!(issue["page"], 1);
+                        assert_eq!(issue["paragraph"], 0);
+                        assert_eq!(issue["control"], 0);
+                        assert_eq!(issue["kind"], "table_caption_outside_parent_cell");
+                        assert_eq!(issue["ancestors"], json!([{"control": 2, "cell": 0, "paragraph": 1}]));
+                    }
+                    assert!(!String::from_utf8(output).unwrap().contains("Nested proof"));
                     assert_eq!(fs::read(file).unwrap(), bytes);
                 }
             }

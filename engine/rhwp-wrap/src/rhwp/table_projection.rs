@@ -43,6 +43,7 @@ pub struct ProjectedTableCell {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectedRightCaption {
     pub anchor: BodyParagraph,
+    pub ancestors: Vec<TableOwnerStep>,
     pub control: usize,
     /// A verified single caption run, starting at its first visible character.
     pub bounds: crate::Rect,
@@ -73,7 +74,8 @@ impl EngineDocument {
             let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
             let mut page = TableCellPage { index, cells: Vec::new(), right_text_boxes: Vec::new(), right_captions: Vec::new() };
             self.collect_table_cells(&tree.root, index, false, None, &mut page.cells);
-            collect_right_captions(self, &tree.root, page_rect(tree.root.bbox), false, &page.cells, &mut page.right_captions);
+            let paper = page_rect(tree.root.bbox);
+            collect_right_captions(self, &tree.root, paper, paper, false, &page.cells, &mut page.right_captions);
             page.right_text_boxes = project_right_text_boxes(self, &tree.root);
             Ok(page)
         }).collect()
@@ -94,35 +96,7 @@ impl EngineDocument {
         };
         if let RenderNodeType::Table(rendered) = &node.node_type {
             if !in_body { return; }
-            let resolved = (|| {
-                let section = rendered.section_index?;
-                let control = rendered.control_index?;
-                let (paragraph, steps) = match rendered.cell_context.as_ref() {
-                    Some(context) => {
-                        // A TableNode appends its own control with placeholder cell coordinates.
-                        let (current, ancestors) = context.path.split_last()?;
-                        let parent = ancestors.last()?;
-                        if context.in_textbox || current.control_index != control
-                            || rendered.para_index != Some(parent.cell_para_index)
-                        {
-                            return None;
-                        }
-                        (context.parent_para_index, ancestors)
-                    }
-                    None => (rendered.para_index?, &[][..]),
-                };
-                let ancestors = steps.iter().map(|step| TableOwnerStep {
-                    control: step.control_index, cell: step.cell_index, paragraph: step.cell_para_index,
-                }).collect();
-                let owner = ProjectedTableOwner { anchor: BodyParagraph { section, paragraph }, ancestors, control };
-                if !matches_enclosing_owner(&owner, enclosing) { return None; }
-                let mut source = self.core.document().sections.get(section)?.paragraphs.get(paragraph)?;
-                for step in &owner.ancestors {
-                    source = table_at(source, step.control)?.cells.get(step.cell)?.paragraphs.get(step.paragraph)?;
-                }
-                Some((table_at(source, control)?, owner))
-            })();
-            if let Some((table, owner)) = resolved {
+            if let Some((table, owner)) = self.resolve_table(rendered, enclosing) {
                 for child in &node.children {
                     if let Some(mut cell) = project_cell(child, table, &owner) {
                         let model_cell = cell.model_cell;
@@ -142,6 +116,38 @@ impl EngineDocument {
         for child in &node.children {
             self.collect_table_cells(child, page, in_body, enclosing, cells);
         }
+    }
+
+    fn resolve_table(
+        &self, rendered: &::rhwp::renderer::render_tree::TableNode,
+        enclosing: Option<(&ProjectedTableOwner, usize)>,
+    ) -> Option<(&Table, ProjectedTableOwner)> {
+        let section = rendered.section_index?;
+        let control = rendered.control_index?;
+        let (paragraph, steps) = match rendered.cell_context.as_ref() {
+            Some(context) => {
+                // A TableNode appends its own control with placeholder cell coordinates.
+                let (current, ancestors) = context.path.split_last()?;
+                let parent = ancestors.last()?;
+                if context.in_textbox || current.control_index != control
+                    || rendered.para_index != Some(parent.cell_para_index)
+                {
+                    return None;
+                }
+                (context.parent_para_index, ancestors)
+            }
+            None => (rendered.para_index?, &[][..]),
+        };
+        let ancestors = steps.iter().map(|step| TableOwnerStep {
+            control: step.control_index, cell: step.cell_index, paragraph: step.cell_para_index,
+        }).collect();
+        let owner = ProjectedTableOwner { anchor: BodyParagraph { section, paragraph }, ancestors, control };
+        if !matches_enclosing_owner(&owner, enclosing) { return None; }
+        let mut source = self.core.document().sections.get(section)?.paragraphs.get(paragraph)?;
+        for step in &owner.ancestors {
+            source = table_at(source, step.control)?.cells.get(step.cell)?.paragraphs.get(step.paragraph)?;
+        }
+        Some((table_at(source, control)?, owner))
     }
 }
 
@@ -355,18 +361,128 @@ fn only_visible_child(node: &RenderNode) -> Option<&RenderNode> {
 
 // A right caption can share model indices with header/footer content. The body
 // branch, caption tag and cell context must agree before a run is actionable.
+fn caption_run<'a>(
+    node: &'a RenderNode, source: &str,
+) -> Option<(&'a RenderNode, &'a ::rhwp::renderer::layout::CellContext)> {
+    let child = only_visible_child(node)?;
+    let RenderNodeType::TextRun(run) = &child.node_type else { return None; };
+    let context = run.cell_context.as_ref()?;
+    let step = context.path.last()?;
+    if context.in_textbox || step.cell_index != super::objects::TABLE_CAPTION_CELL
+        || step.cell_para_index != 0 || run.char_start != Some(0)
+        || run.text.is_empty() || run.text != source || run.is_vertical
+        || run.rotation != 0.0 || run.display_text.as_deref().is_some_and(|display| display != run.text)
+    { return None; }
+    Some((child, context))
+}
+
+fn full_flat_grid(table: &Table, owner: &ProjectedTableOwner, cells: &[ProjectedTableCell]) -> bool {
+    if table.repeat_header || table.page_break != ::rhwp::model::table::TablePageBreak::None {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for cell in cells.iter().filter(|cell| &cell.owner == owner) {
+        if cell.page_fragment || cell.rows.len() != 1 || cell.columns.len() != 1
+            || !seen.insert(cell.model_cell)
+        { return false; }
+    }
+    seen.len() == table.cells.len() && !seen.is_empty()
+}
+
+fn collect_nested_right_captions(
+    engine: &EngineDocument, node: &RenderNode, rendered: &::rhwp::renderer::render_tree::TableNode,
+    paper: crate::Rect, clip: crate::Rect, cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+) {
+    let Some((table, owner)) = engine.resolve_table(rendered, None) else { return; };
+    if !full_flat_grid(table, &owner, cells) { return; }
+    for parent in &node.children {
+        let Some(cell) = project_cell(parent, table, &owner) else { continue; };
+        let Some(viewport) = super::intersect_rects(paper, cell.bounds) else { continue; };
+        let Some(visible) = super::intersect_rects(viewport, clip) else { continue; };
+        for line in &parent.children {
+            if let Some(caption) = nested_caption(engine, line, parent, &owner, cell.model_cell, visible, viewport, cells) {
+                captions.push(caption);
+            }
+        }
+    }
+}
+
+fn nested_caption(
+    engine: &EngineDocument, node: &RenderNode, parent: &RenderNode,
+    parent_owner: &ProjectedTableOwner, model_cell: usize, visible: crate::Rect, viewport: crate::Rect,
+    cells: &[ProjectedTableCell],
+) -> Option<ProjectedRightCaption> {
+    use ::rhwp::model::shape::CaptionDirection;
+    use ::rhwp::renderer::render_tree::CaptionControlKind;
+    if !node.visible || node.editor_only { return None; }
+    let RenderNodeType::TextLine(line) = &node.node_type else { return None; };
+    let tag = line.caption_owner?;
+    if tag.control_kind != CaptionControlKind::Table || tag.caption_ordinal != 0
+        || tag.sec_idx != parent_owner.anchor.section
+    { return None; }
+
+    // The line and nested table are siblings of the same physical parent cell.
+    // The leaf tag alone identifies only the local paragraph/control.
+    let step = TableOwnerStep { control: parent_owner.control, cell: model_cell, paragraph: tag.para_idx };
+    let expected = ProjectedTableOwner {
+        anchor: parent_owner.anchor, ancestors: vec![step], control: tag.control_idx,
+    };
+    let mut tables = parent.children.iter().filter_map(|child| {
+        if !child.visible || child.editor_only { return None; }
+        let RenderNodeType::Table(table) = &child.node_type else { return None; };
+        let (model, owner) = engine.resolve_table(table, Some((parent_owner, model_cell)))?;
+        (owner == expected).then_some(model)
+    });
+    let table = tables.next()?;
+    if tables.next().is_some() || !full_flat_grid(table, &expected, cells)
+        || table.cells.iter().flat_map(|cell| &cell.paragraphs)
+            .flat_map(|paragraph| &paragraph.controls).any(|control| matches!(control, Control::Table(_)))
+    { return None; }
+    let caption = table.caption.as_ref()?;
+    if caption.direction != CaptionDirection::Right { return None; }
+    let [paragraph] = caption.paragraphs.as_slice() else { return None; };
+    if !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace) { return None; }
+    let (run, context) = caption_run(node, &paragraph.text)?;
+    let [outer, leaf] = context.path.as_slice() else { return None; };
+    if context.parent_para_index != parent_owner.anchor.paragraph
+        || outer.control_index != step.control || outer.cell_index != step.cell
+        || outer.cell_para_index != step.paragraph || leaf.control_index != tag.control_idx
+    { return None; }
+    let bounds = page_rect(run.bbox);
+    let right = viewport.x + viewport.width;
+    if ![bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f64::is_finite)
+        || bounds.width <= 0.0 || bounds.height <= 0.0
+        || bounds.x < visible.x || bounds.x >= visible.x + visible.width || bounds.y < visible.y
+        || bounds.y + bounds.height > visible.y + visible.height
+        || bounds.x + bounds.width <= right + 0.01
+    { return None; }
+    Some(ProjectedRightCaption { anchor: expected.anchor, ancestors: expected.ancestors, control: expected.control, bounds })
+}
+
 fn collect_right_captions(
-    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, in_body: bool,
+    engine: &EngineDocument, node: &RenderNode, paper: crate::Rect, clip: crate::Rect, in_body: bool,
     cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
 ) {
     use ::rhwp::model::shape::CaptionDirection;
     use ::rhwp::renderer::render_tree::CaptionControlKind;
     if !node.visible || node.editor_only { return; }
+    let clip = if let RenderNodeType::Body { clip_rect: Some(body_clip) } = &node.node_type {
+        let Some(clip) = super::intersect_rects(clip, page_rect(*body_clip)) else { return; };
+        clip
+    } else {
+        clip
+    };
     let in_body = match &node.node_type {
         RenderNodeType::Body { .. } => true,
         RenderNodeType::MasterPage | RenderNodeType::Header | RenderNodeType::Footer
         | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_)
-        | RenderNodeType::Table(_) | RenderNodeType::TableCell(_) => return,
+        | RenderNodeType::TableCell(_) => return,
+        RenderNodeType::Table(rendered) => {
+            if in_body {
+                collect_nested_right_captions(engine, node, rendered, paper, clip, cells, captions);
+            }
+            return;
+        }
         _ => in_body,
     };
     if let RenderNodeType::TextLine(line) = &node.node_type {
@@ -377,9 +493,6 @@ fn collect_right_captions(
             let anchor = BodyParagraph { section: tag.sec_idx, paragraph: tag.para_idx };
             let host = engine.core.document().sections.get(anchor.section)?.paragraphs.get(anchor.paragraph)?;
             let table = table_at(host, tag.control_idx)?;
-            if table.repeat_header || table.page_break != ::rhwp::model::table::TablePageBreak::None {
-                return None;
-            }
             if table.cells.iter().any(|cell| cell.paragraphs.iter().any(|paragraph|
                 paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))))
             {
@@ -390,28 +503,12 @@ fn collect_right_captions(
             let [paragraph] = caption.paragraphs.as_slice() else { return None };
             if !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace) { return None; }
 
-            // Require the full, flat source grid on the audited page.
-            let mut seen = std::collections::HashSet::new();
-            for cell in cells.iter().filter(|cell| cell.owner.anchor == anchor
-                && cell.owner.control == tag.control_idx && cell.owner.ancestors.is_empty())
-            {
-                if cell.page_fragment || cell.rows.len() != 1 || cell.columns.len() != 1
-                    || !seen.insert(cell.model_cell)
-                { return None; }
-            }
-            if seen.len() != table.cells.len() || seen.is_empty() { return None; }
-
-            let mut runs = node.children.iter().filter(|child| child.visible && !child.editor_only);
-            let child = runs.next()?;
-            if runs.next().is_some() { return None; }
-            let RenderNodeType::TextRun(run) = &child.node_type else { return None };
-            let context = run.cell_context.as_ref()?;
-            let [step] = context.path.as_slice() else { return None };
-            if context.in_textbox || context.parent_para_index != anchor.paragraph
-                || step.control_index != tag.control_idx || step.cell_index != super::objects::TABLE_CAPTION_CELL
-                || step.cell_para_index != 0 || run.char_start != Some(0)
-                || run.text.is_empty() || run.text != paragraph.text || run.is_vertical
-                || run.rotation != 0.0 || run.display_text.as_deref().is_some_and(|display| display != run.text)
+            let owner = ProjectedTableOwner { anchor, ancestors: Vec::new(), control: tag.control_idx };
+            if !full_flat_grid(table, &owner, cells) { return None; }
+            let (child, context) = caption_run(node, &paragraph.text)?;
+            let [step] = context.path.as_slice() else { return None; };
+            if context.parent_para_index != anchor.paragraph
+                || step.control_index != tag.control_idx
             { return None; }
             let bounds = page_rect(child.bbox);
             if ![paper.width, paper.height, bounds.x, bounds.y, bounds.width, bounds.height]
@@ -420,13 +517,13 @@ fn collect_right_captions(
                 || bounds.x >= paper.width || bounds.y < 0.0 || bounds.y >= paper.height
                 || bounds.x + bounds.width <= paper.width + 0.01
             { return None; }
-            Some(ProjectedRightCaption { anchor, control: tag.control_idx, bounds })
+            Some(ProjectedRightCaption { anchor, ancestors: Vec::new(), control: tag.control_idx, bounds })
         })();
         captions.extend(candidate);
         return;
     }
     for child in &node.children {
-        collect_right_captions(engine, child, paper, in_body, cells, captions);
+        collect_right_captions(engine, child, paper, clip, in_body, cells, captions);
     }
 }
 
@@ -459,13 +556,13 @@ mod paper_boundary_tests {
                 let mut outside = root.clone();
                 assert!(replace_body_branch(&mut outside, as_footer));
                 let mut warnings = Vec::new();
-                collect_right_captions(&document.inner, &outside, paper, false, &page.cells, &mut warnings);
+                collect_right_captions(&document.inner, &outside, paper, paper, false, &page.cells, &mut warnings);
                 assert!(warnings.is_empty());
             }
             let mut fragments = page.cells.clone();
             for cell in &mut fragments { cell.page_fragment = true; }
             let mut warnings = Vec::new();
-            collect_right_captions(&document.inner, &root, paper, false, &fragments, &mut warnings);
+            collect_right_captions(&document.inner, &root, paper, paper, false, &fragments, &mut warnings);
             assert!(warnings.is_empty());
             println!("{format:?}: genuine body proof rejected with identical header/footer tags and cut cells");
         }
@@ -519,6 +616,82 @@ mod paper_boundary_tests {
             assert!(project_right_text_boxes(&document.inner, &wrong_control).is_empty());
             println!("{format:?}: header/footer, duplicate owner and mismatched control excluded");
         }
+    }
+
+    #[test]
+    fn nested_caption_uses_its_parent_cell_in_both_formats() {
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx");
+        let stories = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
+        let stories = crate::open_document(stories).unwrap();
+        let mut caption = stories.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|p| &p.controls).find_map(|c| match c {
+                Control::Table(t) => t.caption.clone(),
+                _ => None,
+            }).unwrap();
+        caption.direction = CaptionDirection::Right;
+        caption.paragraphs.remove(0);
+        let paragraph = &mut caption.paragraphs[0];
+        paragraph.delete_text_at(0, paragraph.text.chars().count());
+        paragraph.insert_text_at(0, "Nested proof");
+        paragraph.line_segs[0].vertical_pos = 0;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for (spacing, expected) in [(0, 0), (5300, 1), (10500, 0)] {
+                let mut seed = crate::open_document(source).unwrap();
+                let outer = seed.inner.core.document_mut().sections[0].paragraphs.iter_mut()
+                    .flat_map(|p| &mut p.controls).find_map(|c| match c {
+                        Control::Table(t) => Some(t),
+                        _ => None,
+                    }).unwrap();
+                let nested = outer.cells[0].paragraphs.iter_mut()
+                    .flat_map(|p| &mut p.controls).find_map(|c| match c {
+                        Control::Table(t) => Some(t),
+                        _ => None,
+                    }).unwrap();
+                nested.caption = Some(caption.clone());
+                nested.caption.as_mut().unwrap().spacing = spacing;
+                let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+                let page = document.project_table_cells(PageRange(0..1)).unwrap().remove(0);
+                assert_eq!(page.right_captions.len(), expected, "{format:?}/{spacing}: {:?}", page.right_captions);
+                if let [issue] = page.right_captions.as_slice() {
+                    assert_eq!(issue.ancestors.len(), 1);
+                    assert_eq!(issue.ancestors[0].cell, 0);
+                    let root = document.inner.core.build_page_render_tree(0).unwrap().root;
+                    let paper = page_rect(root.bbox);
+                    for as_footer in [false, true] {
+                        let mut foreign = root.clone();
+                        assert!(replace_body_branch(&mut foreign, as_footer));
+                        let mut warnings = Vec::new();
+                        collect_right_captions(&document.inner, &foreign, paper, paper, false, &page.cells, &mut warnings);
+                        assert!(warnings.is_empty());
+                    }
+                    let mut changed = root.clone();
+                    assert!(move_nested_caption_to_adjacent_cell(&mut changed));
+                    let mut warnings = Vec::new();
+                    collect_right_captions(&document.inner, &changed, paper, paper, false, &page.cells, &mut warnings);
+                    assert!(warnings.is_empty());
+                    let mut fragments = page.cells.clone();
+                    for cell in &mut fragments { cell.page_fragment = true; }
+                    collect_right_captions(&document.inner, &root, paper, paper, false, &fragments, &mut warnings);
+                    assert!(warnings.is_empty());
+                    println!("{format:?}: {:?}; header/footer, other parent and page fragments rejected", issue.bounds);
+                }
+            }
+        }
+    }
+
+    fn move_nested_caption_to_adjacent_cell(node: &mut RenderNode) -> bool {
+        if matches!(node.node_type, RenderNodeType::Table(_)) {
+            let mut cells = node.children.iter_mut().filter(|child| matches!(child.node_type, RenderNodeType::TableCell(_)));
+            if let (Some(parent), Some(neighbor)) = (cells.next(), cells.next()) {
+                if let Some(index) = parent.children.iter().position(|child|
+                    matches!(&child.node_type, RenderNodeType::TextLine(line) if line.caption_owner.is_some()))
+                {
+                    neighbor.children.push(parent.children.remove(index));
+                    return true;
+                }
+            }
+        }
+        node.children.iter_mut().any(move_nested_caption_to_adjacent_cell)
     }
 
     fn change_text_box_run_control(node: &mut RenderNode) -> bool {

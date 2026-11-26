@@ -1,0 +1,38 @@
+use std::io::{Cursor, Read, Write};
+
+pub fn nested_right_caption(gap: u32, split: bool) -> Vec<u8> {
+    let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let mut tables = tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/paragraph", "tbl")));
+        let outer = tables.next().unwrap();
+        let nested = tables.next().unwrap();
+        let before = nested.first_element_child().unwrap().range().start;
+        let caption = format!(r#"<hp:caption side="RIGHT" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>Nested proof</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
+        let mut edits = vec![(before..before, caption)];
+        if split {
+            edits.push((outer.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()));
+            for size in outer.children().filter(|node| node.tag_name().name() == "sz")
+                .chain(outer.children().filter(|node| node.tag_name().name() == "tr")
+                    .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc"))
+                    .flat_map(|cell| cell.children().filter(|node| node.tag_name().name() == "cellSz")))
+            {
+                edits.push((size.attribute_node("height").unwrap().range_value(), "100000".into()));
+            }
+        }
+        edits.sort_by_key(|(range, _)| range.start);
+        for (range, value) in edits.into_iter().rev() { xml.replace_range(range, &value); }
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}

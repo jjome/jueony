@@ -17,6 +17,9 @@ use windows::core::{Error, PCWSTR};
 
 const SYMBOLS_LIST: u16 = 610;
 const PREVIEW: u16 = 611;
+const CODE: u16 = 612;
+const FIND_CODE: u16 = 613;
+const CODE_CHANGED: u32 = 0x0300; // EN_CHANGE
 const INSERT: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
@@ -111,6 +114,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         WM_COMMAND => match (id, notification) {
             (CANCEL, 0) => unsafe { EndDialog(window, CANCEL as isize) }.map_err(Into::into),
             (SYMBOLS_LIST, LBN_SELCHANGE | LBN_SELCANCEL) => refresh(window, state),
+            (CODE, CODE_CHANGED) => select_code_row(window, state, None),
+            (FIND_CODE, 0) => find_code(window, state),
             (INSERT, 0) => insert_displayed(window, state),
             _ => return 0,
         },
@@ -135,6 +140,41 @@ fn initialize(window: HWND, state: &DialogState) -> Result<(), SymbolDialogError
         SendMessageW(list, LB_SETCURSEL, Some(WPARAM(usize::MAX)), None);
     }
     refresh(window, state)
+}
+
+fn code_index(query: &str) -> Option<usize> {
+    let query = query.trim();
+    let digits = query.strip_prefix("U+").or_else(|| query.strip_prefix("u+")).unwrap_or(query);
+    if !(1..=6).contains(&digits.len()) || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    SYMBOLS.iter().position(|&(symbol, _)| u32::from(symbol) == value)
+}
+
+fn find_code(window: HWND, state: &DialogState) -> Result<(), SymbolDialogError> {
+    let field = control(window, CODE)?;
+    let mut text = [0u16; 17];
+    let length = unsafe { GetWindowTextLengthW(field) };
+    let index = if (1..17).contains(&length) {
+        let copied = unsafe { GetWindowTextW(field, &mut text) };
+        if copied != length { return Err(SymbolDialogError::DisplayUnavailable); }
+        String::from_utf16(&text[..length as usize]).ok().and_then(|query| code_index(&query))
+    } else {
+        None
+    };
+    select_code_row(window, state, index)
+}
+
+fn select_code_row(window: HWND, state: &DialogState, index: Option<usize>) -> Result<(), SymbolDialogError> {
+    let list = control(window, SYMBOLS_LIST)?;
+    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(index.unwrap_or(usize::MAX))), None) };
+    if selected_index(window)? != index { return Err(SymbolDialogError::DisplayUnavailable); }
+    refresh(window, state)?;
+    if index.is_some() {
+        let _ = unsafe { SetFocus(Some(list)) };
+    }
+    Ok(())
 }
 
 fn row_text((symbol, label): (char, &str)) -> String { format!("{symbol}    {label}") }
@@ -208,7 +248,10 @@ fn native_template() -> Vec<u32> {
     const LISTBOX: u16 = 0x0083;
     let list = (WS_TABSTOP | WS_BORDER | WS_VSCROLL).0 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32;
     let controls = [
-        (SYMBOLS_LIST, LISTBOX, [11, 11, 296, 143], list, ""),
+        (0xffff, STATIC, [11, 12, 84, 12], 0, "Unicode 코드 (U+)"),
+        (CODE, 0x0081, [97, 9, 130, 15], (WS_BORDER | WS_TABSTOP).0 | 0x0080, ""),
+        (FIND_CODE, BUTTON, [233, 9, 74, 15], WS_TABSTOP.0, "코드 찾기"),
+        (SYMBOLS_LIST, LISTBOX, [11, 29, 296, 125], list, ""),
         (PREVIEW, STATIC, [11, 165, 296, 17], 0, NO_SELECTION),
         (INSERT, BUTTON, [181, 188, 59, 17], WS_TABSTOP.0, "삽입"),
         (CANCEL, BUTTON, [248, 188, 59, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
@@ -264,6 +307,16 @@ mod tests {
     }
 
     #[test]
+    fn b090_exact_code_lookup_is_limited_to_displayed_scalars() {
+        for (query, expected) in [("U+203B", '※'), ("u+1f4dd", '📝'), (" 3131 ", 'ㄱ')] {
+            assert_eq!(code_index(query).map(|row| SYMBOLS[row].0), Some(expected));
+        }
+        for query in ["", "U+", "+203B", "U+00203B0", "U+D800", "110000", "0041", "203", "1F4DD 203B"] {
+            assert_eq!(code_index(query), None, "{query}");
+        }
+    }
+
+    #[test]
     fn b090_symbol_replaces_mixed_reverse_selection_and_undoes_once() {
         use crate::{preview::Preview, selection::Direction};
         use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
@@ -309,7 +362,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_symbol_dialog_keeps_default_cancel_and_exact_unicode_selection() {
         if env::var_os(CHILD).is_some() {
-            for case in [Case::Empty, Case::Korean, Case::Supplementary, Case::Stale, Case::ChangedRow]
+            for case in [Case::Empty, Case::Korean, Case::Supplementary, Case::Code, Case::Stale, Case::ChangedRow]
             {
                 exercise_modal(case);
             }
@@ -330,7 +383,7 @@ mod tests {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Case { Empty, Korean, Supplementary, Stale, ChangedRow }
+    enum Case { Empty, Korean, Supplementary, Code, Stale, ChangedRow }
 
     struct Driver {
         case: Case,
@@ -367,7 +420,7 @@ mod tests {
             Case::ChangedRow => assert!(matches!(result, Err(SymbolDialogError::DisplayUnavailable))),
             Case::Empty | Case::Stale => assert_eq!(result.unwrap(), None, "{case:?}"),
             Case::Korean => assert_eq!(result.unwrap(), Some('ㄱ')),
-            Case::Supplementary => assert_eq!(result.unwrap(), Some('📝')),
+            Case::Supplementary | Case::Code => assert_eq!(result.unwrap(), Some('📝')),
         }
         assert_eq!(driver.phase.get(), 4, "{case:?}");
         assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
@@ -429,6 +482,14 @@ mod tests {
                     command(dialog, list, SYMBOLS_LIST, LBN_SELCHANGE);
                     return Ok(());
                 }
+                if driver.case == Case::Code {
+                    unsafe { SetDlgItemTextW(dialog, i32::from(CODE), PCWSTR(terminated("u+1f4dd").as_ptr())) }
+                        .map_err(|_| "could not set the code lookup input")?;
+                    let find = control(dialog, FIND_CODE).map_err(|_| "code lookup button was missing")?;
+                    driver.phase.set(2);
+                    command(dialog, find, FIND_CODE, 0);
+                    return Ok(());
+                }
                 driver.phase.set(1);
                 post_key(list, VK_END)
             }
@@ -438,7 +499,7 @@ mod tests {
                 post_key(list, VK_UP)
             }
             2 => {
-                let (index, preview) = if driver.case == Case::Supplementary {
+                let (index, preview) = if matches!(driver.case, Case::Supplementary | Case::Code) {
                     (SYMBOLS.len() - 1, "📝    U+1F4DD    메모 표시")
                 } else {
                     (SYMBOLS.len() - 2, "ㄱ    U+3131    한글 항목 기호 기역")

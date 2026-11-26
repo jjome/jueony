@@ -7700,11 +7700,13 @@ impl WindowState {
     }
 
     fn insert_symbol(&self, hwnd: HWND) {
+        if self.tsf_is_composing() { return; }
         let symbol = match choose_symbol(hwnd) {
             Ok(Some(symbol)) => symbol,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
+        if self.tsf_is_composing() { return; }
         let mut preview = self.preview.borrow_mut();
         if preview.insert_character(symbol) {
             self.sync_active_tsf(&mut preview);

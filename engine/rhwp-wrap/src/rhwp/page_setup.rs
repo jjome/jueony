@@ -227,6 +227,46 @@ mod tests {
     ];
 
     #[test]
+    fn letter_landscape_roundtrip_preserves_the_next_sections_header_and_footer() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "첫째둘째").unwrap();
+        document.core.insert_section_break_native(0, 0, 2).unwrap();
+        for (header, text) in [(true, "이웃 머리말"), (false, "이웃 꼬리말")] {
+            document.core.create_header_footer_native(1, header, 0).unwrap();
+            document.core.insert_text_in_header_footer_native(1, header, 0, 0, 0, text).unwrap();
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut live = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let a4 = live.section_page_setup(0).unwrap();
+            assert_eq!(a4.oriented_size(), (PageLength(59_528), PageLength(84_186)));
+            assert_eq!(a4.orientation, PageOrientation::Portrait);
+            let letter = SectionPageSetup {
+                paper_width: PageLength(61_200), paper_height: PageLength(79_200),
+                orientation: PageOrientation::Landscape, ..a4
+            };
+            let neighbor_setup = live.section_page_setup(1).unwrap();
+            let neighbor_layout = live.layout(PageRange(1..2)).unwrap();
+            assert_eq!(neighbor_layout.total_pages, 2);
+            for text in ["이웃 머리말", "이웃 꼬리말"] {
+                assert_eq!(neighbor_layout.pages[0].text.iter().filter(|run| run.text == text).count(), 1);
+            }
+            for setup in [letter, a4] {
+                assert_eq!(live.set_section_page_setup(0, setup), Ok(true));
+                assert_eq!(live.layout(PageRange(1..2)).unwrap(), neighbor_layout);
+                live = EngineDocument::open(&live.encode(format).unwrap()).unwrap();
+                assert_eq!(live.section_page_setup(0), Ok(setup));
+                assert_eq!(live.section_page_setup(1), Ok(neighbor_setup));
+                assert_eq!(live.layout(PageRange(1..2)).unwrap(), neighbor_layout);
+                let page = &live.layout(PageRange(0..1)).unwrap().pages[0];
+                let (width, height) = setup.oriented_size();
+                assert!((page.size.width - f64::from(width.0) / 75.0).abs() < 0.0001);
+                assert!((page.size.height - f64::from(height.0) / 75.0).abs() < 0.0001);
+                println!("{format:?}: {:?} {width:?} × {height:?}; next page exact", setup.orientation);
+            }
+        }
+    }
+
+    #[test]
     fn changed_geometry_rolls_back_if_an_existing_paragraph_cannot_reflow() {
         let mut document = EngineDocument::create(NewDocument::default()).unwrap();
         document.core.insert_text_native(0, 0, 0, "여백 있는 본문").unwrap();

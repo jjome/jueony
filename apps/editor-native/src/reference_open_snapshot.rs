@@ -25,6 +25,12 @@ pub struct OpenReferenceSnapshot {
     reference: ReferenceId,
 }
 
+/// One explicitly selected hit and the exact opened snapshot that produced it.
+pub struct OpenReferenceSelection {
+    snapshot: OpenReferenceSnapshot,
+    citation: Citation,
+}
+
 impl OpenReferenceSnapshot {
     /// The caller must use the active tab and its workspace stamp. A different
     /// path is inapplicable. An invalid matching source must never fall back.
@@ -78,9 +84,9 @@ impl OpenReferenceSnapshot {
         self.index.read(self.workspace, citation).map(|(_, excerpt)| excerpt).map_err(io::Error::other)
     }
 
-    pub fn review(&self, model: &ModelSelection, citation: &Citation) -> io::Result<ReferenceTransferReview> {
-        ReferenceTransferReview::capture(&self.index, self.workspace, model, std::slice::from_ref(citation))
-            .map_err(io::Error::other)
+    pub fn select(self, citation: Citation) -> io::Result<OpenReferenceSelection> {
+        self.preview(&citation)?;
+        Ok(OpenReferenceSelection { snapshot: self, citation })
     }
 
     pub fn verify(
@@ -101,12 +107,27 @@ impl OpenReferenceSnapshot {
         Ok(hold)
     }
 
+}
+
+impl OpenReferenceSelection {
+    pub fn review(&self, model: &ModelSelection) -> io::Result<ReferenceTransferReview> {
+        ReferenceTransferReview::capture(
+            &self.snapshot.index, self.snapshot.workspace, model, std::slice::from_ref(&self.citation),
+        ).map_err(io::Error::other)
+    }
+
     pub fn consume_approval<'a>(
         &'a self, approval: ApprovedReferenceTransfer, store: &mut WorkspaceStore,
         tab: u64, editor: &Jueony, version: DocumentVersion, model: &'a ModelSelection,
     ) -> io::Result<ReferenceTransferData<'a>> {
-        let _hold = self.verify(store, tab, editor, version)?;
-        approval.into_data(&self.index, Some(self.workspace), model).map_err(io::Error::other)
+        let _hold = self.snapshot.verify(store, tab, editor, version)?;
+        let data = approval.into_data(&self.snapshot.index, Some(self.snapshot.workspace), model)
+            .map_err(io::Error::other)?;
+        let [approved] = data.entries() else { return Err(changed()) };
+        if approved.location != self.citation.location() || approved.bytes != self.citation.bytes() {
+            return Err(changed());
+        }
+        Ok(data)
     }
 }
 

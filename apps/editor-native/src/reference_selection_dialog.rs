@@ -202,7 +202,8 @@ pub(crate) fn select_workspace_citation_with_open_tab(
             SearchCitation::Office(_) => Err(WrongFormat.to_string()),
         };
         return match search_citation(owner, 1, false, false, Some(&find), &preview, None, None)? {
-            Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::OpenTab { snapshot, citation })),
+            Some(SearchCitation::Native(citation)) => snapshot.select(citation).map(SelectedReference::OpenTab)
+                .map(Some).map_err(|error| Windows(Error::new(E_FAIL, error.to_string()))),
             Some(SearchCitation::Office(_)) => Err(WrongFormat),
             None => Ok(None),
         };

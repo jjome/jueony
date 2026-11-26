@@ -1693,17 +1693,17 @@ impl WindowState {
     fn approve_reference_request(
         &self, hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
     ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
-        let SelectedReference::OpenTab { snapshot, citation } = source else {
+        let SelectedReference::OpenTab(selected) = source else {
             return approve_reference_request(hwnd, store, source, model);
         };
         if !matches!(model.provider(), ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err("열린 문서 인용을 지원하는 모델을 선택하세요.".into());
         }
-        let review = snapshot.review(model, citation)?;
+        let review = selected.review(model)?;
         let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
         let tab = self.active_document_tab().ok_or("참고 자료를 선택한 탭이 닫혔습니다.")?;
         let preview = self.preview.borrow();
-        let data = snapshot.consume_approval(
+        let data = selected.consume_approval(
             approved, store, tab.get(), preview.reference_editor(), preview.document_version(), model,
         )?;
         Ok(Some(ModelReferenceData::from_approved(data)))
@@ -1907,7 +1907,7 @@ impl WindowState {
         } else {
             None
         };
-        let mut chat = if matches!(source.as_ref(), Some((_, SelectedReference::OpenTab { .. }))) {
+        let mut chat = if matches!(source.as_ref(), Some((_, SelectedReference::OpenTab(_)))) {
             reference_chat
         } else {
             match WorkspaceSession::model_context(workspace_session_fixture()) {
@@ -7678,7 +7678,7 @@ fn approve_reference_request(
     use crate::reference_approval::{review_native, review_temporary};
 
     match source {
-        SelectedReference::OpenTab { .. } => Err("열린 문서 인용의 탭을 확인할 수 없습니다.".into()),
+        SelectedReference::OpenTab(_) => Err("열린 문서 인용의 탭을 확인할 수 없습니다.".into()),
         SelectedReference::Native(source) => review_native(store, source, model, |review| {
             confirm_reference_transfer(hwnd, review)
         }),

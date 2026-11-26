@@ -104,16 +104,86 @@ fn open_tab_capture_uses_the_lookup_scope_and_leaves_the_editor_untouched() {
         let snapshot = lookup(&mut store, revision).unwrap().unwrap();
         assert!(snapshot.find("SAVED-101").unwrap().citations.is_empty());
         let citation = snapshot.find("LIVE-303").unwrap().citations.remove(0);
-        let approve = || snapshot.review(&model, &citation).unwrap().approve();
-        let output = snapshot.consume_approval(approve(), &mut store, 1, &editor, live, &model).unwrap();
+        let selected = snapshot.select(citation).unwrap();
+        let approve = || selected.review(&model).unwrap().approve();
+        let output = selected.consume_approval(approve(), &mut store, 1, &editor, live, &model).unwrap();
         assert_eq!(output.entries()[0].excerpt, "LIVE-303");
-        assert!(snapshot.consume_approval(approve(), &mut store, 2, &editor, live, &model).is_err());
+        assert!(selected.consume_approval(approve(), &mut store, 2, &editor, live, &model).is_err());
         let parked = path.with_extension("parked");
         fs::rename(&path, &parked).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(lookup(&mut store, revision).is_err());
-        assert!(snapshot.consume_approval(approve(), &mut store, 1, &editor, live, &model).is_err());
+        assert!(selected.consume_approval(approve(), &mut store, 1, &editor, live, &model).is_err());
         assert_eq!(editor.paragraph(live, paragraph).unwrap(), "LIVE-303");
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
+}
+
+#[test]
+fn open_reference_selection_rejects_the_closed_documents_identical_citation() {
+    use jueony_editor_native::{
+        model_runtime::ModelSelection, reference_open_snapshot::OpenReferenceSnapshot,
+        reference_transfer::ReferenceTransferReview,
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    let active_dir = linked.join("active");
+    let closed_dir = linked.join("closed");
+    fs::create_dir_all(&active_dir).unwrap();
+    fs::create_dir_all(&closed_dir).unwrap();
+    let active_path = active_dir.join("same.hwpx");
+    let closed_path = closed_dir.join("same.hwpx");
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = store
+        .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap()
+    else { panic!("expected a workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let saved = editor.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "금액 101원",
+    }).unwrap();
+    let saved_bytes = editor.encode_document(saved, DocumentFormat::Hwpx).unwrap();
+    fs::write(&active_path, &saved_bytes).unwrap();
+    let opened = editor.open_file(active_path.clone()).unwrap();
+    let live = editor.replace_text(ReplaceText {
+        version: opened, range: TextRange { paragraph, bytes: 0.."금액 101원".len() }, replacement: "금액 303원",
+    }).unwrap();
+    let closed_bytes = editor.encode_document(live, DocumentFormat::Hwpx).unwrap();
+    fs::write(&closed_path, &closed_bytes).unwrap();
+
+    let relative = |path: &Path| FolderRelativePath::parse(path.strip_prefix(&linked).unwrap()).unwrap();
+    let revision = store.state().revision();
+    let capture = |store: &mut WorkspaceStore| {
+        OpenReferenceSnapshot::capture(store, workspace, revision, folder, &relative(&active_path), 1, &editor, live, &active_path)
+            .unwrap().unwrap()
+    };
+    assert!(OpenReferenceSnapshot::capture(
+        &mut store, workspace, revision, folder, &relative(&closed_path), 1, &editor, live, &active_path,
+    ).unwrap().is_none());
+    let (bytes, _) = store.read_linked_original_snapshot(workspace, folder, &relative(&closed_path)).unwrap();
+    let mut closed_editor = open();
+    let closed = closed_editor.open_document(&bytes).unwrap();
+    let mut index = ReferenceIndex::new(workspace).unwrap();
+    let source = index.attach(workspace, "same.hwpx".into(), &closed_editor, closed).unwrap();
+    let disk_hit = index.find(workspace, &[source], "303원").unwrap().citations.remove(0);
+
+    let snapshot = capture(&mut store);
+    let live_hit = snapshot.find("303원").unwrap().citations.remove(0);
+    assert_eq!((live_hit.location(), live_hit.bytes()), (disk_hit.location(), disk_hit.bytes()));
+    assert_eq!(snapshot.preview(&live_hit).unwrap(), index.read(workspace, &disk_hit).unwrap().1);
+    assert!(capture(&mut store).select(disk_hit.clone()).is_err());
+    let selected = snapshot.select(live_hit).unwrap();
+    let model = ModelSelection::gemini("gemini-synthetic".into()).unwrap();
+    let wrong = ReferenceTransferReview::capture(&index, workspace, &model, &[disk_hit]).unwrap().approve();
+    assert!(selected.consume_approval(wrong, &mut store, 1, &editor, live, &model).is_err());
+    let approved = selected.review(&model).unwrap().approve();
+    let data = selected.consume_approval(approved, &mut store, 1, &editor, live, &model).unwrap();
+    assert_eq!(data.entries().len(), 1);
+    assert_eq!(data.entries()[0].excerpt, "303원");
+    assert_eq!(fs::read(active_path).unwrap(), saved_bytes);
+    assert_eq!(fs::read(closed_path).unwrap(), closed_bytes);
 }

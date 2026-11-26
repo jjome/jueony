@@ -36,20 +36,34 @@ enum Step {
 #[test]
 fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
     on_worker_desktop("approval_submission_history_jumps_to_exact_budget_cell_in_both_formats",
-        || exercise_approval_submission_budget_cell(false));
+        || exercise_approval_submission_budget_cell(BudgetEdit::Paste));
 }
 
 #[cfg(feature = "model-loopback-tests")]
 #[test]
 fn agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() {
     on_worker_desktop("agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats",
-        || exercise_approval_submission_budget_cell(true));
+        || exercise_approval_submission_budget_cell(BudgetEdit::Agent));
 }
 
 #[cfg(feature = "model-loopback-tests")]
-fn exercise_approval_submission_budget_cell(agent: bool) {
+#[test]
+#[ignore = "requires inactive Win32 desktop and localhost WinHTTP"]
+fn excel_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() {
+    use super::super::{window_model_agent_test::with_citation_desktop, window_tabs_test::on_test_desktop};
+    on_test_desktop("CitationRewrite", |_| with_citation_desktop(|| {
+        exercise_approval_submission_budget_cell(BudgetEdit::Excel);
+    }));
+}
+
+#[cfg(feature = "model-loopback-tests")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BudgetEdit { Paste, Agent, Excel }
+
+#[cfg(feature = "model-loopback-tests")]
+fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
     use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard};
-    use super::super::window_model_agent_test::{budget_cell_agent_fixture, budget_cell_agent_review};
+    use super::super::window_model_agent_test::{budget_cell_agent_fixture, budget_cell_agent_review, budget_cell_workbook};
     use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
     use sha2::{Digest, Sha256};
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -58,6 +72,8 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
     const OLD: &str = "12,000,000원";
     const NEW: &str = "14,500,000원";
     const LABEL: &str = "결재 제출본";
+    let agent = edit != BudgetEdit::Paste;
+    let excel = edit == BudgetEdit::Excel;
     struct AmountClipboard;
     impl TextClipboard for AmountClipboard {
         fn read(&mut self) -> Result<Option<String>, ClipboardError> { Ok(Some(NEW.into())) }
@@ -82,6 +98,15 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
         fs::create_dir(&root).unwrap();
         store.set_work_root(workspace, Some(&root)).unwrap();
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let workbook = excel.then(|| {
+            let linked = scratch.path().join("linked");
+            fs::create_dir(&linked).unwrap();
+            let path = linked.join("proof.xlsx");
+            let bytes = budget_cell_workbook();
+            fs::write(&path, &bytes).unwrap();
+            store.attach_folder(workspace, &linked).unwrap();
+            (path, bytes)
+        });
 
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
@@ -94,7 +119,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             let thread = store.state().workspace(workspace).unwrap().active_thread();
             let selection = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
             store.set_chat_model(workspace, thread, store.state().revision(), Some(selection)).unwrap();
-            budget_cell_agent_fixture(state, &workspace_dir, &scratch.path().join("policy.json"));
+            budget_cell_agent_fixture(state, &workspace_dir, &scratch.path().join("policy.json"), excel);
         }
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
@@ -166,13 +191,13 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 if agent {
                     let selected = preview.tsf_text_snapshot().unwrap();
                     assert_eq!((selected.paragraph, selected.text, selected.caret, selected.anchor),
-                        expected, "{extension} {stage}: selected cell before opening menu 1811");
+                        expected, "{extension} {stage}: selected cell before opening model menu");
                 }
             };
             let unchanged = state.preview.borrow().document_version();
-            if agent {
+            if edit == BudgetEdit::Agent {
                 select_amount("decline local apply");
-                budget_cell_agent_review(state, hwnd, OLD, NEW, false, || {});
+                budget_cell_agent_review(state, hwnd, OLD, NEW, false, || {}, false);
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
                 assert_eq!(history.versions(&document, format).unwrap(), first);
                 assert_eq!(fs::read(&path).unwrap(), before);
@@ -180,14 +205,16 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {
                     store.refresh().unwrap();
                     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
-                });
+                }, false);
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
                 assert_eq!(history.versions(&document, format).unwrap(), first);
                 assert_eq!(fs::read(&path).unwrap(), before);
                 store.refresh().unwrap();
                 store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            }
+            if agent {
                 select_amount("approve and apply in original workspace");
-                budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {});
+                budget_cell_agent_review(state, hwnd, OLD, NEW, true, || {}, excel);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, NEW);
                 let events = history.versions(&document, format).unwrap();
                 assert_eq!(events.len(), 2);
@@ -255,16 +282,18 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
                 assert_eq!(preview.active_caret_at(0).unwrap(), expected);
                 assert_eq!(preview.page().unwrap().index, 0);
             }
-            if agent { eprintln!("{extension}: reject old jump after workspace switch"); }
-            move_to_body();
-            store.refresh().unwrap();
-            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
-            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
-            assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
-            assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
-            assert_eq!(state.active_document_tab(), tab);
-            assert_eq!(state.preview.borrow().document_version(), revision);
-            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            if !excel {
+                if agent { eprintln!("{extension}: reject old jump after workspace switch"); }
+                move_to_body();
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+                assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+                assert_eq!(state.active_document_tab(), tab);
+                assert_eq!(state.preview.borrow().document_version(), revision);
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            }
 
             if agent { eprintln!("{extension}: verify Undo/Redo and saved history"); }
             let mut preview = state.preview.borrow_mut();
@@ -279,6 +308,9 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             assert_eq!(hash(&fs::read(path).unwrap()), after_sha);
             assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), before_sha);
             assert_eq!(hash(&history.read_version(&document, format, &current.id).unwrap().unwrap()), after_sha);
+            if let Some((path, original)) = &workbook {
+                assert_eq!(&fs::read(path).unwrap(), original);
+            }
             println!("{extension} section=1 page=1 row=2 column=2 submitted={:x} current={:x}",
                 Sha256::digest(&before), Sha256::digest(&after));
         }

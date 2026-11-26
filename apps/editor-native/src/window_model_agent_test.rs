@@ -2,6 +2,8 @@
 #[path = "window_citation_rewrite_test.rs"]
 mod window_citation_rewrite_test;
 #[cfg(feature = "model-loopback-tests")]
+pub(super) use window_citation_rewrite_test::{budget_cell_workbook, with_citation_desktop};
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_a001_model_test.rs"]
 mod window_a001_model_test;
 #[cfg(feature = "model-loopback-tests")]
@@ -1116,7 +1118,7 @@ fn wait_for_worker(state: &WindowState) {
 }
 
 #[cfg(feature = "model-loopback-tests")]
-pub(super) fn budget_cell_agent_fixture(state: &WindowState, workspace: &std::path::Path, policy: &std::path::Path) {
+pub(super) fn budget_cell_agent_fixture(state: &WindowState, workspace: &std::path::Path, policy: &std::path::Path, excel: bool) {
     use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
     let (fallback, _) = mpsc::channel();
     FIXTURE.set(Some(Fixture { directory: workspace.to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
@@ -1126,8 +1128,9 @@ pub(super) fn budget_cell_agent_fixture(state: &WindowState, workspace: &std::pa
         key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
     });
     let destination = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap().destination();
+    let uploads = if excel { &["prompt", "reference_excerpt"][..] } else { &["prompt"][..] };
     std::fs::write(policy, serde_json::json!({"version":1,"rules":[{
-        "provider":"open_ai","model":OPENAI_BOOKMARK_MODEL,"destination":destination,"uploads":["prompt"]
+        "provider":"open_ai","model":OPENAI_BOOKMARK_MODEL,"destination":destination,"uploads":uploads
     }]}).to_string()).unwrap();
     window_institution_policy_test::set_institutional_policy_fixture(Some(policy.as_os_str().to_owned()));
 }
@@ -1135,6 +1138,7 @@ pub(super) fn budget_cell_agent_fixture(state: &WindowState, workspace: &std::pa
 #[cfg(feature = "model-loopback-tests")]
 pub(super) fn budget_cell_agent_review(
     state: &WindowState, owner: HWND, old: &str, new: &str, accept: bool, before_apply: impl FnOnce(),
+    excel: bool,
 ) {
     use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
     use serde_json::{Value, json};
@@ -1147,14 +1151,33 @@ pub(super) fn budget_cell_agent_review(
     }]}).to_string();
     let (port, wire, server) = openai_server(reply.into_bytes(), false);
     OPENAI_WIRE.set(Some(port));
-    with_review_driver(owner, ProviderId::OpenAiResponses, Some(OPENAI_BOOKMARK_MODEL), None, None,
+    let launch = || with_review_driver(owner, ProviderId::OpenAiResponses, Some(OPENAI_BOOKMARK_MODEL), None, None,
         || {
-            menu(owner, MenuCommand::ModelSimpleCellText);
+            menu(owner, if excel { MenuCommand::ModelSimpleCellTextWithExcel } else { MenuCommand::ModelSimpleCellText });
             assert!(state.model_session.has_request(), "셀 교체 요청이 시작되지 않았습니다. {:?}",
                 state.preview.borrow().notice());
         });
+    if excel {
+        let scenario = pdf_driver::Scenario {
+            files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+            insufficient_status: None, needle: "14500000", label: "proof.xlsx", location: "현행!C2",
+            excluded: &["제목", "11000000"],
+        };
+        let (_, visited) = pdf_driver::with_background_search(|| pdf_driver::drive_reference(owner, scenario, || true, launch));
+        assert_eq!(visited, 3);
+    } else { launch(); }
     let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
-    let input = payload["input"].as_str().unwrap();
+    let input = if excel {
+        let content = payload["input"][0]["content"].as_array().unwrap();
+        assert_eq!(payload["input"][0]["role"], "user");
+        assert_eq!(content.len(), 2);
+        let data: Value = serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
+        let citations = data["citations"].as_array().unwrap();
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0]["location"], json!({"kind":"excel_cell","sheet":"현행","cell":"C2"}));
+        assert_eq!(citations[0]["excerpt"], "14500000");
+        content[0]["text"].as_str().unwrap()
+    } else { payload["input"].as_str().unwrap() };
     assert!(input.ends_with(&serde_json::to_string(old).unwrap()));
     assert!(!input.contains("장비비") && !input.contains(new));
     assert_eq!(payload["tool_choice"], json!({"type":"function","name":tool}));

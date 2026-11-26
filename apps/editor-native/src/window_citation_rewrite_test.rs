@@ -24,24 +24,30 @@ fn native_openai_excel_c2_citation_replaces_selected_budget_cell() {
     exercise_citation_rewrite::<true, true>();
 }
 
+pub(in crate::window) fn with_citation_desktop(exercise: impl FnOnce()) {
+    use windows::Win32::Foundation::HANDLE;
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    windows::core::link!("user32.dll" "system" fn OpenDesktopW(name: PCWSTR, flags: u32, inherit: i32, access: u32) -> HANDLE);
+    windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    struct Desktop(HANDLE);
+    impl Drop for Desktop {
+        fn drop(&mut self) { unsafe { let _ = CloseDesktop(self.0); } }
+    }
+    let name: Vec<_> = format!("Jueony-CitationRewrite-{}", std::process::id()).encode_utf16().chain([0]).collect();
+    // The reference dialog's CBT hook also needs DESKTOP_HOOKCONTROL.
+    let desktop = Desktop(unsafe { OpenDesktopW(PCWSTR(name.as_ptr()), 0, 0, 0x008f) });
+    assert!(!desktop.0.is_invalid());
+    assert!(unsafe { SetThreadDesktop(desktop.0) }.as_bool());
+    exercise();
+}
+
+pub(in crate::window) fn budget_cell_workbook() -> Vec<u8> { workbook_fixture::budget_cell_fixture() }
+
 fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
     use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, ReplaceCellText};
 
-    on_test_desktop("CitationRewrite", |_| {
+    on_test_desktop("CitationRewrite", |_| with_citation_desktop(|| {
         let excel = EXCEL;
-        use windows::Win32::Foundation::HANDLE;
-        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-        windows::core::link!("user32.dll" "system" fn OpenDesktopW(name: PCWSTR, flags: u32, inherit: i32, access: u32) -> HANDLE);
-        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
-        struct Desktop(HANDLE);
-        impl Drop for Desktop {
-            fn drop(&mut self) { unsafe { let _ = CloseDesktop(self.0); } }
-        }
-        let name: Vec<_> = format!("Jueony-CitationRewrite-{}", std::process::id()).encode_utf16().chain([0]).collect();
-        // The reference dialog's CBT hook also needs DESKTOP_HOOKCONTROL.
-        let desktop = Desktop(unsafe { OpenDesktopW(PCWSTR(name.as_ptr()), 0, 0, 0x008f) });
-        assert!(!desktop.0.is_invalid());
-        assert!(unsafe { SetThreadDesktop(desktop.0) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -305,5 +311,5 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
             }
             std::fs::remove_file(reference).unwrap();
         }
-    });
+    }));
 }

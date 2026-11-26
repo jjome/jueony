@@ -327,9 +327,29 @@ impl EngineDocument {
         let shape = resources.para_shapes.iter().position(|entry| entry == &desired)
             .unwrap_or(resources.para_shapes.len());
         let replacement = u16::try_from(shape).map_err(|_| unsupported)?;
-        if shape == resources.para_shapes.len() { resources.para_shapes.push(desired); }
-        resources.styles[usize::from(id)].para_shape_id = replacement;
-        resources.styles[usize::from(id)].raw_data = None;
+        if shape == resources.para_shapes.len() {
+            let mut desired = desired;
+            if format == crate::DocumentFormat::Hwp {
+                use ::rhwp::serializer::doc_info::serialize_para_shape;
+                // HWP reloads the canonical alignment bits and retains the
+                // exact serialized bytes of this newly created record.
+                let raw = serialize_para_shape(&desired);
+                let attr = u32::from_le_bytes(raw[..4].try_into().map_err(|_| failed)?);
+                if (attr ^ desired.attr1) & !(0x07 << 2) != 0 {
+                    return Err(unsupported);
+                }
+                desired.attr1 = attr;
+                desired.raw_data = Some(raw);
+            }
+            resources.para_shapes.push(desired);
+        }
+        let target_style = &mut resources.styles[usize::from(id)];
+        target_style.para_shape_id = replacement;
+        target_style.raw_data = if format == crate::DocumentFormat::Hwp {
+            Some(::rhwp::serializer::doc_info::serialize_style(target_style))
+        } else {
+            None
+        };
         resources.raw_stream_dirty = true;
         let Control::Header(header) = &mut predicted.paragraphs[address.anchor.paragraph].controls[address.control] else {
             return Err(unsupported);

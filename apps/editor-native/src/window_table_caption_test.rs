@@ -3164,3 +3164,111 @@ fn rewrite_object_stories_section_from(fixture: &[u8], rewrite: impl FnOnce(Stri
     assert!(rewrite.is_none());
     output.finish().unwrap().into_inner()
 }
+
+#[test]
+fn same_workspace_dirty_tabs_restore_only_their_own_text_box_selection() {
+    on_caption_desktop("same_workspace_dirty_tabs_restore_only_their_own_text_box_selection", || {
+        use jueony_editor_native::{DraftRecovery, workspaces::{WorkspaceCommand, WorkspaceStore}};
+        use std::time::{Duration, Instant};
+
+        for (format, ext, _) in text_box_fixtures() {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "같은 복구 업무" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let location = profile.scope_recovery().unwrap();
+            let directory = location.ensure().unwrap();
+            let store = DraftRecovery::open(&directory).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.start_recovery_timer(hwnd, location);
+            let mut encoder = jueony_editor_native::open();
+            let paths = ["first", "second"].map(|name| scratch.path().join(format!("{name}.{ext}")));
+            let sources = [twin_text_box_fixture(), rotate_second_draft_text_box()].map(|fixture| {
+                let version = encoder.open_document(&fixture).unwrap();
+                encoder.encode_document(version, format).unwrap()
+            });
+            for (path, bytes) in paths.iter().zip(&sources) { std::fs::write(path, bytes).unwrap(); }
+
+            state.open_document_path(hwnd, paths[0].clone());
+            let first_tab = state.active_document_tab().unwrap();
+            state.preview.borrow_mut().replace_all_search_matches("지", "첫 탭 전용 본문");
+            let first_box = state.preview.borrow().page().unwrap().text_boxes[1];
+            let owner = select_text_box_item(&window, first_box);
+            assert_eq!(crate::window::window_footnote_test::drive_edited_story_selection(
+                &window, DRAFT_BOX_TEXT, (3, 0), || {
+                    assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+                }), (3, 0));
+
+            assert!(state.create_document_tab(hwnd, Some(paths[1].clone())));
+            let second_tab = state.active_document_tab().unwrap();
+            assert_ne!(first_tab, second_tab);
+            state.preview.borrow_mut().replace_all_search_matches("지", "둘째 탭 전용 본문");
+            let second_box = state.preview.borrow().page().unwrap().text_boxes[0];
+            assert_ne!(select_text_box_item(&window, second_box), owner);
+
+            // Let the actual timer publish the parked first tab and the active second tab.
+            let deadline = Instant::now() + Duration::from_secs(12);
+            let (first, second) = loop {
+                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
+                let mut found = [None, None];
+                for id in store.drafts().unwrap() {
+                    let draft = store.read(&id).unwrap().unwrap();
+                    let Some(metadata) = draft.metadata() else { continue };
+                    assert_eq!(metadata.workspace_id, Some(workspace.get()));
+                    for (index, path) in paths.iter().enumerate() {
+                        if metadata.display_name == path.file_name().unwrap().to_string_lossy()
+                            && (index == 1 || draft.text_box_selection().is_some())
+                        {
+                            found[index] = Some(id.clone());
+                        }
+                    }
+                }
+                if let [Some(first), Some(second)] = found {
+                    break (store.read(&first).unwrap().unwrap(), store.read(&second).unwrap().unwrap());
+                }
+                assert!(Instant::now() < deadline, "both tab drafts must publish");
+                std::thread::sleep(Duration::from_millis(25));
+            };
+            assert_eq!(first.text_box_selection().unwrap().owner(), owner);
+            assert!(second.text_box_selection().is_none());
+            assert!(first.has_verified_integrity_envelope() && second.has_verified_integrity_envelope());
+            for (draft, own, foreign) in [
+                (&first, "첫 탭 전용 본문", "둘째 탭 전용 본문"),
+                (&second, "둘째 탭 전용 본문", "첫 탭 전용 본문"),
+            ] {
+                let recovered = draft.restore(&mut encoder).unwrap();
+                assert_eq!(encoder.find_body_text(recovered, own).unwrap().ranges.len(), 1);
+                assert!(encoder.find_body_text(recovered, foreign).unwrap().ranges.is_empty());
+            }
+
+            state.preview.borrow_mut().restore_untitled(&second).unwrap();
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), Some(first_tab));
+            state.preview.borrow_mut().restore_untitled(&first).unwrap();
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().owner(), owner);
+            assert_eq!(textbox_p_range(&window, None, false), (3, 0));
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), Some(second_tab));
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            for (path, bytes) in paths.iter().zip(&sources) {
+                assert_eq!(std::fs::read(path).unwrap(), *bytes);
+            }
+            drop(window);
+            clear_g091_tab_quit();
+        }
+    });
+}
+
+fn clear_g091_tab_quit() {
+    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+    let mut message = MSG::default();
+    unsafe { while PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() {} }
+}

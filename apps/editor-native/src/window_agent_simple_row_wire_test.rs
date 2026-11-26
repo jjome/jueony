@@ -302,10 +302,15 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
     if append_title {
         let (format, ext) = cases.first().map(|&(_, format, ext)| (format, ext)).unwrap();
         cases.insert(2, ("revision", format, ext));
+        cases.push(("apply-expanded", format, ext));
     }
     for (case, format, ext) in cases {
+        let expanded = case == "apply-expanded";
+        let selected_row = if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if grid_protected {
+        let original = if expanded {
+            expanded_title_fixture(&mut editor, format, heading)
+        } else if grid_protected {
             let bytes = if reverse { reverse_hwpx.clone() } else { editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap() };
             let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
                 else { fixture::set_first_grid_flag(&bytes, "tbl", "lock") };
@@ -537,7 +542,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         if case == "tsf" {
             assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
         }
-        let apply = matches!(case, "apply" | "readonly-late" | "identity");
+        let apply = matches!(case, "apply" | "apply-expanded" | "readonly-late" | "identity");
         let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf");
         REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
         assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
@@ -583,9 +588,10 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
             let expected = if insert_title {
-                assert!(old.contains("반복 제목 2행 · 본문 2행"));
+                assert!(old.contains(if expanded { "반복 제목 3행 · 본문 2행" } else { "반복 제목 2행 · 본문 2행" }));
                 assert!(proposed.contains("기존 제목과 본문 보존 · 원본 파일 유지"));
-                if append_title { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2800 HWPUNIT · 반복 제목 3행" }
+                if expanded { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2900 HWPUNIT · 반복 제목 4행" }
+                else if append_title { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2800 HWPUNIT · 반복 제목 3행" }
                 else { "맨 위에 빈 제목 행 삽입 · 2600 HWPUNIT · 반복 제목 3행" }
             } else if last_title {
                 assert!(old.contains("마지막 제목 행: 빈 셀 · 반복 제목 2행"));
@@ -605,33 +611,37 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 displayed_heights = Some((old, proposed));
             }
         }
-        if case == "apply" && (first_title || at_end_of_titles) {
+        if matches!(case, "apply" | "apply-expanded") && (first_title || at_end_of_titles) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(initial, 0..1).unwrap();
             let table = editor.tables(initial, fixture::BODY).unwrap()[0];
-            let output = scratch.path().join(format!("title-remaining.{ext}"));
+            let output = scratch.path().join(format!("title-remaining-{case}.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
             let layout = editor.page_layout(saved, 0..1).unwrap();
             assert_eq!(layout.total_pages, 1);
             assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination {
-                header_rows: if insert_title { 3 } else { 1 }, ..heading
+                header_rows: if expanded { 4 } else if insert_title { 3 } else { 1 }, ..heading
             }));
             assert!(layout.pages[0].merged_cells.is_empty());
-            assert_eq!(layout.pages[0].table_cells.len(), if insert_title { 10 } else { 6 });
+            assert_eq!(layout.pages[0].table_cells.len(), if expanded { 18 } else if insert_title { 10 } else { 6 });
+            let columns = if expanded { 3 } else { 2 };
             if insert_title {
                 let units = |height: f64| (height * 75.0).round() as u32;
                 let heights: Vec<_> = layout.pages[0].table_cells.iter().filter(|cell| cell.column == 0)
                     .map(|cell| units(cell.bounds.height)).collect();
-                assert_eq!(heights, if append_title { [2600, 2700, 2800, 2800, 2900] } else { [2600, 2600, 2700, 2800, 2900] });
-                for column in 0..2 {
+                let expected: &[u32] = if expanded { &[2600, 2700, 2800, 2900, 2900, 3000] }
+                    else if append_title { &[2600, 2700, 2800, 2800, 2900] }
+                    else { &[2600, 2600, 2700, 2800, 2900] };
+                assert_eq!(heights, expected);
+                for column in 0..columns {
                     let cell = jueony_editor_native::CellParagraph { table, row: selected_row, column, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(saved, cell), Ok(""));
                 }
             }
-            for row in 0..if insert_title { 4 } else { 3 } {
-                for column in 0..2 {
+            for row in 0..if expanded { 5 } else if insert_title { 4 } else { 3 } {
+                for column in 0..columns {
                     let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
                     let (before_row, after_row) = if insert_title { (row, row + u16::from(row >= selected_row)) } else if last_title && row == 0 { (0, 0) } else { (row + 1, row) };
                     assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: after_row, ..cell }),
@@ -659,7 +669,20 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let undone = stamp();
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), undone);
-            if insert_title {
+            if expanded {
+                menu(owner, MenuCommand::Redo);
+                assert_eq!(stamp().revision, undone.revision + 1);
+                assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
+                let redone = stamp();
+                menu(owner, MenuCommand::Redo);
+                assert_eq!(stamp(), redone);
+                let output = scratch.path().join(format!("title-redone.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved_again = editor.open_file(output).unwrap();
+                assert_eq!(editor.page_layout(saved_again, 0..1).unwrap(), layout);
+                assert_eq!(editor.table_pagination(saved_again, table), Ok(TablePagination { header_rows: 4, ..heading }));
+                println!("{ext}: 5×3 title insertion, same-format reopen, single Undo and Redo verified");
+            } else if insert_title {
                 println!("{ext}: three repeated title rows, all eight surviving cells and single Undo verified");
             } else {
                 println!("{ext}: two title rows became one; all six surviving cells and single Undo verified");
@@ -818,4 +841,43 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         if repeated { println!("{ext}/{case}: passed"); }
     }
     FIXTURE.take();
+}
+
+fn expanded_title_fixture(
+    editor: &mut jueony_editor_native::Jueony,
+    format: DocumentFormat,
+    heading: jueony_editor_native::TablePagination,
+) -> Vec<u8> {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let created = editor.insert_table_with_width(blank, at, 5, 3, PageLength(18000)).unwrap();
+    let mut version = created.version;
+    for (row, height) in [2600, 2700, 2800, 2900, 3000].into_iter().enumerate() {
+        let row = row as u16;
+        let cell = CellParagraph { table: created.table, row, column: 0, paragraph: 0 };
+        let (width, _) = editor.table_cell_size(version, cell).unwrap();
+        version = editor.set_table_cell_size(version, cell, (width, PageLength(height))).unwrap();
+        for column in 0..3 {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version,
+                range: CellTextRange { paragraph: CellParagraph { column, ..cell }, bytes: 0..0 },
+                replacement: &format!("검수{row}{column}"),
+            }).unwrap().version;
+        }
+    }
+    version = editor.set_table_pagination(version, created.table, jueony_editor_native::TablePagination {
+        header_rows: 3, ..heading
+    }).unwrap();
+    let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let exact = crate::window::window_table_cell_size::tests::rewrite_table_fixture(&bytes, |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+        let height = table.children().find(|node| node.tag_name().name() == "sz").unwrap()
+            .attribute_node("height").unwrap().range_value();
+        xml.replace_range(height, "14000");
+        xml
+    });
+    let version = editor.open_document(&exact).unwrap();
+    editor.encode_document(version, format).unwrap()
 }

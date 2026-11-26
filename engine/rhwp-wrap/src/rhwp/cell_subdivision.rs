@@ -266,7 +266,7 @@ impl HwpSubdivisionProof {
         {
             return Err(UnsupportedContent);
         }
-        if (inserted.0 > 0 && inserted.1 > 0) || inserted.0 == 3 || inserted.1 == 3 {
+        if (inserted.0 > 0 && inserted.1 > 0) || inserted.0 >= 3 || inserted.1 >= 3 {
             let [original] = self.layout.target_cells.as_slice() else { return Err(UnsupportedContent) };
             if !grid_covers(*original, &actual.target_cells, usize::from(inserted.0) + 1, usize::from(inserted.1) + 1) {
                 return Err(UnsupportedContent);

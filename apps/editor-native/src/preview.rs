@@ -645,7 +645,7 @@ impl Preview {
 
     pub(crate) fn current_page_number_placement(
         &self,
-    ) -> Result<(DocumentVersion, TextPosition, Option<rhwp_wrap::PageNumberPlacement>), DocumentError> {
+    ) -> Result<(DocumentVersion, TextPosition, Option<jueony_editor_native::PageNumberPlacement>), DocumentError> {
         let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::Unsupported)?;
         self.editor.check_document_edit_policy(version)?;
         let current = self.editor.page_number_placement(version)?;
@@ -656,8 +656,8 @@ impl Preview {
     }
 
     pub(crate) fn apply_page_number_placement(&mut self,
-        expected: (DocumentVersion, TextPosition, Option<rhwp_wrap::PageNumberPlacement>),
-        location: rhwp_wrap::PageNumberLocation,
+        expected: (DocumentVersion, TextPosition, Option<jueony_editor_native::PageNumberPlacement>),
+        location: jueony_editor_native::PageNumberLocation,
     ) -> Result<(), DocumentError> {
         if self.current_page_number_placement()? != expected {
             return Err(DocumentError::StaleVersion);

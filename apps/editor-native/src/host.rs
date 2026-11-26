@@ -2001,14 +2001,14 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn page_number_placement(&self, version: DocumentVersion)
-        -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
+        -> Result<Option<crate::PageNumberPlacement>, DocumentError>
     {
         self.editing.page_number_placement(self.current_document(version)?)
     }
 
     #[cfg(windows)]
     pub(crate) fn set_page_number_placement(&mut self, version: DocumentVersion, anchor: Paragraph,
-        previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+        previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_page_number_placement(document, version, anchor, previous, position)

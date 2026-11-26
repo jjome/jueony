@@ -2194,14 +2194,14 @@ impl<E: DocumentEngine> Editing<E> {
 
     #[cfg(windows)]
     pub(crate) fn page_number_placement(&self, document: &EngineDocument<E>)
-        -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
+        -> Result<Option<crate::PageNumberPlacement>, DocumentError>
     {
         self.engine.page_number_placement(&document.document)
     }
 
     #[cfg(windows)]
     pub(crate) fn set_page_number_placement(&self, document: &mut EngineDocument<E>, version: DocumentVersion,
-        anchor: Paragraph, previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+        anchor: Paragraph, previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version { return Err(DocumentError::StaleVersion); }
         self.record_optional_change(document, |engine, document| {

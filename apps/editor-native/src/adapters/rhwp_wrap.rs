@@ -1207,14 +1207,28 @@ impl DocumentEngine for RhwpWrap {
         Ok((inserted.inserted_column, dimensions))
     }
 
-    fn page_number_placement(&self, document: &Document) -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError> {
-        document.page_number_placement().map_err(edit_error)
+    fn page_number_placement(&self, document: &Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {
+        document.page_number_placement().map(|placement| placement.map(|value| crate::PageNumberPlacement {
+            owner: app_paragraph(value.owner),
+            location: match value.location {
+                rhwp_wrap::PageNumberLocation::TopCenter => crate::PageNumberLocation::TopCenter,
+                rhwp_wrap::PageNumberLocation::BottomCenter => crate::PageNumberLocation::BottomCenter,
+            },
+        })).map_err(edit_error)
     }
 
     fn set_page_number_placement(&self, document: &mut Document, anchor: Paragraph,
-        previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+        previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<bool, DocumentError> {
-        document.set_page_number_placement(body_paragraph(anchor), previous, position).map_err(edit_error)
+        let location = |location| match location {
+            crate::PageNumberLocation::TopCenter => rhwp_wrap::PageNumberLocation::TopCenter,
+            crate::PageNumberLocation::BottomCenter => rhwp_wrap::PageNumberLocation::BottomCenter,
+        };
+        let previous = previous.map(|value| rhwp_wrap::PageNumberPlacement {
+            owner: body_paragraph(value.owner),
+            location: location(value.location),
+        });
+        document.set_page_number_placement(body_paragraph(anchor), previous, location(position)).map_err(edit_error)
     }
 
     fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {

@@ -25,6 +25,20 @@ pub struct ParagraphStyleBasics {
     pub alignment: &'static str,
 }
 
+/// Supported positions for centered decimal page numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageNumberLocation {
+    TopCenter = 2,
+    BottomCenter = 5,
+}
+
+/// The owning body paragraph and current location of a page number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageNumberPlacement {
+    pub owner: Paragraph,
+    pub location: PageNumberLocation,
+}
+
 use std::ops::Range;
 
 /// A character style applies to text in one body paragraph or one nested-cell paragraph.

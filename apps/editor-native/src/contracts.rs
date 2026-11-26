@@ -1131,12 +1131,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn page_number_placement(&self, _: &Self::Document) -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError> {
+    fn page_number_placement(&self, _: &Self::Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
     fn set_page_number_placement(&self, _: &mut Self::Document, _: Paragraph,
-        _: Option<rhwp_wrap::PageNumberPlacement>, _: rhwp_wrap::PageNumberLocation,
+        _: Option<crate::PageNumberPlacement>, _: crate::PageNumberLocation,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -1,5 +1,5 @@
 use super::{HWND, WindowState};
-use rhwp_wrap::PageNumberLocation::{BottomCenter, TopCenter};
+use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
 
 impl WindowState {
     pub(super) fn change_page_number_placement(&self, hwnd: HWND) {
@@ -45,7 +45,7 @@ mod tests {
     use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
     use crate::window::{MenuCommand, Window, window_tabs_test::{drive_single_line_dialog, on_test_desktop}};
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
-    use rhwp_wrap::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageRange, TextRange};
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange};
     use std::{cell::RefCell, path::{Path, PathBuf}};
     use windows::Win32::Foundation::{HANDLE, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -106,7 +106,7 @@ mod tests {
             replacement: "쪽 번호와 별도인 원문" }).unwrap();
         if numbered {
             let mut hwp = rhwp_wrap::open_document(&seed.encode(DocumentFormat::Hwp).unwrap()).unwrap();
-            assert!(hwp.set_page_number_placement(FIRST, None, TopCenter).unwrap());
+            assert!(hwp.set_page_number_placement(FIRST, None, rhwp_wrap::PageNumberLocation::TopCenter).unwrap());
             return hwp.encode(format).unwrap();
         }
         seed.encode(format).unwrap()
@@ -178,10 +178,12 @@ mod tests {
                             if label == "redo" { command(hwnd, MenuCommand::Redo); }
                             let output = scratch.path().join(format!("{numbered}-{label}.{ext}"));
                             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                            let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
-                            assert_eq!(reopened.page_number_placement().unwrap().map(|placement| placement.location), location);
-                            assert_eq!(reopened.paragraph_text(FIRST), Ok("쪽 번호와 별도인 원문"));
-                            let layout = reopened.layout(PageRange(0..1)).unwrap();
+                            let mut reopened = jueony_editor_native::open();
+                            let version = reopened.open_file(output).unwrap();
+                            assert_eq!(reopened.page_number_placement(version).unwrap().map(|placement| placement.location), location);
+                            assert_eq!(reopened.paragraph(version, jueony_editor_native::Paragraph { section: 0, index: 0 }).unwrap(),
+                                "쪽 번호와 별도인 원문");
+                            let layout = reopened.page_layout(version, 0..1).unwrap();
                             let page = &layout.pages[0];
                             let number = page.text.iter().find(|run| run.text == "- 1 -");
                             match location {

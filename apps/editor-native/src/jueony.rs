@@ -2391,14 +2391,14 @@ impl Jueony {
 
     #[cfg(windows)]
     pub fn page_number_placement(&self, version: DocumentVersion)
-        -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
+        -> Result<Option<crate::PageNumberPlacement>, DocumentError>
     {
         self.host.page_number_placement(version)
     }
 
     #[cfg(windows)]
     pub fn set_page_number_placement(&mut self, version: DocumentVersion, anchor: Paragraph,
-        previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+        previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_page_number_placement(version, anchor, previous, position)
     }

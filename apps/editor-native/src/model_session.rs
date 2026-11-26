@@ -15,6 +15,17 @@ pub(crate) struct ModelSession {
     request: RefCell<Option<PendingRequest>>,
     last_candidate_summary: RefCell<Option<(usize, CandidateRunSummary)>>,
     review: RefCell<Option<PendingReview>>,
+    pub(super) read_range_receipt: RefCell<Option<ReadRangeReceipt>>,
+}
+
+/// The last committed 1836 edit in this window. Cancellation only revokes pending reviews.
+pub(crate) struct ReadRangeReceipt {
+    pub(crate) review_id: usize,
+    pub(crate) original: jueony_editor_native::DocumentVersion,
+    pub(crate) applied: jueony_editor_native::DocumentVersion,
+    pub(crate) range: jueony_editor_native::TextRange,
+    pub(crate) before: String,
+    pub(crate) after: String,
 }
 
 struct PendingRequest {

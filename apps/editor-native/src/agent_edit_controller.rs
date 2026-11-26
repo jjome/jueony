@@ -4,7 +4,7 @@ use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, ReplacePrimaryCall, ReplacePrimaryTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
-use crate::model_session::{ModelSession, PendingDocumentEdit};
+use crate::model_session::{ModelSession, PendingDocumentEdit, ReadRangeReceipt};
 use crate::preview::Preview;
 
 #[cfg(test)]
@@ -633,7 +633,23 @@ impl ModelSession {
                 if review.rewrite_scope().is_some() && next_style_scope().ok() != review.rewrite_scope() {
                     Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
                 } else {
-                    preview.apply_agent_tool_review(review).map_err(|error| error.to_string())
+                    let approved = review.confirmed_read_range_edit().map(|edit| {
+                        (edit.range.clone(), edit.before.to_owned(), edit.after.to_owned())
+                    });
+                    preview.apply_agent_tool_review(review).map_err(|error| error.to_string()).map(|changed| {
+                        if let Some((range, before_text, replacement)) = approved.filter(|_| changed) {
+                            let applied = preview.document_version();
+                            if let Some(applied_text) = preview.applied_read_range_text(&range, replacement.len())
+                                .filter(|text| *text == replacement.as_str())
+                            {
+                                self.read_range_receipt.replace(Some(ReadRangeReceipt {
+                                    review_id: id, original: before, applied, range,
+                                    before: before_text, after: applied_text.to_owned(),
+                                }));
+                            }
+                        }
+                        changed
+                    })
                 }
             }
             PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),

@@ -1444,7 +1444,15 @@ impl WindowState {
                 if matches!(changed, ReviewApplication::ChangedWithHistoryError) {
                     self.set_notice(hwnd, "AI 제안을 적용했지만 업무 문서 이력을 기록하지 못했습니다.");
                 } else if visible {
-                    self.set_notice(hwnd, "AI 제안을 본문에 적용했습니다.");
+                    let notice = self.model_session.read_range_receipt.borrow()
+                        .as_ref().filter(|receipt| receipt.review_id == id).map(|receipt| {
+                        format!("AI 제안 적용 완료 · 구역 {} 문단 {} · 원본 UTF-8 {}..{} · {}→{}자 · 리비전 {}→{}",
+                            receipt.range.paragraph.section + 1, receipt.range.paragraph.index + 1,
+                            receipt.range.bytes.start, receipt.range.bytes.end,
+                            receipt.before.chars().count(), receipt.after.chars().count(),
+                            receipt.original.revision, receipt.applied.revision)
+                    });
+                    self.set_notice(hwnd, notice.as_deref().unwrap_or("AI 제안을 본문에 적용했습니다."));
                 } else {
                     invalidate(hwnd);
                 }

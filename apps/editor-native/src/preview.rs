@@ -5119,6 +5119,11 @@ impl Preview {
         self.apply_agent_tool_review_with(review, validate_page)
     }
 
+    pub(crate) fn applied_read_range_text(&self, original: &TextRange, replacement_len: usize) -> Option<&str> {
+        let end = original.bytes.start.checked_add(replacement_len)?;
+        self.editor.paragraph(self.version, original.paragraph).ok()?.get(original.bytes.start..end)
+    }
+
     pub(crate) fn capture_agent_history(&self, profile: Option<&Path>)
         -> Result<Option<jueony_editor_native::document_history::ApprovedEditHistory>, String> {
         let Some(profile) = profile else { return Ok(None); };

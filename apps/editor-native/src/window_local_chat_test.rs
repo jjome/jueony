@@ -141,6 +141,27 @@ fn n031_one_approved_read_displays_the_current_selection_once() {
     });
 }
 
+thread_local! {
+    static STOP_ANSWER: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+fn answer_stop_dialog(owner: HWND, button: usize, invoke: impl FnOnce()) {
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(dialog) = owned_popup(owner) else { return };
+        let Some(button) = STOP_ANSWER.take() else { return };
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
+        }
+    }
+    STOP_ANSWER.set(Some(button));
+    let timer = unsafe { SetTimer(Some(owner), 148, 20, Some(drive)) };
+    assert_ne!(timer, 0);
+    invoke();
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    assert!(STOP_ANSWER.take().is_none());
+}
+
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn n030_read_range_edit_requires_separate_transmission_and_application() {
@@ -200,7 +221,7 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = editor.encode_document(doc, format).unwrap();
             for case in ["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
-                "late-chat", "late-tab", "late-policy", "late-source", "success"] {
+                "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success"] {
                 let path = directory.join(format!("{case}.{extension}"));
                 fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -286,7 +307,7 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                     let queued = unsafe {
                         PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                     }.as_bool();
-                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source"));
+                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source" | "stop-before" | "stop-after"));
                     if case == "late-chat" {
                         store.refresh().unwrap();
                         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: other }).unwrap();
@@ -296,7 +317,42 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                         super::window_institution_policy_test::set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
                     }
                     if case == "late-source" { fs::write(&path, b"synthetic external change").unwrap(); }
+                    if case == "stop-before" {
+                        answer_stop_dialog(owner, IDYES.0 as usize, || menu(owner, MenuCommand::ModelEditReadParagraph));
+                    }
+                    if matches!(case, "stop-before" | "stop-after") {
+                        assert!(!state.model_session.read_range_receipt.borrow().as_ref()
+                            .is_some_and(|receipt| receipt.review_id == message.wParam.0));
+                    }
                     if queued { unsafe { let _ = DispatchMessageW(&message); } }
+                    if matches!(case, "stop-before" | "stop-after") {
+                        if case == "stop-after" {
+                            assert!(state.preview.borrow().notice().is_some_and(|notice| {
+                                notice.contains("구역 2 문단 1") && notice.contains("UTF-8 3..7")
+                            }));
+                            answer_stop_dialog(owner, IDCANCEL.0 as usize, || unsafe {
+                                let _ = SendMessageW(owner, WM_CLOSE, None, None);
+                            });
+                        }
+                        unsafe {
+                            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                            let _ = DispatchMessageW(&message);
+                        }
+                        menu(owner, MenuCommand::ModelEditReadParagraph);
+                        let receipt = state.model_session.read_range_receipt.borrow();
+                        let receipt = receipt.as_ref().filter(|receipt| receipt.review_id == message.wParam.0);
+                        if case == "stop-after" {
+                            let receipt = receipt.unwrap();
+                            assert_eq!(receipt.original, version);
+                            assert_eq!(receipt.applied, state.preview.borrow().document_version());
+                            assert_eq!(receipt.applied.revision, version.revision + 1);
+                            assert_eq!(receipt.range.paragraph, paragraph);
+                            assert_eq!(receipt.range.bytes, "가".len().."가🧩".len());
+                            assert_eq!((&*receipt.before, &*receipt.after), ("🧩", "🧪"));
+                        } else {
+                            assert!(receipt.is_none());
+                        }
+                    }
                     if case == "late-chat" {
                         store.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
                     }
@@ -316,6 +372,10 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(text(), BEFORE);
                     state.preview.borrow_mut().save_file().unwrap();
+                } else if case == "stop-after" {
+                    assert_eq!(text(), AFTER);
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(text(), BEFORE);
                 } else {
                     assert_eq!(text(), BEFORE);
                     assert_eq!(state.preview.borrow().document_version(), version);
@@ -327,7 +387,11 @@ fn n030_read_range_edit_requires_separate_transmission_and_application() {
                 assert!(state.read_paragraph_proof.borrow().is_none());
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
-                state.close_active_tab(owner);
+                if case == "stop-after" {
+                    answer_stop_dialog(owner, IDNO.0 as usize, || state.close_active_tab(owner));
+                } else {
+                    state.close_active_tab(owner);
+                }
                 eprintln!("{format:?}/{case}: read proof and separate edit approvals verified");
             }
         }

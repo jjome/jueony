@@ -775,6 +775,14 @@ impl WindowAgentReview {
         self.port.confirm(&self.round)
     }
 
+    pub(crate) fn confirmed_read_range_edit(&self) -> Option<AgentEditPreview<'_>> {
+        self.read_range_guard.as_ref()?;
+        let ToolRoundState::Confirmed(approval) = self.port.state(&self.round).ok()? else { return None; };
+        let mut edits = approval.0.previews();
+        if edits.len() != 1 { return None; }
+        edits.next()
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.port.cancel();
     }

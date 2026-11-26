@@ -3,9 +3,10 @@ use crate::{file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE
 use jueony_editor_native::{DocumentFormat, DraftRecovery};
 use std::{collections::VecDeque, fs};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ES_PASSWORD, EnumThreadWindows, GetClassNameW, GetDlgItem, GetWindow, GetWindowLongPtrW,
+    ES_PASSWORD, EnumChildWindows, EnumThreadWindows, GetClassNameW, GetDlgCtrlID, GetDlgItem,
+    GetWindow, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    GW_CHILD, GW_HWNDNEXT, GW_OWNER, GWL_STYLE, IDCANCEL, IDOK, SetDlgItemTextW,
+    GW_OWNER, GWL_STYLE, IDCANCEL, IDOK, IsWindowVisible, SetDlgItemTextW,
 };
 use zeroize::Zeroizing;
 
@@ -36,7 +37,12 @@ struct ModalObservation {
     owned: bool,
     class: bool,
     title: bool,
-    expected_control: bool,
+    password_id_present: bool,
+    password_edit: bool,
+    direct_response_id: bool,
+    buttons: usize,
+    expected_button: bool,
+    static_controls: usize,
     expected_content: bool,
 }
 
@@ -44,6 +50,7 @@ struct ModalProbe<'a> {
     owner: HWND,
     step: &'a Step,
     dialog: Option<HWND>,
+    response_control: Option<HWND>,
     observation: ModalObservation,
 }
 
@@ -71,13 +78,38 @@ fn has_class(hwnd: HWND, expected: &str) -> bool {
     class[..length].iter().copied().eq(expected.encode_utf16())
 }
 
+struct MessageControls<'a> {
+    expected: &'a str,
+    button_id: i32,
+    button: Option<HWND>,
+    buttons: usize,
+    static_controls: usize,
+    content_matches: bool,
+}
+
+unsafe extern "system" fn probe_message_child(control: HWND, context: LPARAM) -> windows::core::BOOL {
+    let probe = unsafe { &mut *(context.0 as *mut MessageControls<'_>) };
+    if has_class(control, "Button") {
+        probe.buttons += 1;
+        if unsafe { GetDlgCtrlID(control) } == probe.button_id {
+            probe.button = Some(control);
+        }
+    } else if has_class(control, "Static") {
+        probe.static_controls += 1;
+        probe.content_matches |= control_text(control).replace('\r', "").contains(probe.expected);
+    }
+    true.into()
+}
+
 unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows::core::BOOL {
     let probe = unsafe { &mut *(context.0 as *mut ModalProbe<'_>) };
     if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) {
         return true.into();
     }
     probe.observation.owned = true;
-    if !has_class(dialog, "#32770") { return true.into(); }
+    if !has_class(dialog, "#32770") || !unsafe { IsWindowVisible(dialog) }.as_bool() {
+        return true.into();
+    }
     probe.observation.class = true;
     let title = match probe.step {
         Step::Password(_) => "보호 문서 정보",
@@ -86,29 +118,32 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     if control_text(dialog) != title { return true.into(); }
     probe.observation.title = true;
     let password = unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.ok();
+    probe.observation.password_id_present = password.is_some();
+    probe.observation.password_edit = password.is_some_and(|field| has_class(field, "Edit"));
     match probe.step {
         Step::Password(_) => {
-            let Some(field) = password else { return true.into() };
-            if !has_class(field, "Edit") { return true.into(); }
-            probe.observation.expected_control = true;
+            if !probe.observation.password_edit { return true.into(); }
+            probe.observation.expected_content = true;
         }
         Step::Message { expected, button, .. } => {
-            if password.is_some() || unsafe { GetDlgItem(Some(dialog), *button) }.is_err() {
-                return true.into();
+            // A MessageBox can legitimately reuse a numeric ID from a different template.
+            // Exclude the password dialog only when that ID actually belongs to its edit control.
+            if probe.observation.password_edit { return true.into(); }
+            probe.observation.direct_response_id = unsafe { GetDlgItem(Some(dialog), *button) }.is_ok();
+            let mut controls = MessageControls {
+                expected, button_id: *button, button: None, buttons: 0,
+                static_controls: 0, content_matches: false,
+            };
+            unsafe {
+                let _ = EnumChildWindows(Some(dialog), Some(probe_message_child), LPARAM((&raw mut controls) as isize));
             }
-            probe.observation.expected_control = true;
-            let mut child = unsafe { GetWindow(dialog, GW_CHILD) };
-            let mut matched = false;
-            while let Ok(control) = child {
-                if has_class(control, "Static") {
-                    matched |= control_text(control).replace('\r', "").contains(*expected);
-                }
-                child = unsafe { GetWindow(control, GW_HWNDNEXT) };
-            }
-            if !matched { return true.into(); }
+            probe.observation.buttons = controls.buttons;
+            probe.observation.expected_button = controls.button.is_some();
+            probe.observation.static_controls = controls.static_controls;
+            probe.observation.expected_content = controls.content_matches;
+            probe.response_control = controls.button;
         }
     }
-    probe.observation.expected_content = true;
     probe.dialog = Some(dialog);
     false.into()
 }
@@ -122,13 +157,20 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
             std::process::exit(1);
         }
-        let mut probe = ModalProbe { owner, step, dialog: None, observation: ModalObservation::default() };
+        let mut probe = ModalProbe { owner, step, dialog: None, response_control: None, observation: ModalObservation::default() };
         unsafe {
             let thread = GetWindowThreadProcessId(owner, None);
             let _ = EnumThreadWindows(thread, Some(probe_modal), LPARAM((&raw mut probe) as isize));
         }
         driver.last = probe.observation;
         let dialog = probe.dialog?;
+        if matches!(step, Step::Message { .. })
+            && (!driver.last.expected_button || !driver.last.expected_content)
+        {
+            eprintln!("protected-open message-mismatch shell={} step={} observations={:?}",
+                DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
+            std::process::exit(1);
+        }
         eprintln!("protected-open modal-matched shell={} step={} observations={:?}",
             DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
         let button = match step {
@@ -161,10 +203,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             Step::Message { button, .. } => *button,
         };
         driver.steps.pop_front();
-        Some((dialog, button))
+        Some((dialog, button, probe.response_control))
     });
-    if let Some((dialog, button)) = response {
-        let control = unsafe { GetDlgItem(Some(dialog), button) }.ok();
+    if let Some((dialog, button, response_control)) = response {
+        let control = response_control.or_else(|| unsafe { GetDlgItem(Some(dialog), button) }.ok());
         unsafe {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button as usize)),
                 control.map(|control| LPARAM(control.0 as isize)));

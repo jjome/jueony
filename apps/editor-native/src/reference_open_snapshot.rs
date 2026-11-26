@@ -39,19 +39,19 @@ impl OpenReferenceSnapshot {
         relative: &FolderRelativePath, tab: u64, editor: &Jueony, version: DocumentVersion,
         opened_path: &std::path::Path,
     ) -> io::Result<Option<Self>> {
+        // A nonmatching name cannot be this tab. Skip disk and profile reads
+        // when testing other members of the user's explicit selection.
+        if opened_path.file_name().zip(relative.as_path().file_name())
+            .is_none_or(|(opened, selected)| !opened.eq_ignore_ascii_case(selected))
+        {
+            return Ok(None);
+        }
         let profile = store.directory().to_owned();
         check_scope(store, &profile, workspace, revision)?;
         let root = store.state().linked_folder(workspace, folder).ok_or_else(changed)?;
         let selected_path = root.directory().join(relative.as_path());
         let Some(ext) = relative.as_path().extension() else { return Ok(None) };
         if !ext.eq_ignore_ascii_case("hwp") && !ext.eq_ignore_ascii_case("hwpx") {
-            return Ok(None);
-        }
-        // Avoid reading an unrelated tab. The file binding is checked below if
-        // the names could refer to the same selected path.
-        if opened_path.file_name().zip(selected_path.file_name())
-            .is_none_or(|(opened, selected)| !opened.eq_ignore_ascii_case(selected))
-        {
             return Ok(None);
         }
         let (bytes, identity, _hold) = store.read_linked_original_held(workspace, folder, relative)

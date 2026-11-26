@@ -7,6 +7,8 @@ pub(super) mod worker;
 type Reader<'a> = dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
     -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError> + 'a;
 
+pub(super) const MAX_NATIVE_SOURCES: usize = 64;
+
 pub(super) struct NativeSources {
     index: ReferenceIndex,
     profile: PathBuf,
@@ -30,7 +32,7 @@ impl NativeSources {
         store: &WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId, paths: Vec<FolderRelativePath>,
     ) -> Result<Self, ReferenceError> {
         // Keep the same attachment bound even if some selected files are unavailable.
-        if paths.len() > 64 {
+        if paths.len() > MAX_NATIVE_SOURCES {
             return Err(ReferenceError::LimitReached);
         }
         let slots = paths.into_iter().map(|path| Source { path, digest: None, identity: None, reference: None }).collect();
@@ -130,6 +132,12 @@ impl NativeSources {
 
     pub(super) fn contains_file_identity(&self, identity: LinkedFileIdentity) -> bool {
         self.slots.iter().any(|source| source.identity == Some(identity))
+    }
+
+    pub(super) fn selection_position(&self, citation: &Citation) -> Result<usize, String> {
+        self.read(citation)?;
+        self.slots.iter().position(|source| source.reference == Some(citation.reference()))
+            .ok_or_else(|| ReferenceError::StaleCitation.to_string())
     }
 
     pub(super) fn read(&self, citation: &Citation) -> Result<(&str, &str), String> {

@@ -1394,98 +1394,127 @@ fn native_local_linked_open_reference_sends_only_the_approved_dirty_revision() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn native_local_open_reference_pair_keeps_selected_source_through_approval() {
-    on_test_desktop("LocalOpenReferencePair", |_| {
-        use serde_json::{Value, json};
+    on_test_desktop("LocalOpenReferencePair", |_| exercise_local_open_reference_set(false));
+}
 
-        let scratch = tempfile::tempdir().unwrap();
-        let linked = scratch.path().join("linked");
-        std::fs::create_dir(&linked).unwrap();
-        let live_path = linked.join("a-open.hwp");
-        let closed_path = linked.join("b-closed.hwpx");
-        let seed = |path: &std::path::Path, format, text| {
-            let mut editor = jueony_editor_native::open();
-            let blank = editor.create_document().unwrap();
-            let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-            let doc = editor.paste_body(blank, at, at, text).unwrap().version;
-            let bytes = editor.encode_document(doc, format).unwrap();
-            std::fs::write(path, &bytes).unwrap();
-            bytes
-        };
-        let live_bytes = seed(&live_path, DocumentFormat::Hwp, "SAVED-101 NEIGHBOR");
-        let closed_bytes = seed(&closed_path, DocumentFormat::Hwpx, "ARCHIVE COMMON");
-        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
-        let WorkspaceChange::WorkspaceCreated(workspace) =
-            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 두 참고 자료" }).unwrap()
-        else { panic!("workspace") };
-        store.attach_folder(workspace, &linked).unwrap();
-        let (sent, _) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
-        let window = Window::create().unwrap();
-        let owner = window.hwnd;
-        let state = &window.state;
-        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-        state.enable_document_tabs(owner).unwrap();
-        assert!(state.create_document_tab(owner, Some(live_path.clone())));
-        state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-COMMON");
-        let live = state.preview.borrow().dirty_version().unwrap();
-        let invoke = |port, row, label, decide: Box<dyn FnMut() -> bool>| {
-            let review = pdf_driver::Scenario {
-                files: 2, hits: 2, selection: row, expected_rows: &[], verify_stale_query: false,
-                insufficient_status: None, needle: "COMMON", label,
-                location: "1구역 본문 1번째 문단", excluded: &["SAVED-101", "NEIGHBOR"],
-            };
-            let search_label = if row == 0 { "열린 문서" } else { "저장 문서 · b-closed.hwpx" };
-            let search = pdf_driver::Scenario { label: search_label, ..review };
-            let (_, visited) = pdf_driver::with_background_search(|| {
-                pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
-                    pdf_driver::drive_reference(owner, search, decide, || invoke_with_reference(owner, port, true, true))
-                })
-            });
-            assert_eq!(visited, 3);
-        };
-        for (row, label, start) in [(0, "a-open.hwp", 5), (1, "b-closed.hwpx", 8)] {
-            let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic"}}]});
-            let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
-            invoke(port, row, label, Box::new(|| true));
-            let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-            let reference: Value = serde_json::from_str(wire["messages"][0]["content"][1]["text"].as_str().unwrap()).unwrap();
-            assert_eq!(reference, json!({"type":"jueony_reference_data","citations":[{
-                "label":label,"location":{"kind":"body","section":0,"paragraph":0},
-                "bytes":{"start":start,"end":start+6},"excerpt":"COMMON"
-            }]}));
-            server.join().unwrap();
-            let (id, worker) = state.model_session.take_test_worker().unwrap();
-            unsafe { let _ = KillTimer(Some(owner), id); }
-            assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
-        }
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn native_local_open_reference_set_keeps_three_tied_sources_in_selection_order() {
+    on_test_desktop("LocalOpenReferenceSet", |_| exercise_local_open_reference_set(true));
+}
 
-        let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        no_request.set_nonblocking(true).unwrap();
-        let port = no_request.local_addr().unwrap().port();
-        let parked = closed_path.with_extension("parked");
-        let target = closed_path.clone();
-        let original = parked.clone();
-        let replacement = closed_bytes.clone();
-        invoke(port, 1, "b-closed.hwpx", Box::new(move || {
-            std::fs::rename(&target, &original).unwrap();
-            std::fs::write(&target, &replacement).unwrap();
-            true
-        }));
-        assert!(!state.model_session.has_request());
-        std::fs::remove_file(&closed_path).unwrap();
-        std::fs::rename(parked, &closed_path).unwrap();
-        invoke(port, 1, "b-closed.hwpx", Box::new(move || {
-            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
-            state.preview.borrow_mut().replace_all_search_matches("LIVE-COMMON", "LATE-COMMON");
-            true
-        }));
-        assert!(!state.model_session.has_request());
-        assert!(matches!(no_request.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
-        assert_ne!(state.preview.borrow().dirty_version(), Some(live));
-        assert_eq!(std::fs::read(live_path).unwrap(), live_bytes);
-        assert_eq!(std::fs::read(closed_path).unwrap(), closed_bytes);
-        FIXTURE.take();
-    });
+fn exercise_local_open_reference_set(three: bool) {
+    use serde_json::{Value, json};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let (live_name, closed_name, live_row, closed_row) = if three {
+        ("b-open.hwp", "c-closed.hwpx", 1, 2)
+    } else {
+        ("a-open.hwp", "b-closed.hwpx", 0, 1)
+    };
+    let live_path = linked.join(live_name);
+    let closed_path = linked.join(closed_name);
+    let seed = |path: &std::path::Path, format, text| {
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let doc = editor.paste_body(blank, at, at, text).unwrap().version;
+        let bytes = editor.encode_document(doc, format).unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        bytes
+    };
+    let live_bytes = seed(&live_path, DocumentFormat::Hwp, "SAVED-101 NEIGHBOR");
+    let closed_bytes = seed(&closed_path, DocumentFormat::Hwpx, "ARCHIVE COMMON");
+    let first_path = linked.join("a-first.hwpx");
+    let first_bytes = three.then(|| seed(&first_path, DocumentFormat::Hwpx, "FIRST COMMON"));
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 두 참고 자료" }).unwrap()
+    else { panic!("workspace") };
+    store.attach_folder(workspace, &linked).unwrap();
+    let (sent, _) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    state.enable_document_tabs(owner).unwrap();
+    assert!(state.create_document_tab(owner, Some(live_path.clone())));
+    state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-COMMON");
+    let live = state.preview.borrow().dirty_version().unwrap();
+    let invoke = |port, row, label, search_label, decide: Box<dyn FnMut() -> bool>| {
+        let expected_rows: &[&str] = if three { &[
+            "저장 문서 · a-first.hwpx · 1구역 본문 1번째 문단 · UTF-8 6..12",
+            "열린 문서 · 1구역 본문 1번째 문단 · UTF-8 5..11",
+            "저장 문서 · c-closed.hwpx · 1구역 본문 1번째 문단 · UTF-8 8..14",
+        ] } else { &[] };
+        let count = if three { 3 } else { 2 };
+        let review = pdf_driver::Scenario {
+            files: count, hits: count, selection: row, expected_rows, verify_stale_query: false,
+            insufficient_status: None, needle: "COMMON", label,
+            location: "1구역 본문 1번째 문단", excluded: &["SAVED-101", "NEIGHBOR"],
+        };
+        let search = pdf_driver::Scenario { label: search_label, ..review };
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
+                pdf_driver::drive_reference(owner, search, decide, || invoke_with_reference(owner, port, true, true))
+            })
+        });
+        assert_eq!(visited, 3);
+    };
+    let closed_label = if three { "저장 문서 · c-closed.hwpx" } else { "저장 문서 · b-closed.hwpx" };
+    let requests = [
+        (live_row, live_name, 5, "열린 문서"),
+        (closed_row, closed_name, 8, closed_label),
+        (0, "a-first.hwpx", 6, "저장 문서 · a-first.hwpx"),
+    ];
+    for (row, label, start, search_label) in requests.into_iter().take(if three { 3 } else { 2 }) {
+        let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic"}}]});
+        let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
+        invoke(port, row, label, search_label, Box::new(|| true));
+        let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        let reference: Value = serde_json::from_str(wire["messages"][0]["content"][1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(reference, json!({"type":"jueony_reference_data","citations":[{
+            "label":label,"location":{"kind":"body","section":0,"paragraph":0},
+            "bytes":{"start":start,"end":start+6},"excerpt":"COMMON"
+        }]}));
+        server.join().unwrap();
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
+    }
+
+    let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    no_request.set_nonblocking(true).unwrap();
+    let port = no_request.local_addr().unwrap().port();
+    let parked = closed_path.with_extension("parked");
+    let target = closed_path.clone();
+    let original = parked.clone();
+    let replacement = closed_bytes.clone();
+    invoke(port, closed_row, closed_name, closed_label, Box::new(move || {
+        std::fs::rename(&target, &original).unwrap();
+        std::fs::write(&target, &replacement).unwrap();
+        true
+    }));
+    assert!(!state.model_session.has_request());
+    std::fs::remove_file(&closed_path).unwrap();
+    std::fs::rename(parked, &closed_path).unwrap();
+    invoke(port, closed_row, closed_name, closed_label, Box::new(move || {
+        let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().replace_all_search_matches("LIVE-COMMON", "LATE-COMMON");
+        true
+    }));
+    assert!(!state.model_session.has_request());
+    assert!(matches!(no_request.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+    assert_ne!(state.preview.borrow().dirty_version(), Some(live));
+    assert_eq!(std::fs::read(live_path).unwrap(), live_bytes);
+    assert_eq!(std::fs::read(closed_path).unwrap(), closed_bytes);
+    if let Some(first_bytes) = first_bytes {
+        assert_eq!(std::fs::read(first_path).unwrap(), first_bytes);
+    }
+    FIXTURE.take();
 }
 
 #[path = "../tests/support/excel_fixture.rs"]

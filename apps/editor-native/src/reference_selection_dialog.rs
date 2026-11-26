@@ -129,13 +129,13 @@ pub(crate) fn select_workspace_citation(
 type OpenTabCapture<'a> = dyn Fn(
     &mut WorkspaceStore, WorkspaceId, u64, FolderId, &FolderRelativePath,
 ) -> std::io::Result<Option<OpenReferenceSnapshot>> + 'a;
-type OpenPairVerify<'a> = dyn Fn(
-    &mut WorkspaceStore, &OpenReferenceSnapshot, WorkspaceId, FolderId, &FolderRelativePath,
+type OpenSetVerify<'a> = dyn Fn(
+    &mut WorkspaceStore, &OpenReferenceSnapshot, WorkspaceId, FolderId, &[FolderRelativePath],
 ) -> std::io::Result<()> + 'a;
 
 pub(crate) struct OpenTabAccess<'a> {
     pub(crate) capture: &'a OpenTabCapture<'a>,
-    pub(crate) verify_pair: Option<&'a OpenPairVerify<'a>>,
+    pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
 }
 
 pub(crate) fn select_workspace_citation_with_open_tab(
@@ -219,29 +219,30 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         };
     }
     if let Some(access) = access
-        && let Some(verify) = access.verify_pair
-        && let [first, second] = paths.as_slice()
+        && let Some(verify) = access.verify_set
+        && (2..=native::MAX_NATIVE_SOURCES).contains(&paths.len())
         && paths.iter().all(|path| path_format(path.as_path()).is_some())
     {
-        let capture = |store: &mut WorkspaceStore, path| {
-            (access.capture)(store, workspace, revision, folder, path)
-                .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))
-        };
-        let pair = match (capture(store, first)?, capture(store, second)?) {
-            (Some(snapshot), None) => Some((snapshot, second, true)),
-            (None, Some(snapshot)) => Some((snapshot, first, false)),
-            (None, None) => None,
-            (Some(_), Some(_)) => return Err(Windows(Error::new(E_FAIL, "같은 열린 문서가 두 번 선택됐습니다."))),
-        };
-        if let Some((snapshot, closed, open_first)) = pair {
+        let mut opened = None;
+        let mut closed = Vec::with_capacity(paths.len());
+        for (position, path) in paths.iter().enumerate() {
+            match (access.capture)(store, workspace, revision, folder, path)
+                .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?
+            {
+                None => closed.push(path.clone()),
+                Some(snapshot) if opened.is_none() => opened = Some((position, snapshot)),
+                Some(_) => return Err(Windows(Error::new(E_FAIL, "같은 열린 문서가 두 번 선택됐습니다."))),
+            }
+        }
+        if let Some((open_position, snapshot)) = opened {
             let disk = |store: &WorkspaceStore| {
-                native::NativeSources::new(store, workspace, revision, folder, vec![closed.clone()])
+                native::NativeSources::new(store, workspace, revision, folder, closed.clone())
                     .map_err(|error| error.to_string())
             };
             let verify = |store: &mut WorkspaceStore, snapshot: &OpenReferenceSnapshot| {
-                verify(store, snapshot, workspace, folder, closed).map_err(|error| error.to_string())
+                verify(store, snapshot, workspace, folder, &closed).map_err(|error| error.to_string())
             };
-            return select_open_pair(owner, store, snapshot, &disk, open_first, &load_file, &verify);
+            return select_open_set(owner, store, snapshot, &disk, paths.len(), open_position, &load_file, &verify);
         }
     }
     if paths.iter().all(|path| is_office(path.as_path())) {
@@ -355,12 +356,13 @@ fn supported_mixed_selection<'a>(mut paths: impl Iterator<Item = &'a Path>) -> b
     }).is_some()
 }
 
-fn select_open_pair(
+fn select_open_set(
     owner: HWND,
     store: &mut WorkspaceStore,
     opened: OpenReferenceSnapshot,
     disk: &dyn Fn(&WorkspaceStore) -> Result<native::NativeSources, String>,
-    open_first: bool,
+    count: usize,
+    open_position: usize,
     load_file: &dyn Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath)
         -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
     verify: &dyn Fn(&mut WorkspaceStore, &OpenReferenceSnapshot) -> Result<(), String>,
@@ -390,16 +392,22 @@ fn select_open_pair(
         verify(&mut store.borrow_mut(), &opened)?;
         let (_, live) = live_results.take().filter(|(current, _)| *current == generation)
             .ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
-        let (mut disk_rows, disk_more, unavailable) = native_rows(&stored, matches)?;
-        for (label, _) in &mut disk_rows {
+        let mut insert_at = matches.citations.len();
+        for (row, citation) in matches.citations.iter().enumerate() {
+            if stored.selection_position(citation)? >= open_position {
+                insert_at = row;
+                break;
+            }
+        }
+        let (mut rows, disk_more, unavailable) = native_rows(&stored, matches)?;
+        for (label, _) in &mut rows {
             *label = format!("저장 문서 · {label}");
         }
         let open_rows = live.citations.into_iter().map(|citation| (
             format!("열린 문서 · {}", citation_location(&citation)),
             SearchCitation::Native(citation),
-        )).collect::<Vec<_>>();
-        let (mut rows, mut other) = if open_first { (open_rows, disk_rows) } else { (disk_rows, open_rows) };
-        rows.append(&mut other);
+        ));
+        rows.splice(insert_at..insert_at, open_rows);
         let more = live.has_more || disk_more || rows.len() > MAX_MATCHES;
         rows.truncate(MAX_MATCHES);
         closed.replace(Some(stored));
@@ -415,7 +423,7 @@ fn select_open_pair(
             .preview(&mut store.borrow_mut(), load_file, citation)
     };
     let background = BackgroundSearch::new(&start, &finish);
-    match search_citation(owner, 2, false, true, None, &preview, None, Some(background))? {
+    match search_citation(owner, count, false, true, None, &preview, None, Some(background))? {
         Some(SearchCitation::Native(citation)) => {
             verify(&mut store.borrow_mut(), &opened).map_err(error)?;
             if opened.preview(&citation).is_ok() {

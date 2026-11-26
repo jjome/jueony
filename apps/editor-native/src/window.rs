@@ -1696,23 +1696,23 @@ impl WindowState {
                 preview.reference_editor(), version, path,
             )
         };
-        let verify = |store: &mut WorkspaceStore, snapshot: &_, workspace, folder, closed: &_| {
-            self.verify_open_reference_pair(store, snapshot, workspace, folder, closed)
+        let verify = |store: &mut WorkspaceStore, snapshot: &_, workspace, folder, closed: &[_]| {
+            self.verify_open_reference_set(store, snapshot, workspace, folder, closed)
         };
         let dirty = self.preview.borrow().dirty_version() == Some(version);
         let access = crate::reference_selection_dialog::OpenTabAccess {
             capture: &capture,
-            verify_pair: dirty.then_some(&verify),
+            verify_set: dirty.then_some(&verify),
         };
         open_reference_source_with_tab(hwnd, Some(&access))
     }
 
-    fn verify_open_reference_pair(
+    fn verify_open_reference_set(
         &self, store: &mut WorkspaceStore,
         opened: &jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot,
         workspace: jueony_editor_native::workspaces::WorkspaceId,
         folder: jueony_editor_native::workspaces::FolderId,
-        closed: &jueony_editor_native::workspaces::FolderRelativePath,
+        closed: &[jueony_editor_native::workspaces::FolderRelativePath],
     ) -> std::io::Result<()> {
         let changed = || std::io::Error::other("열린 문서나 참고 자료 선택이 바뀌었습니다.");
         let tab = self.active_document_tab().ok_or_else(changed)?;
@@ -1720,8 +1720,6 @@ impl WindowState {
         let version = preview.dirty_version().ok_or_else(changed)?;
         let _hold = opened.verify(store, tab.get(), preview.reference_editor(), version)?;
         let root = store.state().linked_folder(workspace, folder).ok_or_else(changed)?;
-        let closed_path = root.directory().join(closed.as_path()).canonicalize()?;
-        let opened_path = root.directory().join(opened.relative_path().as_path()).canonicalize()?;
         let tabs = self.tabs.borrow();
         let session = &tabs.as_ref().ok_or_else(changed)?.session;
         for entry in session.entries() {
@@ -1729,11 +1727,15 @@ impl WindowState {
             let Some(path) = parked.file_path() else { continue };
             // Another dirty file must not silently contribute its saved bytes
             // through a second path to the same file.
-            if parked.dirty_version().is_some()
-                || [closed_path.file_name(), opened_path.file_name()].into_iter()
-                    .flatten().any(|name| path.file_name().is_some_and(|open| open.eq_ignore_ascii_case(name)))
-                    && path.canonicalize().is_ok_and(|path| path == closed_path || path == opened_path)
-            {
+            let same_path = closed.iter().chain(std::iter::once(opened.relative_path()))
+                .filter(|selected| path.file_name().zip(selected.as_path().file_name())
+                    .is_some_and(|(parked, selected)| parked.eq_ignore_ascii_case(selected)))
+                .any(|selected| {
+                    let requested = root.directory().join(selected.as_path());
+                    path == requested.as_path() || path.canonicalize().ok()
+                        .zip(requested.canonicalize().ok()).is_some_and(|(left, right)| left == right)
+                });
+            if parked.dirty_version().is_some() || same_path {
                 return Err(std::io::Error::other("참고 파일을 연 다른 탭을 닫거나 저장한 뒤 다시 시도하세요."));
             }
         }
@@ -1748,11 +1750,11 @@ impl WindowState {
             let WorkspaceCitationOrigin::Folder(folder, path) = &source.origin else {
                 return Err("저장 문서의 연결 위치를 확인할 수 없습니다.".into());
             };
-            self.verify_open_reference_pair(store, opened, source.workspace, *folder, path)?;
+            self.verify_open_reference_set(store, opened, source.workspace, *folder, std::slice::from_ref(path))?;
             let approved = review_native(store, source, model, |review| confirm_reference_transfer(hwnd, review))?;
             if approved.is_some() {
                 let _hold = check_reference_source(store, source)?;
-                self.verify_open_reference_pair(store, opened, source.workspace, *folder, path)?;
+                self.verify_open_reference_set(store, opened, source.workspace, *folder, std::slice::from_ref(path))?;
             }
             return Ok(approved);
         }

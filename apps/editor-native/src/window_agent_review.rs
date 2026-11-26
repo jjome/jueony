@@ -368,13 +368,15 @@ impl WindowState {
     }
 
     pub(super) fn confirm_prepared_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete) {
+        use crate::agent_review::agent_empty_row_delete::RowDeletion;
         if self.file_prompt.get() || self.tsf_is_composing() || !self.empty_row_delete_target_is_current(&prepared) {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let repeated = prepared.repeated_workspace.is_some();
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, repeated);
+        let kind = prepared.review.kind();
+        let repeated = kind == RowDeletion::RepeatedBody;
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

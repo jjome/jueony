@@ -103,6 +103,7 @@ impl Preview {
     pub(crate) fn prepare_agent_empty_row_delete(
         &self, tab: Option<crate::document_tabs::DocumentTabId>,
         repeated_workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,
+        kind: crate::agent_review::agent_empty_row_delete::RowDeletion,
     )
         -> Result<PreparedEmptyRowDelete, crate::agent_review::AgentEditError>
     {
@@ -111,7 +112,7 @@ impl Preview {
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut comparison) = EmptyRowDeleteReview::prepare(&self.editor, selection, repeated_workspace.is_some())?;
+        let (review, mut comparison) = EmptyRowDeleteReview::prepare(&self.editor, selection, kind)?;
         comparison.before = format!("{name}\r\n{}", comparison.before);
         Ok(PreparedEmptyRowDelete { tab, target, review, comparison, repeated_workspace })
     }

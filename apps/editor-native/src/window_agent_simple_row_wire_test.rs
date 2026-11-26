@@ -50,10 +50,28 @@ fn native_openai_n007_vertical_merge_row_hwpx() {
     });
 }
 
+#[test]
+fn native_openai_n007_vertical_reverse_binary() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_vertical_reverse_binary", || {
+        run_row_menu_with_merge(Some(DocumentFormat::Hwp), true, true);
+    });
+}
+
+#[test]
+fn native_openai_n007_vertical_reverse_xml() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_vertical_reverse_xml", || {
+        run_row_menu_with_merge(Some(DocumentFormat::Hwpx), true, true);
+    });
+}
+
 fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool) {
     let repeated = repeated_format.is_some();
+    let reverse = vertical && deleting;
     use jueony_editor_native::{TablePageBreak, TablePagination};
-    let (command, tool, prompt, selected_row) = if vertical {
+    let (command, tool, prompt, selected_row) = if reverse {
+        (MenuCommand::ModelDeleteVerticalMergeRow, "delete_vertical_merge_row",
+         "로컬에서 지정한 세로 병합 표의 가운데 빈 행 삭제를 제안하세요.", 1)
+    } else if vertical {
         (MenuCommand::ModelInsertVerticalMergeRow, "insert_vertical_merge_row",
          "로컬에서 지정한 세로 병합 경계에 빈 행 삽입을 제안하세요.", 1)
     } else if deleting {
@@ -125,6 +143,15 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         editor.open_document(&fixture::fixture(3500, false)).unwrap()
     };
     let seed_table = editor.tables(parsed, fixture::BODY).unwrap()[0];
+    let (reverse_seed, reverse_hwpx) = if reverse {
+        let format = repeated_format.unwrap();
+        let raw: &[u8] = if format == DocumentFormat::Hwp { include_bytes!("../tests/fixtures/g098-vertical-row.hwp") }
+            else { include_bytes!("../tests/fixtures/g098-vertical-row.hwpx") };
+        let seed = editor.open_document(raw).unwrap();
+        let table = editor.tables(seed, fixture::BODY).unwrap()[0];
+        let inserted = editor.insert_table_row(seed, table, 1).unwrap().version;
+        (editor.encode_document(inserted, format).unwrap(), editor.encode_document(inserted, DocumentFormat::Hwpx).unwrap())
+    } else { (Vec::new(), Vec::new()) };
     let parsed = if vertical { parsed } else { editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
         version: parsed,
         range: jueony_editor_native::CellTextRange {
@@ -153,11 +180,18 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         ["deny", "wrong-boundary", "later-body", "slot", "coordinates", "duplicate", "value", "stale", "tab",
          "workspace-switch", "file-lock", "identity", "decline", "apply", "protected-cell", "locked-table", "readonly-late", "tsf"].into_iter().map(move |case| (case, format, ext))
     });
-    let cases: Vec<_> = if repeated { repeated_cases.collect() } else { simple_cases.to_vec() };
+    let mut cases: Vec<_> = if repeated { repeated_cases.collect() } else { simple_cases.to_vec() };
+    if reverse {
+        let format = repeated_format.unwrap();
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        assert_eq!(cases.pop(), Some(("tsf", format, ext)));
+        cases.extend(["occupied", "height-mismatch", "workspace-late"].map(|case| (case, format, ext)));
+        cases.extend([("tsf", format, ext), ("post-tsf", format, ext)]);
+    }
     for (case, format, ext) in cases {
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
         let original = if grid_protected {
-            let bytes = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
+            let bytes = if reverse { reverse_hwpx.clone() } else { editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap() };
             let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
                 else { fixture::set_first_grid_flag(&bytes, "tbl", "lock") };
             let mut probe = jueony_editor_native::open();
@@ -166,7 +200,10 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             let version = probe.open_document(&encoded).unwrap();
             let table = probe.tables(version, fixture::BODY).unwrap()[0];
             let layout = probe.page_layout(version, 0..1).unwrap();
-            if vertical {
+            if reverse {
+                let cell = jueony_editor_native::CellParagraph { table, row: 1, column: 1, paragraph: 0 };
+                assert!(probe.delete_table_strip(version, cell, true).is_err());
+            } else if vertical {
                 assert!(probe.insert_table_row(version, table, selected_row).is_err());
             } else if deleting {
                 assert!(probe.delete_repeated_first_body_row(version, table, selected_row).is_err());
@@ -176,6 +213,37 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             assert!(probe.undo(version).is_err());
             assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
             encoded
+        } else if reverse && case == "occupied" {
+            let source = editor.open_document(&reverse_seed).unwrap();
+            let table = editor.tables(source, fixture::BODY).unwrap()[0];
+            let changed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+                version: source, replacement: "유지",
+                range: jueony_editor_native::CellTextRange { bytes: 0..0, paragraph: jueony_editor_native::CellParagraph {
+                    table, row: 1, column: 1, paragraph: 0,
+                }},
+            }).unwrap().version;
+            editor.encode_document(changed, format).unwrap()
+        } else if reverse && case == "height-mismatch" {
+            let changed = crate::window::window_table_cell_size::tests::rewrite_table_fixture(&reverse_hwpx, |mut xml| {
+                let tree = roxmltree::Document::parse(&xml).unwrap();
+                let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+                let mut cells = table.descendants()
+                    .filter(|node| node.tag_name().name() == "cellSz")
+                    .map(|node| node.attribute_node("height").unwrap().range_value());
+                let left = cells.next().unwrap();
+                let middle = cells.nth(1).unwrap();
+                let frame = table.children().find(|node| node.tag_name().name() == "sz").unwrap()
+                    .attribute_node("height").unwrap().range_value();
+                assert_eq!((&xml[left.clone()], &xml[middle.clone()], &xml[frame.clone()]), ("7600", "2800", "7600"));
+                let mut changes = [(left, "7700"), (middle, "2900"), (frame, "7700")];
+                changes.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+                for (range, height) in changes { xml.replace_range(range, height); }
+                xml
+            });
+            let source = editor.open_document(&changed).unwrap();
+            if format == DocumentFormat::Hwp { editor.encode_document(source, format).unwrap() } else { changed }
+        } else if reverse {
+            reverse_seed.clone()
         } else if vertical {
             if format == DocumentFormat::Hwp {
                 include_bytes!("../tests/fixtures/g098-vertical-row.hwp").to_vec()
@@ -189,8 +257,9 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         let path = work.join(&name);
         std::fs::write(&path, &original).unwrap();
         assert!(state.create_document_tab(owner, Some(path.clone())));
-        if vertical && case == "later-body" { continue; }
-        let row = match case { "wrong-boundary" if vertical => 0, "wrong-boundary" => 1, "later-body" => 3, _ => selected_row };
+        if vertical && !reverse && case == "later-body" { continue; }
+        let row = match case { "wrong-boundary" if vertical => 0, "wrong-boundary" => 1,
+            "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
         window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         let invoke = || menu(owner, command);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
@@ -201,7 +270,7 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             readonly.set_readonly(true);
             std::fs::set_permissions(&path, readonly).unwrap();
         };
-        if matches!(case, "readonly" | "wrong-boundary" | "later-body") || grid_protected {
+        if matches!(case, "readonly" | "wrong-boundary" | "later-body" | "occupied" | "height-mismatch") || grid_protected {
             if case == "readonly" {
                 set_readonly();
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
@@ -219,7 +288,9 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         if case == "deny" {
             if deleting {
                 let workspace = state.repeated_row_workspace().unwrap();
-                let prepared = state.preview.borrow().prepare_agent_empty_row_delete(state.active_document_tab(), Some(workspace));
+                use crate::agent_review::agent_empty_row_delete::RowDeletion;
+                let prepared = state.preview.borrow().prepare_agent_empty_row_delete(state.active_document_tab(), Some(workspace),
+                    if reverse { RowDeletion::VerticalMerge } else { RowDeletion::RepeatedBody });
                 assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
             } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
@@ -306,7 +377,8 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         assert_eq!(sent["input"], prompt);
         if vertical {
             let wire = sent.to_string();
-            assert!(!wire.contains(&name) && !wire.contains("4800") && !wire.contains("7600") && !wire.contains("2800"));
+            assert!(!wire.contains(&name) && !wire.contains("4800") && !wire.contains("7600")
+                && !wire.contains("2800") && !wire.contains("병합🙂") && !wire.contains("아래🗑"));
         }
         if deleting {
             let wire = sent.to_string();
@@ -338,7 +410,26 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         unsafe { let _ = KillTimer(Some(owner), 127); }
         assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review, "{ext}/{case}: {:?}", state.preview.borrow().notice());
         if case == "tsf" {
+            assert!(state.tsf_is_composing());
             let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+            assert!(!state.tsf_is_composing());
+            if reverse {
+                // The composition guard defers WM_TIMER before consuming the finished
+                // worker. The harness must deliver the next timer after composition.
+                assert!(state.model_session.test_worker().unwrap().finished);
+                assert!(state.model_session.has_request());
+                assert!(!state.model_session.has_review() && !state.file_prompt.get());
+                REVIEW_ACTION.set(Some((false, Instant::now() + Duration::from_secs(5))));
+                assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                unsafe { let _ = KillTimer(Some(owner), 127); }
+                assert!(REVIEW_ACTION.take().is_none());
+                let [title, _, _] = OBSERVED.take().unwrap();
+                assert_eq!(title, "AI 세로 병합 표 가운데 빈 행 삭제 확인");
+                assert!(!state.model_session.has_request() && !state.model_session.has_review() && !state.file_prompt.get());
+                assert_eq!(stamp(), before);
+                println!("{ext}/tsf: deferred timer delivered, review declined, and pending state cleared");
+            }
         }
         drop(lock);
         let mut displayed_heights = None;
@@ -346,13 +437,17 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             assert_eq!(stamp(), active);
         } else {
             let [title, old, proposed] = OBSERVED.take().unwrap();
-            assert_eq!(title, if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
+            assert_eq!(title, if reverse { "AI 세로 병합 표 가운데 빈 행 삭제 확인" }
+                else if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
             assert!(old.contains(&format!("{case}.{ext}")));
-            if deleting {
+            if deleting && !reverse {
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
-            let expected = if vertical {
+            let expected = if reverse {
+                assert!(old.contains("2행 2열: 빈 셀 · 삭제 행 2800 HWPUNIT"));
+                "가운데 빈 행 삭제 · 왼쪽 1–2행 병합 4800 HWPUNIT · 오른쪽 2000, 2800 HWPUNIT"
+            } else if vertical {
                 assert!(old.contains("1–2행 병합 · 4800 HWPUNIT"));
                 "1–3행 병합 · 7600 HWPUNIT · 추가 행 2800 HWPUNIT"
             } else if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
@@ -373,20 +468,31 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
             let old = &baseline.pages[0];
             let units = |height: f64| (height * 75.0).round() as u32;
             assert_eq!(layout.total_pages, 1);
-            assert_eq!(page.table_cells.iter().map(|part| units(part.bounds.height)).collect::<Vec<_>>(), [2000, 2800, 2800]);
-            assert_eq!(units(page.merged_cells[0].bounds.height), 7600);
+            let row_heights = page.table_cells.iter().map(|part| units(part.bounds.height)).collect::<Vec<_>>();
+            assert_eq!(row_heights, if reverse { &[2000, 2800][..] } else { &[2000, 2800, 2800][..] });
+            assert_eq!(units(page.merged_cells[0].bounds.height), if reverse { 4800 } else { 7600 });
             let (before_text, after_text) = displayed_heights.unwrap();
             let original_height = units(old.merged_cells[0].bounds.height);
             let merged_height = units(page.merged_cells[0].bounds.height);
-            let added_height = units(page.table_cells.iter()
+            let row_height = units(if reverse { &old.table_cells } else { &page.table_cells }.iter()
                 .find(|part| (part.row, part.column) == (1, 1)).unwrap().bounds.height);
-            assert!(before_text.contains(&format!("1–2행 병합 · {original_height} HWPUNIT")));
-            assert!(after_text.contains(&format!("1–3행 병합 · {merged_height} HWPUNIT · 추가 행 {added_height} HWPUNIT")));
-            println!("{ext}: review matched reopened heights {original_height} → {merged_height}, added {added_height}");
+            if reverse {
+                assert!(before_text.contains(&format!("삭제 행 {row_height} HWPUNIT")));
+                assert!(before_text.contains(&format!("왼쪽 1–3행 병합 {original_height} HWPUNIT")));
+                assert!(after_text.contains(&format!("왼쪽 1–2행 병합 {merged_height} HWPUNIT · 오른쪽 {}, {} HWPUNIT", row_heights[0], row_heights[1])));
+            } else {
+                assert!(before_text.contains(&format!("1–2행 병합 · {original_height} HWPUNIT")));
+                assert!(after_text.contains(&format!("1–3행 병합 · {merged_height} HWPUNIT · 추가 행 {row_height} HWPUNIT")));
+            }
+            println!("{ext}: review matched reopened heights {original_height} → {merged_height}, selected row {row_height}");
             assert_eq!((page.tables[0].x, page.tables[0].y, page.tables[0].width), (old.tables[0].x, old.tables[0].y, old.tables[0].width));
-            let lower = jueony_editor_native::CellParagraph { table: page.table_cells[0].table, row: 2, column: 1, paragraph: 0 };
-            assert_eq!(editor.cell_paragraph(saved, lower), editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, ..lower }));
-            assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: 1, ..lower }), Ok(""));
+            let lower = jueony_editor_native::CellParagraph { table: page.table_cells[0].table,
+                row: if reverse { 1 } else { 2 }, column: 1, paragraph: 0 };
+            assert_eq!(editor.cell_paragraph(saved, lower), editor.cell_paragraph(version,
+                jueony_editor_native::CellParagraph { row: if reverse { 2 } else { 1 }, ..lower }));
+            assert_eq!(if reverse { editor.cell_paragraph(version, lower) } else {
+                editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: 1, ..lower })
+            }, Ok(""));
             let content = |page: &jueony_editor_native::DocumentPage| page.text.iter()
                 .map(|run| (run.text.clone(), run.font_family.clone(), run.font_size, run.font_weight, run.font_slant, run.underline))
                 .collect::<Vec<_>>();
@@ -485,7 +591,7 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
                 assert!(!state.preview.borrow().has_unsaved_changes());
             }
         }
-        if matches!(case, "readonly-late" | "identity" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf" | "decline") {
+        if matches!(case, "readonly-late" | "identity" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf" | "post-tsf" | "decline") {
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), before);
             assert!(!state.preview.borrow().has_unsaved_changes());
@@ -493,7 +599,8 @@ fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bo
         }
         if case == "readonly-late" { std::fs::set_permissions(&path, permissions).unwrap(); }
         if case == "workspace-late" {
-            FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = scratch.path().to_owned());
+            let profile: &std::path::Path = if repeated { &protected_profile } else { scratch.path() };
+            FIXTURE.with_borrow_mut(|fixture| fixture.as_mut().unwrap().directory = profile.to_owned());
             mutations.protect_file(&relative, false).unwrap();
         }
         if case == "workspace-switch" {

@@ -444,7 +444,7 @@ fn parse_size(value: &str) -> Option<(PageLength, PageLength)> {
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use super::super::window_tabs_test::{click_table_cell, edit_menu_enabled, shortcut};
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
@@ -571,7 +571,7 @@ mod tests {
         })
     }
 
-    fn rewrite_table_fixture(bytes: &[u8], rewrite: impl Fn(String) -> String) -> Vec<u8> {
+    pub(in crate::window) fn rewrite_table_fixture(bytes: &[u8], rewrite: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
         let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();

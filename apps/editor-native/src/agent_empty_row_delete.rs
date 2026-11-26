@@ -1,33 +1,59 @@
-use jueony_editor_native::{DocumentVersion, Jueony};
+use jueony_editor_native::{CellParagraph, DocumentVersion, Jueony};
 
 use super::agent_cell_width::Selection;
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowDeletion {
+    Empty,
+    RepeatedBody,
+    VerticalMerge,
+}
+
 pub(crate) struct EmptyRowDeleteReview {
     owner: SplitPrimaryTarget,
-    row: u16,
-    repeated: bool,
+    cell: CellParagraph,
+    kind: RowDeletion,
 }
 
 impl EmptyRowDeleteReview {
-    pub(crate) fn prepare(editor: &Jueony, selection: Selection, repeated: bool) -> Result<(Self, AgentReviewText), AgentEditError> {
+    pub(crate) fn kind(&self) -> RowDeletion { self.kind }
+
+    pub(crate) fn prepare(editor: &Jueony, selection: Selection, kind: RowDeletion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let row = cell.row;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
+        let original_heights = if kind == RowDeletion::VerticalMerge {
+            if (page, cell.row, cell.column, cell.paragraph) != (0, 1, 1, 0)
+                || !editor.cell_paragraph(version, cell).map_err(document_error)?.is_empty()
+            {
+                return Err(AgentEditError::ProtectedRange);
+            }
+            Some(vertical_heights::<3>(editor, version, cell)?)
+        } else { None };
+        let mut proposed_heights = None;
         preflight_document(editor, version, format, |copy, version| {
-            delete_row(copy, version, cell.table, row, repeated)
+            delete_row(copy, version, cell, kind)
         }, |copy, version, path| {
+            if original_heights.is_some() {
+                proposed_heights = Some(vertical_heights::<2>(copy, version, cell)?);
+            }
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, verify_copy)?;
         let mut before = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(row) + 1, u32::from(cell.column) + 1);
-        let after = if repeated {
+        let after = if kind == RowDeletion::RepeatedBody {
             for column in 0..2 {
                 let value = editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column, paragraph: 0, ..cell })
                     .map_err(document_error)?;
                 before.push_str(&format!("\r\n{}열 [셀 값 시작]{}[셀 값 끝]", column + 1, value));
             }
             format!("반복 제목 유지 · 첫 본문 행 삭제 ({}행)", u32::from(row) + 1)
+        } else if let Some((merged, [upper, blank, lower])) = original_heights {
+            let (remaining_merge, [remaining_upper, remaining_lower]) = proposed_heights
+                .ok_or(AgentEditError::PreflightReadback)?;
+            before.push_str(&format!("\r\n2행 2열: 빈 셀 · 삭제 행 {blank} HWPUNIT\r\n왼쪽 1–3행 병합 {merged} HWPUNIT · 오른쪽 {upper}, {blank}, {lower} HWPUNIT"));
+            format!("가운데 빈 행 삭제 · 왼쪽 1–2행 병합 {remaining_merge} HWPUNIT · 오른쪽 {remaining_upper}, {remaining_lower} HWPUNIT")
         } else {
             format!("선택한 빈 행 삭제 ({}행)", u32::from(row) + 1)
         };
@@ -35,24 +61,45 @@ impl EmptyRowDeleteReview {
             before, after,
             changed: 1,
         };
-        Ok((Self { owner, row, repeated }, review))
+        Ok((Self { owner, cell, kind }, review))
     }
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         self.owner.verify(editor, version, page, Some(cell), format)?;
         self.owner.verify_writable_source()?;
-        delete_row(editor, version, cell.table, self.row, self.repeated)
+        delete_row(editor, version, self.cell, self.kind)
     }
 }
 
 fn delete_row(
-    editor: &mut Jueony, version: DocumentVersion, table: jueony_editor_native::TableAddress, row: u16, repeated: bool,
+    editor: &mut Jueony, version: DocumentVersion, cell: CellParagraph, kind: RowDeletion,
 ) -> Result<DocumentVersion, AgentEditError> {
-    let result = if repeated {
-        editor.delete_repeated_first_body_row(version, table, row)
-    } else {
-        editor.delete_empty_table_row(version, table, row)
+    let result = match kind {
+        RowDeletion::Empty => editor.delete_empty_table_row(version, cell.table, cell.row),
+        RowDeletion::RepeatedBody => editor.delete_repeated_first_body_row(version, cell.table, cell.row),
+        RowDeletion::VerticalMerge => editor.delete_table_strip(version, cell, true),
     };
     result.map(|(version, _)| version).map_err(document_error)
+}
+
+fn vertical_heights<const ROWS: usize>(
+    editor: &Jueony, version: DocumentVersion, cell: CellParagraph,
+) -> Result<(u32, [u32; ROWS]), AgentEditError> {
+    let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
+    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    let [merged] = page.merged_cells.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    if layout.total_pages != 1 || page.tables.len() != 1 || page.table_cells.len() != ROWS
+        || (merged.table, merged.row, merged.column) != (cell.table, 0, 0)
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    let units = |height: f64| (height * 75.0).round() as u32;
+    let mut heights = [0; ROWS];
+    for (row, height) in heights.iter_mut().enumerate() {
+        let part = page.table_cells.iter().find(|part| (part.table, usize::from(part.row), part.column) == (cell.table, row, 1))
+            .ok_or(AgentEditError::ProtectedRange)?;
+        *height = units(part.bounds.height);
+    }
+    Ok((units(merged.bounds.height), heights))
 }

@@ -178,8 +178,13 @@ pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str) -
     confirm_text_change(owner, "AI 빈 행 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
-pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, repeated: bool) -> Result<bool, ModelDialogError> {
-    let title = if repeated { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 삭제 확인" };
+pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion) -> Result<bool, ModelDialogError> {
+    use crate::agent_review::agent_empty_row_delete::RowDeletion;
+    let title = match kind {
+        RowDeletion::Empty => "AI 빈 행 삭제 확인",
+        RowDeletion::RepeatedBody => "AI 반복 제목 표 첫 본문 행 삭제 확인",
+        RowDeletion::VerticalMerge => "AI 세로 병합 표 가운데 빈 행 삭제 확인",
+    };
     confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
 }
 

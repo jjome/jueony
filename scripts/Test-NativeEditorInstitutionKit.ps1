@@ -148,6 +148,7 @@ if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)
         throw 'Managed policy must be declared as institution/policy.json and as the institutionPolicy runtime path.'
     }
     $item = Get-LocalAuditItem $verified[$policyAsset].FullName
+    if ($item.LinkType -eq 'HardLink') { throw "Hard-linked managed policy: $policyAsset" }
     if ($item.Length -gt 64KB) { throw 'Managed policy exceeds the runtime file size limit.' }
     $policyBytes = [IO.File]::ReadAllBytes($item.FullName)
     if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($policyBytes)) -ne $assets[$policyAsset]) {

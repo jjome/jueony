@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [string]$HwpFixture,
     [string]$HwpxFixture,
-    [switch]$GuiSmoke
+    [switch]$GuiSmoke,
+    [switch]$HardLinkProbe
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -60,6 +61,15 @@ $contract.runtimePaths.institutionPolicy='institution/policy.json'
 $contract.externalUrls=@(@{url='https://api.openai.com/v1/responses';kind='service'})
 $approved = Save-Declaration
 if ((Invoke-Audit $approved).InstitutionPolicyPath -cne $path) { throw 'Missing verified absolute policy path.' }
+if ($HardLinkProbe) {
+    $outside = Join-Path $scratch 'outside-policy.json'
+    Move-Item -LiteralPath $path -Destination $outside
+    $null = New-Item -ItemType HardLink -Path $path -Target $outside
+    Assert-Rejected $approved 'Hard-linked managed policy'
+    if ((Get-FileHash -LiteralPath $outside).Hash -cne $fixtureHash) { throw 'The outside policy changed.' }
+    [IO.File]::Delete($path)
+    Move-Item -LiteralPath $outside -Destination $path
+}
 Add-Content -LiteralPath $path -Value 'tampered'
 Assert-Rejected $approved 'Institution asset SHA-256 mismatch'
 [IO.File]::Delete($path)

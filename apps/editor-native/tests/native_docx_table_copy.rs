@@ -324,3 +324,45 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         assert_eq!(fs::read(source).unwrap(), bytes);
     }
 }
+
+#[test]
+fn single_direct_bold_reopens_without_changing_text_or_approval() {
+    use jueony_editor_native::{FontWeight, TextPosition};
+
+    let scratch = tempfile::tempdir().unwrap();
+    for (name, properties, expected) in [
+        ("bold", "<w:b/>", FontWeight::Bold),
+        ("disabled", r#"<w:b w:val="0"/>"#, FontWeight::Regular),
+        ("mixed", "<w:b/><w:i/>", FontWeight::Regular),
+    ] {
+        let source = scratch.path().join(format!("{name}.docx"));
+        let target = scratch.path().join(format!("{name}.hwpx"));
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("[Content_Types].xml", options).unwrap();
+        zip.write_all(br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#).unwrap();
+        zip.start_file("_rels/.rels", options).unwrap();
+        zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
+        zip.start_file("word/document.xml", options).unwrap();
+        write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr>{properties}</w:rPr><w:t>가😀나</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        fs::write(&source, &bytes).unwrap();
+        let review = docx_copy::Reviewed::load(&source).unwrap();
+        assert_eq!(review.report()["preserved_direct_bold"], expected == FontWeight::Bold);
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), expected == FontWeight::Bold);
+        assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
+        assert!(!target.exists());
+        docx_copy::save(&source, &target, review.source_hash()).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(target.clone()).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        assert_eq!(editor.paragraph(version, paragraph).unwrap(), "가😀나");
+        for (byte, _) in "가😀나".char_indices() {
+            assert_eq!(editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight, expected);
+        }
+        let before = fs::read(&target).unwrap();
+        assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));
+        assert_eq!(fs::read(&target).unwrap(), before);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+    }
+}

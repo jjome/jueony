@@ -4948,6 +4948,18 @@ fn n021_ctrl_n_opens_a_new_document_without_arming_page_number_position() {
 #[test]
 fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
     use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, SYNTHETIC_TABLE_PASTE, SYNTHETIC_TABLE_WRITE, SYNTHETIC_TEXT_CUT};
+    struct PublishedOnly<'a>(&'a Cell<bool>);
+
+    impl TextClipboard for PublishedOnly<'_> {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
+        fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
+
+        fn write_table_fragment(&mut self, _: &rhwp_wrap::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
+            self.0.set(true);
+            Ok(())
+        }
+    }
+
     struct ReplaceSourceAfterPublication<'a> {
         path: &'a std::path::Path,
         backup: &'a std::path::Path,
@@ -5071,6 +5083,20 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
                 assert!(SYNTHETIC_TABLE_PASTE.take().is_none());
             }
             if format == DocumentFormat::Hwp {
+                let published = Cell::new(false);
+                let checked = Cell::new(false);
+                state.preview.borrow_mut().clipboard_with_tab_guard(
+                    ClipboardCommand::Cut, &mut PublishedOnly(&published), || {
+                        assert!(published.get());
+                        checked.set(true);
+                        false
+                    },
+                );
+                assert!(published.get() && checked.get());
+                assert_eq!(version(), source_version);
+                assert_eq!(state.preview.borrow().selected_whole_table_for_copy(), Some(created.table));
+                assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+
                 let backup = scratch.path().join("external-replacement-original.hwp");
                 std::fs::rename(&source, &backup).unwrap();
                 std::fs::write(&source, &target_bytes).unwrap();

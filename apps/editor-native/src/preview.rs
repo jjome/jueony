@@ -4659,7 +4659,7 @@ impl Preview {
     {
         if let Some(table) = self.selected_whole_table_for_copy() {
             if cut {
-                return self.cut_whole_table(clipboard, table);
+                return self.cut_whole_table(clipboard, table, tab_unchanged);
             }
             let fragment = self.editor.extract_plain_table_fragment(self.version, table)
                 .map_err(|_| ClipboardError::UnsupportedTarget)?;
@@ -4764,7 +4764,7 @@ impl Preview {
         Ok(())
     }
 
-    fn cut_whole_table(&mut self, clipboard: &mut impl TextClipboard, table: TableAddress)
+    fn cut_whole_table(&mut self, clipboard: &mut impl TextClipboard, table: TableAddress, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
         let version = self.version;
@@ -4774,7 +4774,7 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_table_fragment(&fragment)?;
         if self.version != version || self.cell_view_location() != selection
-            || self.selected_whole_table_for_copy() != Some(table)
+            || self.selected_whole_table_for_copy() != Some(table) || !tab_unchanged()
             || self.editor.view_source(version).ok().as_ref() != Some(&source)
         {
             return Err(ClipboardError::UnsupportedTarget);

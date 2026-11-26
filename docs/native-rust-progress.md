@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 72.4%** · 기능별 실행 작업 완료 178/246 · 부분 63
+**전체 구현 완료율 72.8%** · 기능별 실행 작업 완료 179/246 · 부분 62
 
 검증 86/246 · 부분 154 · Agent 71/121 · 부분 19
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 9 | 11/21 · 부분 10 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 8/25 · 부분 17 | 6/25 · 부분 18 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 9/25 · 부분 16 | 6/25 · 부분 18 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -60,9 +60,9 @@
 
 **rhwp-wrap과 Windows 빌드**
 
-고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. cc736ee6에서 앱의 직접 rhwp-wrap 의존과 Win32·Direct2D 런타임 경계를 확인했다. 준비 엔진 캐시 2곳의 패치 254개와 소스 2,117개를 대조했고 패치와 소스 변경을 탐지하는 통제 검사 8건이 통과했다. 실제 GUI·CLI의 PE는 05d11836에서 확인했다. [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) 1fd5fe4f의 정규 Windows 빌드·배포 패키지·설치 CLI/GUI의 해시를 대조했다. 준비 엔진 패치 254개와 로컬 실행 경계를 독립 검수에 연결했다. [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md) 로컬 빌드에서 이전 준비 엔진이 남아 있어 고정 준비 절차를 다시 실행했다. 이전 산출물은 별도 디렉터리에 보존했다. 새 입력 ID 51a97fdb577378f1의 패치 254개와 준비 소스 2,117개가 통합 검증 사본과 일치했다. G042 엔진 패치 255개를 정식 준비 스크립트로 적용했다. 입력 14adbbf83c779371의 패치 순서·SHA-256과 2,117개 소스 파일의 일치를 확인했다. [준비 엔진 검증](evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) 로컬 main에서도 공식 스크립트로 14adbbf83c779371을 재준비해 격리 기준과 소스 2,117개·패치 255개를 대조했다. 매니페스트 SHA-256은 6a05192acc56c0fcdec2d5bcdb51fef90b3da093968852c1cf4dd8c486b21b23이다. 기존 고정 upstream에 B178 한 축 명령을 담은 256번째 패치를 합쳤다. 준비 엔진 2d33cc40da36477e의 패치 256개·소스 2,117개와 매니페스트를 독립 대조했으며 일반 전체 대상 형 검사를 통과했다. [256패치 통합](evidence/native-rust/nr-15-b178-rectangle-app.md)
+고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. cc736ee6에서 앱의 직접 rhwp-wrap 의존과 Win32·Direct2D 런타임 경계를 확인했다. 준비 엔진 캐시 2곳의 패치 254개와 소스 2,117개를 대조했고 패치와 소스 변경을 탐지하는 통제 검사 8건이 통과했다. 실제 GUI·CLI의 PE는 05d11836에서 확인했다. [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) 1fd5fe4f의 정규 Windows 빌드·배포 패키지·설치 CLI/GUI의 해시를 대조했다. 준비 엔진 패치 254개와 로컬 실행 경계를 독립 검수에 연결했다. [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md) 로컬 빌드에서 이전 준비 엔진이 남아 있어 고정 준비 절차를 다시 실행했다. 이전 산출물은 별도 디렉터리에 보존했다. 새 입력 ID 51a97fdb577378f1의 패치 254개와 준비 소스 2,117개가 통합 검증 사본과 일치했다. G042 엔진 패치 255개를 정식 준비 스크립트로 적용했다. 입력 14adbbf83c779371의 패치 순서·SHA-256과 2,117개 소스 파일의 일치를 확인했다. [준비 엔진 검증](evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) 로컬 main에서도 공식 스크립트로 14adbbf83c779371을 재준비해 격리 기준과 소스 2,117개·패치 255개를 대조했다. 매니페스트 SHA-256은 6a05192acc56c0fcdec2d5bcdb51fef90b3da093968852c1cf4dd8c486b21b23이다. 기존 고정 upstream에 B178 한 축 명령을 담은 256번째 패치를 합쳤다. 준비 엔진 2d33cc40da36477e의 패치 256개·소스 2,117개와 매니페스트를 독립 대조했으며 일반 전체 대상 형 검사를 통과했다. [256패치 통합](evidence/native-rust/nr-15-b178-rectangle-app.md) 고정 엔진 검사에 Windows GNU 전체 기능의 해석 그래프를 포함했다. 로컬 rhwp-wrap을 우회하는 rhwp 경로를 탐지하며 직접 선언은 전 스코프를 검사한다. 실제 Windows와 합성 우회 회귀를 통과했다. 선택 전 타깃 감사의 실제 캐시는 별도다.
 
-[Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md)
+[Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) · [Windows 그래프·합성 우회·전체 타깃 옵션](evidence/native-rust/r02-engine-transitive-5ba3e9ef.md)
 
 #### NR-02
 
@@ -630,7 +630,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G001](<features/16-architecture-and-validation.md#g001>) rhwp 고정 소스·Rust/WASM 검수 빌드 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [G004](<features/16-architecture-and-validation.md#g004>) 앱/엔진 소스와 검수 자산 해시 대조 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) · [256패치 준비 소스 2,117개와 키트 자산 SHA-256 대조](evidence/native-rust/r13-g004-native-runtime-boundary.md#windows-준비-소스와-오프라인-키트-재검증) |
 | [R00](<features/16-architecture-and-validation.md#r00>) 현재 동작과 데이터 기준 고정 | [NR-01](#nr-01) · [NR-09](#nr-09) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) · [고정 산출물과 실행 기준, 기존 결함과 미검증 통합 경계](evidence/native-rust/r00-b95985b2f-native-baseline-audit.md) · [같은 소스의 휴대용 키트와 격리 Win32 강제 종료·복구·이력 재시작](evidence/native-rust/nr-26-035377f54-windows-integration.md) · [동일 소스의 열기·편집·저장·되돌리기·복구·Agent 비교 기준](evidence/native-rust/r00-035377f54-native-baseline.md) |
-| [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) · [고정 엔진의 Cargo 직접 의존 검사·별칭 위반과 기존 준비본 회귀](evidence/native-rust/r02-engine-dependency-9ca048245.md) · [직접 엔진 의존 6범위 탐지와 외부 공개 facade의 비공개 핸들 거절](evidence/native-rust/r02-r04-native-document-facade-456e0ff6.md) |
+| [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ☑ 완료 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) · [고정 엔진의 Cargo 직접 의존 검사·별칭 위반과 기존 준비본 회귀](evidence/native-rust/r02-engine-dependency-9ca048245.md) · [직접 엔진 의존 6범위 탐지와 외부 공개 facade의 비공개 핸들 거절](evidence/native-rust/r02-r04-native-document-facade-456e0ff6.md) · [직접 선언과 Windows 해석 그래프의 엔진 래퍼 우회 탐지](evidence/native-rust/r02-engine-transitive-5ba3e9ef.md) |
 | [R13](<features/16-architecture-and-validation.md#r13>) iframe와 빌드 패치 의존을 adapter로 격리 | [NR-01](#nr-01) · [NR-16](#nr-16) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [런타임·준비 엔진](evidence/native-rust/r13-g004-native-runtime-boundary.md) · [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md) |
 | [G003](<features/16-architecture-and-validation.md#g003>) Windows 독립 검수 실행기·포트 분리 | [NR-02](#nr-02) · [NR-25](#nr-25) | ☑ 완료 | ◐ 부분 | — | [Windows 독립 검수 실행과 격리 결과](evidence/native-rust/nr-02-g003-windows-minimum.md) |
 | [R03](<features/16-architecture-and-validation.md#r03>) Composition Root와 호환 진입점 준비 | [NR-02](#nr-02) · [NR-06](#nr-06) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
